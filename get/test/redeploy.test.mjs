@@ -142,6 +142,24 @@ test("pinned_tag extracts semver and legacy build tags from local installer fixt
   const legacyRes = runBash('source "$1"; pinned_tag "$2"', [REDEPLOY_SH, legacyFile]);
   assert.equal(legacyRes.status, 0, legacyRes.stderr);
   assert.equal(legacyRes.stdout, "build-79-be89fb5e16c5");
+
+  const paramSemverFile = join(dir, "install-param-semver.sh");
+  writeFileSync(
+    paramSemverFile,
+    "#!/bin/sh\nrelease_url=${GHOST_RELEASE_URL:-https://github.com/ghostcoin-core/ghost-node/releases/download/v0.1.0}\n",
+  );
+  const paramSemverRes = runBash('source "$1"; pinned_tag "$2"', [REDEPLOY_SH, paramSemverFile]);
+  assert.equal(paramSemverRes.status, 0, paramSemverRes.stderr);
+  assert.equal(paramSemverRes.stdout, "v0.1.0");
+
+  const paramLegacyFile = join(dir, "install-param-legacy.sh");
+  writeFileSync(
+    paramLegacyFile,
+    "#!/bin/sh\nrelease_url=${GHOST_RELEASE_URL:-https://github.com/ghostcoin-core/ghost-node/releases/download/build-79-be89fb5e16c5}\n",
+  );
+  const paramLegacyRes = runBash('source "$1"; pinned_tag "$2"', [REDEPLOY_SH, paramLegacyFile]);
+  assert.equal(paramLegacyRes.status, 0, paramLegacyRes.stderr);
+  assert.equal(paramLegacyRes.stdout, "build-79-be89fb5e16c5");
 });
 
 test("pinned_tag rejects prerelease, malformed, wrong-repo, and missing tags", (t) => {
