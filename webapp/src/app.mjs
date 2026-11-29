@@ -1247,22 +1247,34 @@ document.addEventListener("keydown", (event) => {
 });
 
 // The Run a node block: the install line for the visitor's system, as fixed
-// text with one Copy button, and the install site. Copying a public line
-// needs no error: a refused clipboard leaves the line to be selected.
+// text with one Copy button, and the install site. Systems without a published
+// installer (Windows) show a short note instead of a command or Copy button.
+// Copying a public line needs no error: a refused clipboard leaves the line
+// to be selected.
 const INSTALL_SYSTEM = systemOf(navigator.userAgent);
-$("local-node-system").textContent = INSTALL_SYSTEM;
-$("local-node-line").textContent = INSTALL_LINES[INSTALL_SYSTEM];
+const INSTALL_LINE = Object.hasOwn(INSTALL_LINES, INSTALL_SYSTEM) ? INSTALL_LINES[INSTALL_SYSTEM] : null;
 $("local-node-site").href = INSTALL_SITE;
-$("local-node-copy").addEventListener("click", () => {
-  Promise.resolve()
-    .then(() => navigator.clipboard.writeText(INSTALL_LINES[INSTALL_SYSTEM]))
-    .then(
-      () => {
-        $("local-node-copy").textContent = "Copied";
-      },
-      () => {},
-    );
-});
+if (INSTALL_LINE != null) {
+  $("local-node-system").textContent = INSTALL_SYSTEM;
+  $("local-node-line").textContent = INSTALL_LINE;
+  $("local-node-prompt").hidden = false;
+  $("local-node-command").hidden = false;
+  $("local-node-unavailable").hidden = true;
+  $("local-node-copy").addEventListener("click", () => {
+    Promise.resolve()
+      .then(() => navigator.clipboard.writeText(INSTALL_LINE))
+      .then(
+        () => {
+          $("local-node-copy").textContent = "Copied";
+        },
+        () => {},
+      );
+  });
+} else {
+  $("local-node-prompt").hidden = true;
+  $("local-node-command").hidden = true;
+  $("local-node-unavailable").hidden = false;
+}
 
 // One look for a node, on page load and only while no endpoint is typed:
 // first a Ghost node on this computer, which is simply the default endpoint

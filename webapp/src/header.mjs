@@ -50,8 +50,8 @@ export const NETWORKS = Object.freeze({
   // (scripts/make-pin.mjs) gives a newer start.
   "6777972": Object.freeze({
     params: Object.freeze({ blockTime: 30, halfLife: 3600, startDifficulty: 16384, minDifficulty: 4096, futureDrift: 30 }),
-    genesisTimestamp: 1793124000,
-    genesisHash: "0x1beeb3088d741bdde1f5285fec7fea05b2d598237657e37741099d3e82867176",
+    genesisTimestamp: 1795971600,
+    genesisHash: "0x55e21eefc811cd2a463619c39284ded25eec129124ce02a6326f864bcc3e03eb",
     pin: null,
   }),
 });
