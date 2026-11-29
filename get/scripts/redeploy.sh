@@ -144,7 +144,7 @@ pinned_tag() {
   fi
   node_repo_re=${NODE_REPO//./\\.}
   t=$(printf '%s\n' "$body" \
-    | grep -Eo "github\.com/${node_repo_re}/releases/download/(v[0-9][^/\"'[:space:]]*|build-[^/\"'[:space:]]+)" \
+    | grep -Eo "github\.com/${node_repo_re}/releases/download/(v[0-9][^/\"'[:space:]}]*|build-[^/\"'[:space:]}]+)" \
     | head -n1 \
     | sed 's#.*/releases/download/##' || true)
   is_valid_tag "$t" || { echo "no valid releases/download/<tag> in the installer at $target" >&2; return 1; }
