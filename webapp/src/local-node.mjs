@@ -14,11 +14,11 @@ export const PROBE_BODY = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "rpc_m
 // The install site, linked from the Run a node block.
 export const INSTALL_SITE = "https://get.specter.cash";
 
-// The one pasted line for each system, shown as fixed text.
+// The one pasted line for each supported system, shown as fixed text.
+// Windows node binaries are not published, so Windows has no install line.
 export const INSTALL_LINES = {
   macOS: "curl -fsSL https://get.specter.cash/install.sh | bash",
   Linux: "curl -fsSL https://get.specter.cash/install.sh | bash",
-  Windows: "irm https://get.specter.cash/install.ps1 | iex",
 };
 
 // The visitor's system from the browser's user agent: "macOS", "Windows" or

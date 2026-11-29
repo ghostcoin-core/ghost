@@ -299,7 +299,7 @@ these stay risks of the holder's device (threat model, A7).
 | `webapp/src/header-store.mjs` | The name the header store is imported by in tests (`createHeaderStore`); its code is in `header.mjs`, which the build ships |
 | `webapp/src/receipts-at.mjs` | The receipts of the key's highest coin's own block: the block that appended a position, the 8 blocks asked for (that block and 7 decoys, drawn once per coin for the page session) and the check of the coin's record in them |
 | `webapp/src/rpc.mjs` | JSON-RPC to the chosen endpoint |
-| `webapp/src/local-node.mjs` | The one look for a Ghost node on this computer (`probeLocalNode`), the three install lines and the visitor's system from the user agent (`systemOf`) |
+| `webapp/src/local-node.mjs` | The one look for a Ghost node on this computer (`probeLocalNode`), the install lines for supported systems and the visitor's system from the user agent (`systemOf`) |
 | `webapp/src/prover.mjs`, `worker.mjs`, `worker-core.mjs` | The background worker and its message interface |
 | `webapp/src/wasm.mjs` | The WebAssembly module's plain exports, with no bindings generator |
 | `webapp/wasm/` | The client library built for `wasm32-unknown-unknown`: its own workspace and lock file, path dependencies on `client` and `proofs` |
@@ -394,7 +394,9 @@ base client and this build pins no chain id to compare with.
   read from the user agent: Windows, macOS (a Mac, not an iPhone or iPad),
   otherwise Linux. The lines are fixed text:
   - macOS and Linux: `curl -fsSL https://get.specter.cash/install.sh | bash`
-  - Windows (PowerShell): `irm https://get.specter.cash/install.ps1 | iex`
+  - Windows: no install command is shown because Windows node binaries are not
+    published; the block shows a short note and the link to
+    `https://get.specter.cash`.
 
 A failed look shows nothing else: no error line, no message on the console
 from the page, no retry, no polling and no reconnect button; the page looks

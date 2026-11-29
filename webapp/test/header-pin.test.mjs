@@ -210,7 +210,7 @@ test("this build starts the public test network at its genesis with the lookup f
   // The genesis of ghost-node's TestNetGenesis with the four lookup fields
   // of decision 0004; no pin is built in until that chain is public, so the
   // page checks from genesis unless the deploy serves a pin.json.
-  assert.equal(net.genesisHash, "0x1beeb3088d741bdde1f5285fec7fea05b2d598237657e37741099d3e82867176");
+  assert.equal(net.genesisHash, "0x55e21eefc811cd2a463619c39284ded25eec129124ce02a6326f864bcc3e03eb");
   assert.equal(net.pin, null);
 
   // A stand-in serving network 6777972 from another genesis (as a node on

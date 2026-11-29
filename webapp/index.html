@@ -269,11 +269,12 @@
     </div>
     <div id="local-node-run" class="local-node" hidden>
       <h3>Run a node</h3>
-      <p>Paste this line into a terminal on <span id="local-node-system"></span> and a Specter node installs, joins the network, syncs and mines, with nothing else to do.</p>
-      <p class="install-line">
+      <p id="local-node-prompt">Paste this line into a terminal on <span id="local-node-system"></span> and a Specter node installs, joins the network, syncs and mines, with nothing else to do.</p>
+      <p id="local-node-command" class="install-line">
         <code id="local-node-line"></code>
         <button id="local-node-copy" class="outline" type="button" data-keep-enabled="true">Copy</button>
       </p>
+      <p id="local-node-unavailable" hidden>The Specter node installer is available for macOS and Linux. Windows is not supported yet.</p>
       <p><a id="local-node-site" rel="noopener noreferrer" target="_blank">get.specter.cash</a></p>
     </div>
     <p id="chain-status" class="chain-status" role="alert"></p>

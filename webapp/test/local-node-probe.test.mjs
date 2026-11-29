@@ -135,12 +135,12 @@ test("the system is macOS, Linux or Windows from the user agent, Linux by defaul
   assert.equal(systemOf(undefined), "Linux");
 });
 
-test("the three install lines are fixed one-line commands from the install site", () => {
-  assert.deepEqual(Object.keys(INSTALL_LINES).sort(), ["Linux", "Windows", "macOS"]);
+test("the install lines are fixed one-line commands for supported systems from the install site", () => {
+  assert.deepEqual(Object.keys(INSTALL_LINES).sort(), ["Linux", "macOS"]);
   assert.equal(INSTALL_SITE, "https://get.specter.cash");
   assert.equal(INSTALL_LINES.macOS, "curl -fsSL https://get.specter.cash/install.sh | bash");
   assert.equal(INSTALL_LINES.Linux, "curl -fsSL https://get.specter.cash/install.sh | bash");
-  assert.equal(INSTALL_LINES.Windows, "irm https://get.specter.cash/install.ps1 | iex");
+  assert.equal(INSTALL_LINES.Windows, undefined);
   for (const line of Object.values(INSTALL_LINES)) assert.doesNotMatch(line, /\n/);
 });
 
@@ -378,7 +378,7 @@ test("a stubbed Specter node on 127.0.0.1:8545 is used as the default endpoint w
 });
 
 test("no node: the Network panel shows Run a node, the visitor's line with its Copy button and the link", async () => {
-  for (const system of ["macOS", "Linux", "Windows"]) {
+  for (const system of ["macOS", "Linux"]) {
     const { fetch, calls } = stubFetch(() => {
       throw new TypeError("Failed to fetch");
     });
@@ -390,6 +390,9 @@ test("no node: the Network panel shows Run a node, the visitor's line with its C
     assert.equal(publicLooks.length, 1, "then the public test nodes, once");
     assert.equal($("local-node-run").hidden, false, system);
     assert.equal($("node-in-use").hidden, true);
+    assert.equal($("local-node-prompt").hidden, false, system);
+    assert.equal($("local-node-command").hidden, false, system);
+    assert.equal($("local-node-unavailable").hidden, true, system);
     assert.equal($("local-node-line").textContent, INSTALL_LINES[system]);
     assert.equal($("local-node-system").textContent, system);
     assert.equal($("local-node-site").href, "https://get.specter.cash");
@@ -400,6 +403,30 @@ test("no node: the Network panel shows Run a node, the visitor's line with its C
     assert.equal($("local-node-copy").textContent, "Copied");
     assert.deepEqual(settings, []);
   }
+});
+
+test("no node on Windows: the Network panel hides the install command and shows the unavailable note", async () => {
+  const { fetch, calls } = stubFetch(() => {
+    throw new TypeError("Failed to fetch");
+  });
+  const page = startPage({ fetch, userAgent: UA.Windows });
+  await settle();
+  await settle();
+  const { $, copied, settings, publicLooks } = page;
+  assert.equal(calls.length, 1, "one look");
+  assert.equal(publicLooks.length, 1, "then the public test nodes, once");
+  assert.equal($("local-node-run").hidden, false);
+  assert.equal($("node-in-use").hidden, true);
+  assert.equal($("local-node-prompt").hidden, true);
+  assert.equal($("local-node-command").hidden, true);
+  assert.equal($("local-node-unavailable").hidden, false);
+  assert.equal($("local-node-line").textContent, "");
+  assert.equal($("local-node-site").href, "https://get.specter.cash");
+  $("local-node-copy").fire("click");
+  await settle();
+  await settle();
+  assert.deepEqual(copied, []);
+  assert.deepEqual(settings, []);
 });
 
 test("a failed look shows the Run a node block and nothing else: no error, no message, no second try", async () => {
