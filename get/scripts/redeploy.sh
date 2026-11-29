@@ -1,0 +1,381 @@
+#!/usr/bin/env bash
+# Keeps the installer site serving the latest ghost-node release installer and
+# the latest get/ page on ghost main. Each release's install.sh pins its own
+# release tag, and the site only picks up a new release (or a change to get/)
+# when rebuilt and deployed.
+#
+# Usage:
+#   redeploy.sh           redeploy when the live installer's pinned tag differs
+#                         from the latest ghost-node release tag, or the last
+#                         get/ commit on ghost main differs from the deployed
+#                         get/ commit
+#   redeploy.sh --check   change nothing and write nothing; exit 0 only when
+#                         the live installer pins the latest release tag and
+#                         the deployed get/ commit matches main
+#   redeploy.sh --force   build and deploy even when nothing changed
+#   redeploy.sh --help    print usage and environment variables
+#
+# Environment variables:
+#   SITE_URL              Live site URL (default: https://get.specter.cash)
+#   NODE_REPO             Release repo (default: ghostcoin-core/ghost-node)
+#   SITE_REPO             Site repo (default: ghostcoin-core/ghost)
+#   SITE_REPO_URL         Git clone URL (default: https://github.com/$SITE_REPO.git)
+#   STATE_DIR             State directory (default: ${XDG_STATE_HOME:-$HOME/.local/state}/ghost-get-redeploy)
+#   GH_CONFIG_DIR         Optional gh CLI config directory
+#   VERCEL_ORG_ID         Vercel organization/team ID (required for deploy/--force)
+#   VERCEL_PROJECT_ID     Vercel project ID (required for deploy/--force)
+#   VERCEL_TOKEN          Vercel deploy token (required for deploy/--force unless VERCEL_TOKEN_FILE is set)
+#   VERCEL_TOKEN_FILE     File containing Vercel deploy token
+#   NOTIFY_CMD            Optional shell command; receives failure summary on stdin
+#                         (with NOTIFY_SUBJECT set) once per (tag, get_commit) failure
+set -euo pipefail
+
+NODE_REPO="${NODE_REPO:-ghostcoin-core/ghost-node}"
+SITE_REPO="${SITE_REPO:-ghostcoin-core/ghost}"
+SITE_REPO_URL="${SITE_REPO_URL:-https://github.com/$SITE_REPO.git}"
+SITE_URL="${SITE_URL:-https://get.specter.cash}"
+SITE_URL="${SITE_URL%/}"
+STATE_DIR="${STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ghost-get-redeploy}"
+VERCEL_ORG_ID="${VERCEL_ORG_ID:-}"
+VERCEL_PROJECT_ID="${VERCEL_PROJECT_ID:-}"
+VERCEL_TOKEN="${VERCEL_TOKEN:-}"
+VERCEL_TOKEN_FILE="${VERCEL_TOKEN_FILE:-}"
+NOTIFY_CMD="${NOTIFY_CMD:-}"
+POLL_ATTEMPTS="${POLL_ATTEMPTS:-24}"
+POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-5}"
+
+SEMVER_PART='(0|[1-9][0-9]{0,2})'
+TAG_RE="^(v${SEMVER_PART}\.${SEMVER_PART}\.${SEMVER_PART}|build-[A-Za-z0-9._-]+)$"
+SHA_RE='^[0-9a-f]{40}$'
+
+mode=deploy
+LOG=""
+FAILED_FOR=""
+DEPLOYED_GET=""
+LOCK_FILE=""
+work=""
+fail_key="unknown"
+main_get=""
+
+init_paths() {
+  SITE_URL="${SITE_URL%/}"
+  SITE_REPO_URL="${SITE_REPO_URL:-https://github.com/$SITE_REPO.git}"
+  LOG="$STATE_DIR/runs.log"
+  FAILED_FOR="$STATE_DIR/failed-for"
+  DEPLOYED_GET="$STATE_DIR/deployed-get-commit"
+  LOCK_FILE="$STATE_DIR/lock"
+}
+
+init_paths
+
+usage() {
+  cat <<'EOF'
+usage: redeploy.sh [--check|--force|--help]
+
+Keeps the installer site serving the latest ghost-node release installer and
+the latest get/ page on ghost main.
+
+Modes:
+  (default)   redeploy if the live installer tag or get/ commit is stale
+  --check     read-only check; exit 0 only when live site is up to date
+  --force     build and deploy even when already up to date
+  -h, --help  show this help
+
+Environment variables:
+  SITE_URL           default https://get.specter.cash
+  NODE_REPO          default ghostcoin-core/ghost-node
+  SITE_REPO          default ghostcoin-core/ghost
+  SITE_REPO_URL      default https://github.com/$SITE_REPO.git
+  STATE_DIR          default ${XDG_STATE_HOME:-$HOME/.local/state}/ghost-get-redeploy
+  GH_CONFIG_DIR      optional gh CLI config directory
+  VERCEL_ORG_ID      required in deploy/--force mode
+  VERCEL_PROJECT_ID  required in deploy/--force mode
+  VERCEL_TOKEN       required in deploy/--force mode (or VERCEL_TOKEN_FILE)
+  VERCEL_TOKEN_FILE  path to file containing Vercel deploy token
+  NOTIFY_CMD         optional command receiving failure summary on stdin
+EOF
+}
+
+log() {
+  echo "$*"
+  if [[ $mode != check ]]; then
+    mkdir -p "$STATE_DIR"
+    printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$mode" "$*" >>"$LOG"
+  fi
+}
+
+is_valid_tag() {
+  local tag="${1:-}"
+  [[ $tag =~ $TAG_RE && $tag != v0.0.0 ]]
+}
+
+latest_tag() {
+  local t
+  t=$(gh release view --repo "$NODE_REPO" --json tagName -q .tagName)
+  is_valid_tag "$t" || { echo "unexpected latest release tag: '$t'" >&2; return 1; }
+  printf '%s' "$t"
+}
+
+# The last commit touching get/ on ghost main.
+main_get_commit() {
+  local c
+  c=$(gh api "repos/$SITE_REPO/commits?path=get&sha=main&per_page=1" --jq '.[0].sha')
+  [[ $c =~ $SHA_RE ]] || { echo "unexpected last get/ commit on main: '$c'" >&2; return 1; }
+  printf '%s' "$c"
+}
+
+deployed_get_commit() {
+  local c
+  c=$(cat "$DEPLOYED_GET" 2>/dev/null || true)
+  [[ $c =~ $SHA_RE ]] && printf '%s' "$c" || printf 'none'
+}
+
+# The tag the installer at $1 (a URL or a local file) pins: its releases/download/<tag> URL.
+pinned_tag() {
+  local target="${1:-}" body node_repo_re t
+  if [[ -z $target ]]; then
+    echo "pinned_tag requires a URL or file path" >&2
+    return 1
+  fi
+  if [[ $target == https://* ]]; then
+    body=$(curl -q -fsSL --max-time 30 -A "curl/8 ghost-get-redeploy" -H "Cache-Control: no-cache" "$target")
+  else
+    body=$(cat -- "$target")
+  fi
+  node_repo_re=${NODE_REPO//./\\.}
+  t=$(printf '%s\n' "$body" \
+    | grep -Eo "github\.com/${node_repo_re}/releases/download/(v[0-9][^/\"'[:space:]]*|build-[^/\"'[:space:]]+)" \
+    | head -n1 \
+    | sed 's#.*/releases/download/##' || true)
+  is_valid_tag "$t" || { echo "no valid releases/download/<tag> in the installer at $target" >&2; return 1; }
+  printf '%s' "$t"
+}
+
+resolve_vercel_token() {
+  local tok=""
+  if [[ -n "${VERCEL_TOKEN:-}" ]]; then
+    tok="$VERCEL_TOKEN"
+  elif [[ -n "${VERCEL_TOKEN_FILE:-}" ]]; then
+    if [[ ! -r "$VERCEL_TOKEN_FILE" ]]; then
+      echo "VERCEL_TOKEN_FILE is not readable: $VERCEL_TOKEN_FILE" >&2
+      return 1
+    fi
+    tok=$(tr -d '\r\n' <"$VERCEL_TOKEN_FILE")
+  fi
+  if [[ -z "$tok" ]]; then
+    echo "VERCEL_TOKEN or a non-empty VERCEL_TOKEN_FILE is required" >&2
+    return 1
+  fi
+  printf '%s' "$tok"
+}
+
+require_deploy_config() {
+  local missing=()
+  [[ -n "${VERCEL_ORG_ID:-}" ]] || missing+=("VERCEL_ORG_ID")
+  [[ -n "${VERCEL_PROJECT_ID:-}" ]] || missing+=("VERCEL_PROJECT_ID")
+  if [[ -z "${VERCEL_TOKEN:-}" && -z "${VERCEL_TOKEN_FILE:-}" ]]; then
+    missing+=("VERCEL_TOKEN or VERCEL_TOKEN_FILE")
+  fi
+  if (( ${#missing[@]} > 0 )); then
+    local joined
+    joined=$(printf '%s, ' "${missing[@]}")
+    echo "missing required deploy config: ${joined%, }" >&2
+    return 1
+  fi
+  resolve_vercel_token >/dev/null
+}
+
+sha256_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum | awk '{print $1}'
+  else
+    shasum -a 256 | awk '{print $1}'
+  fi
+}
+
+# Prints the first built page file that $SITE_URL does not serve byte for byte
+# (nothing when all match), so a page-only change is confirmed live too.
+served_mismatch() {
+  local dist_dir="$1" f served_hash local_hash
+  for f in index.html style.css install.sh win cmd; do
+    [[ -f "$dist_dir/$f" ]] || continue
+    served_hash=$(curl -q -fsSL --max-time 30 -A "Mozilla/5.0 ghost-get-redeploy" -H "Cache-Control: no-cache" "$SITE_URL/$f" | sha256_stdin)
+    local_hash=$(sha256_stdin <"$dist_dir/$f")
+    if [[ "$served_hash" != "$local_hash" ]]; then
+      printf '%s' "$f"
+      return 0
+    fi
+  done
+}
+
+cleanup() {
+  [[ -n "$work" && -d "$work" ]] && rm -rf -- "$work"
+  return 0
+}
+
+fail() {
+  local msg="$1" tag="${2:-unknown}"
+  log "FAILED (latest=$tag): $msg"
+  if [[ $mode != check ]]; then
+    mkdir -p "$STATE_DIR"
+    if [[ -n "${NOTIFY_CMD:-}" && "$(cat "$FAILED_FOR" 2>/dev/null || true)" != "$fail_key" ]]; then
+      local subject
+      subject="$SITE_URL did not update to ghost-node $tag"
+      printf '%s could not be updated (ghost-node release %s, get/ commit on %s main %s).\n\nError: %s\n\nThe live site was left as it was (unless the deploy itself had already gone out). Log: %s\n' \
+        "$SITE_URL" "$tag" "$SITE_REPO" "${main_get:-unknown}" "$msg" "$LOG" \
+        | NOTIFY_SUBJECT="$subject" bash -c "$NOTIFY_CMD" \
+        || echo "notification command failed" >&2
+    fi
+    # Rewritten on every failure: its content dedupes notifications, its mtime paces retries.
+    printf '%s' "$fail_key" >"$FAILED_FOR"
+  fi
+  exit 1
+}
+
+main() {
+  init_paths
+
+  if [[ -n "${GH_CONFIG_DIR:-}" ]]; then
+    export GH_CONFIG_DIR
+  fi
+
+  mode=deploy
+  if (( $# > 1 )); then
+    echo "usage: redeploy.sh [--check|--force|--help]" >&2
+    exit 2
+  fi
+  case "${1:-}" in
+    "") ;;
+    --check) mode=check ;;
+    --force) mode=force ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "usage: redeploy.sh [--check|--force|--help]" >&2; exit 2 ;;
+  esac
+
+  # Only one run at a time (a slow deploy must not overlap the next timer tick).
+  # In --check mode, avoid creating any files or directories.
+  if [[ $mode == check ]]; then
+    if [[ -e "$LOCK_FILE" ]]; then
+      exec 9<"$LOCK_FILE"
+      if ! flock -sn 9; then
+        echo "another ghost-get-redeploy run is in progress" >&2
+        exit 1
+      fi
+    fi
+  else
+    mkdir -p "$STATE_DIR"
+    exec 9>"$LOCK_FILE"
+    if ! flock -xn 9; then
+      echo "another ghost-get-redeploy run is in progress" >&2
+      exit 0
+    fi
+  fi
+
+  local latest live deployed_get cfg_err reason reasons site deploy commit built_get built vercel_token url mismatch
+  main_get=""
+  fail_key="unknown"
+
+  latest=$(latest_tag) || fail "could not read the latest $NODE_REPO release tag"
+  fail_key="$latest"
+  main_get=$(main_get_commit) || fail "could not read the last get/ commit on $SITE_REPO main" "$latest"
+  fail_key="$latest $main_get"
+  live=$(pinned_tag "$SITE_URL") || fail "could not read the tag the live installer at $SITE_URL pins" "$latest"
+  deployed_get=$(deployed_get_commit)
+
+  if [[ $mode == check ]]; then
+    if [[ $live != "$latest" ]]; then
+      log "stale: live installer pins $live, latest release is $latest"
+      exit 1
+    fi
+    if [[ $deployed_get != "$main_get" ]]; then
+      log "stale: live site was built from get/ commit ${deployed_get:0:12}, main has ${main_get:0:12}"
+      exit 1
+    fi
+    log "ok: live installer pins $live, the latest release; get/ commit ${main_get:0:12} is deployed"
+    exit 0
+  fi
+
+  if ! cfg_err=$(require_deploy_config 2>&1); then
+    fail "$cfg_err" "$latest"
+  fi
+
+  if [[ $live == "$latest" && $deployed_get == "$main_get" && $mode != force ]]; then
+    log "up to date: live installer pins $latest; get/ commit ${main_get:0:12} is deployed"
+    rm -f "$FAILED_FOR"
+    exit 0
+  fi
+
+  # After a failure for this tag and get/ commit, retry at most hourly (not every
+  # tick), so a release or page change that never verifies cannot cause a deploy
+  # every 15 minutes.
+  if [[ $mode == deploy && "$(cat "$FAILED_FOR" 2>/dev/null || true)" == "$fail_key" ]] \
+    && [[ -n $(find "$FAILED_FOR" -mmin -60 2>/dev/null) ]]; then
+    log "waiting: the last attempt for $latest / get/ ${main_get:0:12} failed under an hour ago (live pins $live)"
+    exit 1
+  fi
+
+  reason=()
+  [[ $live != "$latest" ]] && reason+=("live installer pins $live, latest release is $latest")
+  [[ $deployed_get != "$main_get" ]] && reason+=("deployed get/ commit ${deployed_get:0:12}, main has ${main_get:0:12}")
+  [[ $mode == force ]] && reason+=("--force")
+  reasons=$(printf '%s; ' "${reason[@]}")
+  log "redeploying: ${reasons%; }"
+
+  trap cleanup EXIT
+  work=$(mktemp -d "${TMPDIR:-/tmp}/ghost-get-redeploy.XXXXXX")
+  site="$work/ghost"
+  deploy="$work/deploy"
+
+  # Full history without old blobs, so the last commit touching get/ can be read.
+  git clone --quiet --filter=blob:none --single-branch --branch main "$SITE_REPO_URL" "$site" >&2 \
+    || fail "git clone of $SITE_REPO main failed" "$latest"
+  commit=$(git -C "$site" rev-parse --short=12 HEAD)
+  built_get=$(git -C "$site" log -1 --format=%H -- get)
+  [[ $built_get =~ $SHA_RE ]] || fail "could not read the last get/ commit in the clone of $SITE_REPO main $commit" "$latest"
+
+  ( cd "$site" && node --test get/test/*.test.mjs ) >"$work/test.log" 2>&1 \
+    || fail "get tests failed on $SITE_REPO main $commit: $(tail -n 20 "$work/test.log")" "$latest"
+
+  ( cd "$site" && node get/build.mjs ) >"$work/build.log" 2>&1 \
+    || fail "get build failed on $SITE_REPO main $commit: $(tail -n 20 "$work/build.log")" "$latest"
+
+  # build.mjs reads releases/latest/download, so a release published since
+  # latest_tag() ran can land here; accept it only if it is now the latest.
+  built=$(pinned_tag "$site/get/dist/install.sh") || fail "the built install.sh pins no release tag" "$latest"
+  if [[ $built != "$latest" ]]; then
+    latest=$(latest_tag) || fail "could not re-read the latest release tag" "$latest"
+    [[ $built == "$latest" ]] || fail "the built install.sh pins $built but the latest release is $latest" "$latest"
+  fi
+
+  mkdir -p "$deploy/.vercel"
+  printf '{"orgId":"%s","projectId":"%s"}\n' "$VERCEL_ORG_ID" "$VERCEL_PROJECT_ID" >"$deploy/.vercel/project.json" \
+    || fail "could not write the Vercel project link" "$latest"
+  mkdir -p "$deploy/.vercel/output/static"
+  cp -R "$site/get/dist/." "$deploy/.vercel/output/static/"
+  cp "$site/get/vercel/config.json" "$deploy/.vercel/output/config.json"
+
+  vercel_token=$(resolve_vercel_token) || fail "could not read Vercel deploy token" "$latest"
+  ( cd "$deploy" && VERCEL_ORG_ID="$VERCEL_ORG_ID" VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID" vercel deploy --prebuilt --prod --yes --token "$vercel_token" ) >"$work/deploy.log" 2>&1 \
+    || fail "vercel deploy failed: $(tail -n 20 "$work/deploy.log")" "$latest"
+  url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app' "$work/deploy.log" | tail -n1 || true)
+
+  mismatch=""
+  local attempt
+  for (( attempt = 1; attempt <= POLL_ATTEMPTS; attempt++ )); do
+    live=$(pinned_tag "$SITE_URL" 2>/dev/null || true)
+    mismatch=$(served_mismatch "$site/get/dist" 2>/dev/null || echo "(fetch failed)")
+    [[ $live == "$latest" && -z $mismatch ]] && break
+    sleep "$POLL_INTERVAL_SECONDS"
+  done
+  [[ $live == "$latest" ]] || fail "deployed ${url:-(no url)} from $SITE_REPO main $commit, but $SITE_URL still pins ${live:-nothing} after polling" "$latest"
+  [[ -z $mismatch ]] || fail "deployed ${url:-(no url)} from $SITE_REPO main $commit, but $SITE_URL still serves an old $mismatch after polling" "$latest"
+
+  { printf '%s\n' "$built_get" >"$DEPLOYED_GET.tmp" && mv -f "$DEPLOYED_GET.tmp" "$DEPLOYED_GET"; } \
+    || fail "deployed ${url:-(no url)} from $SITE_REPO main $commit, but could not record get/ commit $built_get in $DEPLOYED_GET" "$latest"
+  rm -f "$FAILED_FOR"
+  log "deployed ${url:-(no url)} from $SITE_REPO main $commit (get/ commit ${built_get:0:12}); $SITE_URL now pins $latest"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
