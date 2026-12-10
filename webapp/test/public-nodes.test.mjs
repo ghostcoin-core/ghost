@@ -6,7 +6,7 @@
 //
 // (a) a local Ghost node answers: it is used and no public node is asked;
 // (b) no local node: Spark is used, and a wallet's balance is read from it;
-// (c) Spark names another chain, fails or never answers: the VM is used;
+// (c) Spark names another chain, fails or never answers: the seed node is used;
 // (d) all fail: the Run a node block and the "network could not be read"
 //     line, on the default endpoint;
 // (e) the node in use failing mid-session moves to the next one, once;
@@ -36,7 +36,7 @@ import {
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
 
-const [SPARK, VM] = PUBLIC_ENDPOINTS;
+const [SPARK, SEED] = PUBLIC_ENDPOINTS;
 const LOCAL = "http://127.0.0.1:8545/";
 const TYPED = "http://192.0.2.7:8545/";
 const CHAIN = `0x${(6_777_972).toString(16)}`;
@@ -103,18 +103,18 @@ function network(nodes) {
 
 // --- The list ---
 
-test("the public test nodes are Spark, then the VM, on the public test network this build pins", () => {
+test("the public test nodes are Spark, then the seed node, on the public test network this build pins", () => {
   // The URLs are written only in rpc.mjs: two HTTPS nodes, Spark first, each
   // on the Ghost RPC path.
   assert.equal(PUBLIC_ENDPOINTS.length, 2);
-  assert.notEqual(SPARK, VM);
+  assert.notEqual(SPARK, SEED);
   for (const url of PUBLIC_ENDPOINTS) {
     const parsed = new URL(url);
     assert.equal(parsed.protocol, "https:", url);
     assert.equal(parsed.pathname, "/ghost-rpc", url);
   }
   assert.match(new URL(SPARK).hostname, /^spark-/);
-  assert.doesNotMatch(new URL(VM).hostname, /^spark-/);
+  assert.doesNotMatch(new URL(SEED).hostname, /^spark-/);
   assert.ok(Object.isFrozen(PUBLIC_ENDPOINTS));
   assert.equal(PUBLIC_CHAIN_ID, 6_777_972n);
   assert.ok(networkOf(NETWORKS, PUBLIC_CHAIN_ID), "the chain they must name is one whose start this build pins");
@@ -159,15 +159,15 @@ test("a node that never answers its chain check is given up after the short time
 });
 
 test("pickNode asks the nodes in order and stops at the first that answers", async () => {
-  const net = network({ [SPARK]: node({ mode: "wrong" }), [VM]: node() });
-  assert.equal(await pickNode(net.fetch, PUBLIC_ENDPOINTS), VM);
+  const net = network({ [SPARK]: node({ mode: "wrong" }), [SEED]: node() });
+  assert.equal(await pickNode(net.fetch, PUBLIC_ENDPOINTS), SEED);
   assert.deepEqual(
     net.calls.map((c) => c.url),
-    [SPARK, VM],
+    [SPARK, SEED],
   );
-  const up = network({ [SPARK]: node(), [VM]: node() });
+  const up = network({ [SPARK]: node(), [SEED]: node() });
   assert.equal(await pickNode(up.fetch, PUBLIC_ENDPOINTS), SPARK);
-  assert.equal(up.to(VM).length, 0, "the VM is not asked once Spark answers");
+  assert.equal(up.to(SEED).length, 0, "the seed node is not asked once Spark answers");
   assert.equal(await pickNode(network({}).fetch, PUBLIC_ENDPOINTS), null);
 });
 
@@ -184,76 +184,76 @@ test("every request carries a time limit and a hanging one fails instead of hold
 });
 
 test("(e) the node in use failing moves the client to the next one that answers, once", async () => {
-  const nodes = { [SPARK]: node({ balance: 7n }), [VM]: node({ balance: 7n }) };
+  const nodes = { [SPARK]: node({ balance: 7n }), [SEED]: node({ balance: 7n }) };
   const net = network(nodes);
   const moves = [];
-  const rpc = createRpc(SPARK, { fetch: net.fetch, fallbacks: [VM], onMove: (url) => moves.push(url) });
+  const rpc = createRpc(SPARK, { fetch: net.fetch, fallbacks: [SEED], onMove: (url) => moves.push(url) });
   assert.equal(rpc.url, SPARK);
   assert.equal(await rpc.call("eth_getBalance", [WALLET, "latest"]), "0x7");
 
   // A JSON-RPC error is an answer: no move.
   await assert.rejects(rpc.call("eth_unknown"), RpcError);
   assert.equal(rpc.url, SPARK);
-  assert.equal(net.to(VM).length, 0);
+  assert.equal(net.to(SEED).length, 0);
 
   // Spark stops answering: that request fails, and the client moves.
   nodes[SPARK].mode = "down";
   await assert.rejects(rpc.call("eth_getBalance", [WALLET, "latest"]), /Failed to fetch/);
-  assert.equal(rpc.url, VM);
-  assert.deepEqual(moves, [VM]);
+  assert.equal(rpc.url, SEED);
+  assert.deepEqual(moves, [SEED]);
   assert.deepEqual(
-    net.to(VM).map((c) => c.method),
+    net.to(SEED).map((c) => c.method),
     ["eth_chainId"],
-    "the VM's chain is checked before it is used",
+    "the seed node's chain is checked before it is used",
   );
   assert.equal(await rpc.call("eth_getBalance", [WALLET, "latest"]), "0x7");
-  assert.equal(net.to(VM).at(-1).method, "eth_getBalance");
+  assert.equal(net.to(SEED).at(-1).method, "eth_getBalance");
 
-  // One pass: the VM failing too moves nowhere, and nothing is polled.
-  nodes[VM].mode = "down";
+  // One pass: the seed node failing too moves nowhere, and nothing is polled.
+  nodes[SEED].mode = "down";
   nodes[SPARK].mode = "up";
   const before = net.calls.length;
   await assert.rejects(rpc.call("eth_blockNumber"));
   await assert.rejects(rpc.call("eth_blockNumber"));
-  assert.equal(rpc.url, VM);
-  assert.deepEqual(moves, [VM]);
+  assert.equal(rpc.url, SEED);
+  assert.deepEqual(moves, [SEED]);
   assert.deepEqual(
     net.calls.slice(before).map((c) => c.url),
-    [VM, VM],
+    [SEED, SEED],
     "no request to Spark again",
   );
 });
 
 test("an HTTP error or no answer in time also moves on; a fallback on another chain is passed over", async () => {
   for (const mode of ["http", "hang"]) {
-    const nodes = { [SPARK]: node({ mode }), [VM]: node({ mode: "wrong" }), [TYPED]: node() };
+    const nodes = { [SPARK]: node({ mode }), [SEED]: node({ mode: "wrong" }), [TYPED]: node() };
     const net = network(nodes);
-    const rpc = createRpc(SPARK, { fetch: net.fetch, fallbacks: [VM, TYPED], timeoutMs: 100, checkMs: 100 });
+    const rpc = createRpc(SPARK, { fetch: net.fetch, fallbacks: [SEED, TYPED], timeoutMs: 100, checkMs: 100 });
     await assert.rejects(rpc.call("eth_blockNumber"));
     assert.equal(rpc.url, TYPED, mode);
   }
   // None of the fallbacks answers: the client stays, and later failures
   // ask none of them again.
   const net = network({});
-  const rpc = createRpc(SPARK, { fetch: net.fetch, fallbacks: [VM] });
+  const rpc = createRpc(SPARK, { fetch: net.fetch, fallbacks: [SEED] });
   await assert.rejects(rpc.call("eth_blockNumber"));
   await assert.rejects(rpc.call("eth_blockNumber"));
   assert.equal(rpc.url, SPARK);
-  assert.equal(net.to(VM).length, 1, "the VM was checked once");
+  assert.equal(net.to(SEED).length, 1, "the seed node was checked once");
 });
 
 test("failures while a move is under way move once", async () => {
-  const nodes = { [SPARK]: node({ mode: "down" }), [VM]: node(), [TYPED]: node() };
+  const nodes = { [SPARK]: node({ mode: "down" }), [SEED]: node(), [TYPED]: node() };
   const net = network(nodes);
   const moves = [];
-  const rpc = createRpc(SPARK, { fetch: net.fetch, fallbacks: [VM, TYPED], onMove: (url) => moves.push(url) });
+  const rpc = createRpc(SPARK, { fetch: net.fetch, fallbacks: [SEED, TYPED], onMove: (url) => moves.push(url) });
   await Promise.allSettled([rpc.call("eth_blockNumber"), rpc.call("eth_blockNumber"), rpc.call("eth_blockNumber")]);
-  assert.deepEqual(moves, [VM]);
-  assert.equal(rpc.url, VM);
+  assert.deepEqual(moves, [SEED]);
+  assert.equal(rpc.url, SEED);
 });
 
 test("(f) a client of a typed endpoint has nothing to move to", async () => {
-  const net = network({ [TYPED]: node({ mode: "down" }), [SPARK]: node(), [VM]: node() });
+  const net = network({ [TYPED]: node({ mode: "down" }), [SPARK]: node(), [SEED]: node() });
   const rpc = createRpc(TYPED, { fetch: net.fetch });
   await assert.rejects(rpc.call("eth_blockNumber"));
   assert.equal(rpc.url, TYPED);
@@ -279,7 +279,7 @@ const testWallet = () => ({
 });
 
 test("(b) with no node on this computer the flow uses Spark, and reads the wallet's balance from it", async () => {
-  const net = network({ [SPARK]: node({ balance: 3n * GHOST }), [VM]: node({ balance: 9n * GHOST }) });
+  const net = network({ [SPARK]: node({ balance: 3n * GHOST }), [SEED]: node({ balance: 9n * GHOST }) });
   const changes = [];
   const flow = createFlow({ prover: noProver, fetch: net.fetch, onChange: (s) => changes.push(s.endpoint) });
   assert.equal(flow.state.endpoint, LOCAL);
@@ -288,19 +288,19 @@ test("(b) with no node on this computer the flow uses Spark, and reads the walle
   assert.ok(changes.includes(SPARK), "the page is told");
   await flow.walletConnect(testWallet());
   assert.equal(flow.state.wallet.balance, 3n * GHOST);
-  assert.equal(net.to(VM).length, 0);
+  assert.equal(net.to(SEED).length, 0);
   assert.deepEqual(
     net.to(SPARK).map((c) => c.method),
     ["eth_chainId", "eth_getBalance"],
   );
 });
 
-test("(c) Spark on another chain, failing or never answering: the flow uses the VM", async () => {
+test("(c) Spark on another chain, failing or never answering: the flow uses the seed node", async () => {
   for (const mode of ["wrong", "down", "http", "hang"]) {
-    const net = network({ [SPARK]: node({ mode }), [VM]: node({ balance: 9n * GHOST }) });
+    const net = network({ [SPARK]: node({ mode }), [SEED]: node({ balance: 9n * GHOST }) });
     const flow = createFlow({ prover: noProver, fetch: net.fetch });
     const started = Date.now();
-    assert.equal(await flow.usePublicNode(), VM, mode);
+    assert.equal(await flow.usePublicNode(), SEED, mode);
     if (mode === "hang") assert.ok(Date.now() - started < NODE_CHECK_MS + 2000, "Spark was given up after the short time");
     await flow.walletConnect(testWallet());
     assert.equal(flow.state.wallet.balance, 9n * GHOST);
@@ -313,7 +313,7 @@ test("(c) Spark on another chain, failing or never answering: the flow uses the 
 });
 
 test("(d) no public node answers: the flow stays on the default endpoint", async () => {
-  const net = network({ [SPARK]: node({ mode: "wrong" }), [VM]: node({ mode: "down" }) });
+  const net = network({ [SPARK]: node({ mode: "wrong" }), [SEED]: node({ mode: "down" }) });
   const flow = createFlow({ prover: noProver, fetch: net.fetch });
   assert.equal(await flow.usePublicNode(), null);
   assert.equal(flow.state.endpoint, LOCAL);
@@ -322,7 +322,7 @@ test("(d) no public node answers: the flow stays on the default endpoint", async
 });
 
 test("(e) the chosen node failing mid-session moves the flow to the next one once", async () => {
-  const nodes = { [SPARK]: node({ balance: 3n * GHOST }), [VM]: node({ balance: 9n * GHOST }) };
+  const nodes = { [SPARK]: node({ balance: 3n * GHOST }), [SEED]: node({ balance: 9n * GHOST }) };
   const net = network(nodes);
   const flow = createFlow({ prover: noProver, fetch: net.fetch });
   await flow.usePublicNode();
@@ -333,17 +333,17 @@ test("(e) the chosen node failing mid-session moves the flow to the next one onc
   // same way, after its time limit: see the client's tests above).
   nodes[SPARK].mode = "http";
   await assert.rejects(flow.walletRefresh());
-  assert.equal(flow.state.endpoint, VM, "the failure moved the flow");
+  assert.equal(flow.state.endpoint, SEED, "the failure moved the flow");
   assert.equal(await flow.walletRefresh(), 9n * GHOST);
 
-  nodes[VM].mode = "down";
+  nodes[SEED].mode = "down";
   nodes[SPARK].mode = "up";
   const before = net.calls.length;
   await assert.rejects(flow.walletRefresh());
   await assert.rejects(flow.walletRefresh());
-  assert.equal(flow.state.endpoint, VM, "one pass: no move back");
+  assert.equal(flow.state.endpoint, SEED, "one pass: no move back");
   assert.ok(
-    net.calls.slice(before).every((c) => c.url === VM),
+    net.calls.slice(before).every((c) => c.url === SEED),
     "nothing more is asked of Spark",
   );
 });
@@ -351,7 +351,7 @@ test("(e) the chosen node failing mid-session moves the flow to the next one onc
 test("(f) an endpoint typed while the flow looks is never replaced, and a typed one never moves", async () => {
   let release;
   const gate = new Promise((resolve) => (release = resolve));
-  const nodes = { [SPARK]: node(), [VM]: node(), [TYPED]: node({ balance: 5n * GHOST }) };
+  const nodes = { [SPARK]: node(), [SEED]: node(), [TYPED]: node({ balance: 5n * GHOST }) };
   const inner = network(nodes);
   const fetch = async (url, init) => {
     if (new URL(url).href === SPARK) await gate;
@@ -364,7 +364,7 @@ test("(f) an endpoint typed while the flow looks is never replaced, and a typed 
   release();
   assert.equal(await looking, null);
   assert.equal(flow.state.endpoint, TYPED);
-  assert.equal(inner.to(VM).length, 0);
+  assert.equal(inner.to(SEED).length, 0);
 
   await flow.walletConnect(testWallet());
   assert.equal(flow.state.wallet.balance, 5n * GHOST);
@@ -522,7 +522,7 @@ async function connectWallet(page) {
 }
 
 test("(a) a Specter node on this computer is used: Your Specter node, and no public node is asked", async () => {
-  const net = network({ [LOCAL]: node({ ghost: true, balance: 2n * GHOST }), [SPARK]: node(), [VM]: node() });
+  const net = network({ [LOCAL]: node({ ghost: true, balance: 2n * GHOST }), [SPARK]: node(), [SEED]: node() });
   const page = startPage(net.fetch);
   await until(looked(page));
   assert.equal(page.$("node-in-use").hidden, false);
@@ -532,11 +532,11 @@ test("(a) a Specter node on this computer is used: Your Specter node, and no pub
   assert.equal(page.flow().state.endpoint, LOCAL);
   await connectWallet(page);
   assert.equal(page.$("wallet-balance").textContent, formatGhost(2n * GHOST));
-  assert.equal(net.to(SPARK).length + net.to(VM).length, 0);
+  assert.equal(net.to(SPARK).length + net.to(SEED).length, 0);
 });
 
 test("(b) no Specter node on this computer: Spark is used, Public test node, and the balance shows", async () => {
-  const net = network({ [SPARK]: node({ balance: parseGhost("12.5") }), [VM]: node() });
+  const net = network({ [SPARK]: node({ balance: parseGhost("12.5") }), [SEED]: node() });
   const page = startPage(net.fetch);
   await until(looked(page));
   assert.equal(page.$("node-in-use").hidden, false);
@@ -556,22 +556,22 @@ test("(b) no Specter node on this computer: Spark is used, Public test node, and
   await connectWallet(page);
   assert.equal(page.$("wallet-balance").textContent, formatGhost(parseGhost("12.5")));
   assert.equal(page.$("wallet-error").textContent, "");
-  assert.equal(net.to(VM).length, 0);
+  assert.equal(net.to(SEED).length, 0);
 });
 
-test("(c) Spark on another chain: the VM is used", async () => {
-  const net = network({ [SPARK]: node({ mode: "wrong" }), [VM]: node({ balance: 4n * GHOST }) });
+test("(c) Spark on another chain: the seed node is used", async () => {
+  const net = network({ [SPARK]: node({ mode: "wrong" }), [SEED]: node({ balance: 4n * GHOST }) });
   const page = startPage(net.fetch);
   await until(looked(page));
   assert.equal(page.$("node-name").textContent, "Public test node");
-  assert.equal(page.flow().state.endpoint, VM);
-  assert.equal(page.$("endpoint").value, VM);
+  assert.equal(page.flow().state.endpoint, SEED);
+  assert.equal(page.$("endpoint").value, SEED);
   await connectWallet(page);
   assert.equal(page.$("wallet-balance").textContent, formatGhost(4n * GHOST));
 });
 
 test("(d) every node fails: the Run a node block, and the network could not be read", async () => {
-  const net = network({ [SPARK]: node({ mode: "wrong" }), [VM]: node({ mode: "http" }) });
+  const net = network({ [SPARK]: node({ mode: "wrong" }), [SEED]: node({ mode: "http" }) });
   const page = startPage(net.fetch);
   await until(looked(page));
   assert.equal(page.$("local-node-run").hidden, false);
@@ -586,8 +586,8 @@ test("(d) every node fails: the Run a node block, and the network could not be r
   assert.equal(page.$("summon-error").textContent, "The network could not be read. Check the node under Network and try again.");
 });
 
-test("(e) the public node failing mid-session moves the page to the VM, once", async () => {
-  const nodes = { [SPARK]: node({ balance: 3n * GHOST }), [VM]: node({ balance: 9n * GHOST }) };
+test("(e) the public node failing mid-session moves the page to the seed node, once", async () => {
+  const nodes = { [SPARK]: node({ balance: 3n * GHOST }), [SEED]: node({ balance: 9n * GHOST }) };
   const net = network(nodes);
   const page = startPage(net.fetch);
   await until(looked(page));
@@ -598,8 +598,8 @@ test("(e) the public node failing mid-session moves the page to the VM, once", a
   page.$("wallet-refresh").fire("click");
   await until(() => page.$("wallet-error").textContent !== "");
   assert.equal(page.$("wallet-error").textContent, "The balance could not be read. Check the node under Network.");
-  assert.equal(page.flow().state.endpoint, VM);
-  assert.equal(page.$("endpoint").value, VM);
+  assert.equal(page.flow().state.endpoint, SEED);
+  assert.equal(page.$("endpoint").value, SEED);
   assert.equal(page.$("node-name").textContent, "Public test node");
 
   page.$("wallet-refresh").fire("click");
@@ -610,7 +610,7 @@ test("(e) the public node failing mid-session moves the page to the VM, once", a
 test("(f) an endpoint typed on the page is never replaced by the look", async () => {
   let release;
   const gate = new Promise((resolve) => (release = resolve));
-  const inner = network({ [TYPED]: node({ balance: 6n * GHOST }), [SPARK]: node(), [VM]: node() });
+  const inner = network({ [TYPED]: node({ balance: 6n * GHOST }), [SPARK]: node(), [SEED]: node() });
   const fetch = async (url, init) => {
     if (new URL(url).href === LOCAL) await gate;
     return inner.fetch(url, init);
@@ -626,13 +626,13 @@ test("(f) an endpoint typed on the page is never replaced by the look", async ()
   assert.equal(page.$("endpoint").value, TYPED);
   assert.equal(page.$("node-in-use").hidden, true);
   assert.equal(page.$("local-node-run").hidden, true);
-  assert.equal(inner.to(SPARK).length + inner.to(VM).length, 0, "no public node is asked");
+  assert.equal(inner.to(SPARK).length + inner.to(SEED).length, 0, "no public node is asked");
   await connectWallet(page);
   assert.equal(page.$("wallet-balance").textContent, formatGhost(6n * GHOST));
 });
 
 test("the page leaves the endpoint box alone when it is saved unchanged, so the node found stays", async () => {
-  const net = network({ [SPARK]: node(), [VM]: node() });
+  const net = network({ [SPARK]: node(), [SEED]: node() });
   const page = startPage(net.fetch);
   await until(looked(page));
   page.$("network-form").fire("submit");

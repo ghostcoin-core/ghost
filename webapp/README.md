@@ -188,7 +188,7 @@ cookie, nothing else). A node that lists the `ghost` module is used as is,
 and Network shows "Node in use: Your Specter node"; nothing is set or stored.
 Anything else, or no answer within 1.5 seconds, and the page tries the
 two public test-network nodes listed in `webapp/src/rpc.mjs`
-(`PUBLIC_ENDPOINTS`), in order, Spark then the VM: a node is used only if its `eth_chainId` is 6777972
+(`PUBLIC_ENDPOINTS`), in order, Spark then the seed node: a node is used only if its `eth_chainId` is 6777972
 within 4 seconds. Network then shows "Node in use: Public test node", with
 a line on what such a node sees, and the endpoint box shows its URL. Every
 answer of a public node goes through the same header-chain seal and
