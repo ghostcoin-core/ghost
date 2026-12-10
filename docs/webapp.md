@@ -411,8 +411,8 @@ allow `https://ghost-webapp-alpha.vercel.app` and
 
 When no Ghost node answers on this computer, the flow
 (`usePublicNode`) tries the two public test-network nodes listed in
-`PUBLIC_ENDPOINTS` in `webapp/src/rpc.mjs`, in that order: Spark, then the
-VM (the Ghost Wallet app lists the same two). Each is asked one `eth_chainId` (body
+`PUBLIC_ENDPOINTS` in `webapp/src/rpc.mjs`, in that order: Spark, then an
+always-on seed node. Each is asked one `eth_chainId` (body
 `{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}`, no cookie,
 not cached) with a 4-second `AbortSignal.timeout` (`NODE_CHECK_MS`), and is
 used only if it answers `6777972`, the public test network whose genesis
@@ -1434,15 +1434,15 @@ app makes no data commitments.
   lines. The other tests that run `app.mjs` pass a look that finds no node
   and a flow that asks no public node, without reaching the network.
 - `public-nodes.test.mjs`, with nothing built: the public list (Spark, then
-  the VM) and its `eth_chainId` check over an injected fetch (another
+  the seed node) and its `eth_chainId` check over an injected fetch (another
   chain, an error, an HTTP 502 or no answer in time is no node); every
   request bounded by its time limit; the client moving from a node that
   stops answering to the next that passes the check, once, never back; the
   flow and `app.mjs` on a stand-in page with the real flow: a local Ghost
   node used with no public node asked, Spark used with no local node and
-  the wallet's balance read from it, the VM when Spark fails its check,
+  the wallet's balance read from it, the seed node when Spark fails its check,
   the Run a node block and "The network could not be read" when all fail,
-  the move to the VM mid-session, and a typed endpoint never replaced.
+  the move to the seed node mid-session, and a typed endpoint never replaced.
 - `key-clipboard.test.mjs`, with nothing built: `app.mjs` on a stand-in
   page with a stand-in clipboard and a hand-driven clock. Vanish's Copy
   writes the key and shows the 60-second line; the clipboard is still the

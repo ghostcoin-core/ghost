@@ -8,14 +8,14 @@
 export const DEFAULT_ENDPOINT = "http://127.0.0.1:8545";
 
 // The public test network's nodes, in the order they are tried when no Ghost
-// node on this computer answers. The Ghost Wallet app lists the same two.
+// node on this computer answers: the Spark node, then an always-on seed node.
 // Each serves the eth, net, web3 and ghost modules and allows requests from
 // the hosted page. Nothing a public node says is taken on its word: the
 // header chain's seal and difficulty checks and the receipt checks apply to
 // it as to any endpoint.
 export const PUBLIC_ENDPOINTS = Object.freeze([
   "https://spark-2912.tail11407b.ts.net/ghost-rpc",
-  "https://kipp-vm.tail11407b.ts.net/ghost-rpc",
+  "https://65-21-102-174.sslip.io/ghost-rpc",
 ]);
 
 // The chain a public node must name (eth_chainId) to be used: the public
