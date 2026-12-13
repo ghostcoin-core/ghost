@@ -7,12 +7,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createPublicKey } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { build, CMD_STUB, RELEASE_URL, releaseFromDir, releaseFromUrl, WIN_STUB } from "../build.mjs";
+import { build, CMD_STUB, RELEASE_URL, releaseFromDir, releaseFromUrl, releaseUrlForEnv, WIN_STUB } from "../build.mjs";
 import { FIXTURES, keyPair, makeRelease, signature } from "./support/release.mjs";
 
 const getDir = fileURLToPath(new URL("..", import.meta.url));
@@ -233,4 +234,38 @@ test("the build reads no branch and no raw file host", () => {
       `build.mjs names ${url}`,
     );
   }
+});
+
+test("releaseUrlForEnv accepts exact GitHub release download URLs and refuses branches or other hosts", () => {
+  assert.equal(releaseUrlForEnv(""), RELEASE_URL);
+  assert.equal(
+    releaseUrlForEnv("https://github.com/ghostcoin-core/ghost-node/releases/download/v0.2.0/"),
+    "https://github.com/ghostcoin-core/ghost-node/releases/download/v0.2.0",
+  );
+  assert.equal(releaseUrlForEnv(RELEASE_URL), RELEASE_URL);
+  for (const bad of [
+    "http://github.com/ghostcoin-core/ghost-node/releases/download/v0.2.0",
+    "https://evil.example/ghostcoin-core/ghost-node/releases/download/v0.2.0",
+    "https://github.com/ghostcoin-core/ghost-node/raw/main/install",
+    "https://github.com/ghostcoin-core/ghost-node/releases/download/v0.2.0/extra",
+  ]) {
+    assert.throws(() => releaseUrlForEnv(bad), /release URL/, bad);
+  }
+});
+
+test("build refuses symlinks inside pageDir", async (t) => {
+  const rel = makeRelease({ privateKey: keys.privateKey });
+  const fakePage = mkdtempSync(join(tmpdir(), "ghost-get-pagedir-"));
+  t.after(() => {
+    rel.cleanup();
+    rmSync(fakePage, { recursive: true, force: true });
+  });
+  mkdirSync(join(fakePage, "src"), { recursive: true });
+  mkdirSync(join(fakePage, "fonts"), { recursive: true });
+  symlinkSync(join(getDir, "index.html"), join(fakePage, "index.html"));
+  await assert.rejects(
+    build({ release: releaseFromDir(rel.dir), publicKey: keys.publicPem, out: rel.out, pageDir: fakePage }),
+    /refusing non-regular file/,
+  );
+  assert.ok(!existsSync(rel.out));
 });

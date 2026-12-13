@@ -345,3 +345,66 @@ test("--help prints usage and invalid flags exit 2", () => {
   assert.equal(badFlag.status, 2);
   assert.match(badFlag.stderr, /usage: redeploy\.sh/);
 });
+
+test("version_gte enforces monotonic semver upgrades and refuses downgrades", () => {
+  const upgrades = [
+    ["v0.1.0", "v0.1.0"],
+    ["v0.1.1", "v0.1.0"],
+    ["v0.2.0", "v0.1.9"],
+    ["v0.10.0", "v0.9.0"],
+    ["v1.0.0", "v0.99.99"],
+    ["v0.1.0", "build-79-be89fb5e16c5"],
+    ["build-80-abc", "build-79-def"],
+  ];
+  for (const [cand, cur] of upgrades) {
+    const res = runBash('source "$1"; version_gte "$2" "$3"', [REDEPLOY_SH, cand, cur]);
+    assert.equal(res.status, 0, `expected ${cand} >= ${cur}`);
+  }
+
+  const downgrades = [
+    ["v0.1.0", "v0.1.1"],
+    ["v0.1.9", "v0.2.0"],
+    ["v0.9.0", "v0.10.0"],
+    ["build-99-abc", "v0.1.0"],
+    ["build-78-abc", "build-79-def"],
+  ];
+  for (const [cand, cur] of downgrades) {
+    const res = runBash('source "$1"; if version_gte "$2" "$3"; then exit 0; else exit 1; fi', [REDEPLOY_SH, cand, cur]);
+    assert.equal(res.status, 1, `expected ${cand} < ${cur} to be refused`);
+  }
+});
+
+test("redeploy.sh refuses release downgrades in both --check and deploy modes without touching git or vercel", (t) => {
+  const sb = makeSandbox(t, {
+    latestTag: "v0.1.0",
+    mainCommit: SHA_A,
+    liveTag: "v0.2.0",
+    deployedCommit: SHA_A,
+  });
+
+  const checkRes = sb.run(["--check"]);
+  assert.equal(checkRes.status, 1);
+  assert.match(checkRes.stdout, /downgrade refused: live installer pins v0\.2\.0, latest release is v0\.1\.0/);
+  assert.equal(existsSync(sb.callsLog), false);
+
+  const deployRes = sb.run([], {
+    VERCEL_ORG_ID: "org-example",
+    VERCEL_PROJECT_ID: "project-example",
+    VERCEL_TOKEN: "secret-example-token",
+  });
+  assert.equal(deployRes.status, 1);
+  assert.match(deployRes.stdout, /refusing downgrade: live installer pins v0\.2\.0, latest release is v0\.1\.0/);
+  assert.equal(existsSync(sb.callsLog), false);
+});
+
+test("redeploy.sh never executes code from the cloned repo and passes VERCEL_TOKEN via env only", () => {
+  const source = readFileSync(REDEPLOY_SH, "utf8");
+  assert.doesNotMatch(source, /node --test/, "must not execute tests from an untrusted git clone");
+  assert.doesNotMatch(source, /cd "\$site" && node/, "must not execute build.mjs from the cloned repo");
+  assert.doesNotMatch(source, /--token/, "must not expose VERCEL_TOKEN on process argv");
+  assert.match(source, /unset VERCEL_TOKEN VERCEL_TOKEN_FILE/, "must strip VERCEL_TOKEN before non-deploy subprocesses");
+  assert.match(source, /GET_RELEASE_KEY_FILE="\$RELEASE_KEY_FILE"/, "must pin trusted local release key");
+  assert.match(source, /GET_RELEASE_URL="\$release_url"/, "must pin exact release download tag URL");
+  assert.doesNotMatch(source, /\$site\/get\/vercel\/config\.json/, "must not deploy routing config from untrusted clone");
+  assert.match(source, /cp "\$TRUSTED_GET_DIR\/vercel\/config\.json"/, "must deploy trusted local vercel routing config");
+});
