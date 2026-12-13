@@ -419,6 +419,20 @@ pub fn verify_policy_reveal(params: &ChainParams, tx: &PolicyReveal, proof: &Pro
     stark::verify(Statement::PolicyReveal, &policy_reveal_public_values(params, tx), proof.as_bytes())
 }
 
+/// Single-pass framed variant of [`verify_policy_reveal`] accepting a
+/// serialized proof optionally followed by zero bytes.
+pub fn verify_policy_reveal_framed(
+    params: &ChainParams,
+    tx: &PolicyReveal,
+    proof: &[u8],
+) -> Result<(), ProofError> {
+    let decoded = stark::decode_framed(proof)?;
+    if !amount_is_valid(&tx.out) || !amount_is_valid(&tx.fee) {
+        return Err(ProofError::AmountOutOfRange);
+    }
+    stark::verify_decoded(Statement::PolicyReveal, &policy_reveal_public_values(params, tx), &decoded)
+}
+
 #[cfg(test)]
 mod tests {
     use p3_air::{BaseAir, check_all_constraints};

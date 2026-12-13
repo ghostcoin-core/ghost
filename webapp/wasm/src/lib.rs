@@ -98,7 +98,7 @@ use ghost_client::{
     restore_coins_at, reveal_params, salted_commit_data,
 };
 use ghost_client::note_tag::{LOOKUP_TAG_BYTES, bucket_bits, lookup_tag};
-use ghost_proofs::{Tree, empty_leaf, keccak256, tree_node, verify_coin_reveal_v2};
+use ghost_proofs::{Tree, empty_leaf, keccak256, tree_node, verify_coin_reveal_v2, verify_coin_reveal_v2_framed};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
@@ -109,9 +109,9 @@ pub const TYPE_BYTE: u8 = REVEAL_TX_TYPE;
 /// only one built or read. A version 2 node takes no version 1 reveal.
 pub const TX_VERSION: [u8; 2] = REVEAL_VERSION;
 const _: () = assert!(TYPE_BYTE == 0x50 && TX_VERSION[0] == 0x00 && TX_VERSION[1] == 0x02);
-/// Width of the proof field of the envelope: 1.25 MiB (spec 07, section 3,
-/// "Proof field"; unchanged by spec 10).
-pub const PROOF_FIELD_BYTES: usize = 1_310_720;
+/// Width of the proof field of the envelope: 1,600 KiB (provably secure
+/// standalone proofs, spec 09 section 4.1).
+pub const PROOF_FIELD_BYTES: usize = 1_638_400;
 const _: () = assert!(PROOF_FIELD_BYTES == ghost_proofs::PROOF_FIELD_BYTES);
 /// The payload fields before the proof: version, chain identifier, marker,
 /// root, remainder, recipient, amount out and fee.
@@ -123,7 +123,7 @@ pub const REMAINDER_TAG_BYTES: usize = ghost_proofs::REMAINDER_TAG_BYTES;
 /// 380-byte remainder note (note version 3) and the remainder's 16-byte
 /// lookup tag the version 2 reveal binds (spec 10, section 4.1).
 pub const ENVELOPE_BYTES: usize = 1 + HEAD_BYTES + PROOF_FIELD_BYTES + NOTE_BYTES + REMAINDER_TAG_BYTES;
-const _: () = assert!(ENVELOPE_BYTES == 1_311_307);
+const _: () = assert!(ENVELOPE_BYTES == 1_638_987);
 
 /// The commit payload, the only one the app makes: the version `0x0003`, `F`,
 /// the coin's salt, the 380-byte note and the key's lookup tag of number 0,
@@ -298,8 +298,8 @@ fn push_salt(out: &mut Vec<u8>, salt: Option<&Salt>) {
 
 /// Verifies a reveal's proof as a version 2 node does: statement S1 version
 /// 2, against the verifier's own chain constants.
-fn verify_any(params: &ChainParams, reveal: &CoinRevealV2, proof: &Proof) -> Result<(), ghost_proofs::ProofError> {
-    verify_coin_reveal_v2(params, reveal, proof)
+fn verify_any(params: &ChainParams, reveal: &CoinRevealV2, field: &[u8]) -> Result<(), ghost_proofs::ProofError> {
+    verify_coin_reveal_v2_framed(params, reveal, field)
 }
 
 /// Verifies a reveal the worker made, as the node will.
@@ -991,8 +991,7 @@ pub extern "C" fn ghost_decode_envelope(ptr: *const u8, len: usize) -> u32 {
         let params = params(chain_id, input.array()?);
         let envelope = input.rest();
         let (reveal, field) = decode_envelope(chain_id, envelope)?;
-        let proof = Proof::from_bytes(field.to_vec());
-        verify_any(&params, &reveal, &proof).map_err(|e| format!("the proof does not verify: {e}"))?;
+        verify_any(&params, &reveal, field).map_err(|e| format!("the proof does not verify: {e}"))?;
         Ok(decoded_out(envelope, &reveal))
     })
 }
@@ -1571,8 +1570,8 @@ mod guard {
     pub const ORDINARY_ENVELOPE_BYTES: usize = ENVELOPE_BYTES;
     /// The envelope of a policy reveal (spec 10, section 5.1).
     pub const POLICY_ENVELOPE_BYTES: usize = 1 + 350 + PROOF_FIELD_BYTES + NOTE_BYTES;
-    const _: () = assert!(ORDINARY_ENVELOPE_BYTES == 1_311_307);
-    const _: () = assert!(POLICY_ENVELOPE_BYTES == 1_311_451);
+    const _: () = assert!(ORDINARY_ENVELOPE_BYTES == 1_638_987);
+    const _: () = assert!(POLICY_ENVELOPE_BYTES == 1_639_131);
 
     /// The warning flags [`ghost_guard_check`] and [`ghost_guard_restore`]
     /// write: a coin handed over as words alone stays under the giver's stop
@@ -2516,8 +2515,7 @@ mod test_depth {
             let envelope = input.rest();
             let (reveal, field) = decode_envelope(chain_id, envelope)?;
             if !is_stub_proof(&params, &reveal, field) {
-                verify_any(&params, &reveal, &Proof::from_bytes(field.to_vec()))
-                    .map_err(|e| format!("the proof does not verify: {e}"))?;
+                verify_any(&params, &reveal, field).map_err(|e| format!("the proof does not verify: {e}"))?;
             }
             Ok(decoded_out(envelope, &reveal))
         })

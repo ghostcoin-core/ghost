@@ -310,13 +310,14 @@ fn the_gate_holds_the_new_trace() {
     let (_, v2) = config.statements[3];
     assert_eq!((s4.trace_height, s4.trace_width), (2048, 3856));
     assert_eq!(s4.trace_width, 3722 + 134);
-    assert_eq!(proof_length_bound(2048, 3856), 1_063_507);
+    assert_eq!(proof_length_bound(2048, 3856), 1_557_743);
     assert_eq!(proof_length_bound(s4.trace_height, s4.trace_width), bound());
     assert!(s4.trace_width <= MAX_TRACE_WIDTH && s4.trace_height <= MAX_TRACE_HEIGHT);
     assert!(bound() <= proof_length_bound(MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH));
     assert!(bound() <= PROOF_FIELD_BYTES);
-    assert_eq!(PROOF_FIELD_BYTES, 1_310_720);
+    assert_eq!(PROOF_FIELD_BYTES, 1_638_400);
     assert!(s4.conjectured_bits_half_grinding >= TARGET_CONJECTURED_BITS, "{s4:?}");
+    assert!(s4.proven_bits_half_grinding >= TARGET_PROVEN_BITS, "{s4:?}");
     assert!(s4.conjectured_bits >= s4.conjectured_bits_half_grinding, "{s4:?}");
     assert!(s4.constraint_degree <= 1 << config.log_blowup, "{s4:?}");
     assert_eq!(s4.constraint_degree, v2.constraint_degree, "the zero limbs must not raise the degree");
@@ -345,7 +346,7 @@ fn the_honest_proof_verifies_and_fits() {
 
     let len = proof.as_bytes().len();
     assert!(len <= bound(), "a proof of {len} bytes, over the bound {}", bound());
-    assert!(len <= 1_063_507);
+    assert!(len <= bound());
     assert!(len <= PROOF_FIELD_BYTES, "a proof of {len} bytes, over the field");
 
     let public = policy_reveal_public_values(&params(), tx);

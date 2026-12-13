@@ -102,7 +102,7 @@ pub const HOLD_BLOCKS: u64 = 8_640;
 pub const HOLD_SECONDS: u64 = 259_200;
 /// The gas of a policy action, `G_ACTION` (spec 10, section 10.3). The action
 /// cost at a base fee is `G_ACTION * baseFee` ([`action_cost`]).
-pub const G_ACTION: u64 = 15_905_968;
+pub const G_ACTION: u64 = 23_311_536;
 /// Length of an action salt.
 pub const ACTION_SALT_BYTES: usize = 32;
 /// Length of an entry point selector of the Guard contract.
@@ -124,7 +124,7 @@ pub const SLOT_WORDS: usize = 15;
 
 const _: () = assert!(CANCEL_CALLDATA_BYTES == 432);
 const _: () = assert!(CANCEL_CALLDATA_BYTES <= ACTION_CALLDATA_MAX);
-const _: () = assert!(ACTION_PAYLOAD_BYTES == 949_372);
+const _: () = assert!(ACTION_PAYLOAD_BYTES == 1_412_220);
 
 /// Why a Guard operation was refused.
 #[derive(Clone, Debug, PartialEq, Eq)]

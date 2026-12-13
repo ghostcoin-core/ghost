@@ -84,6 +84,7 @@ use core::fmt;
 mod air;
 mod amount;
 mod binding;
+mod bounded;
 mod data;
 mod hash;
 mod hold;
@@ -114,7 +115,7 @@ pub use binding::{
 };
 pub use data::{
     DataPurpose, DataReveal, DataRevealRequest, SaltedDataOpening, prove_salted_data_reveal,
-    salted_data_reveal_binding, verify_salted_data_reveal,
+    salted_data_reveal_binding, verify_salted_data_reveal, verify_salted_data_reveal_framed,
 };
 #[doc(hidden)]
 pub use data::prove_salted_data_reveal_claiming;
@@ -130,13 +131,15 @@ pub use hash::{
 pub use native::{
     ACTION_CALLDATA_MAX, ACTION_PROOF_BYTES, KnowAction, KnowPreimage, PREIMAGE_CONTEXT_BYTES, action_calldata_hash,
     know_action_binding, know_preimage_binding, prove_know_action, prove_know_preimage, verify_know_action,
-    verify_know_preimage,
+    verify_know_action_framed, verify_know_preimage, verify_know_preimage_framed,
 };
 #[doc(hidden)]
 pub use native::{
     know_action_public_values, know_preimage_public_values, prove_know_action_claiming, prove_know_preimage_claiming,
 };
-pub use hold::{AbsenceWitness, ChallengeBook, HoldContext, SaltedHoldOpening, hold_binding, verify_hold};
+pub use hold::{
+    AbsenceWitness, ChallengeBook, HoldContext, SaltedHoldOpening, hold_binding, verify_hold, verify_hold_framed,
+};
 #[cfg(feature = "unsettled-points-test")]
 pub use hold::{prove_salted_hold, test_absence_witness, verify_hold_unsettled, verify_hold_unsettled_with_book};
 #[cfg(feature = "unsettled-points-test")]
@@ -144,18 +147,19 @@ pub use hold::{prove_salted_hold, test_absence_witness, verify_hold_unsettled, v
 pub use hold::{prove_salted_hold_claiming, prove_salted_hold_claiming_zero_next};
 pub use policy_reveal::{
     PolicyReveal, PolicyRevealRequest, policy_reveal_binding, prove_policy_reveal, verify_policy_reveal,
+    verify_policy_reveal_framed,
 };
 #[doc(hidden)]
 pub use policy_reveal::{policy_reveal_public_values, prove_policy_reveal_claiming};
 pub use reveal::{
     CoinReveal, NOTE_BYTES, RevealRequest, SaltedCoinOpening, SaltedCoinRemainder, prove_salted_coin_reveal,
-    salted_coin_reveal_binding, verify_salted_coin_reveal,
+    salted_coin_reveal_binding, verify_salted_coin_reveal, verify_salted_coin_reveal_framed,
 };
 #[doc(hidden)]
 pub use reveal::prove_salted_coin_reveal_claiming;
 pub use reveal_v2::{
     CoinRevealV2, CoinRevealV2Request, InputRule, NOTE_V3_BYTES, PolicyRule, coin_reveal_v2_binding,
-    prove_coin_reveal_v2, verify_coin_reveal_v2,
+    prove_coin_reveal_v2, verify_coin_reveal_v2, verify_coin_reveal_v2_framed,
 };
 #[doc(hidden)]
 pub use reveal_v2::{coin_reveal_v2_public_values, prove_coin_reveal_v2_claiming};
@@ -181,9 +185,10 @@ pub fn verify_coin_reveal(params: &ChainParams, tx: &CoinReveal, proof: &Proof) 
     Err(ProofError::Rejected)
 }
 pub use stark::{
-    BATCH_POW_BITS, COLLISION_RESISTANCE_BITS, DIGEST_BITS, EXTENSION_DEGREE, LOG_BLOWUP, MAX_GRINDING_BITS,
-    MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH, MIN_SALT_BITS, NUM_QUERIES, PROOF_FIELD_BYTES, QUERY_POW_BITS, SALT_BITS,
-    SecurityEstimate, Statement, TARGET_CONJECTURED_BITS, proof_length_bound,
+    BATCH_POW_BITS, COLLISION_RESISTANCE_BITS, DIGEST_BITS, EXTENSION_DEGREE, LOG_BLOWUP, MAX_CONSTRAINT_DEGREE,
+    MAX_GRINDING_BITS, MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH, MIN_SALT_BITS, NUM_QUERIES, PROOF_FIELD_BYTES,
+    QUERY_POW_BITS, SALT_BITS, SecurityEstimate, Statement, TARGET_CONJECTURED_BITS, TARGET_PROVEN_BITS,
+    proof_length_bound,
 };
 
 /// Why a proof was not made or not accepted.

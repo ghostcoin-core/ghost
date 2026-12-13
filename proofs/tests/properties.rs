@@ -401,17 +401,22 @@ fn hold_context(d: &Data, verifier: u8, challenge: [u8; 32]) -> HoldContext {
 fn zero_knowledge_mode_is_on_in_shipped_configuration() {
     let config = shipped_configuration().expect("the shipped configuration builds");
     assert!(config.zero_knowledge, "the library reports the configuration as not zero-knowledge");
-    assert_eq!(config.log_blowup, 3);
-    assert_eq!(config.num_queries, 43);
+    assert_eq!(config.log_blowup, 4);
+    assert_eq!(config.num_queries, 62);
     assert_eq!(config.query_pow_bits, 16);
     assert_eq!(config.batch_pow_bits, 16);
-    assert_eq!(config.extension_degree, 5);
+    assert_eq!(config.extension_degree, 8);
     assert_eq!(config.commitment_collision_bits, 128);
     for (statement, estimate) in config.statements {
         assert!(
             estimate.conjectured_bits_half_grinding >= 128,
             "{statement:?}: {} conjectured bits with grinding counted at half",
             estimate.conjectured_bits_half_grinding
+        );
+        assert!(
+            estimate.proven_bits_half_grinding >= 128,
+            "{statement:?}: {} proven bits with grinding counted at half",
+            estimate.proven_bits_half_grinding
         );
         assert!(estimate.constraint_degree <= 1 << config.log_blowup, "{statement:?}");
         assert!(estimate.trace_height.is_power_of_two(), "{statement:?}");
@@ -426,15 +431,15 @@ fn shipped_configuration_meets_quantum_rule() {
     let config = shipped_configuration().expect("the security gate takes the shipped configuration");
 
     // 1. The queries alone reach 128 conjectured bits, before grinding:
-    // rate 1/8 and 43 queries, 129.
-    assert_eq!((config.log_blowup, config.num_queries), (3, 43));
+    // rate 1/16 and 62 queries, 248.
+    assert_eq!((config.log_blowup, config.num_queries), (4, 62));
     assert_eq!(config.query_bits, config.log_blowup * config.num_queries);
     assert!(config.query_bits >= 128, "the queries alone give {} bits", config.query_bits);
     // Grinding is margin, at most 16 bits at a site.
     assert!(config.query_pow_bits <= MAX_GRINDING_BITS && config.batch_pow_bits <= MAX_GRINDING_BITS);
 
     // 2. Every estimator term reaches 128 for every statement with grinding
-    // counted at half; the figures are stated in both regimes.
+    // counted at half, in both the conjectured and proven regimes.
     let reported: Vec<Statement> = config.statements.iter().map(|(s, _)| *s).collect();
     assert_eq!(reported, Statement::ALL);
     for (statement, e) in config.statements {
@@ -443,11 +448,17 @@ fn shipped_configuration_meets_quantum_rule() {
             "{statement:?}: {} bits with grinding at half",
             e.conjectured_bits_half_grinding
         );
+        assert!(
+            e.proven_bits_half_grinding >= 128,
+            "{statement:?}: {} proven bits with grinding at half",
+            e.proven_bits_half_grinding
+        );
         assert!(e.conjectured_bits >= e.conjectured_bits_half_grinding, "{statement:?}: {e:?}");
         assert_eq!(e.conjectured_quantum_bits, e.conjectured_bits / 2, "{statement:?}");
         assert!(e.conjectured_quantum_bits >= 64, "{statement:?}: {e:?}");
-        assert_eq!(e.proven_quantum_bits, e.proven_bits / 2, "{statement:?}");
-        assert!(e.proven_bits > 0 && e.proven_bits <= e.conjectured_bits, "{statement:?}: {e:?}");
+        assert_eq!(e.proven_quantum_bits, e.proven_bits_half_grinding / 2, "{statement:?}");
+        assert!(e.proven_quantum_bits >= 64, "{statement:?}: {e:?}");
+        assert!(e.proven_bits >= e.proven_bits_half_grinding, "{statement:?}: {e:?}");
     }
 
     // 3. Keccak-256 with 256-bit digests in the commitments and the transcript.
@@ -512,10 +523,10 @@ fn proof_budget_holds_for_every_statement() {
         ]
     );
     // The native statements of spec 10, section 9: the Keccak circuit's
-    // 3,722 columns and no carried one, over 128 rows.
+    // 3,722 columns and no carried one, over 256 rows (ZK floor).
     for statement in [Statement::KnowAction, Statement::KnowPreimage] {
         assert_eq!(statement_trace(statement).trace_width, 3722, "{statement:?}");
-        assert_eq!(statement_trace(statement).trace_height, 128, "{statement:?}");
+        assert_eq!(statement_trace(statement).trace_height, 256, "{statement:?}");
     }
     let config = shipped_configuration().expect("the shipped configuration builds");
     let reported: Vec<Statement> = config.statements.iter().map(|(s, _)| *s).collect();
@@ -540,19 +551,17 @@ fn proof_budget_holds_for_every_statement() {
 /// proof field of version 1.
 #[test]
 fn proof_length_bound_fits_field() {
-    assert_eq!(PROOF_FIELD_BYTES, 1_310_720);
+    assert_eq!(PROOF_FIELD_BYTES, 1_638_400);
     let bound = proof_length_bound(MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH);
     assert!(bound <= PROOF_FIELD_BYTES, "the bound {bound} is over {PROOF_FIELD_BYTES}");
-    // The version 1 coin reveal: the figure spec 07, section 3 derives term
-    // by term for 3,808 columns, and 212 bytes for each of the salt's 16
-    // carried columns.
+    // Each column adds 2 extension-8 challenges (64 bytes) + 62 query field
+    // elements (248 bytes) = 312 bytes.
     let v1 = proof_length_bound(MAX_TRACE_HEIGHT, 3824);
-    assert_eq!(v1, 1_053_331 + 16 * 212);
-    assert_eq!(v1, 1_056_723);
-    // The version 2 coin reveal, the budget: 212 bytes more for each of its
-    // 66 extra carried columns (spec 10, section 4.4).
-    assert_eq!(bound, v1 + 66 * 212);
-    assert_eq!(bound, 1_070_715);
+    assert_eq!(v1, 1_547_759);
+    // The version 2 coin reveal, the budget: 312 bytes more for each of its
+    // 66 extra carried columns.
+    assert_eq!(bound, v1 + 66 * 312);
+    assert_eq!(bound, 1_568_351);
     // Any smaller trace has a smaller bound.
     for statement in Statement::ALL {
         let t = statement_trace(statement);

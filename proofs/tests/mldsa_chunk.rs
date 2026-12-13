@@ -439,7 +439,7 @@ fn chunks_shrink_folds_to_the_public_root_size() {
     assert!(shrink.len() <= PUBLIC_ROOT_PROOF_BYTES, "a public root proof of {} bytes", shrink.len());
     assert!(shrink.len() <= layers::proof_size_bound(&shrink_key));
     assert!(shrink.len() <= layers::PROOF_FIELD_BYTES);
-    assert_eq!(layers::PROOF_FIELD_BYTES, 1_310_720);
+    assert_eq!(layers::PROOF_FIELD_BYTES, 1_638_400);
 }
 
 /// The design's public root proof after the shrink (stage 2 design, "Public

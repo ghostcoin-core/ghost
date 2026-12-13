@@ -116,7 +116,7 @@ fn holds(haystack: &[u8], needle: &[u8]) -> bool {
 }
 
 /// The proof-length bound of both native traces.
-const BOUND: usize = 947_283;
+const BOUND: usize = 1_411_031;
 
 // ---------------------------------------------------------------------------
 // Known answers.
@@ -342,12 +342,12 @@ fn the_gate_holds_both_traces() {
     assert_eq!((action_perms * 24).next_power_of_two(), 128);
     assert_eq!((preimage_perms * 24).next_power_of_two().max(128), 128);
 
-    assert_eq!(proof_length_bound(128, 3722), BOUND);
-    assert_eq!(ACTION_PROOF_BYTES, 948_224);
+    assert_eq!(proof_length_bound(256, 3722), BOUND);
+    assert_eq!(ACTION_PROOF_BYTES, 1_411_072);
     assert_eq!(ACTION_PROOF_BYTES, BOUND.div_ceil(1024) * 1024);
     assert!(ACTION_PROOF_BYTES < PROOF_FIELD_BYTES);
-    // The field is sized to the 128-row trace: twice the rows would not fit.
-    assert!(proof_length_bound(256, 3722) > ACTION_PROOF_BYTES);
+    // The field is sized to the 256-row trace: twice the rows would not fit.
+    assert!(proof_length_bound(512, 3722) > ACTION_PROOF_BYTES);
 
     assert_eq!(Statement::ALL.len(), 7);
     assert_eq!(Statement::ALL[4], Statement::PolicyReveal);
@@ -358,13 +358,14 @@ fn the_gate_holds_both_traces() {
     for (index, statement) in [(5, Statement::KnowAction), (6, Statement::KnowPreimage)] {
         let (reported, e) = config.statements[index];
         assert_eq!(reported, statement);
-        assert_eq!((e.trace_height, e.trace_width), (128, 3722), "{statement:?}");
+        assert_eq!((e.trace_height, e.trace_width), (256, 3722), "{statement:?}");
         assert_eq!(proof_length_bound(e.trace_height, e.trace_width), BOUND);
         assert_eq!(statement.proof_field_bytes(), ACTION_PROOF_BYTES);
         assert!(e.conjectured_bits_half_grinding >= TARGET_CONJECTURED_BITS, "{statement:?}: {e:?}");
+        assert!(e.proven_bits_half_grinding >= TARGET_PROVEN_BITS, "{statement:?}: {e:?}");
         assert!(e.conjectured_bits >= e.conjectured_bits_half_grinding, "{statement:?}: {e:?}");
         assert_eq!(e.conjectured_quantum_bits, e.conjectured_bits / 2);
-        assert!(e.proven_bits > 0 && e.proven_bits <= e.conjectured_bits, "{statement:?}: {e:?}");
+        assert!(e.proven_bits >= e.proven_bits_half_grinding, "{statement:?}: {e:?}");
         assert!(e.constraint_degree <= 1 << config.log_blowup, "{statement:?}: {e:?}");
         assert!(e.constraint_degree <= s4.constraint_degree, "{statement:?}: {e:?}");
     }

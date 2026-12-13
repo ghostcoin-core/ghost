@@ -308,6 +308,28 @@ pub fn verify_salted_data_reveal(params: &ChainParams, tx: &DataReveal, proof: &
     crate::stark::verify(Statement::SaltedDataReveal, &public_values(params, tx), proof.as_bytes())
 }
 
+/// Single-pass framed variant of [`verify_salted_data_reveal`] accepting a
+/// serialized proof optionally followed by zero bytes. Decodes and checks
+/// framing first so malformed proof inputs always report
+/// [`ProofError::MalformedProof`].
+pub fn verify_salted_data_reveal_framed(
+    params: &ChainParams,
+    tx: &DataReveal,
+    proof: &[u8],
+) -> Result<(), ProofError> {
+    use crate::hash::{DATA_RESERVE, EMPTY_RULE};
+
+    let decoded = crate::stark::decode_framed(proof)?;
+    if tx.rule != EMPTY_RULE {
+        return Err(ProofError::RuleNotEmpty);
+    }
+    let fee = amount_value(&tx.fee).ok_or(ProofError::AmountOutOfRange)?;
+    if fee > DATA_RESERVE {
+        return Err(ProofError::FeeAboveReserve);
+    }
+    crate::stark::verify_decoded(Statement::SaltedDataReveal, &public_values(params, tx), &decoded)
+}
+
 /// What the wallet chooses for a data reveal.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataRevealRequest {

@@ -116,7 +116,7 @@ export const REVEAL_NOTE_BYTES = 156;
 // remainder's 16-byte lookup tag at its end.
 export const REVEAL_TYPE = 0x50;
 export const REVEAL_VERSION = Object.freeze([0x00, 0x02]);
-export const REVEAL_ENVELOPE_BYTES = 1_311_307;
+export const REVEAL_ENVELOPE_BYTES = 1_638_987;
 // The remainder's lookup tag a reveal binds (decision 0004).
 export const REMAINDER_TAG_BYTES = 16;
 // A leaf with its note.

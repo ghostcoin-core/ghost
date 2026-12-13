@@ -70,7 +70,9 @@
 //! serialized shrink proof followed by zero bytes. Any other length, a field
 //! that does not decode, or a non-zero byte after the proof is malformed.
 
+use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use p3_air::BaseAir;
 use p3_batch_stark::CommonData;
@@ -87,8 +89,8 @@ use crate::layers::{self, Claim, F, LayerKey, LayerKind, LayerShape, LayerTag};
 use crate::mldsa::{ACCOUNT_BYTES, KEY_ID_BYTES, TX_HASH_BYTES};
 use crate::scale::ScaleConfig;
 use crate::{
-    COIN_REVEAL_V2_LAYOUT, ChainParams, CoinReveal, CoinRevealV2, NOTE_BYTES, NOTE_V3_BYTES, PROOF_FIELD_BYTES, Proof,
-    ProofError, REMAINDER_TAG_BYTES, stark, verify_coin_reveal_v2, verify_salted_coin_reveal,
+    COIN_REVEAL_V2_LAYOUT, ChainParams, CoinReveal, CoinRevealV2, NOTE_BYTES, NOTE_V3_BYTES, PROOF_FIELD_BYTES,
+    ProofError, REMAINDER_TAG_BYTES, verify_coin_reveal_v2_framed, verify_salted_coin_reveal_framed,
 };
 
 /// The proof verifies against the statement and the chain parameters.
@@ -223,7 +225,7 @@ pub fn verify_coin_reveal_bytes(params: &[u8], statement: &[u8], proof: &[u8]) -
 
 fn verify_unguarded(params: &[u8], statement: &[u8], proof: &[u8]) -> i32 {
     verify_statement::<COIN_REVEAL_BYTES>(params, statement, proof, |params, statement, proof| {
-        verify_salted_coin_reveal(params, &coin_reveal_from_bytes(statement), proof)
+        verify_salted_coin_reveal_framed(params, &coin_reveal_from_bytes(statement), proof)
     })
 }
 
@@ -234,19 +236,18 @@ pub fn verify_coin_reveal_v2_bytes(params: &[u8], statement: &[u8], proof: &[u8]
 
 fn verify_v2_unguarded(params: &[u8], statement: &[u8], proof: &[u8]) -> i32 {
     verify_statement::<COIN_REVEAL_V2_BYTES>(params, statement, proof, |params, statement, proof| {
-        verify_coin_reveal_v2(params, &coin_reveal_v2_from_bytes(statement), proof)
+        verify_coin_reveal_v2_framed(params, &coin_reveal_v2_from_bytes(statement), proof)
     })
 }
 
 /// What both statements share: the lengths of the parameters and the
-/// statement, the proof's size, encoding and zero padding, then `verify` on
-/// the decoded parameters, the statement bytes and the proof, mapped to a
-/// status.
+/// statement, the proof's size, then single-pass bounded decoding, zero
+/// padding check, and verification mapped to a status.
 fn verify_statement<const N: usize>(
     params: &[u8],
     statement: &[u8],
     proof: &[u8],
-    verify: impl FnOnce(&ChainParams, &[u8; N], &Proof) -> Result<(), ProofError>,
+    verify: impl FnOnce(&ChainParams, &[u8; N], &[u8]) -> Result<(), ProofError>,
 ) -> i32 {
     let (Ok(params), Ok(statement)) = (<&[u8; CHAIN_PARAMS_BYTES]>::try_from(params), <&[u8; N]>::try_from(statement))
     else {
@@ -255,16 +256,8 @@ fn verify_statement<const N: usize>(
     if proof.is_empty() || proof.len() > PROOF_MAX_BYTES {
         return GHOST_PROOFS_MALFORMED_INPUT;
     }
-    let Some(len) = stark::serialized_len(proof) else {
-        return GHOST_PROOFS_MALFORMED_INPUT;
-    };
-    let (proof, padding) = proof.split_at(len);
-    if padding.iter().any(|&b| b != 0) {
-        return GHOST_PROOFS_MALFORMED_INPUT;
-    }
     let params = chain_params_from_bytes(params);
-    let proof = Proof::from_bytes(proof.to_vec());
-    match verify(&params, statement, &proof) {
+    match verify(&params, statement, proof) {
         Ok(()) => GHOST_PROOFS_ACCEPTED,
         Err(ProofError::MalformedProof) => GHOST_PROOFS_MALFORMED_INPUT,
         Err(_) => GHOST_PROOFS_REJECTED,
@@ -635,6 +628,39 @@ fn verify_root_bytes(path: RootPath, key: &[u8], inputs: &[u8], proof: &[u8]) ->
 /// shrink's verification at index 0 under the key, the tag the inputs' binding
 /// and the key's children name, and the claim the items give from the start
 /// digest.
+/// Maximum decoded root verifier keys kept in the process cache.
+const ROOT_KEY_CACHE_CAP: usize = 16;
+
+type RootKeyCacheKey = (u32, [u8; ROOT_KEY_BYTES]);
+
+/// Decodes `bytes` as a root verifier key for `path`, serving repeat calls
+/// (in particular the pinned production root keys) from a bounded cache so
+/// repeated verifications do not rebuild symbolic lookup data on every call.
+fn decode_root_key_cached(bytes: &[u8], path: RootPath) -> Result<Arc<RootVerifierKey>, i32> {
+    let key_bytes: [u8; ROOT_KEY_BYTES] = bytes.try_into().map_err(|_| GHOST_PROOFS_BAD_ARGUMENT)?;
+    let cache_key: RootKeyCacheKey = (path.code(), key_bytes);
+    static CACHE: OnceLock<Mutex<BTreeMap<RootKeyCacheKey, Arc<RootVerifierKey>>>> = OnceLock::new();
+    let lock = CACHE.get_or_init(|| Mutex::new(BTreeMap::new()));
+    if let Some(hit) = lock.lock().unwrap_or_else(PoisonError::into_inner).get(&cache_key) {
+        return Ok(Arc::clone(hit));
+    }
+    let decoded = Arc::new(decode_root_key(&key_bytes, path)?);
+    let mut map = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    if map.len() >= ROOT_KEY_CACHE_CAP && !map.contains_key(&cache_key) {
+        // Prefer evicting a non-production key so pinned production keys stay cached.
+        if let Some(evict) = map
+            .keys()
+            .find(|(code, raw)| RootPath::of_code(*code).is_none_or(|p| !is_production_root_key(p, raw)))
+            .copied()
+            .or_else(|| map.keys().next().copied())
+        {
+            map.remove(&evict);
+        }
+    }
+    map.insert(cache_key, Arc::clone(&decoded));
+    Ok(decoded)
+}
+
 fn verify_root_unguarded(path: RootPath, key: &[u8], inputs: &[u8], proof: &[u8]) -> i32 {
     if key.len() != ROOT_KEY_BYTES {
         return GHOST_PROOFS_BAD_ARGUMENT;
@@ -645,16 +671,14 @@ fn verify_root_unguarded(path: RootPath, key: &[u8], inputs: &[u8], proof: &[u8]
     if proof.len() != PROOF_FIELD_BYTES {
         return GHOST_PROOFS_MALFORMED_INPUT;
     }
-    let key = match decode_root_key(key, path) {
+    let key = match decode_root_key_cached(key, path) {
         Ok(key) => key,
         Err(status) => return status,
     };
-    let Ok((decoded, padding)) = postcard::take_from_bytes::<LayerProof>(proof) else {
+    let Ok(decoded) = crate::bounded::decode_zero_padded::<LayerProof>(proof, crate::bounded::LAYER_PROOF_BUDGET)
+    else {
         return GHOST_PROOFS_MALFORMED_INPUT;
     };
-    if padding.iter().any(|&b| b != 0) {
-        return GHOST_PROOFS_MALFORMED_INPUT;
-    }
     let claim = Claim::of(&layers::START_DIGEST, &contents);
     let publics = claim_publics(&binding, &claim);
     let tag = LayerTag {

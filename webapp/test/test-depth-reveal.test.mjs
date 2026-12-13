@@ -46,7 +46,7 @@ const RECIPIENT = "0x00000000000000000000000000000000000beef1";
 // marker, root, remainder, recipient, out and fee, then the proof field and
 // the note.
 const PROOF_AT = 1 + 2 + 8 + 32 + 32 + 32 + 20 + 32 + 32;
-const PROOF_FIELD_BYTES = 1_310_720;
+const PROOF_FIELD_BYTES = 1_638_400;
 const field = (envelope, at, n) => envelope.slice(at, at + n);
 
 const tagged = (tag, ...parts) => keccak256(concat([Uint8Array.of(tag.length), new TextEncoder().encode(tag), ...parts]));
@@ -166,7 +166,7 @@ test("on a node of 14-level trees the test-depth module reveals a coin of a full
     assert.ok(envelope.slice(PROOF_AT + PROOF_FIELD_BYTES + 380).some((b) => b !== 0), "the remainder tag is not zero");
     assert.equal(toHex(field(envelope, 43, 32)), toHex(headerRoot));
     const proof = field(envelope, PROOF_AT, PROOF_FIELD_BYTES);
-    assert.equal(proof.length, 1_310_720);
+    assert.equal(proof.length, 1_638_400);
     assert.ok(proof.slice(32).every((b) => b === 0), "every byte after the first 32 is zero");
     assert.equal(toHex(proof.slice(0, 32)), toHex(stubOf(envelope, node.blocks[0].hash)), "the first 32 bytes are the stub");
     assert.equal(toHex(keccak256(envelope)), toHex(txHash));

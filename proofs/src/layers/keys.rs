@@ -342,14 +342,16 @@ where
     }
     let ushape = uni_shape(child, child_log_height);
     let num_chunks = 1usize << (log_quotient_chunks(air, child_log_height) + 1);
-    let proofs: Vec<UniProof> = children
-        .iter()
-        .map(|(bytes, _)| postcard::from_bytes(bytes).map_err(|_| ProofError::MalformedProof))
-        .collect::<Result<_, _>>()?;
-    for (proof, (_, publics)) in proofs.iter().zip(children) {
-        if !uni_shape_ok(air, &ushape, proof, num_chunks) || publics.len() != air.num_public_values() {
+    let mut proofs: Vec<UniProof> = Vec::with_capacity(children.len());
+    for (bytes, publics) in children {
+        if publics.len() != air.num_public_values() {
             return Err(ProofError::MalformedProof);
         }
+        let proof: UniProof = crate::bounded::decode_exact(bytes, crate::bounded::STARK_PROOF_BUDGET)?;
+        if !uni_shape_ok(air, &ushape, &proof, num_chunks) {
+            return Err(ProofError::MalformedProof);
+        }
+        proofs.push(proof);
     }
     let kids: Vec<UniChild<'_>> = proofs
         .iter()
@@ -441,12 +443,13 @@ pub(crate) fn prove_layer_of(
     }
     let spec = child.spec();
     let cons = table_constraints(&spec);
-    let proofs: Vec<LayerProof> = children
-        .iter()
-        .map(|(bytes, _)| postcard::from_bytes(bytes).map_err(|_| ProofError::MalformedProof))
-        .collect::<Result<_, _>>()?;
-    if !proofs.iter().all(|p| layer_shape_ok(&spec, &cons, p)) {
-        return Err(ProofError::MalformedProof);
+    let mut proofs: Vec<LayerProof> = Vec::with_capacity(children.len());
+    for (bytes, _) in children {
+        let proof: LayerProof = crate::bounded::decode_exact(bytes, crate::bounded::LAYER_PROOF_BUDGET)?;
+        if !layer_shape_ok(&spec, &cons, &proof) {
+            return Err(ProofError::MalformedProof);
+        }
+        proofs.push(proof);
     }
     let binding = Binding::of_tag(tag);
     let child_publics: Vec<[F; LAYER_PUBLICS]> = children.iter().map(|(_, claim)| claim.publics(&binding)).collect();
@@ -502,7 +505,7 @@ pub(crate) fn finish(
 
 /// Verify a layer proof against its key, tag and public values.
 pub(crate) fn verify_layer(key: &LayerKey, tag: &LayerTag, publics: &[F], proof: &[u8]) -> Result<(), ProofError> {
-    let proof: LayerProof = postcard::from_bytes(proof).map_err(|_| ProofError::MalformedProof)?;
+    let proof: LayerProof = crate::bounded::decode_exact(proof, crate::bounded::LAYER_PROOF_BUDGET)?;
     tables::verify(
         &key.circuit.airs,
         key.circuit.common(),

@@ -38,7 +38,7 @@ const COMMITTED = 1_000_000_000_000n;
 const PAID = 100_000_000n;
 const FEE = 21_000n;
 const BASE_FEE = 3n;
-const ACTION_COST = 15_905_968n * BASE_FEE;
+const ACTION_COST = 23_311_536n * BASE_FEE;
 const RECIPIENT = `0x${"99".repeat(20)}`;
 const SLOT_HEIGHT = 5_000n;
 
@@ -199,7 +199,7 @@ test("a Guard commit warns of a slot not above the action cost, and is refused b
   assert.equal(small.error, undefined, small.error?.message);
   assert.deepEqual(ui.approvals.at(-1).warnings, [WARN_HANDED_OVER, WARN_SLOT_TOO_SMALL]);
   assert.deepEqual(ui.keyWarnings, [WARN_HANDED_OVER, WARN_SLOT_TOO_SMALL]);
-  assert.equal(ui.approvals.at(-1).actionCost, "0.000000000047717904");
+  assert.equal(ui.approvals.at(-1).actionCost, "0.000000000069934608");
   // A base fee of zero: the cost cannot be checked, and the wallet says so.
   const unknown = await ask(guardCommit({ baseFee: "0x0" }, 2));
   assert.equal(unknown.error, undefined, unknown.error?.message);
@@ -307,7 +307,7 @@ test("the normal spend opens the override with this wallet's guard secret and ke
   assert.equal(summary.remainderRule, "guard");
   assert.equal(ui.keyAsks.at(-1).kind, "guardSpend");
   const envelope = fromHex(reply.result.envelope);
-  assert.equal(envelope.length, 1_311_307);
+  assert.equal(envelope.length, 1_638_987);
   assert.equal(envelope[0], 0x50);
   assert.deepEqual([...envelope.slice(1, 3)], [0x00, 0x02]);
   assert.equal(reply.result.remainder.number, "0x1");
@@ -363,7 +363,7 @@ test("the words-only spend needs the Phantom Key's words alone: a wallet with no
   assert.ok(calls.includes("ghost_guard_words_only_spend"));
 
   const envelope = fromHex(reply.result.envelope);
-  assert.equal(envelope.length, 1_311_451);
+  assert.equal(envelope.length, 1_639_131);
   assert.equal(envelope[0], 0x53);
   const [, coin] = restore(state.key);
   assert.equal(reply.result.marker, toHex(coin.marker), "it spends the unspent Guard coin");
@@ -454,7 +454,7 @@ test("a restore from the words lists a Guard coin, and from the new key's words 
   typed.key = rescueKey;
   const rescued = await ask({ id: 31, method: "ghost_guardRestore", params: { chainId: "0x76aae9", treeIndex: "0x0", ...treeParams() } });
   assert.equal(rescued.error, undefined, rescued.error?.message);
-  assert.deepEqual(ui.coins, [{ number: "0", amount: "0.000000999804522192", position, spent: false, rule: "guard", warnings: [WARN_HANDED_OVER] }]);
+  assert.deepEqual(ui.coins, [{ number: "0", amount: "0.000000999760088784", position, spent: false, rule: "guard", warnings: [WARN_HANDED_OVER] }]);
   assert.equal(BigInt(rescued.result.coins[0].amount), settled);
   assert.equal(rescued.result.coins[0].marker, toHex(cancelled.newCoin.marker));
 

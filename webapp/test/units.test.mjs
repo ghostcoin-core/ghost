@@ -26,30 +26,30 @@ import { keyStatus, normalKey, pickGroups, wrongWords } from "../src/flow.mjs";
 // window rule of spec 07, section 4, with G_PRIV = 21,371,912, the node's
 // GhostRevealGas. Spec 07's own worked examples are version 1's (G_PRIV
 // 21,090,372), which spec 10, section 10, compares against.
-const GENESIS_FEE = 26_448_916_578_669_104n;
-const NEXT_FEE = 29_093_808_234_185_104n;
+const GENESIS_FEE = 32_937_268_942_836_272n;
+const NEXT_FEE = 36_230_995_834_192_272n;
 
 test("window fees match spec 10, section 10 (spec 07's window rule at the version 2 gas)", () => {
-  assert.equal(G_PRIV, 21_371_912n, "G_PRIV, ghost-node's GhostRevealGas");
-  assert.equal(G_PRIV, 16n * 1_311_307n + 21_000n + 370_000n);
+  assert.equal(G_PRIV, 26_614_792n, "G_PRIV, ghost-node's GhostRevealGas");
+  assert.equal(G_PRIV, 16n * 1_638_987n + 21_000n + 370_000n);
   // [window-genesis-ordinary]
   assert.equal(windowPrice(1_000_000_000n), 1_125_050_001n);
   assert.deepEqual(feeForPrice(1_125_050_001n), {
-    basePart: 24_044_469_616_971_912n,
-    tip: 2_404_446_961_697_192n,
+    basePart: 29_942_971_766_214_792n,
+    tip: 2_994_297_176_621_480n,
     fee: GENESIS_FEE,
   });
   assert.equal(coverLimit(GENESIS_FEE), 1_237_555_001n);
   // Spec 07's [window-next] at the version 2 gas.
   assert.equal(windowPrice(1_100_000_000n), 1_237_555_001n);
   assert.deepEqual(feeForPrice(1_237_555_001n), {
-    basePart: 26_448_916_576_531_912n,
-    tip: 2_644_891_657_653_192n,
+    basePart: 32_937_268_940_174_792n,
+    tip: 3_293_726_894_017_480n,
     fee: NEXT_FEE,
   });
   assert.equal(coverLimit(NEXT_FEE), 1_361_310_501n);
-  // Spec 10's ordinary fee is version 1's plus 348,421,235,009,694 wei.
-  assert.equal(GENESIS_FEE - 26_100_495_343_659_410n, 348_421_235_009_694n);
+  // Spec 10's ordinary fee is version 1's plus 348,421,234,987,694 wei.
+  assert.equal(GENESIS_FEE - 32_588_847_707_848_578n, 348_421_234_987_694n);
 });
 
 test("the window price is one growth step above b_ref", () => {
@@ -65,7 +65,7 @@ test("the window fee is the node's: GhostRevealGas times U1, plus a tenth rounde
   const nodeWindowFee = (bRef) => {
     let u = bRef;
     for (let j = 0; j < 1; j += 1) u = u + u / 8n + u / 20000n + 1n;
-    const base = 21_371_912n * u;
+    const base = 26_614_792n * u;
     return base + (base + 9n) / 10n;
   };
   for (const bRef of [0n, 1n, 7n, 8n, 875n, 1_000_000_000n, 123_456_789_012n]) {
@@ -73,7 +73,7 @@ test("the window fee is the node's: GhostRevealGas times U1, plus a tenth rounde
   }
   // At b_ref 7 wei the window price is 8 wei.
   assert.equal(windowPrice(7n), 8n);
-  assert.equal(feeForPrice(8n).fee, 188_072_826n);
+  assert.equal(feeForPrice(8n).fee, 234_210_170n);
 });
 
 // A half-full header: its child's base fee equals its own.

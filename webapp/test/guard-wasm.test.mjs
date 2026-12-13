@@ -28,7 +28,7 @@ const COMMITTED = 1_000_000_000_000n;
 const FEE = 21_000n;
 const PAID = 100_000_000n;
 const BASE_FEE = 3n;
-const G_ACTION = 15_905_968n;
+const G_ACTION = 23_311_536n;
 const ACTION_COST = G_ACTION * BASE_FEE;
 const RECIPIENT = new Uint8Array(20).fill(0x99);
 const CANCEL_SELECTOR = Uint8Array.of(0xca, 0x11, 0xce, 0x1d);
@@ -224,7 +224,7 @@ test("the words-only spend takes the key's words and the chain alone and sweeps 
     zk: zk(0x52),
   });
   const { envelope } = wordsOnly;
-  assert.equal(envelope.length, 1_311_451);
+  assert.equal(envelope.length, 1_639_131);
   assert.equal(envelope[0], 0x53);
   const p = envelope.subarray(1);
   assert.deepEqual([...p.subarray(0, 2)], [0x00, 0x01]);
@@ -310,7 +310,7 @@ test("the stop card's cancel re-commits the slot to a new key, and restore from 
   assert.equal(cancel.newCoin.amount, settled);
   assert.equal(cancel.calldata.length, 432);
   assert.ok(equalBytes(cancel.calldata.subarray(0, 4), CANCEL_SELECTOR));
-  assert.equal(cancel.envelope.length, 1 + 949_372);
+  assert.equal(cancel.envelope.length, 1 + 1_412_220);
   assert.equal(cancel.envelope[0], 0x54);
 
   // Guard's re-commit as the escrow native does it, from the calldata alone.
@@ -387,7 +387,7 @@ test("the normal spend needs the guard secret, keeps the remainder under the cho
 
   const built = spend({ remainder: { stopRoot: STOP_ROOT, room: ROOM } });
   const { envelope } = built;
-  assert.equal(envelope.length, 1_311_307);
+  assert.equal(envelope.length, 1_638_987);
   assert.equal(envelope[0], 0x50);
   assert.deepEqual([...envelope.subarray(1, 3)], [0x00, 0x02]);
   assert.ok(equalBytes(built.marker, coin.marker));
@@ -444,7 +444,7 @@ test("a transfer hands the coin to the receiver's own Guard rule, and refuses a 
   assert.throws(() => transfer({ ...coin.guard, room: ROOM }), /a new Guard coin would reuse an action salt/);
 
   const built = transfer({ ...their.guard, room: ROOM });
-  assert.equal(built.envelope.length, 1_311_307);
+  assert.equal(built.envelope.length, 1_638_987);
   assert.equal(built.remainder.number, 0n, "number 0 of the new key");
   assert.equal(built.remainder.amount, coin.amount - PAID - FEE);
   tree.markers.push(built.marker);

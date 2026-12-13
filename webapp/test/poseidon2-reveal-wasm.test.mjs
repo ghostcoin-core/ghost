@@ -23,7 +23,7 @@ const ghost = await loadModule();
 // The modeled bound on the proof (proofs crate, SCALE_MODELED_PROOF_BYTES),
 // and the proof field a transaction carries today, which it does not fit.
 const SCALE_MODELED_PROOF_BYTES = 2_330_908;
-const PROOF_FIELD_BYTES = 1_310_720;
+const PROOF_FIELD_BYTES = 1_638_400;
 
 const fill = (length, byte) => new Uint8Array(length).fill(byte);
 const encoder = new TextEncoder();
