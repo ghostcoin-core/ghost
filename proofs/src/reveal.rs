@@ -411,6 +411,19 @@ pub fn verify_salted_coin_reveal(params: &ChainParams, tx: &CoinReveal, proof: &
     stark::verify(Statement::SaltedCoinReveal, &public_values(params, tx), proof.as_bytes())
 }
 
+/// Single-pass framed variant of [`verify_salted_coin_reveal`] accepting a
+/// serialized proof optionally followed by zero bytes.
+pub fn verify_salted_coin_reveal_framed(params: &ChainParams, tx: &CoinReveal, proof: &[u8]) -> Result<(), ProofError> {
+    let decoded = stark::decode_framed(proof)?;
+    if tx.rule != EMPTY_RULE {
+        return Err(ProofError::RuleNotEmpty);
+    }
+    if !amount_is_valid(&tx.out) || !amount_is_valid(&tx.fee) {
+        return Err(ProofError::AmountOutOfRange);
+    }
+    stark::verify_decoded(Statement::SaltedCoinReveal, &public_values(params, tx), &decoded)
+}
+
 #[cfg(test)]
 mod tests {
     use p3_air::check_all_constraints;

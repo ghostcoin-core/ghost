@@ -151,7 +151,7 @@ fn the_header_agrees_with_the_crate() {
     ];
     assert_eq!(defines, BTreeMap::from(expected));
     assert_eq!((ROOT_KEY_BYTES, ROOT_BINDING_BYTES, REVEAL_PUBLIC_BYTES, PUBLIC_TX_BYTES), (124, 11, 655, 84));
-    assert_eq!(PROOF_FIELD_BYTES, 1_310_720);
+    assert_eq!(PROOF_FIELD_BYTES, 1_638_400);
     assert!(HEADER.contains("int32_t ghost_verify_bundle_root(const uint8_t *key, size_t key_len,"));
     assert!(HEADER.contains("int32_t ghost_verify_public_root(const uint8_t *key, size_t key_len,"));
     assert_eq!((CHAIN_PARAMS_BYTES, COIN_REVEAL_BYTES, PROOF_MAX_BYTES), (42, 368, 2_097_152));
@@ -546,4 +546,34 @@ fn a_bad_v2_argument_is_refused() {
     assert_eq!(status, GHOST_PROOFS_BAD_ARGUMENT);
     let status = unsafe { ghost_verify_coin_reveal_v2(p.as_ptr(), p.len(), ptr::null(), s.len(), q.as_ptr(), q.len()) };
     assert_eq!(status, GHOST_PROOFS_BAD_ARGUMENT);
+}
+
+#[test]
+fn framed_verifiers_and_bounded_decode_work() {
+    let f = fixture_v2();
+    let tx = coin_reveal_v2_from_bytes(f.statement.as_slice().try_into().unwrap());
+    let mut padded = f.proof.clone();
+    padded.resize(PROOF_FIELD_BYTES, 0);
+    assert_eq!(verify_coin_reveal_v2_framed(&params_v2(), &tx, &padded), Ok(()));
+    padded[PROOF_FIELD_BYTES - 1] = 1;
+    assert_eq!(
+        verify_coin_reveal_v2_framed(&params_v2(), &tx, &padded),
+        Err(ProofError::MalformedProof)
+    );
+    // Zero remainder tag is refused by the Rust verifiers as well as the prover.
+    let mut zero_tag = tx.clone();
+    zero_tag.remainder_tag = [0; REMAINDER_TAG_BYTES];
+    assert_eq!(
+        verify_coin_reveal_v2(&params_v2(), &zero_tag, &Proof::from_bytes(f.proof.clone())),
+        Err(ProofError::ZeroRemainderTag)
+    );
+    assert_eq!(
+        verify_coin_reveal_v2_framed(&params_v2(), &zero_tag, &f.proof),
+        Err(ProofError::ZeroRemainderTag)
+    );
+    // A dense zero-byte nested-Vec amplification payload is rejected as malformed.
+    let mut flood = vec![0u8; PROOF_FIELD_BYTES];
+    // Postcard varint 65536 (exceeds STARK_PROOF_BUDGET.max_seq_len)
+    flood[0..3].copy_from_slice(&[0x80, 0x80, 0x04]);
+    assert_eq!(verify_coin_reveal_v2_bytes(&f.params, &f.statement, &flood), GHOST_PROOFS_MALFORMED_INPUT);
 }

@@ -338,11 +338,12 @@ fn the_gate_holds_the_new_trace() {
     assert_eq!((v2.trace_height, v2.trace_width), (2048, 3890));
     assert_eq!((MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH), (2048, 3890));
     assert_eq!((v1.trace_height, v1.trace_width), (2048, 3824));
-    assert_eq!(proof_length_bound(2048, 3890), 1_070_715);
+    assert_eq!(proof_length_bound(2048, 3890), 1_568_351);
     assert_eq!(proof_length_bound(v2.trace_height, v2.trace_width), bound());
     assert!(bound() <= PROOF_FIELD_BYTES);
-    assert_eq!(PROOF_FIELD_BYTES, 1_310_720);
+    assert_eq!(PROOF_FIELD_BYTES, 1_638_400);
     assert!(v2.conjectured_bits_half_grinding >= TARGET_CONJECTURED_BITS, "{v2:?}");
+    assert!(v2.proven_bits_half_grinding >= TARGET_PROVEN_BITS, "{v2:?}");
     assert!(v2.conjectured_bits >= v2.conjectured_bits_half_grinding, "{v2:?}");
     assert!(v2.constraint_degree <= 1 << config.log_blowup, "{v2:?}");
     assert_eq!(v2.constraint_degree, v1.constraint_degree, "the switch must not raise the degree");
@@ -506,22 +507,31 @@ fn the_remainder_tag_is_bound_and_never_zero() {
     let (tx, proof) = honest_plain();
     assert_eq!(tx.remainder_tag, request(&EMPTY_RULE).remainder_tag);
     assert_ne!(tx.remainder_tag, [0; REMAINDER_TAG_BYTES]);
-    for changed in [{
-        let mut t = tx.remainder_tag;
-        t[0] ^= 1;
-        t
-    }, {
-        let mut t = tx.remainder_tag;
-        t[REMAINDER_TAG_BYTES - 1] ^= 0x80;
-        t
-    }, [0; REMAINDER_TAG_BYTES]]
-    {
+    for (changed, want) in [
+        (
+            {
+                let mut t = tx.remainder_tag;
+                t[0] ^= 1;
+                t
+            },
+            ProofError::Rejected,
+        ),
+        (
+            {
+                let mut t = tx.remainder_tag;
+                t[REMAINDER_TAG_BYTES - 1] ^= 0x80;
+                t
+            },
+            ProofError::Rejected,
+        ),
+        ([0; REMAINDER_TAG_BYTES], ProofError::ZeroRemainderTag),
+    ] {
         let other = CoinRevealV2 {
             remainder_tag: changed,
             ..tx.clone()
         };
         assert_ne!(coin_reveal_v2_binding(&params(), &other), coin_reveal_v2_binding(&params(), tx));
-        assert_eq!(verify_coin_reveal_v2(&params(), &other, proof), Err(ProofError::Rejected));
+        assert_eq!(verify_coin_reveal_v2(&params(), &other, proof), Err(want));
     }
 
     let zero = CoinRevealV2Request {

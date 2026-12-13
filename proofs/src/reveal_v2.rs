@@ -544,7 +544,23 @@ pub fn verify_coin_reveal_v2(params: &ChainParams, tx: &CoinRevealV2, proof: &Pr
     if !amount_is_valid(&tx.out) || !amount_is_valid(&tx.fee) {
         return Err(ProofError::AmountOutOfRange);
     }
+    if tx.remainder_tag == [0; REMAINDER_TAG_BYTES] {
+        return Err(ProofError::ZeroRemainderTag);
+    }
     stark::verify(Statement::CoinRevealV2, &coin_reveal_v2_public_values(params, tx), proof.as_bytes())
+}
+
+/// Single-pass framed variant of [`verify_coin_reveal_v2`] accepting a
+/// serialized proof optionally followed by zero bytes.
+pub fn verify_coin_reveal_v2_framed(params: &ChainParams, tx: &CoinRevealV2, proof: &[u8]) -> Result<(), ProofError> {
+    let decoded = stark::decode_framed(proof)?;
+    if !amount_is_valid(&tx.out) || !amount_is_valid(&tx.fee) {
+        return Err(ProofError::AmountOutOfRange);
+    }
+    if tx.remainder_tag == [0; REMAINDER_TAG_BYTES] {
+        return Err(ProofError::ZeroRemainderTag);
+    }
+    stark::verify_decoded(Statement::CoinRevealV2, &coin_reveal_v2_public_values(params, tx), &decoded)
 }
 
 /// [`prove_coin_reveal_v2`] at the scale configuration (`scale.rs`):
@@ -620,6 +636,9 @@ pub fn verify_coin_reveal_v2_scale_shaped(
 ) -> Result<(), ProofError> {
     if !amount_is_valid(&tx.out) || !amount_is_valid(&tx.fee) {
         return Err(ProofError::AmountOutOfRange);
+    }
+    if tx.remainder_tag == [0; REMAINDER_TAG_BYTES] {
+        return Err(ProofError::ZeroRemainderTag);
     }
     scale::verify(&coin_reveal_v2_public_values(params, tx), proof.as_bytes(), shape)
 }

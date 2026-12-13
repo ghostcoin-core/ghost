@@ -220,11 +220,8 @@ macro_rules! scale_backend {
                     return Err(ProofError::Rejected);
                 }
                 let config = config([0; 32], fri)?;
-                let (proof, rest) = postcard::take_from_bytes::<StarkProof<Config>>(proof)
-                    .map_err(|_| ProofError::MalformedProof)?;
-                if !rest.is_empty() {
-                    return Err(ProofError::MalformedProof);
-                }
+                let proof: StarkProof<Config> =
+                    crate::bounded::decode_exact(proof, crate::bounded::STARK_PROOF_BUDGET)?;
                 if proof.degree_bits != air.height().trailing_zeros() as usize + 1 {
                     return Err(ProofError::MalformedProof);
                 }
@@ -355,7 +352,7 @@ fn estimate(air: &StatementAir, fri: &FriShape) -> Option<SecurityEstimate> {
         ))
     };
     let (conjectured_bits, proven_bits) = report(fri)?;
-    let (conjectured_bits_half_grinding, _) = report(&FriShape {
+    let (conjectured_bits_half_grinding, proven_bits_half_grinding) = report(&FriShape {
         query_pow_bits: fri.query_pow_bits / 2,
         batch_pow_bits: fri.batch_pow_bits / 2,
         ..*fri
@@ -367,7 +364,8 @@ fn estimate(air: &StatementAir, fri: &FriShape) -> Option<SecurityEstimate> {
         conjectured_bits_half_grinding,
         conjectured_quantum_bits: conjectured_bits / 2,
         proven_bits,
-        proven_quantum_bits: proven_bits / 2,
+        proven_bits_half_grinding,
+        proven_quantum_bits: proven_bits_half_grinding / 2,
         trace_height: height,
         trace_width: air.width(),
         constraint_degree,

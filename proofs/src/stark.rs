@@ -74,23 +74,21 @@ use crate::hash::{keccak_f, keccak_f_inline};
 use crate::schedule::{Assignment, Schedule, execute};
 
 /// Degree of the challenge field over BabyBear.
-pub const EXTENSION_DEGREE: usize = 5;
-/// log2 of the challenge field size, rounded down: 5 * log2(2^31 - 2^27 + 1).
-pub const CHALLENGE_FIELD_BITS: usize = 154;
-/// log2 of the blowup: rate 1/8, so each query is worth 3 conjectured bits.
-pub const LOG_BLOWUP: usize = 3;
-/// FRI queries: 3 * 43 = 129 conjectured bits from the queries alone.
-pub const NUM_QUERIES: usize = 43;
-/// Proof-of-work bits before the FRI queries are drawn: margin, counted at
-/// half by the gate.
+pub const EXTENSION_DEGREE: usize = 8;
+/// log2 of the challenge field size, rounded down: 8 * log2(2^31 - 2^27 + 1).
+pub const CHALLENGE_FIELD_BITS: usize = 247;
+/// log2 of the blowup: rate 1/16, so each query is worth 4 conjectured bits
+/// and ~1.99 proven bits in the Johnson list-decoding regime.
+pub const LOG_BLOWUP: usize = 4;
+/// FRI queries: 62 queries at rate 1/16 with 16 bits of query grinding
+/// (counted at half) reach >= 128 proven classical bits (>= 64 quantum bits)
+/// under Plonky3's proven soundness estimator.
+pub const NUM_QUERIES: usize = 62;
+/// Proof-of-work bits before the FRI queries are drawn: counted at half by
+/// the gate.
 pub const QUERY_POW_BITS: usize = 16;
-/// Proof-of-work bits before the challenge that batches the openings.
-///
-/// The coin reveal's trace is 2,048 rows of about 3,800 columns. The
-/// estimator's batched-openings term, `|EF| / ((functions - 1) * codeword
-/// length)`, comes to about 126 bits for it at blowup 2^3 without grinding,
-/// whatever the query count; the 8 bits the gate counts of these 16 lift it
-/// over 128. It costs the prover about 2^16 hashes and the verifier one.
+/// Proof-of-work bits before the challenge that batches the openings:
+/// counted at half by the gate.
 pub const BATCH_POW_BITS: usize = 16;
 /// The most grinding allowed at any one site.
 pub const MAX_GRINDING_BITS: usize = 16;
@@ -100,6 +98,12 @@ const _: () = assert!(QUERY_POW_BITS <= MAX_GRINDING_BITS && BATCH_POW_BITS <= M
 /// at half. A quantum attacker gets about half, the 64 bits of NIST
 /// Category 1.
 pub const TARGET_CONJECTURED_BITS: usize = 128;
+/// The proven soundness floor of spec 09, section 4.1, classical, with
+/// grinding counted at half: 128 classical / 64 post-quantum bits.
+pub const TARGET_PROVEN_BITS: usize = 128;
+/// Maximum AIR constraint degree permitted by the gate. Every statement's
+/// Keccak-based AIR has degree <= 3 (padded to 4).
+pub const MAX_CONSTRAINT_DEGREE: usize = 4;
 /// Collision resistance of Keccak-256 as the commitment hash.
 pub const COLLISION_RESISTANCE_BITS: usize = 128;
 /// Bits of every digest the rule accepts: a Merkle node and the transcript
@@ -125,10 +129,11 @@ const SPONGE_RATE_LANES: usize = 17;
 /// Bytes of the transcript hash's output.
 const TRANSCRIPT_DIGEST_BYTES: usize = 32;
 
-/// Width of the proof field of a private transaction in version 1, for every
-/// reveal kind (spec 07, section 3): 1.25 MiB. A change of width is a new
-/// transaction version, never an edit of this one.
-pub const PROOF_FIELD_BYTES: usize = 1_310_720;
+/// Width of the proof field of a private transaction, for every reveal kind
+/// (1,600 KiB = 1.5625 MiB): fits the provably 128/64-bit standalone proofs
+/// (`proof_length_bound(MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH)` = 1,568,351)
+/// while keeping every standalone reveal under the 30M block gas limit.
+pub const PROOF_FIELD_BYTES: usize = 1_638_400;
 /// The proof-size budget (spec 07, section 3): the most rows a statement's
 /// trace may have before zero-knowledge padding, the coin reveal's.
 pub const MAX_TRACE_HEIGHT: usize = 2048;
@@ -616,10 +621,14 @@ pub struct SecurityEstimate {
     /// Conjectured bits against a quantum attacker: half the classical figure
     /// (spec 09, section 4.1, the quantum Fiat–Shamir bound).
     pub conjectured_quantum_bits: usize,
-    /// Best proven bits for the same parameters, classical, for the record.
+    /// Best proven bits for the same parameters, classical, with full grinding.
     pub proven_bits: usize,
-    /// Proven bits against a quantum attacker, half the classical figure: a
-    /// goal, not gated (spec 09, question 3).
+    /// Best proven bits for the same parameters, classical, with grinding at
+    /// each site counted at half: the figure the gate holds to
+    /// [`TARGET_PROVEN_BITS`] (spec 09, section 4.1).
+    pub proven_bits_half_grinding: usize,
+    /// Proven bits against a quantum attacker (half of
+    /// [`Self::proven_bits_half_grinding`]).
     pub proven_quantum_bits: usize,
     /// Trace height before zero-knowledge padding.
     pub trace_height: usize,
@@ -660,7 +669,7 @@ fn estimate(p: &Parameters, air: &StatementAir) -> Option<SecurityEstimate> {
         ))
     };
     let (conjectured_bits, proven_bits) = report(&p.fri)?;
-    let (conjectured_bits_half_grinding, _) = report(&FriShape {
+    let (conjectured_bits_half_grinding, proven_bits_half_grinding) = report(&FriShape {
         query_pow_bits: p.fri.query_pow_bits / 2,
         batch_pow_bits: p.fri.batch_pow_bits / 2,
         ..p.fri
@@ -672,7 +681,8 @@ fn estimate(p: &Parameters, air: &StatementAir) -> Option<SecurityEstimate> {
         conjectured_bits_half_grinding,
         conjectured_quantum_bits: conjectured_bits / 2,
         proven_bits,
-        proven_quantum_bits: proven_bits / 2,
+        proven_bits_half_grinding,
+        proven_quantum_bits: proven_bits_half_grinding / 2,
         trace_height: height,
         trace_width: air.width(),
         constraint_degree,
@@ -804,15 +814,21 @@ fn check_parameters(p: &Parameters) -> Result<(), ProofError> {
 fn check_estimate(p: &Parameters, est: &SecurityEstimate) -> Result<(), ProofError> {
     within_budget(est)?;
     // Zero-knowledge adds one to the quotient degree, so the constraint degree
-    // must fit the blowup.
-    if est.constraint_degree > 1 << p.fri.log_blowup {
+    // must fit both the blowup and the proof-length bound's quotient budget.
+    if est.constraint_degree > (1 << p.fri.log_blowup) || est.constraint_degree > MAX_CONSTRAINT_DEGREE {
         return Err(ProofError::ConstraintDegreeTooHigh);
     }
     // 2. The estimator reports its smallest term, so this holds every term,
-    // the extension-field ones included, to the floor.
+    // the extension-field ones included, to both the conjectured and proven
+    // floors (spec 09, section 4.1).
     if est.conjectured_bits_half_grinding < TARGET_CONJECTURED_BITS {
         return Err(ProofError::BelowSecurityFloor {
             bits: est.conjectured_bits_half_grinding,
+        });
+    }
+    if est.proven_bits_half_grinding < TARGET_PROVEN_BITS {
+        return Err(ProofError::BelowSecurityFloor {
+            bits: est.proven_bits_half_grinding,
         });
     }
     Ok(())
@@ -885,9 +901,10 @@ const OPTION_TAG_BYTES: usize = 1;
 /// A commitment: a Merkle cap of height 0, one digest behind a length prefix.
 const CAP_BYTES: usize = VARINT_MAX_BYTES + DIGEST_MAX_BYTES;
 /// The most quotient chunks the gate lets through. The gate allows a
-/// constraint degree `d` of at most the blowup; the library splits the
-/// quotient into `2 * next_power_of_two(d)` chunks in zero-knowledge mode.
-const MAX_QUOTIENT_CHUNKS: usize = 2 * (1 << LOG_BLOWUP);
+/// constraint degree `d` of at most [`MAX_CONSTRAINT_DEGREE`]; the library
+/// splits the quotient into `2 * next_power_of_two(d)` chunks in
+/// zero-knowledge mode.
+const MAX_QUOTIENT_CHUNKS: usize = 2 * MAX_CONSTRAINT_DEGREE;
 /// Base columns of the quotient chunks and of the randomization polynomial:
 /// one challenge flattened, before the hiding columns.
 const FLATTENED_CHALLENGE_COLUMNS: usize = EXTENSION_DEGREE;
@@ -995,26 +1012,46 @@ pub(crate) fn prove_with(
     postcard::to_allocvec(&proof).map_err(|_| ProofError::Proving)
 }
 
-/// Verify a proof of a statement against public values the verifier built.
-pub(crate) fn verify(statement: Statement, public: &[u8], proof: &[u8]) -> Result<(), ProofError> {
+pub(crate) fn decode_framed(proof: &[u8]) -> Result<StarkProof<Config>, ProofError> {
+    crate::bounded::decode_zero_padded(proof, crate::bounded::STARK_PROOF_BUDGET)
+}
+
+pub(crate) fn verify_decoded(statement: Statement, public: &[u8], proof: &StarkProof<Config>) -> Result<(), ProofError> {
     gate(statement)?;
     let air = statement.air();
     if public.len() != air.num_public_values() {
         return Err(ProofError::Rejected);
     }
     let config = stark_config([0; 32])?;
-    let proof: StarkProof<Config> = postcard::from_bytes(proof).map_err(|_| ProofError::MalformedProof)?;
     let expected_degree_bits = air.height().trailing_zeros() as usize + 1;
     if proof.degree_bits != expected_degree_bits {
         return Err(ProofError::MalformedProof);
     }
-    p3_uni_stark::verify(&config, &air, &proof, &public_field(public)).map_err(|_| ProofError::Rejected)
+    p3_uni_stark::verify(&config, &air, proof, &public_field(public)).map_err(|_| ProofError::Rejected)
+}
+
+/// Verify an exact serialized proof of a statement against public values the
+/// verifier built. Refuses trailing bytes and enforces structural
+/// deserialization bounds.
+pub(crate) fn verify(statement: Statement, public: &[u8], proof: &[u8]) -> Result<(), ProofError> {
+    let decoded: StarkProof<Config> = crate::bounded::decode_exact(proof, crate::bounded::STARK_PROOF_BUDGET)?;
+    verify_decoded(statement, public, &decoded)
+}
+
+/// Verify a proof that may be followed by zero padding (a fixed-width proof
+/// field), in a single bounded deserialization pass. Refuses non-zero trailing
+/// bytes with [`ProofError::MalformedProof`].
+pub(crate) fn verify_framed(statement: Statement, public: &[u8], proof: &[u8]) -> Result<(), ProofError> {
+    let decoded: StarkProof<Config> = crate::bounded::decode_zero_padded(proof, crate::bounded::STARK_PROOF_BUDGET)?;
+    verify_decoded(statement, public, &decoded)
 }
 
 /// The length of the one serialized proof at the start of `bytes`, or `None`
 /// when no proof of the shipped configuration decodes there.
+#[allow(dead_code)]
 pub(crate) fn serialized_len(bytes: &[u8]) -> Option<usize> {
-    let (_, rest) = postcard::take_from_bytes::<StarkProof<Config>>(bytes).ok()?;
+    let (_, rest) =
+        crate::bounded::take_bounded::<StarkProof<Config>>(bytes, crate::bounded::STARK_PROOF_BUDGET).ok()?;
     Some(bytes.len() - rest.len())
 }
 
@@ -1037,11 +1074,12 @@ mod tests {
             conjectured_bits: TARGET_CONJECTURED_BITS,
             conjectured_bits_half_grinding: TARGET_CONJECTURED_BITS,
             conjectured_quantum_bits: TARGET_CONJECTURED_BITS / 2,
-            proven_bits: 0,
-            proven_quantum_bits: 0,
+            proven_bits: TARGET_PROVEN_BITS,
+            proven_bits_half_grinding: TARGET_PROVEN_BITS,
+            proven_quantum_bits: TARGET_PROVEN_BITS / 2,
             trace_height,
             trace_width,
-            constraint_degree: 1 << LOG_BLOWUP,
+            constraint_degree: MAX_CONSTRAINT_DEGREE,
         }
     }
 
@@ -1072,10 +1110,10 @@ mod tests {
     fn the_native_statements_are_held_to_their_own_field() {
         for statement in [Statement::KnowAction, Statement::KnowPreimage] {
             assert_eq!(statement.proof_field_bytes(), crate::native::ACTION_PROOF_BYTES);
-            assert_eq!(fits_proof_field(statement, &trace(128, 3722)), Ok(()));
+            assert_eq!(fits_proof_field(statement, &trace(256, 3722)), Ok(()));
             assert_eq!(
-                fits_proof_field(statement, &trace(256, 3722)),
-                Err(ProofError::TraceOverBudget { height: 256, width: 3722 })
+                fits_proof_field(statement, &trace(512, 3722)),
+                Err(ProofError::TraceOverBudget { height: 512, width: 3722 })
             );
             assert!(gate(statement).is_ok(), "{statement:?}");
         }
@@ -1096,18 +1134,20 @@ mod tests {
     }
 
     /// Spec 10, section 4.4: the budget is the version 2 coin reveal's trace,
-    /// and the bound of each coin reveal is the one the table gives.
+    /// and the bound of each coin reveal fits the proof field under the
+    /// provably secure parameters.
     #[test]
     fn the_budget_is_the_version_2_coin_reveal() {
         assert_eq!((MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH), (2048, 3890));
-        assert_eq!(proof_length_bound(2048, 3824), 1_056_723);
-        assert_eq!(proof_length_bound(2048, 3890), 1_070_715);
+        assert_eq!(proof_length_bound(2048, 3824), 1_547_759);
+        assert_eq!(proof_length_bound(2048, 3890), 1_568_351);
         // The policy class, S4 (spec 10, section 5.4).
-        assert_eq!(proof_length_bound(2048, 3856), 1_063_507);
+        assert_eq!(proof_length_bound(2048, 3856), 1_557_743);
         assert!(proof_length_bound(MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH) <= PROOF_FIELD_BYTES);
         let est = gate(Statement::CoinRevealV2).expect("the gate takes the version 2 coin reveal");
         assert_eq!((est.trace_height, est.trace_width), (MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH));
         assert!(est.conjectured_bits_half_grinding >= TARGET_CONJECTURED_BITS, "{est:?}");
+        assert!(est.proven_bits_half_grinding >= TARGET_PROVEN_BITS, "{est:?}");
         // The switch adds no degree: the quotient is the version 1 one.
         let v1 = gate(Statement::SaltedCoinReveal).expect("the gate takes the version 1 coin reveal");
         assert_eq!(est.constraint_degree, v1.constraint_degree, "{est:?}");
@@ -1115,8 +1155,8 @@ mod tests {
 
     /// QS-12: the gate takes the shipped parameters and refuses each item of
     /// the rule of spec 09, section 4.1 broken on its own: too few queries, an
-    /// estimate short only because grinding counts at half, a hash or digest
-    /// that is not Keccak-256's, hiding off, short salts.
+    /// estimate short of the proven floor with grinding counted at half, a
+    /// hash or digest that is not Keccak-256's, hiding off, short salts.
     #[test]
     fn gate_refuses_a_configuration_below_the_quantum_rule() {
         let air = Statement::SaltedCoinReveal.air();
@@ -1127,17 +1167,18 @@ mod tests {
         assert_eq!(shipped.salt_bits, 154);
         let est = check(&shipped, &air).expect("the shipped parameters meet the rule");
         assert!(est.conjectured_bits_half_grinding >= TARGET_CONJECTURED_BITS);
+        assert!(est.proven_bits_half_grinding >= TARGET_PROVEN_BITS);
         assert_eq!(gate(Statement::SaltedCoinReveal), Ok(est));
 
         let with_fri = |fri: FriShape| Parameters { fri, ..shipped };
 
-        // Item 1: 42 queries at rate 1/8 are 126 bits, refused before the
-        // estimator runs, however much grinding there is.
+        // Item 1: 31 queries at rate 1/16 are 124 conjectured bits, refused
+        // before the estimator runs, however much grinding there is.
         let too_few = with_fri(FriShape {
-            num_queries: 42,
+            num_queries: 31,
             ..SHIPPED_FRI
         });
-        assert_eq!(check(&too_few, &air), Err(ProofError::TooFewQueries { bits: 126 }));
+        assert_eq!(check(&too_few, &air), Err(ProofError::TooFewQueries { bits: 124 }));
         // So is rate 1/4 with the 57 queries of the earlier configuration: 114.
         let earlier = with_fri(FriShape {
             log_blowup: 2,
@@ -1146,39 +1187,45 @@ mod tests {
         });
         assert_eq!(check(&earlier, &air), Err(ProofError::TooFewQueries { bits: 114 }));
 
-        // Item 2: one bit of query grinding passes the queries' own rule (129)
-        // and an estimate with grinding at full value, but not with grinding
-        // counted at half.
+        // Item 2: 43 queries at rate 1/8 pass conjectured security (129 bits),
+        // but fall far below the 128-bit proven security floor and are refused.
+        let conjectured_only = with_fri(FriShape {
+            log_blowup: 3,
+            num_queries: 43,
+            ..SHIPPED_FRI
+        });
+        let conj_est = estimate(&conjectured_only, &air).expect("the estimator runs");
+        assert!(conj_est.conjectured_bits_half_grinding >= TARGET_CONJECTURED_BITS, "{conj_est:?}");
+        assert!(conj_est.proven_bits_half_grinding < TARGET_PROVEN_BITS, "{conj_est:?}");
+        assert_eq!(
+            check(&conjectured_only, &air),
+            Err(ProofError::BelowSecurityFloor {
+                bits: conj_est.proven_bits_half_grinding
+            })
+        );
+        // Dropping query grinding at 61 queries fails the proven half-grinding
+        // floor while still passing with full grinding.
         let short = with_fri(FriShape {
-            query_pow_bits: 1,
+            num_queries: 61,
+            query_pow_bits: 10,
             ..SHIPPED_FRI
         });
         let short_est = estimate(&short, &air).expect("the estimator runs");
-        assert!(short_est.conjectured_bits >= TARGET_CONJECTURED_BITS, "{short_est:?}");
-        assert!(short_est.conjectured_bits_half_grinding < TARGET_CONJECTURED_BITS, "{short_est:?}");
+        assert!(short_est.proven_bits >= TARGET_PROVEN_BITS, "{short_est:?}");
+        assert!(short_est.proven_bits_half_grinding < TARGET_PROVEN_BITS, "{short_est:?}");
         assert_eq!(
             check(&short, &air),
             Err(ProofError::BelowSecurityFloor {
-                bits: short_est.conjectured_bits_half_grinding
+                bits: short_est.proven_bits_half_grinding
             })
         );
-        // The batching term needs its grinding too: without it the estimate is
-        // short, whatever the queries give.
-        let no_batch_grinding = with_fri(FriShape {
-            batch_pow_bits: 0,
-            ..SHIPPED_FRI
-        });
-        assert!(matches!(
-            check(&no_batch_grinding, &air),
-            Err(ProofError::BelowSecurityFloor { bits }) if bits < TARGET_CONJECTURED_BITS
-        ));
         // More grinding than a site allows is refused, not counted.
         let ground = with_fri(FriShape {
             num_queries: 30,
             query_pow_bits: 40,
             ..SHIPPED_FRI
         });
-        assert_eq!(check(&ground, &air), Err(ProofError::TooFewQueries { bits: 90 }));
+        assert_eq!(check(&ground, &air), Err(ProofError::TooFewQueries { bits: 120 }));
         let over = with_fri(FriShape {
             query_pow_bits: MAX_GRINDING_BITS + 1,
             ..SHIPPED_FRI

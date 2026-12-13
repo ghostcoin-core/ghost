@@ -248,7 +248,7 @@ pub fn verify_child<A: ChildAir>(
     shape: LayerShape,
 ) -> Result<(), ProofError> {
     let config = crate::scale::layer_config([0; 32], &shape.fri(), crate::scale::tagged_challenger(&[]))?;
-    let proof: verifier::UniProof = postcard::from_bytes(proof).map_err(|_| ProofError::MalformedProof)?;
+    let proof: verifier::UniProof = crate::bounded::decode_exact(proof, crate::bounded::STARK_PROOF_BUDGET)?;
     p3_uni_stark::verify(&config, &AirOf(air), &proof, public_values).map_err(|_| ProofError::Rejected)
 }
 
@@ -743,7 +743,8 @@ pub fn child_in_circuit_check<A: ChildAir>(
 ) -> Result<(usize, usize), alloc::string::String> {
     use p3_field::PrimeCharacteristicRing;
     let mut proof: verifier::UniProof =
-        postcard::from_bytes(proof).map_err(|_| alloc::string::String::from("malformed proof"))?;
+        crate::bounded::decode_exact(proof, crate::bounded::STARK_PROOF_BUDGET)
+            .map_err(|_| alloc::string::String::from("malformed proof"))?;
     // Change one part of the proof: an opened row, the final polynomial, an
     // opened trace value, a folding sibling or a quotient chunk.
     let one = EF::ONE;
@@ -785,7 +786,8 @@ pub fn layer_in_circuit_check(
 ) -> Result<(usize, usize), alloc::string::String> {
     use p3_field::PrimeCharacteristicRing;
     let mut proof: verifier::LayerProof =
-        postcard::from_bytes(proof).map_err(|_| alloc::string::String::from("malformed proof"))?;
+        crate::bounded::decode_exact(proof, crate::bounded::LAYER_PROOF_BUDGET)
+            .map_err(|_| alloc::string::String::from("malformed proof"))?;
     let one = EF::ONE;
     // An opened main row, a permutation-trace value, a lookup terminal, a
     // preprocessed value, a folding sibling or a quotient chunk.

@@ -55,7 +55,7 @@ export const REVEAL_NOTE_BYTES = 156;
 // 16 * 1,311,307 + 21,000 + 370,000.
 export const REVEAL_TYPE = 0x50;
 export const REVEAL_VERSION = Object.freeze([0x00, 0x02]);
-export const REVEAL_ENVELOPE_BYTES = 1_311_307;
+export const REVEAL_ENVELOPE_BYTES = 1_638_987;
 export const REVEAL_GAS = 16n * BigInt(REVEAL_ENVELOPE_BYTES) + 21_000n + 370_000n;
 const GWEI = 1_000_000_000n;
 // Spec 05, vector empty-data-tree: no data commitment is ever made here.

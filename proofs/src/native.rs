@@ -61,7 +61,9 @@ use crate::{Proof, ProofError};
 /// The proof field of a policy action and of the statement checker (spec 10,
 /// section 8.1): the proof-length bound of the small statements, 947,283
 /// bytes for 128 rows by 3,722 columns, rounded up to a multiple of 1,024.
-pub const ACTION_PROOF_BYTES: usize = 948_224;
+/// Width of a native statement's proof field (`KNOW_ACTION_v1`,
+/// `KNOW_PREIMAGE_v1`): `ceil(proof_length_bound(256, 3722) / 1024) * 1024`.
+pub const ACTION_PROOF_BYTES: usize = 1_411_072;
 const _: () = assert!(ACTION_PROOF_BYTES % 1024 == 0);
 
 /// The calldata field of an action: at most 1,024 bytes (spec 10, section
@@ -262,6 +264,13 @@ fn verify_native(statement: Statement, public: &[u8], proof: &Proof) -> Result<(
     stark::verify(statement, public, proof.as_bytes())
 }
 
+fn verify_native_framed(statement: Statement, public: &[u8], proof: &[u8]) -> Result<(), ProofError> {
+    if proof.is_empty() || proof.len() > ACTION_PROOF_BYTES {
+        return Err(ProofError::MalformedProof);
+    }
+    stark::verify_framed(statement, public, proof)
+}
+
 /// Prove `KNOW_ACTION_v1`: knowledge of `action_root` with
 /// `K("ghost/policy-action/v1", action_root, action_salt) = action_tag`, bound
 /// to every public input of `statement`. Refuses, before any proving, an
@@ -307,6 +316,12 @@ pub fn verify_know_action(params: &ChainParams, statement: &KnowAction, proof: &
     verify_native(Statement::KnowAction, &know_action_public_values(params, statement), proof)
 }
 
+/// Single-pass framed variant of [`verify_know_action`] accepting an optional
+/// zero-padded proof field up to [`ACTION_PROOF_BYTES`].
+pub fn verify_know_action_framed(params: &ChainParams, statement: &KnowAction, proof: &[u8]) -> Result<(), ProofError> {
+    verify_native_framed(Statement::KnowAction, &know_action_public_values(params, statement), proof)
+}
+
 /// Prove `KNOW_PREIMAGE_v1`: knowledge of `x` with
 /// `K("ghost/policy-preimage/v1", x) = y`, bound to every public input of
 /// `statement`. Refuses, before any proving, an `x` that does not hash to
@@ -345,6 +360,16 @@ pub fn prove_know_preimage_claiming(
 /// constants and the public inputs, binding digest included.
 pub fn verify_know_preimage(params: &ChainParams, statement: &KnowPreimage, proof: &Proof) -> Result<(), ProofError> {
     verify_native(Statement::KnowPreimage, &know_preimage_public_values(params, statement), proof)
+}
+
+/// Single-pass framed variant of [`verify_know_preimage`] accepting an optional
+/// zero-padded proof field up to [`ACTION_PROOF_BYTES`].
+pub fn verify_know_preimage_framed(
+    params: &ChainParams,
+    statement: &KnowPreimage,
+    proof: &[u8],
+) -> Result<(), ProofError> {
+    verify_native_framed(Statement::KnowPreimage, &know_preimage_public_values(params, statement), proof)
 }
 
 #[cfg(test)]
@@ -410,7 +435,7 @@ mod tests {
             assert_eq!(s.carried, 0);
             assert_eq!(s.num_public, public);
             let air = statement.air();
-            assert_eq!(air.height(), 128);
+            assert_eq!(air.height(), 256);
             assert_eq!(StatementAir::height_for(&s, 1), 128);
             assert_eq!(BaseAir::<F>::width(&air), 3722);
         }

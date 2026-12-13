@@ -9,7 +9,7 @@
 // was 16 * 1,311,067 + 21,000 + 92,300; the data reveal keeps that figure.)
 export const BYTE_GAS = 16n;
 export const BASE_TX_GAS = 21_000n;
-export const ORD_ENVELOPE_BYTES = 1_311_307n;
+export const ORD_ENVELOPE_BYTES = 1_638_987n;
 export const VERIFY_GAS_ORD = 370_000n;
 export const G_PRIV = BYTE_GAS * ORD_ENVELOPE_BYTES + BASE_TX_GAS + VERIFY_GAS_ORD;
 // Blocks for which one fee is in force.

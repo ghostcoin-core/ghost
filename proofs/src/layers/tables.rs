@@ -706,18 +706,17 @@ pub(crate) fn library_setup(airs: &[TableAir], fri: &FriShape) -> Result<ProverD
 
 /// The lookups the library derives for tables of these shapes: the same as
 /// for the committed tables, since they depend on the tables' constraints,
-/// not their heights. Derived from all-zero tables of the smallest height.
+/// not their heights. Derived with `preprocessed: None` so `ProverData` skips
+/// preprocessed LDE/Merkle commitment while preserving each table's declared
+/// `preprocessed_width` for symbolic lookup derivation.
 pub(crate) fn lookups_for(airs: &[TableAir], fri: &FriShape) -> Result<Vec<Lookups<F>>, ProofError> {
     let h = min_height(fri);
     let small: Vec<TableAir> = airs
         .iter()
-        .map(|a| {
-            let width = preprocessed_width(a.table, a.lanes, a.num_publics);
-            TableAir {
-                height: h,
-                preprocessed: Some(Arc::new(RowMajorMatrix::new(vec![F::ZERO; h * width], width))),
-                ..a.clone()
-            }
+        .map(|a| TableAir {
+            height: h,
+            preprocessed: None,
+            ..a.clone()
         })
         .collect();
     let config = layer_config([0; 32], fri, tagged_challenger(&[]))?;

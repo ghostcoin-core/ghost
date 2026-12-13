@@ -63,14 +63,14 @@ async function setUp({ prover = null } = {}) {
 test("the Vanish minimum is four Summon fees", async () => {
   assert.equal(MIN_VANISH_FEES, 4n);
   // Spec 07, section 5's rule at b_ref 1 gwei, four of spec 10's version 2
-  // ordinary fees of 26,448,916,578,669,104 wei (spec 07's own worked number
+  // ordinary fees of 32,937,268,942,836,272 wei (spec 07's own worked number
   // is version 1's).
-  assert.equal(minVanishFor({ baseFee: GWEI, ...HALF_FULL }), 4n * 26_448_916_578_669_104n);
-  assert.equal(minVanishFor({ baseFee: GWEI, ...HALF_FULL }), 105795666314676416n);
+  assert.equal(minVanishFor({ baseFee: GWEI, ...HALF_FULL }), 4n * 32_937_268_942_836_272n);
+  assert.equal(minVanishFor({ baseFee: GWEI, ...HALF_FULL }), 131749075771345088n);
   // The next block's base fee, not the tip's: a full tip raises it 12.5%.
   const full = minVanishFor({ baseFee: GWEI, gasUsed: 30_000_000n, gasLimit: 30_000_000n });
   assert.equal(full, minVanishFor({ baseFee: GWEI + GWEI / 8n, ...HALF_FULL }));
-  assert.ok(full > 105795666314676416n);
+  assert.ok(full > 131749075771345088n);
 
   const { node, make, ops, done } = await setUp();
   try {
@@ -237,9 +237,9 @@ test("a Vanish below the minimum is refused with one plain line", async () => {
     const page = startPage(make);
     await page.flow.walletConnect(testConnector());
     const min = 4n * node.fee(node.tip() + 1);
-    // 0.1057... GHOST, shown rounded up to 4 decimals.
-    assert.equal(min, 105795666314676416n);
-    const LINE = "Vanish at least 0.1058 SPECTER: a smaller coin could not pay the Summon fee later.";
+    // 0.1317... GHOST, shown rounded up to 4 decimals.
+    assert.equal(min, 131749075771345088n);
+    const LINE = "Vanish at least 0.1318 SPECTER: a smaller coin could not pay the Summon fee later.";
 
     const submit = async (amount) => {
       page.$("vanish-error").textContent = "";

@@ -25,16 +25,16 @@ const GHOST = 10n ** 18n;
 const RECIPIENT = "0x2222222222222222222222222222222222222222";
 // Spec 10, section 4.1: the version 2 envelope, and the version 1 one it
 // replaces.
-const V2_ENVELOPE_BYTES = 1 + 2 + 8 + 32 + 32 + 32 + 20 + 32 + 32 + 1_310_720 + 380 + 16;
-const V1_ENVELOPE_BYTES = 1 + 2 + 8 + 32 + 32 + 32 + 20 + 32 + 32 + 1_310_720 + 156;
+const V2_ENVELOPE_BYTES = 1 + 2 + 8 + 32 + 32 + 32 + 20 + 32 + 32 + 1_638_400 + 380 + 16;
+const V1_ENVELOPE_BYTES = 1 + 2 + 8 + 32 + 32 + 32 + 20 + 32 + 32 + 1_638_400 + 156;
 // Where the remainder note starts in the envelope.
 const NOTE_AT = V2_ENVELOPE_BYTES - 16 - 380;
 // Where the remainder's lookup tag starts: the envelope's last 16 bytes.
 const TAG_AT = V2_ENVELOPE_BYTES - 16;
 // Spec 10, section 10.3, [window-genesis-ordinary]: g_priv and the fee at a
 // base fee of 1 gwei.
-const SPEC_G_PRIV = 21_371_912n;
-const SPEC_FEE = 26_448_916_578_669_104n;
+const SPEC_G_PRIV = 26_614_792n;
+const SPEC_FEE = 32_937_268_942_836_272n;
 // The policy guardRestore names rules against: any test value will do, as
 // no coin here has a rule.
 const POLICY = { address: new Uint8Array(20).fill(0x47), codehash: new Uint8Array(32).fill(0x5a) };
@@ -76,7 +76,7 @@ function sentEnvelopes(node) {
 // refusal of any change to either.
 function checkEnvelope(node, envelope) {
   assert.equal(envelope.length, V2_ENVELOPE_BYTES, "the version 2 length of spec 10, section 4.1");
-  assert.equal(envelope.length, 1_311_307);
+  assert.equal(envelope.length, 1_638_987);
   assert.notEqual(envelope.length, V1_ENVELOPE_BYTES, "not the version 1 length");
   assert.equal(envelope[0], 0x50, "type 0x50");
   assert.deepEqual([...envelope.subarray(1, 3)], [0x00, 0x02], "version 0x0002");
@@ -164,10 +164,10 @@ test("the module's envelope is the version 2 one: 0x50, 0x0002, 1,311,307 bytes;
 
 test("the version 2 fee: g_priv of spec 10, section 10.3", () => {
   assert.equal(G_PRIV, SPEC_G_PRIV);
-  assert.equal(G_PRIV, 16n * 1_311_307n + 21_000n + 370_000n);
+  assert.equal(G_PRIV, 16n * 1_638_987n + 21_000n + 370_000n);
   const genesis = feeForPrice(windowPrice(1_000_000_000n));
-  assert.equal(genesis.basePart, 24_044_469_616_971_912n);
-  assert.equal(genesis.tip, 2_404_446_961_697_192n);
+  assert.equal(genesis.basePart, 29_942_971_766_214_792n);
+  assert.equal(genesis.tip, 2_994_297_176_621_480n);
   assert.equal(genesis.fee, SPEC_FEE);
   assert.equal(FEE_WINDOW, 4);
 });

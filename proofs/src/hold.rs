@@ -250,6 +250,14 @@ pub fn verify_hold(params: &ChainParams, ctx: &HoldContext, proof: &Proof) -> Re
     crate::stark::verify(crate::stark::Statement::SaltedHold, &public, proof.as_bytes())
 }
 
+/// Single-pass framed variant of [`verify_hold`] accepting a serialized proof
+/// optionally followed by zero bytes.
+pub fn verify_hold_framed(params: &ChainParams, ctx: &HoldContext, proof: &[u8]) -> Result<(), ProofError> {
+    let decoded = crate::stark::decode_framed(proof)?;
+    let public = public_values(params, ctx)?;
+    crate::stark::verify_decoded(crate::stark::Statement::SaltedHold, &public, &decoded)
+}
+
 /// The proof for whatever the witness and the context give, without the
 /// tree check, the ordering test's `zero_next` flag forced when given.
 /// Refuses only a context [`HoldContext::check`] rejects.

@@ -139,9 +139,9 @@ fn the_configuration_is_the_designs() {
     let est = scale_coin_reveal_v2_estimate().expect("the gate takes the scale configuration");
     assert!(est.conjectured_bits_half_grinding >= TARGET_CONJECTURED_BITS, "{est:?}");
     assert_eq!((est.trace_height, est.trace_width), (MAX_TRACE_HEIGHT, MAX_TRACE_WIDTH));
-    // The shipped configuration is untouched.
-    assert_eq!((EXTENSION_DEGREE, NUM_QUERIES, DIGEST_BITS), (5, 43, 256));
-    assert_eq!(PROOF_FIELD_BYTES, 1_310_720);
+    // The shipped standalone configuration meets provable 128/64-bit soundness.
+    assert_eq!((EXTENSION_DEGREE, NUM_QUERIES, DIGEST_BITS), (8, 62, 256));
+    assert_eq!(PROOF_FIELD_BYTES, 1_638_400);
 }
 
 /// An honest reveal proves and verifies with the new parameters, and the
