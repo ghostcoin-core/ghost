@@ -38,6 +38,44 @@ export const DEFAULT_DEPTH = 32;
 const BATCH = 500;
 const IN_FLIGHT = 4;
 const TRIES = 3;
+const U256_MAX = (1n << 256n) - 1n;
+const ASERT_RADIX = 1n << 16n;
+const MAX_TIMESTAMP = (1n << 63n) - 1n;
+
+function divEuclid(a, b) {
+  let q = a / b;
+  if (a % b < 0n) q -= 1n;
+  return q;
+}
+
+// Exact ASERT difficulty rule matching client/src/header_chain.rs required_difficulty.
+export function requiredDifficulty(params, genesisTimestamp, height, timestamp) {
+  const blockTime = BigInt(params.blockTime);
+  const halfLife = BigInt(params.halfLife);
+  const startDifficulty = BigInt(params.startDifficulty);
+  const minDifficulty = BigInt(params.minDifficulty);
+  const maxTarget = U256_MAX / minDifficulty;
+  const startTarget = U256_MAX / startDifficulty;
+  const schedule = blockTime * BigInt(height);
+  const lag = BigInt(timestamp) - BigInt(genesisTimestamp) - schedule;
+  const exponent = divEuclid(lag * ASERT_RADIX, halfLife);
+  const shifts = exponent >> 16n;
+  const frac = exponent & 0xffffn;
+  const factor =
+    65536n +
+    ((195_766_423_245_049n * frac + 971_821_376n * frac * frac + 5127n * frac * frac * frac + (1n << 47n)) >> 48n);
+  let target;
+  if (shifts >= 256n) {
+    target = maxTarget;
+  } else {
+    const product = startTarget * factor;
+    const shift = shifts - 16n;
+    const shifted = shift >= 0n ? product << shift : product >> (-shift > 512n ? 512n : -shift);
+    target = shifted <= maxTarget ? (shifted < 1n ? 1n : shifted) : maxTarget;
+  }
+  const diff = U256_MAX / target;
+  return diff < minDifficulty ? minDifficulty : diff;
+}
 
 // `calls` ([method, params]) sent to `url` as one JSON-RPC batch; their
 // results in order. Throws on any error.
@@ -80,11 +118,19 @@ const headersAt = (fetch, url, numbers) =>
   );
 
 // Walks `url`'s headers 0 to `height` and returns the pin at `height`.
-async function walk({ fetch, url, network, height, log }) {
+// Verifies header hashes, parent links, strictly increasing timestamps, exact
+// ASERT difficulty transitions, and continuity with any priorPin.
+async function walk({ fetch, url, network, height, priorPin = null, log }) {
+  if (priorPin && height < priorPin.height) {
+    throw new Error(`refusing rollback: requested pin height ${height} is below prior pin height ${priorPin.height}`);
+  }
   let work = 0n;
   let previous = null;
+  let prevTimestamp = null;
+  let genesisTimestamp = network.genesisTimestamp != null ? BigInt(network.genesisTimestamp) : null;
   const keyBlocks = [];
   let pin = null;
+  let sawPrior = priorPin === null;
   const ranges = [];
   for (let from = 0; from <= height; from += BATCH) {
     ranges.push(Array.from({ length: Math.min(BATCH, height - from + 1) }, (_, i) => from + i));
@@ -100,16 +146,39 @@ async function walk({ fetch, url, network, height, log }) {
         const hash = toHex(keccak256(rlp));
         if (hash !== String(raw.hash).toLowerCase()) throw new Error(`${url}: block ${n} does not hash to the hash the node returned`);
         if (values.number !== BigInt(n)) throw new Error(`${url} returned block ${values.number} for ${n}`);
+        if (values.timestamp > MAX_TIMESTAMP) throw new Error(`${url}: block ${n} timestamp out of range`);
         if (n === 0) {
           if (hash !== network.genesisHash.toLowerCase()) throw new Error(`${url}: block 0 is not this build's genesis`);
           if (values.difficulty !== BigInt(network.params.startDifficulty)) {
             throw new Error(`${url}: block 0 does not carry the start difficulty`);
           }
-        } else if (toHex(values.parentHash) !== previous) {
-          throw new Error(`${url}: block ${n} does not follow block ${n - 1}`);
+          if (genesisTimestamp !== null && values.timestamp !== genesisTimestamp) {
+            throw new Error(`${url}: block 0 timestamp ${values.timestamp} does not match network genesis timestamp ${genesisTimestamp}`);
+          }
+          genesisTimestamp ??= values.timestamp;
+        } else {
+          if (toHex(values.parentHash) !== previous) {
+            throw new Error(`${url}: block ${n} does not follow block ${n - 1}`);
+          }
+          if (values.timestamp <= prevTimestamp) {
+            throw new Error(`${url}: block ${n} timestamp ${values.timestamp} is not after parent timestamp ${prevTimestamp}`);
+          }
+          const expectedDiff = requiredDifficulty(network.params, genesisTimestamp, n, values.timestamp);
+          if (values.difficulty !== expectedDiff) {
+            throw new Error(`${url}: block ${n} difficulty ${values.difficulty} does not match ASERT required difficulty ${expectedDiff}`);
+          }
         }
         if (values.difficulty === 0n) throw new Error(`${url}: block ${n} carries no difficulty`);
         work += values.difficulty;
+        if (priorPin && n === priorPin.height) {
+          if (hash !== String(priorPin.hash).toLowerCase()) {
+            throw new Error(`${url}: block ${n} (${hash}) disagrees with prior pin (${priorPin.hash})`);
+          }
+          if (priorPin.totalWork != null && work !== BigInt(priorPin.totalWork)) {
+            throw new Error(`${url}: block ${n} totalWork ${work} disagrees with prior pin ${priorPin.totalWork}`);
+          }
+          sawPrior = true;
+        }
         if (n % EPOCH_BLOCKS === 0 && n < height) keyBlocks.push([n, hash]);
         if (n === height) {
           if (raw.totalDifficulty != null && quantity(raw.totalDifficulty) !== work) {
@@ -118,9 +187,13 @@ async function walk({ fetch, url, network, height, log }) {
           pin = { hash, height, totalWork: work.toString(), keyBlocks };
         }
         previous = hash;
+        prevTimestamp = values.timestamp;
       }
     }
     log(`walked ${Math.min(height, group.at(-1).at(-1))} of ${height}`);
+  }
+  if (!sawPrior) {
+    throw new Error(`${url}: prior pin at height ${priorPin.height} was not verified on chain`);
   }
   return pin;
 }
@@ -142,16 +215,24 @@ async function agrees({ fetch, url, pin }) {
 }
 
 // The pin of the network the endpoints serve. `endpoints` are tried in
-// order for the walk; every other one that answers must agree.
+// order for the walk; every other one that answers must agree, and at least
+// `minAgreed` endpoints (default 2 whenever 2+ endpoints are configured) must
+// confirm the pin or the call fails closed.
 export async function makePin({
   endpoints = PUBLIC_ENDPOINTS,
   networks = NETWORKS,
   depth = DEFAULT_DEPTH,
   height = null,
+  minAgreed = endpoints.length >= 2 ? 2 : 1,
+  priorPin = null,
   fetch = globalThis.fetch,
   log = () => {},
 } = {}) {
   if (endpoints.length === 0) throw new Error("no endpoint to take the pin from");
+  if (!Number.isInteger(minAgreed) || minAgreed < 1) throw new Error(`invalid minAgreed: ${minAgreed}`);
+  if (endpoints.length < minAgreed) {
+    throw new Error(`quorum requires at least ${minAgreed} endpoints, got ${endpoints.length}`);
+  }
   const failures = [];
   for (const [i, url] of endpoints.entries()) {
     let chainId;
@@ -169,8 +250,9 @@ export async function makePin({
       log(`skipping ${url}: ${err.message}`);
       continue;
     }
+    const effectivePrior = priorPin ?? network.pin ?? null;
     log(`walking ${url} from genesis to block ${at}`);
-    const pin = await walk({ fetch, url, network, height: at, log });
+    const pin = await walk({ fetch, url, network, height: at, priorPin: effectivePrior, log });
     let agreed = 1;
     for (const other of endpoints.filter((_, j) => j !== i)) {
       let otherChain;
@@ -183,6 +265,11 @@ export async function makePin({
       if (otherChain !== chainId) throw new Error(`${other} serves network ${otherChain}, not ${chainId}`);
       if (await agrees({ fetch, url: other, pin })) agreed += 1;
       else log(`not checked against ${other}: it does not hold block ${at} yet`);
+    }
+    if (agreed < minAgreed) {
+      throw new Error(
+        `quorum not met for pin at block ${at}: only ${agreed} of ${endpoints.length} endpoints agreed (need at least ${minAgreed})`,
+      );
     }
     log(`pin at block ${at}: ${pin.hash}, agreed by ${agreed} of ${endpoints.length} endpoints`);
     return { chainId: chainId.toString(), ...pin };
@@ -206,6 +293,8 @@ async function main(argv) {
   let height = null;
   let out = null;
   let check = null;
+  let prior = null;
+  let allowSingle = false;
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const value = () => {
@@ -216,11 +305,16 @@ async function main(argv) {
     else if (arg === "--depth") depth = Number(value());
     else if (arg === "--height") height = Number(value());
     else if (arg === "--out") out = value();
+    else if (arg === "--prior") prior = value();
+    else if (arg === "--allow-single") allowSingle = true;
     else if (arg === "--check") check = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : "";
     else throw new Error(`unknown argument ${arg}`);
   }
   const log = (line) => process.stderr.write(`${line}\n`);
-  const options = { endpoints: endpoints.length > 0 ? endpoints : PUBLIC_ENDPOINTS, log };
+  const list = endpoints.length > 0 ? endpoints : PUBLIC_ENDPOINTS;
+  const minAgreed = allowSingle ? 1 : 2;
+  const priorPin = prior ? JSON.parse(await readFile(prior, "utf8")) : null;
+  const options = { endpoints: list, minAgreed, priorPin, log };
   if (check !== null) {
     let pin;
     let chainId = "6777972";

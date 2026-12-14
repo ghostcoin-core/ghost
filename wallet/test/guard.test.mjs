@@ -12,7 +12,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { concat, equalBytes, fromHex, toHex, toQuantity, word } from "../../webapp/src/bytes.mjs";
+import { readHeader } from "../../webapp/src/header.mjs";
 import { NOTE_BYTES } from "../../webapp/src/wasm.mjs";
+import { startFakeNode } from "../../webapp/test/support/fake-node.mjs";
 import { TRUSTED_GUARD, WARN_COST_UNKNOWN, WARN_HANDED_OVER, WARN_SLOT_TOO_SMALL, createWallet, vaultStore } from "../src/wallet.mjs";
 import { PASSWORD, fakeIndexedDB, loadTestGhost, scriptedUi, spyGhost, spySubtle, testRandom, until } from "./fakes.mjs";
 
@@ -305,6 +307,8 @@ test("the normal spend opens the override with this wallet's guard secret and ke
   assert.equal(summary.amount, "0.000001");
   assert.equal(summary.out, "0.0000000001");
   assert.equal(summary.remainderRule, "guard");
+  assert.equal(summary.treeLeaves, tree.records.length);
+  assert.match(summary.treeRoot, /^0x[0-9a-f]{64}$/);
   assert.equal(ui.keyAsks.at(-1).kind, "guardSpend");
   const envelope = fromHex(reply.result.envelope);
   assert.equal(envelope.length, 1_638_987);
@@ -418,8 +422,9 @@ test("a restore from the words lists a Guard coin, and from the new key's words 
   const cancelled = cancel(fromHex(STOP_ROOT));
   const settled = COMMITTED - PAID - FEE - FEE - 2n * ACTION_COST;
   assert.equal(cancelled.newCoin.amount, settled);
+  assert.equal(cancelled.calldata.length, 516);
   const leaf = ghost.coinCommitment(cancelled.calldata.slice(4, 36), settled, 2);
-  const position = push(leaf, cancelled.calldata.slice(52), cancelled.calldata.slice(36, 52));
+  const position = push(leaf, cancelled.calldata.slice(132, 132 + NOTE_BYTES), cancelled.calldata.slice(36, 52));
 
   // The owner's words: the committed coin, the spend's remainder (both
   // spent) and the zero-value remainder of the words-only spend.
@@ -550,3 +555,96 @@ test("the Guard policy is the wallet's own: an app cannot name one, and a coin o
   }
   assert.equal(ui.approvals.length, 0, "no approval screen for a coin of an app's policy");
 });
+
+test("Guard spends refuse a 1-leaf tree and verify coinTreeRoot when supplied", async () => {
+  const { ask, ui, typed } = owner;
+  typed.key = state.key;
+  const shown = ui.log.length;
+  // A 1-leaf tree has no anonymity set and is refused before any screen.
+  const oneLeaf = {
+    leaves: toHex(tree.records[1]),
+    salts: [tree.salts[1] ? toHex(tree.salts[1]) : null],
+    markers: "0x",
+  };
+  for (const req of [spendRequest(oneLeaf, 70), wordsOnlyRequest(oneLeaf, 71)]) {
+    const reply = await ask(req);
+    assert.equal(reply.error?.code, -32602);
+    assert.match(reply.error.message, /fewer than 2 leaves/);
+  }
+  assert.equal(ui.log.length, shown, "no screen shown for 1-leaf Guard spend");
+
+  // A mismatched coinTreeRoot is refused before any key or approval prompt.
+  const wrongRoot = `0x${"ff".repeat(32)}`;
+  for (const req of [spendRequest({ coinTreeRoot: wrongRoot }, 72), wordsOnlyRequest({ coinTreeRoot: wrongRoot }, 73)]) {
+    const reply = await ask(req);
+    assert.equal(reply.error?.code, -32602);
+    assert.match(reply.error.message, /leaves do not match coinTreeRoot/);
+  }
+  assert.equal(ui.log.length, shown, "no screen shown for mismatched coinTreeRoot");
+});
+
+test("on a pinned network, Guard spends require PoW-verified anchorHeaders committing to the coin tree root", async () => {
+  const node = await startFakeNode({ ghost, commitEntry: COMMIT_ENTRY, chainId: CHAIN_ID });
+  try {
+    node.foreignCommits(1);
+    const net = node.networks()[String(CHAIN_ID)];
+    const pinnedTrust = {
+      ...TRUST,
+      genesisHashes: { [String(CHAIN_ID)]: net.genesisHash },
+      networkParams: { [String(CHAIN_ID)]: net.params },
+    };
+    const w = setUp({ guard: pinnedTrust });
+    // Commit a Guard coin onto the fake node's tree and mine a PoW block carrying its root.
+    const commitReply = await w.ask(guardCommit({ genesisHash: net.genesisHash }, 80));
+    assert.equal(commitReply.error, undefined, commitReply.error?.message);
+    const guardKey = w.ui.key.join(" ");
+    const signed = verifyWithGenesis(commitReply.result.envelope, net.genesisHash);
+    node.leaves.push({
+      commitment: fromHex(commitReply.result.commitment, 32),
+      note: signed.data.slice(50, 430),
+      salt: signed.data.slice(34, 50),
+    });
+    node.mine();
+    const headerRlps = [];
+    for (let h = 0; h <= node.tip(); h += 1) {
+      const resp = await fetch(node.url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: h + 1, method: "eth_getBlockByNumber", params: [toQuantity(h), false] }),
+      }).then((r) => r.json());
+      headerRlps.push(toHex(readHeader(resp.result).rlp));
+    }
+    const nodeTree = {
+      leaves: toHex(concat(node.leaves.flatMap((l) => [l.commitment, l.note]))),
+      salts: node.leaves.map((l) => (l.salt ? toHex(l.salt) : null)),
+      markers: "0x",
+    };
+
+    // 1. Missing anchorHeaders on a pinned network is refused before any screen.
+    w.typed.key = guardKey;
+    const before = w.ui.log.length;
+    const missing = await w.ask(spendRequest({ genesisHash: net.genesisHash, ...nodeTree }, 81));
+    assert.equal(missing.error?.code, -32602);
+    assert.match(missing.error.message, /anchorHeaders are required/);
+    assert.equal(w.ui.log.length, before);
+
+    // 2. Fabricated tree (with tampered leaves) fails anchorHeader root verification.
+    const tampered = fromHex(nodeTree.leaves);
+    tampered[0] ^= 0xff;
+    const badTree = await w.ask(spendRequest({ genesisHash: net.genesisHash, ...nodeTree, leaves: toHex(tampered), anchorHeaders: headerRlps }, 82));
+    assert.equal(badTree.error?.code, -32602);
+    assert.match(badTree.error.message, /coin tree root does not match the PoW-verified anchor header/);
+    assert.equal(w.ui.log.length, before);
+
+    // 3. Real PoW-verified anchorHeaders carrying the coin tree root succeed.
+    const good = await w.ask(spendRequest({ genesisHash: net.genesisHash, ...nodeTree, anchorHeaders: headerRlps }, 83));
+    assert.equal(good.error, undefined, good.error?.message);
+    assert.equal(good.result.remainder.number, "0x1");
+  } finally {
+    await node.close();
+  }
+});
+
+function verifyWithGenesis(envelope, genesisHex) {
+  return ghost.accountTxVerify({ chainId: CHAIN_ID, genesis: fromHex(genesisHex, 32), envelope: fromHex(envelope) });
+}

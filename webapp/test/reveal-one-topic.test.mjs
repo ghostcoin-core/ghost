@@ -70,10 +70,17 @@ test("a reveal log of any other length, or off its topics, is refused", () => {
   assert.throws(() => coinRecord(noMarker, topics), /exactly two topics/);
   const third = { succeeded: true, topics: [fromHex(topics.reveal, 32), marker, marker], data: v2Data };
   assert.throws(() => coinRecord(third, topics), /exactly two topics/);
+  // A policy reveal log (504 bytes = 472 + 32-byte policy/instr word) parses
+  // cleanly with its 380-byte note and marker, while any other length is refused.
+  const policyTopic = tagTopic("ghost/policy-reveal-receipt/v1");
+  const policyData = concat([v2Data, new Uint8Array(32).fill(0x0c)]);
+  const policyRecord = coinRecord(revealLog(policyData, policyTopic), topics);
+  assert.equal(policyRecord.note.length, 380);
+  assert.equal(toHex(policyRecord.note), toHex(note));
+  assert.equal(toHex(policyRecord.marker), toHex(marker));
+  assert.throws(() => coinRecord(revealLog(v2Data, policyTopic), topics), /policy reveal log's data is not its length/);
   // Any other first topic is no coin tree log, a later reveal tag's among them.
-  for (const first of [tagTopic("ghost/reveal-receipt/v3"), tagTopic("ghost/policy-reveal-receipt/v1")]) {
-    assert.throws(() => coinRecord(revealLog(v2Data, first), topics), /neither a commit nor a reveal/);
-  }
+  assert.throws(() => coinRecord(revealLog(v2Data, tagTopic("ghost/reveal-receipt/v3")), topics), /neither a commit nor a reveal/);
   // A failed receipt with a reveal log.
   assert.throws(() => coinRecord({ ...revealLog(v2Data), succeeded: false }, topics), /failed receipt/);
 });

@@ -107,9 +107,12 @@ pub const G_ACTION: u64 = 23_311_536;
 pub const ACTION_SALT_BYTES: usize = 32;
 /// Length of an entry point selector of the Guard contract.
 pub const SELECTOR_BYTES: usize = 4;
-/// Length of the cancel calldata: selector (4), `F_new` (32), `salt_new`
-/// (16), `note_new` (380).
-pub const CANCEL_CALLDATA_BYTES: usize = SELECTOR_BYTES + 32 + crate::commit::SALT_BYTES + NOTE_BYTES;
+/// Length of the cancel calldata in Solidity ABI encoding for
+/// `cancel(bytes32 F, bytes16 salt, bytes note)`: selector (4), `F_new` (32),
+/// `salt_new` right-padded to 32 (32), dynamic offset `0x60` (32), note byte
+/// length `380` (32), and `note_new` (380) right-padded to a 32-byte multiple
+/// (384), for 516 bytes in all.
+pub const CANCEL_CALLDATA_BYTES: usize = SELECTOR_BYTES + 32 + 32 + 32 + 32 + 384;
 /// Length of the release calldata: selector (4), the slot's marker (32).
 pub const RELEASE_CALLDATA_BYTES: usize = SELECTOR_BYTES + 32;
 /// The type byte of a policy action (spec 10, section 8.1).
@@ -122,7 +125,7 @@ pub const ACTION_PAYLOAD_BYTES: usize = 2 + 8 + 32 + 8 + 32 + 32 + 8 + 2 + ACTIO
 /// (spec 10, sections 7.2 and 11).
 pub const SLOT_WORDS: usize = 15;
 
-const _: () = assert!(CANCEL_CALLDATA_BYTES == 432);
+const _: () = assert!(CANCEL_CALLDATA_BYTES == 516);
 const _: () = assert!(CANCEL_CALLDATA_BYTES <= ACTION_CALLDATA_MAX);
 const _: () = assert!(ACTION_PAYLOAD_BYTES == 1_412_220);
 
@@ -1221,13 +1224,16 @@ pub fn guard_cancel<R: CryptoRng + ?Sized>(
     let fingerprint = new_key.coin_commit_with_rule(0, settled, new_coin.rule, new_coin.salt).fingerprint;
 
     let mut calldata = [0u8; CANCEL_CALLDATA_BYTES];
-    let (selector, rest) = calldata.split_at_mut(SELECTOR_BYTES);
-    selector.copy_from_slice(&terms.selector);
-    let (f, rest) = rest.split_at_mut(32);
-    f.copy_from_slice(fingerprint.as_bytes());
-    let (salt, note) = rest.split_at_mut(crate::commit::SALT_BYTES);
-    salt.copy_from_slice(new_coin.salt.as_bytes());
-    note.copy_from_slice(&new_coin.note);
+    calldata[..SELECTOR_BYTES].copy_from_slice(&terms.selector);
+    calldata[4..36].copy_from_slice(fingerprint.as_bytes());
+    // bytes16 salt is right-padded with 16 zero bytes in Solidity ABI.
+    calldata[36..36 + crate::commit::SALT_BYTES].copy_from_slice(new_coin.salt.as_bytes());
+    // Dynamic bytes offset: 3 static head words = 0x60.
+    calldata[99] = 0x60;
+    // Dynamic bytes length: NOTE_BYTES (380 = 0x017c).
+    calldata[130..132].copy_from_slice(&(NOTE_BYTES as u16).to_be_bytes());
+    // Dynamic bytes payload, right-padded with 4 zero bytes to 384 bytes.
+    calldata[132..132 + NOTE_BYTES].copy_from_slice(&new_coin.note);
 
     let statement = KnowAction {
         policy_address: slot.policy_address,

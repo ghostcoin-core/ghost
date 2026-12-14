@@ -161,7 +161,8 @@ pub use note::{
 };
 pub use receipts::{
     check_block_receipts, check_block_receipts_against_header, check_leaves, check_markers, receipts_root,
-    AppendedLeaf, CheckedBlock, CoinRecord, ReceiptError, REVEAL_V2_LOG_BYTES,
+    AppendedLeaf, CheckedBlock, CoinRecord, ReceiptError, POLICY_REVEAL_LOG_BYTES, REVEAL_V2_LOG_BYTES,
+    TAG_POLICY_REVEAL_RECEIPT,
 };
 pub use restore::{
     check_keep_up, keep_up_holds, restore_coins, restore_coins_at, CanonicalBlock, CanonicalError, CanonicalTrees,

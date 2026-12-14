@@ -7,13 +7,15 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fromHex, toHex } from "../../webapp/src/bytes.mjs";
+import { concat, fromHex, toHex } from "../../webapp/src/bytes.mjs";
+import { COMMIT_DATA_BYTES, COMMIT_DATA_VERSION } from "../../webapp/src/flow.mjs";
 import { checkRequest, createWallet, formatGhost, vaultStore } from "../src/wallet.mjs";
 import { PASSWORD, fakeIndexedDB, loadTestGhost, scriptedUi, spyGhost, spySubtle, testRandom, until } from "./fakes.mjs";
 
 const APP = "https://app.example";
 const ghost = await loadTestGhost();
 
+const COMMIT_DATA = toHex(concat([COMMIT_DATA_VERSION, Uint8Array.from({ length: COMMIT_DATA_BYTES - 2 }, (_, i) => (i * 7 + 3) & 0xff)]));
 const PARAMS = {
   chainId: "0x76aae9",
   genesisHash: `0x${"ab".repeat(32)}`,
@@ -23,7 +25,7 @@ const PARAMS = {
   gasLimit: "0x1df78",
   to: `0x67686f7374${"0".repeat(28)}05`,
   value: "0xde0b6b3a7640000",
-  data: "0x0002ab",
+  data: COMMIT_DATA,
 };
 // ghost_rescue: no to, value or data; the balance instead (2 GHOST).
 const RESCUE_PARAMS = {

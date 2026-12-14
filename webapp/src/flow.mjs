@@ -44,7 +44,6 @@
 // as the step that needs it is done. The connection is not remembered
 // either.
 
-import { restoreTreesByBuckets } from "./buckets.mjs";
 import { concat, fromHex, quantity, toHex, toQuantity } from "./bytes.mjs";
 import {
   CONFIRMATIONS,
@@ -97,6 +96,8 @@ export const LEAVES_PER_TREE = 2 ** 32;
 const COIN_TREE_ACCOUNT = "0x67686f7374000000000000000000000000000001";
 const COMMIT_RECEIPT_TAG = "ghost/commit-receipt/v1";
 const REVEAL_RECEIPT_TAG = "ghost/reveal-receipt/v1";
+const POLICY_REVEAL_RECEIPT_TAG = "ghost/policy-reveal-receipt/v1";
+const EMPTY_RECEIPTS_ROOT = "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421";
 // Every scan reads the headers from this many blocks below the settled
 // block S (SETTLE_DEPTH below the tip) up to the tip, to find a leaf's block.
 export const LEAF_WINDOW = 32;
@@ -595,6 +596,7 @@ async function askRuleForDecoy(prover, scan) {
 const COMMIT_LOG_BYTES = 4 + 4 + 32 + 32 + NOTE_BYTES + SALT_BYTES;
 const REVEAL_LOG_BYTES = 4 + 4 + 32 + REVEAL_NOTE_BYTES + 20 + 32;
 const REVEAL_V2_LOG_BYTES = 4 + 4 + 32 + NOTE_BYTES + 20 + 32;
+const POLICY_REVEAL_LOG_BYTES = 4 + 4 + 32 + NOTE_BYTES + 20 + 32 + 32;
 
 // The coin tree logs of a block's receipts (eth_getBlockReceipts, each
 // receipt already put through receiptBytes), in receipt and log order: the
@@ -650,6 +652,14 @@ export function coinRecord(log, topics) {
       return { ...head(), note, salt: null, marker: log.topics[1], v: null };
     }
     throw new Error("a reveal log's data is not its length");
+  }
+  const policyRevealTopic =
+    topics.policyReveal ??
+    toHex(keccak256(concat([Uint8Array.of(POLICY_REVEAL_RECEIPT_TAG.length), new TextEncoder().encode(POLICY_REVEAL_RECEIPT_TAG)])));
+  if (first === policyRevealTopic) {
+    if (log.topics.length !== 2) throw new Error("a policy reveal log does not have exactly two topics");
+    if (data.length !== POLICY_REVEAL_LOG_BYTES) throw new Error("a policy reveal log's data is not its length");
+    return { ...head(), note: data.slice(40, 40 + NOTE_BYTES), salt: null, marker: log.topics[1], v: null };
   }
   throw new Error("a coin tree log's first topic is neither a commit nor a reveal");
 }
@@ -968,6 +978,8 @@ function parseHeader(raw) {
     gasUsed: values.gasUsed,
     gasLimit: values.gasLimit,
     coinTreeRoot: values.coinTreeRoot,
+    receiptsRoot: values.receiptsRoot,
+    coinMarkerRoot: values.coinMarkerRoot,
     timestamp: values.timestamp,
   };
   const record = { hash: toHex(header.hash) };
@@ -1032,10 +1044,6 @@ export function createFlow({
   // Vanish commits, reveals and claims, each kept up to date by its recheck
   // (a reorganisation can make one dropped). settleFirst waits on them.
   const ownSent = [];
-  // The endpoints that answered ghost_getNoteBucket with "method not found"
-  // (-32601) in this flow: a later scan restores from their pages without
-  // asking again.
-  const bucketless = new Set();
   // The blocks each coin's own receipts are asked for with (receipts-at.mjs):
   // its block and decoys drawn once per coin, so a repeat scan asks the same
   // ones. Block numbers only, kept in memory for the page session.
@@ -1146,6 +1154,7 @@ export function createFlow({
         endpoint: rpc.url,
         startHeight: height,
         known: new Map([[startHash, { ...header, rlpHex: toHex(rlp) }]]),
+        prePinHeaders: null,
         receipts: new Set(),
         // The coin tree logs of those blocks' receipts, by block hash
         // (coinLogsOf), read when a scan's coin tree has rolled over.
@@ -1386,6 +1395,7 @@ export function createFlow({
     logTopicsHere ??= {
       commit: here(COMMIT_RECEIPT_TAG),
       reveal: here(REVEAL_RECEIPT_TAG),
+      policyReveal: here(POLICY_REVEAL_RECEIPT_TAG),
     };
     return logTopicsHere;
   }
@@ -1394,6 +1404,7 @@ export function createFlow({
     logTopics ??= {
       commit: await topic(COMMIT_RECEIPT_TAG),
       reveal: await topic(REVEAL_RECEIPT_TAG),
+      policyReveal: await topic(POLICY_REVEAL_RECEIPT_TAG),
     };
     return logTopics;
   }
@@ -1426,13 +1437,55 @@ export function createFlow({
   // `hc.receipts` and the block's coin tree logs in `hc.coinLogs`. A block
   // already held is not asked for again. Anything the endpoint does not
   // return, returns malformed or returns against the header is refused.
-  async function holdReceipts(hc, blocks) {
+  // Fetches and hash-chain-verifies headers 0 .. hc.startHeight - 1 anchored to
+  // startBlock.parentHash (and genesisHash) when running from a pinned start,
+  // without running RandomX PoW on pre-pin headers. Cached on hc for the session.
+  async function ensurePrePinHeaders(hc, startBlock) {
+    if (hc.startHeight === 0) return [];
+    const wantParent = toHex(startBlock.parentHash);
+    if (hc.prePinHeaders && hc.prePinHeaders.length === hc.startHeight && toHex(hc.prePinHeaders.at(-1).hash) === wantParent) {
+      return hc.prePinHeaders;
+    }
+    const prePin = [];
+    for (let base = 0; base < hc.startHeight; base += CHAIN_BATCH) {
+      const end = Math.min(hc.startHeight, base + CHAIN_BATCH);
+      const batch = await Promise.all(Array.from({ length: end - base }, (_, i) => fetchHeader(base + i)));
+      for (const { header, rlp } of batch) {
+        const computed = toHex(keccak256(rlp));
+        if (computed !== toHex(header.hash)) {
+          throw receiptsRefused(`pre-pin block ${header.number} does not hash to the hash returned`);
+        }
+        prePin.push({ ...header, rlpHex: toHex(rlp) });
+      }
+    }
+    const wantGenesis = String(hc.network.genesisHash).toLowerCase();
+    if (toHex(prePin[0].hash) !== wantGenesis) {
+      throw receiptsRefused("pre-pin block 0 does not match this network's genesis hash");
+    }
+    for (let i = 1; i < prePin.length; i += 1) {
+      if (toHex(prePin[i].parentHash) !== toHex(prePin[i - 1].hash)) {
+        throw receiptsRefused(`pre-pin block ${i} does not follow block ${i - 1}`);
+      }
+    }
+    if (toHex(prePin.at(-1).hash) !== wantParent) {
+      throw receiptsRefused(`pinned start block ${hc.startHeight} does not follow pre-pin block ${hc.startHeight - 1}`);
+    }
+    hc.prePinHeaders = prePin;
+    return prePin;
+  }
+
+  async function holdReceipts(hc, blocks, { skipEmpty = false } = {}) {
     const missing = blocks.filter((block) => !hc.receipts.has(toHex(block.hash)));
     for (let i = 0; i < missing.length; i += CHAIN_BATCH) {
       const part = missing.slice(i, i + CHAIN_BATCH);
       const fetched = [];
       const logs = [];
       for (const block of part) {
+        if (skipEmpty && block.receiptsRoot && toHex(block.receiptsRoot) === EMPTY_RECEIPTS_ROOT) {
+          fetched.push({ header: fromHex(block.rlpHex), receipts: [] });
+          logs.push([]);
+          continue;
+        }
         let list;
         try {
           list = await rpc.call("eth_getBlockReceipts", [toHex(block.hash)]);
@@ -1512,13 +1565,18 @@ export function createFlow({
     if (start === undefined) {
       throw receiptsRefused(`the start of the page's chain, block ${hc.startHeight}, cannot be placed in the endpoint's coin tree`);
     }
+    const prePin = await ensurePrePinHeaders(hc, blocks[0]);
+    if (prePin.length > 0) await holdReceipts(hc, prePin, { skipEmpty: true });
     await holdReceipts(hc, blocks);
-    const markerBlocks = markerAnchor.number - hc.startHeight + 1;
-    if (markerBlocks < 1) throw receiptsRefused(`the markers were read at block ${markerAnchor.number}, below the chain's start`);
-    const fromGenesis = hc.startHeight === 0;
+    const allBlocks = prePin.length > 0 ? [...prePin, ...blocks] : blocks;
+    const markerBlocks = markerAnchor.number + 1;
+    if (markerBlocks < 1 || markerBlocks > allBlocks.length) {
+      throw receiptsRefused(`the markers were read at block ${markerAnchor.number}, outside the verified chain`);
+    }
+    const fromGenesis = true;
     let spent;
     try {
-      const blockRecords = blocks.map((block) => hc.coinLogs.get(toHex(block.hash)).map((log) => coinRecord(log, topicsHere())));
+      const blockRecords = allBlocks.map((block) => hc.coinLogs.get(toHex(block.hash)).map((log) => coinRecord(log, topicsHere())));
       spent = heldMarkers(blockRecords, markerBlocks);
     } catch (err) {
       throw receiptsRefused(err.message);
@@ -1527,11 +1585,11 @@ export function createFlow({
       const [tree] = trees;
       try {
         await prover.request("receiptsCheck", {
-          hashes: blocks.map((block) => block.hash),
+          hashes: allBlocks.map((block) => block.hash),
           fromGenesis,
-          start: start.count,
-          records: tree.records.slice(start.count * (32 + NOTE_BYTES)),
-          salts: tree.salts.slice(start.count),
+          start: 0,
+          records: tree.records,
+          salts: tree.salts,
           markerBlocks,
           markers: spent,
         });
@@ -1539,16 +1597,24 @@ export function createFlow({
         if (isWorkerTimeout(err)) throw err;
         throw receiptsRefused(err.message);
       }
-      return { commitsByAmount: commitAmounts(hc, blocks), spent, blocks };
+      return { commitsByAmount: commitAmounts(hc, allBlocks), spent, blocks: allBlocks };
     }
     const topics = await coinLogTopics();
     try {
-      const blockRecords = blocks.map((block) => hc.coinLogs.get(toHex(block.hash)).map((log) => coinRecord(log, topics)));
-      checkTreesAgainstReceipts({ trees, blockRecords, start, treeLeaves, markerBlocks, fromGenesis, markers: spent });
+      const blockRecords = allBlocks.map((block) => hc.coinLogs.get(toHex(block.hash)).map((log) => coinRecord(log, topics)));
+      checkTreesAgainstReceipts({
+        trees,
+        blockRecords,
+        start: { treeIndex: 0, count: 0 },
+        treeLeaves,
+        markerBlocks,
+        fromGenesis,
+        markers: spent,
+      });
     } catch (err) {
       throw receiptsRefused(err.message);
     }
-    return { commitsByAmount: commitAmounts(hc, blocks), spent, blocks };
+    return { commitsByAmount: commitAmounts(hc, allBlocks), spent, blocks: allBlocks };
   }
 
   // How many commits of each amount `v` the coin tree logs of `blocks`' receipts
@@ -1606,8 +1672,9 @@ export function createFlow({
         real = { treeIndex, position: coin.position, block: blocks[at] };
       }
     }
-    const numbers = blockSets.blocksFor(id, { first: hc.startHeight, last: tip.number, real: real && real.block.number });
-    await holdReceipts(hc, numbers.map((n) => blocks[n - hc.startHeight]));
+    const firstHeight = blocks[0].number;
+    const numbers = blockSets.blocksFor(id, { first: firstHeight, last: tip.number, real: real && real.block.number });
+    await holdReceipts(hc, numbers.map((n) => blocks[n - firstHeight]));
     if (real === null) return;
     const { treeIndex, position, block } = real;
     try {
@@ -1689,35 +1756,20 @@ export function createFlow({
     const settledPlace = settledAt === null ? null : places[settledAt];
     const settledLeaves = settledPlace === null ? tree.leaves : trees[settledPlace.treeIndex].leaves.slice(0, settledPlace.count * 32);
     progress("looking for the key's coins");
-    // By the note buckets of the key's own lookup tags first (buckets.mjs),
-    // as of the tip the pages were read at, each entry cross-checked against
-    // the pages; by the full page scan when the endpoint does not serve
-    // buckets (remembered for it), refuses a bucket read, or serves a bucket
-    // that is malformed or disagrees with the pages. Either way the scan's
-    // coins come wholly from one restore, never partly from each. Then the
-    // highest-numbered coin found is checked against the receipts of its own
-    // block, asked for with decoys (checkHighestCoin).
-    let found = null;
-    if (!bucketless.has(rpc.url)) {
-      try {
-        found = await restoreTreesByBuckets({ prover, rpc, anchorHash: chain.tip.hash, key, chainId: chain.chainId, trees, spent });
-      } catch (err) {
-        if (Number(err?.code) === METHOD_NOT_FOUND) bucketless.add(rpc.url);
-      }
-    }
-    if (found === null) {
-      found = [];
-      for (const t of trees) {
-        const restored = await prover.request("restore", {
-          chainId: chain.chainId,
-          key,
-          records: t.records,
-          salts: t.salts,
-          markers: spent,
-          treeIndex: t.treeIndex,
-        });
-        found.push(...restored.found);
-      }
+    // All coin tree pages have already been downloaded and verified locally in
+    // readTrees() and checkReceipts(), so restore directly from the local pages
+    // without issuing key-derived ghost_getNoteBucket RPC queries.
+    const found = [];
+    for (const t of trees) {
+      const restored = await prover.request("restore", {
+        chainId: chain.chainId,
+        key,
+        records: t.records,
+        salts: t.salts,
+        markers: spent,
+        treeIndex: t.treeIndex,
+      });
+      found.push(...restored.found);
     }
     await checkHighestCoin(chain, trees, placeOf, blocks, found);
     return { chain, trees, tree, rootHeaders, rootCounts, prefixRoots, settledAt, settledLeaves, fee, found, commitsByAmount };

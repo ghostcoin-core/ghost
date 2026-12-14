@@ -174,6 +174,7 @@ const ui = {
       $("approve-title").textContent = "Rescue: move the whole balance";
       row(list, "From", summary.from ?? "your first account (unlock to sign with it)");
       row(list, "Signed with", "the rescue key (scheme 0x0004)");
+      row(list, "Nonce", summary.nonce);
       row(list, "Balance", `${summary.balance} SPECTER`);
       row(list, "Amount moved", `${summary.amount} SPECTER`);
       row(list, "Maximum fee", `${summary.maxFee} SPECTER`);
@@ -182,6 +183,7 @@ const ui = {
       $("approve-title").textContent = "Guard commit: a new coin under your stop card";
       row(list, "From", summary.from ?? "your first account (unlock to sign with it)");
       row(list, "Scheme", summary.scheme ?? "known once unlocked");
+      row(list, "Nonce", summary.nonce);
       row(list, "Amount", `${summary.amount} SPECTER`);
       row(list, "Maximum fee", `${summary.maxFee} SPECTER`);
       row(list, "Commit entry", summary.to);
@@ -197,6 +199,8 @@ const ui = {
       row(list, "To", summary.recipient);
       row(list, "Left in the key", `${summary.remainder} SPECTER`);
       row(list, "Left under", summary.remainderRule === "guard" ? "a new Guard rule of your stop card" : "no rule: a plain coin");
+      row(list, "Tree root", summary.treeRoot);
+      row(list, "Tree leaves", String(summary.treeLeaves));
       row(list, "Chain id", summary.chainId);
     } else if (summary.kind === "guardWordsOnly") {
       $("approve-title").textContent = "Guard: words-only spend";
@@ -205,13 +209,23 @@ const ui = {
       row(list, "Fee", `${summary.fee} SPECTER`);
       row(list, "Paid after the hold (72 hours) to", summary.recipient);
       row(list, "Cost of a cancel", `${summary.actionCost} SPECTER`);
+      row(list, "Tree root", summary.treeRoot);
+      row(list, "Tree leaves", String(summary.treeLeaves));
       row(list, "During the hold", "the coin's stop card can cancel this spend");
       row(list, "Chain id", summary.chainId);
     } else {
-      $("approve-title").textContent = "Sign a transaction";
+      const TX_LABELS = {
+        transfer: "Plain transfer",
+        coinCommit: "Coin commit (Vanish)",
+        keyRegistration: "Account key registration",
+        guardRelease: "Guard slot release",
+      };
+      $("approve-title").textContent = TX_LABELS[summary.txKind] ?? "Sign a transaction";
+      row(list, "Type", TX_LABELS[summary.txKind] ?? summary.txKind);
       row(list, "From", summary.from ?? "your first account (unlock to sign with it)");
       row(list, "Scheme", summary.scheme ?? "known once unlocked");
       row(list, "Rescue key", summary.rescueKey === null ? "known once unlocked" : summary.rescueKey ? "yes" : "no");
+      row(list, "Nonce", summary.nonce);
       row(list, "Amount", `${summary.amount} SPECTER`);
       row(list, "Maximum fee", `${summary.maxFee} SPECTER`);
       row(list, "To", summary.to);
@@ -238,6 +252,7 @@ const ui = {
       reject: () => {
         take("approve-destination");
         take("approve-stop");
+        take("approve-password");
         return null;
       },
     });

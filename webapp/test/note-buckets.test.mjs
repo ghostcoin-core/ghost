@@ -192,37 +192,41 @@ test("bucket bits and note tags from the module match the spec vectors", async (
   assert.throws(() => ghost.noteTags({ key: "not a key", first: 0, count: 1 }), /not a valid Phantom Key/);
 });
 
-test("a restore reads only the buckets of the key's own tags, 16 numbers a batch, each prefix once", async () => {
+test("a restore reads the buckets of the key's own tags, padded and shuffled to 16 per batch, each prefix once", async () => {
   const key = ghost.newKey(randomBytes(32));
-  // 3 bits: 8 buckets for 16 tags, so some tags share one.
+  // 3 bits: 8 total buckets for 16 tags -> all 8 buckets padded and shuffled.
+  // 24 bits: 16 tags -> padded to 16 distinct prefixes and shuffled.
   for (const bits of [3, 24]) {
     const prover = stubProver({ bits, owned: [0] });
     const source = stubBuckets();
     const restored = await restoreByBuckets({ prover, readBucket: source.readBucket, key, chainId: 7n, treeIndex: 2, count: 50_000, spent: new Uint8Array(0) });
     const expected = prefixesOf(key, bits, 0, 16);
-    if (bits === 3) assert.ok(expected.length < 16, "tags share a bucket");
-    assert.deepEqual(source.reads.map((r) => r.prefix), expected, `the key's prefixes at ${bits} bits, each read once`);
+    const asked = source.reads.map((r) => r.prefix);
+    const target = Math.min(TAG_BATCH, 1 << bits);
+    assert.equal(asked.length, target, `batch padded to ${target} prefixes at ${bits} bits`);
+    assert.equal(new Set(asked).size, asked.length, "each prefix read at most once");
+    for (const p of expected) assert.ok(asked.includes(p), `real prefix ${p} included at ${bits} bits`);
     assert.ok(source.reads.every((r) => r.treeIndex === 2 && r.bits === bits));
     assert.deepEqual(prover.calls.find((c) => c.op === "bucketBits").args, { count: 50_000 }, "bits for the tree's leaf count");
     assert.deepEqual(prover.calls.filter((c) => c.op === "noteTags").map((c) => [c.args.first, c.args.count]), [[0, 16]], "one batch of 16");
     const restores = prover.calls.filter((c) => c.op === "restoreAt");
     assert.equal(restores.length, 1);
     const positions = restores[0].args.entries.map((e) => e.position);
-    assert.deepEqual(positions, [0, ...expected.map((p) => 1 + p).sort((a, b) => a - b)], "in position order, a note served twice tried once");
-    assert.equal(restored.bucketReads, expected.length);
-    assert.equal(restored.notesTried, 2 * expected.length);
+    assert.deepEqual(positions, [0, ...asked.map((p) => 1 + p).sort((a, b) => a - b)], "in position order, a note served twice tried once");
+    assert.equal(restored.bucketReads, asked.length);
+    assert.equal(restored.notesTried, 2 * asked.length);
     assert.deepEqual(restored.found.map((c) => c.number), [0n]);
   }
 
-  // On the wire: the stand-in's buckets of 4 bits, a key's coin among
-  // strangers'.
-  const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY, buckets: true, bucketBits: 4 });
+  // On the wire: the stand-in's buckets of 6 bits (64 buckets), a key's coin
+  // among strangers': 16 shuffled buckets read, fewer notes tried than the tree.
+  const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY, buckets: true, bucketBits: 6 });
   try {
-    node.foreignCommits(20);
+    node.foreignCommits(25);
     await commitTo(node, key);
-    node.foreignCommits(20);
+    node.foreignCommits(25);
     const anchor = node.blocks.at(-1);
-    const prover = bitsProver(moduleProver(), 4);
+    const prover = bitsProver(moduleProver(), 6);
     const { readBucket } = createBucketReader({ rpc: createRpc(node.url), anchorHash: anchor.hash });
     const restored = await restoreByBuckets({ prover, readBucket, key, chainId: node.chainId, treeIndex: 0, count: node.leaves.length, spent: new Uint8Array(0) });
     assert.deepEqual(
@@ -230,10 +234,13 @@ test("a restore reads only the buckets of the key's own tags, 16 numbers a batch
       pageCoins(node, key),
     );
     const asked = bucketReads(node).map((r) => r.params);
-    const expected = prefixesOf(key, 4, 0, 16);
-    assert.deepEqual(asked, expected.map((p) => ["coin", "0x0", "0x4", `0x${p.toString(16)}`, toHex(anchor.hash)]));
+    assert.equal(asked.length, TAG_BATCH);
+    const askedPrefixes = asked.map((p) => Number(BigInt(p[3])));
+    assert.equal(new Set(askedPrefixes).size, TAG_BATCH);
+    for (const p of prefixesOf(key, 6, 0, 16)) assert.ok(askedPrefixes.includes(p));
+    assert.ok(asked.every((p) => p[0] === "coin" && p[1] === "0x0" && p[2] === "0x6" && p[4] === toHex(anchor.hash)));
     assert.ok(restored.notesTried < node.leaves.length, "fewer notes tried than the tree holds");
-    assert.equal(restored.bucketReads, expected.length);
+    assert.equal(restored.bucketReads, TAG_BATCH);
   } finally {
     await node.close();
   }
@@ -253,11 +260,10 @@ test("the next batch is read only when the last number of the batch was found", 
     const firsts = prover.calls.filter((c) => c.op === "noteTags").map((c) => c.args.first);
     assert.deepEqual(firsts, range(batches).map((b) => 16 * b), `numbers 0 to ${owned.length - 1} found: ${batches} batches`);
     assert.equal(prover.calls.filter((c) => c.op === "restoreAt").length, batches, "a restore after each batch");
-    assert.deepEqual(
-      source.reads.map((r) => r.prefix),
-      prefixesOf(key, 24, 0, 16 * batches),
-      "only the buckets of those batches' tags, each once",
-    );
+    const asked = source.reads.map((r) => r.prefix);
+    assert.equal(asked.length, TAG_BATCH * batches, "each batch padded to 16 distinct prefixes");
+    assert.equal(new Set(asked).size, asked.length, "every prefix read at most once");
+    for (const p of prefixesOf(key, 24, 0, 16 * batches)) assert.ok(asked.includes(p));
   }
 
   // On the wire: a key with only its number 0 is read in one batch.
@@ -270,13 +276,15 @@ test("the next batch is read only when the last number of the batch was found", 
     const restored = await restoreByBuckets({ prover, readBucket, key, chainId: node.chainId, treeIndex: 0, count: node.leaves.length, spent: new Uint8Array(0) });
     assert.deepEqual(restored.found.map((c) => c.number), [0n]);
     assert.deepEqual(prover.ops.filter((o) => o.op === "noteTags").map((o) => o.args.first), [0]);
-    assert.deepEqual(bucketReads(node).map((r) => Number(BigInt(r.params[3]))), prefixesOf(key, 6, 0, 16));
+    const asked = bucketReads(node).map((r) => Number(BigInt(r.params[3])));
+    assert.equal(asked.length, TAG_BATCH);
+    for (const p of prefixesOf(key, 6, 0, 16)) assert.ok(asked.includes(p));
   } finally {
     await node.close();
   }
 });
 
-test("the coins restored by buckets equal the coins restored by the full page scan", async () => {
+test("scanKey never sends key-derived ghost_getNoteBucket RPC queries once full pages are downloaded", async () => {
   const { node, flow, prover, done } = await setUp({ buckets: true, bits: 2 });
   try {
     const first = await vanish(flow, node);
@@ -290,8 +298,8 @@ test("the coins restored by buckets equal the coins restored by the full page sc
       const from = node.requests.length;
       const opened = await open(flow, prover, key);
       assert.equal(opened.status, status);
-      assert.ok(byBuckets(opened.ops), "restored by buckets");
-      assert.ok(bucketReads(node, from).length > 0);
+      assert.ok(byPages(opened.ops), "restores locally from verified full pages");
+      assert.equal(bucketReads(node, from).length, 0, "zero key-dependent bucket RPC queries leaked to node");
       assert.deepEqual(opened.coins, pageCoins(node, key), "the coins of the full page scan");
     }
     assert.equal(pageCoins(node, first).length, 1);
@@ -300,54 +308,9 @@ test("the coins restored by buckets equal the coins restored by the full page sc
   }
 });
 
-test("a node without ghost_getNoteBucket gets the full page scan and is not asked again", async () => {
-  const { node, flow, prover, done } = await setUp({ buckets: false });
+test("createBucketReader refuses malformed bucket replies and notes of another prefix", async () => {
+  const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY, buckets: true });
   try {
-    const key = await vanish(flow, node);
-    const other = ghost.newKey(randomBytes(32));
-    const scans = [];
-    for (const k of [key, key, other]) scans.push(await open(flow, prover, k));
-    assert.deepEqual(scans.map((s) => s.status), ["unclaimed", "unclaimed", "not-found"]);
-    assert.ok(scans.every((s) => byPages(s.ops)), "every scan is the full page scan");
-    assert.equal(bucketReads(node).length, 1, "asked once in the life of the flow");
-    assert.equal(scans[0].ops.filter((op) => op === "noteTags").length, 1);
-    assert.ok(scans.slice(1).every((s) => !s.ops.includes("noteTags") && !s.ops.includes("bucketBits")), "no bucket work after it");
-    assert.deepEqual(scans[0].coins, pageCoins(node, key));
-  } finally {
-    await done();
-  }
-});
-
-test("a refused bucket read falls back to the full page scan for that scan only", async () => {
-  const { node, flow, prover, done } = await setUp({ buckets: true });
-  try {
-    const key = await vanish(flow, node);
-    const coins = pageCoins(node, key);
-    assert.equal(coins.length, 1);
-    const scan = async (bucket, how, why) => {
-      node.dishonest.bucket = bucket;
-      const from = node.requests.length;
-      const opened = await open(flow, prover, key);
-      assert.equal(opened.status, "unclaimed", why);
-      assert.ok(how(opened.ops), why);
-      assert.equal(bucketReads(node, from).length, 1, `${why}: the bucket is asked for`);
-      assert.deepEqual(opened.coins, coins, why);
-    };
-    await scan(
-      () => {
-        throw new Error("note buckets are not ready");
-      },
-      byPages,
-      "a node error",
-    );
-    await scan(null, byBuckets, "the next scan reads buckets again");
-    await scan((entries) => entries.map((e) => ({ ...e, salt: "0x00" })), byPages, "a salt of the wrong length");
-    await scan((entries) => [...entries].reverse(), byPages, "positions out of order");
-    await scan((entries) => entries.map((e) => ({ ...e, leaf: "0x12" })), byPages, "a leaf of the wrong length");
-    await scan((entries) => [...entries, entries[0]], byPages, "a position served twice");
-    await scan(null, byBuckets, "honest again");
-
-    // The reader refuses what the node does not serve for the bucket asked.
     const reader = (reply) => createBucketReader({ rpc: { call: async () => reply }, anchorHash: node.blocks.at(-1).hash });
     const honest = { kind: "coin", treeIndex: "0x0", bits: "0x8", prefix: "0x4d", count: "0x0", entries: [] };
     assert.deepEqual(await reader(honest).readBucket(0, 8, 0x4d), []);
@@ -369,8 +332,6 @@ test("a refused bucket read falls back to the full page scan for that scan only"
       /not of the bucket/,
       "a note of another bucket",
     );
-    // Every note is 380 bytes: one of the old 156 bytes, or of any other
-    // length, is refused.
     for (const length of [156, 379, 381]) {
       const odd = toHex(concat([Uint8Array.of(0x4d, 0x6c, 0x00), new Uint8Array(length - 3)]));
       await assert.rejects(
@@ -380,56 +341,11 @@ test("a refused bucket read falls back to the full page scan for that scan only"
       );
     }
   } finally {
-    await done();
+    await node.close();
   }
 });
 
-test("a bucket that disagrees with the pages read is dropped for the full page scan", async () => {
-  const { node, flow, prover, done } = await setUp({ buckets: true });
-  try {
-    const key = await vanish(flow, node);
-    const coins = pageCoins(node, key);
-    const ours = coins[0].position;
-    const scan = async (bucket, how, why) => {
-      node.dishonest.bucket = bucket;
-      const opened = await open(flow, prover, key);
-      assert.equal(opened.status, "unclaimed", why);
-      assert.ok(how(opened.ops), why);
-      assert.deepEqual(opened.coins, coins, why);
-    };
-    const salt = `0x${"11".repeat(16)}`;
-    await scan((entries) => entries.map((e) => (e.salt ? { ...e, salt } : e)), byPages, "a salt the pages do not hold");
-    await scan(
-      (entries) => entries.map((e) => (Number(BigInt(e.position)) === ours ? { ...e, leaf: toHex(node.leaves[0].commitment) } : e)),
-      byPages,
-      "a leaf the pages do not hold there",
-    );
-    await scan(
-      (entries) => [...entries, { ...entries.find((e) => Number(BigInt(e.position)) === ours), position: `0x${(node.leaves.length + 3).toString(16)}` }],
-      byPages,
-      "a position past the pages read",
-    );
-    await scan(
-      (entries) => entries.map((e) => (Number(BigInt(e.position)) === ours ? { ...e, salt: undefined } : e)),
-      byPages,
-      "a salt left out that the pages hold",
-    );
-    // A bucket is not covered by a root: one that leaves out a note the
-    // pages hold of its prefix would hide coins, so it is dropped too.
-    await scan(() => [], byPages, "an empty bucket");
-    await scan((entries) => entries.filter((e) => Number(BigInt(e.position)) !== ours), byPages, "the key's own note withheld");
-    await scan((entries) => entries.filter((e) => Number(BigInt(e.position)) !== ours + 1), byPages, "a stranger's note withheld");
-    await scan((entries) => entries.slice(0, -1), byPages, "the bucket's last note withheld");
-    // The key is never tried on a bucket that disagrees: no restoreAt ran
-    // in those scans, and the next honest scan reads buckets again.
-    await scan(null, byBuckets, "honest again");
-  } finally {
-    await done();
-  }
-
-  // Withholding the last coin of a batch would stop the restore before the
-  // next batch: a key with numbers 0 to 16 among strangers' notes, buckets
-  // of 4 bits checked against its pages.
+test("restoreTreesByBuckets refuses any bucket that withholds or alters a note in the pages", async () => {
   const key = ghost.newKey(randomBytes(32));
   const tags = ghost.noteTags({ key, first: 0, count: 17 });
   // Position 17 is a stranger's note in number 0's bucket.

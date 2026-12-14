@@ -9,7 +9,8 @@
 use ghost_client::hash::k;
 use ghost_client::receipts::{
     check_block_receipts, check_leaves, check_markers, receipts_root, CheckedBlock, CoinRecord, ReceiptError,
-    COIN_TREE_ACCOUNT, REVEAL_LOG_BYTES, REVEAL_V2_LOG_BYTES, TAG_REVEAL_RECEIPT,
+    COIN_TREE_ACCOUNT, POLICY_REVEAL_LOG_BYTES, REVEAL_LOG_BYTES, REVEAL_V2_LOG_BYTES, TAG_POLICY_REVEAL_RECEIPT,
+    TAG_REVEAL_RECEIPT,
 };
 use ghost_client::{
     encrypt_note, restore_coins, Amount, Capsule, Commitment, Current, Marker, NoteContents, PhantomKey, Rule, Salt,
@@ -195,4 +196,81 @@ fn a_reveal_log_off_its_layout_is_refused() {
             "case {i} is refused"
         );
     }
+}
+
+#[test]
+fn a_policy_reveal_log_is_verified_and_feeds_leaves_and_markers() {
+    assert_eq!(TAG_POLICY_REVEAL_RECEIPT, "ghost/policy-reveal-receipt/v1");
+    assert_eq!(POLICY_REVEAL_LOG_BYTES, 504);
+
+    let key = PhantomKey::parse(DIGITS).unwrap();
+    let mut rng = StdRng::seed_from_u64(504);
+    let value = Amount::new(2_000_000_000).unwrap();
+    let commit = key.salted_coin_commit(0, value, Rule::EMPTY, &mut rng).unwrap();
+    let note = encrypt_note(
+        &key.note_key(),
+        CHAIN_ID,
+        &commit.commitment,
+        &NoteContents::salted_coin(0, value, Rule::EMPTY, commit.salt),
+        &Capsule::empty(),
+        &mut rng,
+    );
+    let left = Amount::new(500_000_000).unwrap();
+    let rem_salt = Salt::from_bytes([0x61; SALT_BYTES]);
+    let remainder = key.coin_commit_with_salt(1, left, Rule::EMPTY, rem_salt).unwrap();
+    let rem_note = encrypt_note(
+        &key.note_key(),
+        CHAIN_ID,
+        &remainder.commitment,
+        &NoteContents::salted_coin(1, left, Rule::EMPTY, rem_salt),
+        &Capsule::empty(),
+        &mut rng,
+    );
+    let policy_addr = [0x47; 20];
+    let out_word = [0x02; 32];
+    let instr_word = [0x99; 32];
+    let policy_data = [
+        &0u32.to_be_bytes()[..],
+        &1u32.to_be_bytes(),
+        remainder.commitment.as_bytes(),
+        &rem_note,
+        &policy_addr,
+        &out_word,
+        &instr_word,
+    ]
+    .concat();
+    assert_eq!(policy_data.len(), POLICY_REVEAL_LOG_BYTES);
+
+    let policy_topic = k(TAG_POLICY_REVEAL_RECEIPT, &[]);
+    let marker = *commit.marker.as_bytes();
+    let receipts = vec![
+        receipt(&[log(&[k("ghost/commit-receipt/v1", &[])], &commit_data(0, &commit.commitment, &note, &commit.salt))]),
+        {
+            let body = rlp_list(&[
+                rlp_uint(1),
+                rlp_uint(50_000),
+                rlp_bytes(&[0u8; 256]),
+                rlp_list(&[log(&[policy_topic, marker], &policy_data)]),
+            ]);
+            [vec![0x53], body].concat()
+        },
+    ];
+    let block = check(&receipts).expect("policy reveal receipt checks");
+    assert_eq!(block.records().len(), 2);
+    let run = vec![
+        TreeLeaf { commitment: commit.commitment, note, salt: Some(commit.salt) },
+        TreeLeaf { commitment: remainder.commitment, note: rem_note, salt: None },
+    ];
+    assert_eq!(check_leaves(&[block.clone()], 0, 0, &run), Ok(()));
+    assert_eq!(check_markers(&[block], &[commit.marker]), Ok(()));
+
+    // Wrong length or wrong topic count is refused.
+    assert!(matches!(
+        check(&[receipt(&[log(&[policy_topic, marker], &policy_data[1..])])]),
+        Err(ReceiptError::CoinLog { .. })
+    ));
+    assert!(matches!(
+        check(&[receipt(&[log(&[policy_topic], &policy_data)])]),
+        Err(ReceiptError::CoinLog { .. })
+    ));
 }

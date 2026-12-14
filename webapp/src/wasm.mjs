@@ -140,7 +140,7 @@ export function saltRecord(salt) {
 // Ghost Guard (lib.rs, mod guard). A Guard policy is { address, codehash }
 // (20 and 32 bytes): they are not final, so the caller gives them.
 export const GUARD_SLOT_WORDS = 15;
-export const GUARD_CANCEL_CALLDATA_BYTES = 432;
+export const GUARD_CANCEL_CALLDATA_BYTES = 516;
 // The warning flags ghost_guard_check and ghost_guard_restore write.
 const WARN_HANDED_OVER = 1;
 const WARN_SLOT_TOO_SMALL = 2;
@@ -796,7 +796,7 @@ export class Ghost {
   // The stop card's cancel of the slot `marker` opened (`slot`: its fifteen
   // words): `stopRoot` (null is refused: the words alone cannot cancel), the
   // new coin's guard secret from `walletWords` and `guardIndex`, and the new
-  // key. Returns the new coin, the 432-byte calldata and the 0x54 envelope.
+  // key. Returns the new coin, the 516-byte ABI calldata and the 0x54 envelope.
   guardCancel(a) {
     const input = guardPolicy(new Input().u64(a.chainId).bytes(a.domain, 32), a.policy).bytes(a.marker, 32);
     stopRoot(slotWords(input, a.slot), a.stopRoot).textOrBytes(a.walletWords).u32(a.guardIndex ?? 0).text(a.newKey);

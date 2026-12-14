@@ -171,7 +171,13 @@ impl Chain {
     fn recommit(&mut self, calldata: &[u8; CANCEL_CALLDATA_BYTES], settled: Amount) -> u32 {
         let f: [u8; 32] = calldata[4..36].try_into().unwrap();
         let salt: [u8; 16] = calldata[36..52].try_into().unwrap();
-        let note: [u8; NOTE_BYTES] = calldata[52..].try_into().unwrap();
+        assert!(calldata[52..68].iter().all(|&b| b == 0));
+        assert_eq!(calldata[68..99], [0u8; 31]);
+        assert_eq!(calldata[99], 0x60);
+        assert_eq!(calldata[100..130], [0u8; 30]);
+        assert_eq!(calldata[130..132], (NOTE_BYTES as u16).to_be_bytes());
+        let note: [u8; NOTE_BYTES] = calldata[132..132 + NOTE_BYTES].try_into().unwrap();
+        assert_eq!(calldata[132 + NOTE_BYTES..], [0u8; 4]);
         let leaf = coin_commitment_v2(&f, &settled.to_bytes());
         self.push(Commitment::from_bytes(leaf), note, Some(Salt::from_bytes(salt)))
     }
@@ -536,15 +542,21 @@ fn the_cancel_signs_the_exact_new_coin_and_restore_finds_it() {
     assert_eq!(cancel.statement, statement);
     verify_know_action(&guard_chain().action_params(), &statement, &cancel.proof).unwrap();
 
-    // The calldata: the selector, F_new, salt_new, note_new; 432 bytes.
-    assert_eq!(cancel.calldata.len(), 432);
+    // The calldata: Solidity ABI encoding of cancel(bytes32,bytes16,bytes); 516 bytes.
+    assert_eq!(cancel.calldata.len(), 516);
     assert_eq!(&cancel.calldata[..4], &CANCEL_SELECTOR);
     let settled = amount(s.slot.remaining.wei() - terms.debit.wei());
     let rescue = parse(&s.rescue);
     let expected = rescue.coin_commit_with_rule(0, settled, cancel.new_rule.rule(), cancel.new_coin.salt);
     assert_eq!(&cancel.calldata[4..36], expected.fingerprint.as_bytes());
     assert_eq!(&cancel.calldata[36..52], cancel.new_coin.salt.as_bytes());
-    assert_eq!(&cancel.calldata[52..], &cancel.new_coin.note[..]);
+    assert!(cancel.calldata[52..68].iter().all(|&b| b == 0));
+    assert_eq!(&cancel.calldata[68..99], &[0u8; 31]);
+    assert_eq!(cancel.calldata[99], 0x60);
+    assert_eq!(&cancel.calldata[100..130], &[0u8; 30]);
+    assert_eq!(&cancel.calldata[130..132], &(NOTE_BYTES as u16).to_be_bytes());
+    assert_eq!(&cancel.calldata[132..512], &cancel.new_coin.note[..]);
+    assert_eq!(&cancel.calldata[512..516], &[0u8; 4]);
     assert_eq!(cancel.new_coin.commitment, expected.commitment);
     assert_eq!(cancel.new_coin.amount, settled);
 
@@ -572,9 +584,9 @@ fn the_cancel_signs_the_exact_new_coin_and_restore_finds_it() {
     assert_eq!(&p[50..82], &s.slot.remaining.to_bytes());
     assert_eq!(&p[82..114], &terms.debit.to_bytes());
     assert_eq!(&p[114..122], &terms.expiry.to_be_bytes());
-    assert_eq!(&p[122..124], &432u16.to_be_bytes());
-    assert_eq!(&p[124..556], &cancel.calldata[..]);
-    assert!(p[556..1148].iter().all(|&b| b == 0));
+    assert_eq!(&p[122..124], &516u16.to_be_bytes());
+    assert_eq!(&p[124..640], &cancel.calldata[..]);
+    assert!(p[640..1148].iter().all(|&b| b == 0));
     let proof = cancel.proof.as_bytes();
     assert_eq!(&p[1148..1148 + proof.len()], proof);
     assert!(p[1148 + proof.len()..].iter().all(|&b| b == 0));
@@ -1048,5 +1060,5 @@ fn the_guard_policy_is_a_parameter_and_never_a_reserved_address() {
     let same = capsule(&[], *c.override_hash(), *c.action_tag(), *c.action_salt());
     assert!(GuardRule::from_capsule(&policy(), &same).unwrap() == rule);
     assert_eq!(GuardRule::from_capsule(&policy(), &Capsule::empty()).err(), Some(GuardError::NotAGuardCoin));
-    assert_eq!(CANCEL_CALLDATA_BYTES, 432);
+    assert_eq!(CANCEL_CALLDATA_BYTES, 516);
 }

@@ -11,6 +11,23 @@ export const WEBAPP_ORIGINS = Object.freeze(["https://app.specter.cash", "https:
 // The launch id is added by the change that launches it.
 export const CHAIN_IDS = Object.freeze([6777972n, 7777001n]);
 
+// Pinned genesis hashes for public networks (matching webapp/src/header.mjs
+// NETWORKS). On a pinned chain, any signing or Guard request carrying another
+// genesisHash is refused before any screen.
+export const GENESIS_HASHES = Object.freeze({
+  6777972: "0x55e21eefc811cd2a463619c39284ded25eec129124ce02a6326f864bcc3e03eb",
+});
+
+// Consensus header-chain parameters for pinned public networks (matching
+// webapp/src/header.mjs NETWORKS), used by the wallet's embedded WASM
+// verifier to authenticate Guard coin tree roots against PoW headers.
+export const NETWORK_PARAMS = Object.freeze({
+  6777972: Object.freeze({ blockTime: 30, halfLife: 3600, startDifficulty: 16384, minDifficulty: 4096, futureDrift: 30 }),
+});
+
+// System account for PQ key registration (ghost-node GhostKeyRegistryAccount).
+export const KEY_REGISTRY_ACCOUNT = "0x67686f737400000000000000000000000000000b";
+
 // Ghost Guard, by chain id (as a decimal string). The wallet trusts these and
 // nothing an app sends: a Guard commit goes only to the chain's coin commit
 // entry, and the wallet makes, spends and names Guard coins only of the

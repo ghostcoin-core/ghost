@@ -65,6 +65,8 @@ pub const TAG_COMMIT_RECEIPT: &str = "ghost/commit-receipt/v1";
 /// Tag of the first topic of a reveal log, of either version: the data
 /// length tells a version 1 log from a version 2 one.
 pub const TAG_REVEAL_RECEIPT: &str = "ghost/reveal-receipt/v1";
+/// Tag of the first topic of a policy reveal log (type `0x53`).
+pub const TAG_POLICY_REVEAL_RECEIPT: &str = "ghost/policy-reveal-receipt/v1";
 /// Data bytes of a salted (version 2) commit log, the only commit log read:
 /// tree index, position, leaf, `v`, note, then the commitment's salt.
 pub const SALTED_COMMIT_LOG_BYTES: usize = 4 + 4 + 32 + 32 + NOTE_BYTES + SALT_BYTES;
@@ -80,6 +82,11 @@ const _: () = assert!(REVEAL_LOG_BYTES == 248);
 pub const REVEAL_V2_LOG_BYTES: usize = 4 + 4 + 32 + NOTE_BYTES + 20 + 32;
 
 const _: () = assert!(REVEAL_V2_LOG_BYTES == 472);
+/// Data bytes of the log of a policy reveal (`0x53`): tree index, position,
+/// remainder, the 380-byte remainder note, policy address, out, instr.
+pub const POLICY_REVEAL_LOG_BYTES: usize = 4 + 4 + 32 + NOTE_BYTES + 20 + 32 + 32;
+
+const _: () = assert!(POLICY_REVEAL_LOG_BYTES == 504);
 /// The root of an empty trie: Keccak-256 of the RLP of the empty string.
 pub const EMPTY_ROOT: [u8; 32] = [
     0x56, 0xe8, 0x1f, 0x17, 0x1b, 0xcc, 0x55, 0xa6, 0xff, 0x83, 0x45, 0xe6, 0x92, 0xc0, 0xf8, 0x6e,
@@ -433,6 +440,25 @@ fn coin_record(topics: &[[u8; 32]], data: &[u8]) -> Result<CoinRecord, &'static 
             remainder: AppendedLeaf { note, ..remainder },
             marker: Marker::from_bytes(topics[1]),
             recipient,
+            out,
+        })
+    } else if *first == k(TAG_POLICY_REVEAL_RECEIPT, &[]) {
+        if topics.len() != 2 {
+            return Err("a policy reveal log does not have exactly two topics");
+        }
+        if data.len() != POLICY_REVEAL_LOG_BYTES {
+            return Err("a policy reveal log's data is not its length");
+        }
+        let mut data = Fields(data);
+        let remainder = data.appended_head();
+        let note = data.take();
+        let policy = data.take();
+        let out = data.take();
+        let _instr: [u8; 32] = data.take();
+        Ok(CoinRecord::Reveal {
+            remainder: AppendedLeaf { note, ..remainder },
+            marker: Marker::from_bytes(topics[1]),
+            recipient: policy,
             out,
         })
     } else {

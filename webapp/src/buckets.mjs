@@ -41,24 +41,82 @@ export function tagPrefix(tag, bits) {
   return ((tag[0] << 16) | (tag[1] << 8) | tag[2]) >>> (MAX_BUCKET_BITS - bits);
 }
 
+function randomUint32(random) {
+  const bytes = random(4);
+  return ((bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3]) >>> 0;
+}
+
+function shuffleInPlace(list, random) {
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const j = randomUint32(random) % (i + 1);
+    const tmp = list[i];
+    list[i] = list[j];
+    list[j] = tmp;
+  }
+}
+
 // Restores the key's coins in coin tree `treeIndex` of `count` leaves at
 // the anchor from the buckets of the key's own lookup tags, as
 // restore_coins_by_tags does. `readBucket(treeIndex, bits, prefix)` gives a
 // bucket's entries [{ position, leaf, note, salt }]; `spent` holds the spent
-// markers (32 bytes each). Returns the coins `found` (restoreAt's, in
-// position order), the `entries` read (in position order, each once), the
+// markers (32 bytes each). To avoid leaking tag sequence order or collision
+// counts to the bucket server, each batch pads distinct prefixes with decoy
+// buckets up to min(TAG_BATCH, remaining unread buckets) and shuffles the
+// batch's read order before querying. Returns the coins `found` (restoreAt's,
+// in position order), the `entries` read (in position order, each once), the
 // `bucketReads` (one per distinct prefix) and the `notesTried` (the sum of
 // the lengths of the buckets read).
-export async function restoreByBuckets({ prover, readBucket, key, chainId, treeIndex, count, spent }) {
+export async function restoreByBuckets({
+  prover,
+  readBucket,
+  key,
+  chainId,
+  treeIndex,
+  count,
+  spent,
+  random = (n) => crypto.getRandomValues(new Uint8Array(n)),
+}) {
   const { bits } = await prover.request("bucketBits", { count });
+  const totalBuckets = 1 << bits;
   const read = new Set();
   const byContent = new Map();
   let notesTried = 0;
   for (let first = 0; ; first += TAG_BATCH) {
     const { tags } = await prover.request("noteTags", { key, first, count: TAG_BATCH });
+    const batch = [];
+    const batchSet = new Set();
     for (const tag of tags) {
       const prefix = tagPrefix(tag, bits);
-      if (read.has(prefix)) continue;
+      if (read.has(prefix) || batchSet.has(prefix)) continue;
+      batchSet.add(prefix);
+      batch.push(prefix);
+    }
+    // Pad batch with random unread decoy prefixes when bits > 0 so collision
+    // counts do not leak, then shuffle so tag sequence order does not leak.
+    const target = Math.min(TAG_BATCH, totalBuckets - read.size);
+    if (bits > 0 && batch.length < target) {
+      if (totalBuckets - read.size <= TAG_BATCH * 4) {
+        const unread = [];
+        for (let p = 0; p < totalBuckets; p += 1) {
+          if (!read.has(p) && !batchSet.has(p)) unread.push(p);
+        }
+        shuffleInPlace(unread, random);
+        for (const decoy of unread) {
+          if (batch.length >= target) break;
+          batchSet.add(decoy);
+          batch.push(decoy);
+        }
+      } else {
+        while (batch.length < target) {
+          const decoy = randomUint32(random) & (totalBuckets - 1);
+          if (read.has(decoy) || batchSet.has(decoy)) continue;
+          batchSet.add(decoy);
+          batch.push(decoy);
+        }
+      }
+    }
+    shuffleInPlace(batch, random);
+    for (const prefix of batch) {
       read.add(prefix);
       const bucket = await readBucket(treeIndex, bits, prefix);
       notesTried += bucket.length;
