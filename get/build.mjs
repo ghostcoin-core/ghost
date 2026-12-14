@@ -21,7 +21,7 @@
 // Usage: node get/build.mjs [out]   (out defaults to get/dist)
 
 import { createPublicKey, verify } from "node:crypto";
-import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -103,9 +103,43 @@ export function signedBy(key, data, sig) {
   return verify(null, data, key, sig);
 }
 
+// Validates GET_RELEASE_URL when set: must be HTTPS on github.com pointing
+// at a release download path (exact tag or latest), never a branch or raw host.
+export function releaseUrlForEnv(raw) {
+  if (!raw) return RELEASE_URL;
+  const trimmed = raw.replace(/\/+$/, "");
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error(`invalid release URL: ${raw}`);
+  }
+  if (parsed.protocol !== "https:") throw new Error(`the release URL must be https: ${raw}`);
+  if (parsed.hostname !== "github.com") throw new Error(`the release URL host must be github.com: ${raw}`);
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  const isTagged = parts.length === 5 && parts[2] === "releases" && parts[3] === "download" && !parts.includes("..");
+  const isLatest = parts.length === 4 && parts[2] === "releases" && parts[3] === "latest";
+  const isLatestDownload = parts.length === 5 && parts[2] === "releases" && parts[3] === "latest" && parts[4] === "download";
+  if (!(isTagged || isLatest || isLatestDownload)) {
+    throw new Error(`the release URL must be a GitHub release download URL: ${raw}`);
+  }
+  return trimmed;
+}
+
+// Ensures a passive static file path under `root` is a regular file (never a
+// symlink) before reading it into the build output.
+async function readRegularFile(root, relPath, encoding) {
+  const full = join(root, relPath);
+  const st = await lstat(full);
+  if (st.isSymbolicLink() || !st.isFile()) {
+    throw new Error(`refusing non-regular file in page directory: ${relPath}`);
+  }
+  return readFile(full, encoding);
+}
+
 // Reads and checks every script, then writes the site. Nothing is written
 // until every script has passed; on any failure out is removed.
-export async function build({ release, publicKey, out, log = () => {} }) {
+export async function build({ release, publicKey, out, pageDir = here, log = () => {} }) {
   const staging = `${out}.partial`;
   try {
     const key = typeof publicKey === "string" ? loadPublicKey(publicKey) : publicKey;
@@ -130,8 +164,12 @@ export async function build({ release, publicKey, out, log = () => {} }) {
     const ready = served.filter((s) => s.published).map((s) => s.ready);
     await rm(staging, { recursive: true, force: true });
     await mkdir(join(staging, "src"), { recursive: true });
+    const srcStat = await lstat(join(pageDir, "src"));
+    if (srcStat.isSymbolicLink() || !srcStat.isDirectory()) {
+      throw new Error("refusing non-directory src in page directory");
+    }
     for (const file of PAGE_FILES) {
-      let text = await readFile(join(here, file), "utf8");
+      let text = await readRegularFile(pageDir, file, "utf8");
       if (file === "index.html") {
         if (text.split(READY_PLACEHOLDER).length !== 2) {
           throw new Error(`index.html must carry ${READY_PLACEHOLDER} exactly once`);
@@ -140,10 +178,15 @@ export async function build({ release, publicKey, out, log = () => {} }) {
       }
       await writeFile(join(staging, file), text);
     }
+    const fontRoot = join(pageDir, FONT_DIR);
+    const fontStat = await lstat(fontRoot);
+    if (fontStat.isSymbolicLink() || !fontStat.isDirectory()) {
+      throw new Error(`refusing non-directory ${FONT_DIR} in page directory`);
+    }
     await mkdir(join(staging, FONT_DIR));
-    for (const entry of await readdir(join(here, FONT_DIR), { withFileTypes: true })) {
-      if (!entry.isFile()) continue;
-      await writeFile(join(staging, FONT_DIR, entry.name), await readFile(join(here, FONT_DIR, entry.name)));
+    for (const entry of await readdir(fontRoot, { withFileTypes: true })) {
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
+      await writeFile(join(staging, FONT_DIR, entry.name), await readRegularFile(fontRoot, entry.name));
     }
     for (const s of served) await writeFile(join(staging, s.serve), s.bytes);
 
@@ -159,11 +202,13 @@ export async function build({ release, publicKey, out, log = () => {} }) {
 
 async function main() {
   const out = process.argv[2] ? resolve(process.argv[2]) : join(here, "dist");
+  const pageDir = process.env.GET_PAGE_DIR ? resolve(process.env.GET_PAGE_DIR) : here;
+  const keyFile = process.env.GET_RELEASE_KEY_FILE ? resolve(process.env.GET_RELEASE_KEY_FILE) : join(here, "release-key.pub");
   const dir = process.env.GET_RELEASE_DIR;
-  const release = dir ? releaseFromDir(resolve(dir)) : releaseFromUrl();
   try {
-    const publicKey = await readFile(join(here, "release-key.pub"), "utf8");
-    const { ready } = await build({ release, publicKey, out, log: (line) => console.log(line) });
+    const release = dir ? releaseFromDir(resolve(dir)) : releaseFromUrl(releaseUrlForEnv(process.env.GET_RELEASE_URL));
+    const publicKey = await readFile(keyFile, "utf8");
+    const { ready } = await build({ release, publicKey, out, pageDir, log: (line) => console.log(line) });
     console.log(`built ${out} (published: ${ready.join(" ")})`);
   } catch (err) {
     await rm(out, { recursive: true, force: true });

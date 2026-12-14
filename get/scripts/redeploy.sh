@@ -30,6 +30,11 @@
 #                         (with NOTIFY_SUBJECT set) once per (tag, get_commit) failure
 set -euo pipefail
 
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+TRUSTED_GET_DIR="${TRUSTED_GET_DIR:-$(cd -- "$SCRIPT_DIR/.." && pwd -P)}"
+RELEASE_KEY_FILE="${RELEASE_KEY_FILE:-$TRUSTED_GET_DIR/release-key.pub}"
+ALLOW_DOWNGRADE="${ALLOW_DOWNGRADE:-0}"
+
 NODE_REPO="${NODE_REPO:-ghostcoin-core/ghost-node}"
 SITE_REPO="${SITE_REPO:-ghostcoin-core/ghost}"
 SITE_REPO_URL="${SITE_REPO_URL:-https://github.com/$SITE_REPO.git}"
@@ -45,6 +50,7 @@ POLL_ATTEMPTS="${POLL_ATTEMPTS:-24}"
 POLL_INTERVAL_SECONDS="${POLL_INTERVAL_SECONDS:-5}"
 
 SEMVER_PART='(0|[1-9][0-9]{0,2})'
+SEMVER_RE="^v${SEMVER_PART}\.${SEMVER_PART}\.${SEMVER_PART}$"
 TAG_RE="^(v${SEMVER_PART}\.${SEMVER_PART}\.${SEMVER_PART}|build-[A-Za-z0-9._-]+)$"
 SHA_RE='^[0-9a-f]{40}$'
 
@@ -107,6 +113,51 @@ log() {
 is_valid_tag() {
   local tag="${1:-}"
   [[ $tag =~ $TAG_RE && $tag != v0.0.0 ]]
+}
+
+is_semver_tag() {
+  local tag="${1:-}"
+  [[ $tag =~ $SEMVER_RE && $tag != v0.0.0 ]]
+}
+
+# Returns 0 iff candidate ($1) is not a downgrade relative to current ($2).
+# Semver tags are compared numerically; legacy build-* tags may upgrade to
+# semver, never vice versa; two build-<N>-* tags compare their build numbers.
+version_gte() {
+  local cand="${1:-}" cur="${2:-}"
+  if [[ "$cand" == "$cur" ]]; then
+    return 0
+  fi
+  if is_semver_tag "$cand" && is_semver_tag "$cur"; then
+    local c_maj c_min c_pat o_maj o_min o_pat
+    IFS=. read -r c_maj c_min c_pat <<<"${cand#v}"
+    IFS=. read -r o_maj o_min o_pat <<<"${cur#v}"
+    if (( 10#$c_maj != 10#$o_maj )); then
+      (( 10#$c_maj > 10#$o_maj ))
+      return
+    fi
+    if (( 10#$c_min != 10#$o_min )); then
+      (( 10#$c_min > 10#$o_min ))
+      return
+    fi
+    (( 10#$c_pat >= 10#$o_pat ))
+    return
+  fi
+  if is_semver_tag "$cand" && [[ "$cur" == build-* ]]; then
+    return 0
+  fi
+  if [[ "$cand" == build-* ]] && is_semver_tag "$cur"; then
+    return 1
+  fi
+  if [[ "$cand" =~ ^build-([0-9]+)- ]]; then
+    local cn="${BASH_REMATCH[1]}"
+    if [[ "$cur" =~ ^build-([0-9]+)- ]]; then
+      local on="${BASH_REMATCH[1]}"
+      (( 10#$cn >= 10#$on ))
+      return
+    fi
+  fi
+  return 1
 }
 
 latest_tag() {
@@ -271,7 +322,7 @@ main() {
     fi
   fi
 
-  local latest live deployed_get cfg_err reason reasons site deploy commit built_get built vercel_token url mismatch
+  local latest live deployed_get cfg_err reason reasons site deploy dist commit built_get built vercel_token url mismatch release_url
   main_get=""
   fail_key="unknown"
 
@@ -283,6 +334,10 @@ main() {
   deployed_get=$(deployed_get_commit)
 
   if [[ $mode == check ]]; then
+    if [[ $ALLOW_DOWNGRADE != 1 ]] && ! version_gte "$latest" "$live"; then
+      log "downgrade refused: live installer pins $live, latest release is $latest"
+      exit 1
+    fi
     if [[ $live != "$latest" ]]; then
       log "stale: live installer pins $live, latest release is $latest"
       exit 1
@@ -295,9 +350,17 @@ main() {
     exit 0
   fi
 
+  if [[ $ALLOW_DOWNGRADE != 1 ]] && ! version_gte "$latest" "$live"; then
+    fail "refusing downgrade: live installer pins $live, latest release is $latest (set ALLOW_DOWNGRADE=1 to override)" "$latest"
+  fi
+
   if ! cfg_err=$(require_deploy_config 2>&1); then
     fail "$cfg_err" "$latest"
   fi
+  vercel_token=$(resolve_vercel_token) || fail "could not read Vercel deploy token" "$latest"
+  # Keep the deploy token out of every child process environment except the
+  # single vercel deploy invocation below.
+  unset VERCEL_TOKEN VERCEL_TOKEN_FILE
 
   if [[ $live == "$latest" && $deployed_get == "$main_get" && $mode != force ]]; then
     log "up to date: live installer pins $latest; get/ commit ${main_get:0:12} is deployed"
@@ -314,6 +377,13 @@ main() {
     exit 1
   fi
 
+  [[ -f "$TRUSTED_GET_DIR/build.mjs" && ! -L "$TRUSTED_GET_DIR/build.mjs" ]] \
+    || fail "trusted local build.mjs is missing: $TRUSTED_GET_DIR/build.mjs" "$latest"
+  [[ -f "$RELEASE_KEY_FILE" && ! -L "$RELEASE_KEY_FILE" ]] \
+    || fail "trusted local release-key.pub is missing: $RELEASE_KEY_FILE" "$latest"
+  [[ -f "$TRUSTED_GET_DIR/vercel/config.json" && ! -L "$TRUSTED_GET_DIR/vercel/config.json" ]] \
+    || fail "trusted local vercel/config.json is missing: $TRUSTED_GET_DIR/vercel/config.json" "$latest"
+
   reason=()
   [[ $live != "$latest" ]] && reason+=("live installer pins $live, latest release is $latest")
   [[ $deployed_get != "$main_get" ]] && reason+=("deployed get/ commit ${deployed_get:0:12}, main has ${main_get:0:12}")
@@ -324,38 +394,40 @@ main() {
   trap cleanup EXIT
   work=$(mktemp -d "${TMPDIR:-/tmp}/ghost-get-redeploy.XXXXXX")
   site="$work/ghost"
+  dist="$work/dist"
   deploy="$work/deploy"
 
   # Full history without old blobs, so the last commit touching get/ can be read.
+  # Never execute code or read trust roots from this clone; treat it strictly
+  # as passive page data.
   git clone --quiet --filter=blob:none --single-branch --branch main "$SITE_REPO_URL" "$site" >&2 \
     || fail "git clone of $SITE_REPO main failed" "$latest"
   commit=$(git -C "$site" rev-parse --short=12 HEAD)
   built_get=$(git -C "$site" log -1 --format=%H -- get)
   [[ $built_get =~ $SHA_RE ]] || fail "could not read the last get/ commit in the clone of $SITE_REPO main $commit" "$latest"
 
-  ( cd "$site" && node --test get/test/*.test.mjs ) >"$work/test.log" 2>&1 \
-    || fail "get tests failed on $SITE_REPO main $commit: $(tail -n 20 "$work/test.log")" "$latest"
-
-  ( cd "$site" && node get/build.mjs ) >"$work/build.log" 2>&1 \
+  # Pin the release download URL to the exact validated tag rather than floating
+  # releases/latest/download, and run the trusted local builder + pinned key.
+  release_url="https://github.com/$NODE_REPO/releases/download/$latest"
+  (
+    GET_PAGE_DIR="$site/get" \
+    GET_RELEASE_KEY_FILE="$RELEASE_KEY_FILE" \
+    GET_RELEASE_URL="$release_url" \
+    node "$TRUSTED_GET_DIR/build.mjs" "$dist"
+  ) >"$work/build.log" 2>&1 \
     || fail "get build failed on $SITE_REPO main $commit: $(tail -n 20 "$work/build.log")" "$latest"
 
-  # build.mjs reads releases/latest/download, so a release published since
-  # latest_tag() ran can land here; accept it only if it is now the latest.
-  built=$(pinned_tag "$site/get/dist/install.sh") || fail "the built install.sh pins no release tag" "$latest"
-  if [[ $built != "$latest" ]]; then
-    latest=$(latest_tag) || fail "could not re-read the latest release tag" "$latest"
-    [[ $built == "$latest" ]] || fail "the built install.sh pins $built but the latest release is $latest" "$latest"
-  fi
+  built=$(pinned_tag "$dist/install.sh") || fail "the built install.sh pins no release tag" "$latest"
+  [[ $built == "$latest" ]] || fail "the built install.sh pins $built but the requested release is $latest" "$latest"
 
   mkdir -p "$deploy/.vercel"
   printf '{"orgId":"%s","projectId":"%s"}\n' "$VERCEL_ORG_ID" "$VERCEL_PROJECT_ID" >"$deploy/.vercel/project.json" \
     || fail "could not write the Vercel project link" "$latest"
   mkdir -p "$deploy/.vercel/output/static"
-  cp -R "$site/get/dist/." "$deploy/.vercel/output/static/"
-  cp "$site/get/vercel/config.json" "$deploy/.vercel/output/config.json"
+  cp -R "$dist/." "$deploy/.vercel/output/static/"
+  cp "$TRUSTED_GET_DIR/vercel/config.json" "$deploy/.vercel/output/config.json"
 
-  vercel_token=$(resolve_vercel_token) || fail "could not read Vercel deploy token" "$latest"
-  ( cd "$deploy" && VERCEL_ORG_ID="$VERCEL_ORG_ID" VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID" vercel deploy --prebuilt --prod --yes --token "$vercel_token" ) >"$work/deploy.log" 2>&1 \
+  ( cd "$deploy" && VERCEL_ORG_ID="$VERCEL_ORG_ID" VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID" VERCEL_TOKEN="$vercel_token" vercel deploy --prebuilt --prod --yes ) >"$work/deploy.log" 2>&1 \
     || fail "vercel deploy failed: $(tail -n 20 "$work/deploy.log")" "$latest"
   url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app' "$work/deploy.log" | tail -n1 || true)
 
@@ -363,7 +435,7 @@ main() {
   local attempt
   for (( attempt = 1; attempt <= POLL_ATTEMPTS; attempt++ )); do
     live=$(pinned_tag "$SITE_URL" 2>/dev/null || true)
-    mismatch=$(served_mismatch "$site/get/dist" 2>/dev/null || echo "(fetch failed)")
+    mismatch=$(served_mismatch "$dist" 2>/dev/null || echo "(fetch failed)")
     [[ $live == "$latest" && -z $mismatch ]] && break
     sleep "$POLL_INTERVAL_SECONDS"
   done
