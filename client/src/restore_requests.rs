@@ -408,13 +408,32 @@ impl<S: LookupSource + ?Sized, R: CryptoRng + ?Sized> Sender<'_, S, R> {
     }
 }
 
+/// Default maximum number of fixed-plan sessions [`restore_requests_walking_tags`]
+/// will run to walk past front-run decoy leaves sharing the same lookup tag.
+pub const DEFAULT_TAG_WALK_SESSIONS: usize = 16;
+
+/// Result of [`restore_requests_walking_tags`]: walks past any decoy leaves
+/// carrying a copied lookup tag at earlier positions, running full fixed-plan
+/// sessions so server-visible query shape stays uniform.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TagWalkResult {
+    /// Every fixed-plan session executed, in order (at least 1 when `max_sessions >= 1`).
+    pub sessions: Vec<RestoreRequests>,
+    /// The final session's probe outcome.
+    pub probed: Probed,
+    /// Decrypted, commitment-verified note contents of the found coin if one authenticated.
+    pub verified_note: Option<NoteContents>,
+    /// `(tag, position)` decoy candidates skipped because their note did not authenticate.
+    pub skipped: Vec<(LookupTag, u64)>,
+}
+
 /// The hint for `tag` in a bucket answer: the entry carrying it with the
-/// lowest position (a copy of a public tag is appended after the original).
-fn hint_for(answer: &Answer, tag: &LookupTag) -> Option<LookupHint> {
+/// lowest position not listed in `excluded`.
+fn hint_for_excluding(answer: &Answer, tag: &LookupTag, excluded: &[(LookupTag, u64)]) -> Option<LookupHint> {
     match answer {
         Answer::LookupHints(hints) => hints
             .iter()
-            .filter(|hint| &hint.tag == tag)
+            .filter(|hint| &hint.tag == tag && !excluded.contains(&(*tag, hint.position)))
             .min_by_key(|hint| hint.position)
             .copied(),
         _ => None,
@@ -464,12 +483,13 @@ fn read_note(note_key: &NoteKey, chain_id: u64, leaf: &Commitment, note: &[u8; N
 fn probe<S: LookupSource + ?Sized, R: CryptoRng + ?Sized>(
     sender: &mut Sender<'_, S, R>,
     tag_of: &dyn Fn(u64) -> LookupTag,
+    excluded: &[(LookupTag, u64)],
 ) -> (Probed, Option<LookupHint>) {
     let buckets = sender.source.records(Database::LookupHints);
     let ask = |sender: &mut Sender<'_, S, R>, number: u64| {
         let tag = tag_of(number);
         let answer = sender.send(QueryKind::Probe, Some(hint_bucket(&tag, buckets)));
-        (hint_for(answer, &tag), low_hint_for(answer, &tag))
+        (hint_for_excluding(answer, &tag, excluded), low_hint_for(answer, &tag))
     };
 
     let (first, low) = ask(sender, 0);
@@ -535,6 +555,23 @@ where
     S: LookupSource + ?Sized,
     R: CryptoRng + ?Sized,
 {
+    restore_requests_excluding(key, chain_id, &[], source, rng)
+}
+
+/// Like [`restore_requests`], skipping any `(tag, position)` decoy candidates
+/// already known not to open under `key`. Preserves the exact [`QUERIES`]-query
+/// fixed plan.
+pub fn restore_requests_excluding<S, R>(
+    key: &PhantomKey,
+    chain_id: u64,
+    excluded: &[(LookupTag, u64)],
+    source: &mut S,
+    rng: &mut R,
+) -> RestoreRequests
+where
+    S: LookupSource + ?Sized,
+    R: CryptoRng + ?Sized,
+{
     let key_bytes = key.key_bytes();
     let note_key = key_bytes.note_key();
     let tag_of = |number: u64| lookup_tag(&note_key, number);
@@ -545,7 +582,7 @@ where
         rng,
         exchanges: Vec::with_capacity(QUERIES),
     };
-    let (probed, absent_low) = probe(&mut sender, &tag_of);
+    let (probed, absent_low) = probe(&mut sender, &tag_of, excluded);
 
     let found = match probed {
         Probed::Found { number, position } => Some((number, position)),
@@ -599,5 +636,86 @@ where
     RestoreRequests {
         probed,
         exchanges: sender.exchanges,
+    }
+}
+
+/// Checks whether a single session's fetched note and coin leaf at `position`
+/// decrypt under `key` and match the leaf commitment for `number`.
+fn verified_coin_note(
+    key: &PhantomKey,
+    chain_id: u64,
+    session: &RestoreRequests,
+    number: u64,
+    position: u64,
+) -> Option<NoteContents> {
+    let note_bytes = match &session.exchange(QueryKind::Note)?.answer {
+        Answer::Note(bytes) => <[u8; NOTE_BYTES]>::try_from(bytes.as_slice()).ok()?,
+        _ => return None,
+    };
+    let leaf_bytes = match &session.exchange(QueryKind::CoinLeaves)?.answer {
+        Answer::Leaves(leaves) => *leaves.get((position % MINIPAGE_LEAVES) as usize)?,
+        _ => return None,
+    };
+    let leaf = Commitment::from_bytes(leaf_bytes);
+    let contents = read_note(&key.note_key(), chain_id, &leaf, &note_bytes)?;
+    if contents.type_tag != COIN_V2 || contents.number != number {
+        return None;
+    }
+    let expected = key.coin_commit_with_rule(number, contents.amount, contents.rule, contents.salt);
+    (expected.commitment == leaf).then_some(contents)
+}
+
+/// Runs fixed-plan PIR restore sessions while walking past any front-run decoy
+/// leaves that reuse a visible lookup tag at earlier positions.
+///
+/// Each session sends the exact [`QUERIES`]-query fixed plan. Whenever the
+/// highest probed `(number, position)` fails note decryption or commitment
+/// verification, `(tag(number), position)` is recorded in `skipped` and the
+/// next session excludes it so subsequent entries sharing the same tag are
+/// reached, up to `max_sessions`.
+pub fn restore_requests_walking_tags<S, R>(
+    key: &PhantomKey,
+    chain_id: u64,
+    max_sessions: usize,
+    source: &mut S,
+    rng: &mut R,
+) -> TagWalkResult
+where
+    S: LookupSource + ?Sized,
+    R: CryptoRng + ?Sized,
+{
+    let limit = max_sessions.max(1);
+    let note_key = key.note_key();
+    let mut skipped: Vec<(LookupTag, u64)> = Vec::new();
+    let mut sessions = Vec::new();
+    let mut probed = Probed::Nothing;
+    let mut verified_note = None;
+
+    for _ in 0..limit {
+        let session = restore_requests_excluding(key, chain_id, &skipped, source, rng);
+        probed = session.probed;
+        match probed {
+            Probed::Found { number, position } => {
+                if let Some(contents) = verified_coin_note(key, chain_id, &session, number, position) {
+                    verified_note = Some(contents);
+                    sessions.push(session);
+                    break;
+                }
+                let tag = lookup_tag(&note_key, number);
+                skipped.push((tag, position));
+                sessions.push(session);
+            }
+            Probed::Nothing | Probed::BeyondLimit => {
+                sessions.push(session);
+                break;
+            }
+        }
+    }
+
+    TagWalkResult {
+        sessions,
+        probed,
+        verified_note,
+        skipped,
     }
 }

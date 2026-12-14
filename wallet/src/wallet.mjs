@@ -27,8 +27,8 @@
 // commit, shown) in the wallet, never taken from the app.
 
 import { concat, toHex, toQuantity, word } from "../../webapp/src/bytes.mjs";
-import { LEAF_RECORD_BYTES, SALT_BYTES } from "../../webapp/src/wasm.mjs";
-import { CHAIN_IDS, COMMIT_ENTRIES, GUARD_POLICIES } from "./config.mjs";
+import { LEAF_RECORD_BYTES, NOTE_BYTES, SALT_BYTES } from "../../webapp/src/wasm.mjs";
+import { CHAIN_IDS, COMMIT_ENTRIES, GENESIS_HASHES, GUARD_POLICIES, KEY_REGISTRY_ACCOUNT, NETWORK_PARAMS } from "./config.mjs";
 
 export const GET_ACCOUNT = "ghost_getAccount";
 export const SIGN_TRANSACTION = "ghost_signTransaction";
@@ -99,13 +99,28 @@ const ROOM_FIELDS = ["filledLeaves", "leavesPerBlock"];
 const GUARD_COMMIT_FIELDS = ["chainId", "genesisHash", "nonce", "maxPriorityFeePerGas", "maxFeePerGas", "gasLimit", "to", "value", ...ROOM_FIELDS, "baseFee"];
 const GUARD_SPEND_FIELDS = ["chainId", "genesisHash", ...TREE_FIELDS, "recipient", "out", "fee", "remainder", ...ROOM_FIELDS];
 const GUARD_WORDS_ONLY_FIELDS = ["chainId", "genesisHash", ...TREE_FIELDS, "recipient", "fee", "baseFee"];
+const GUARD_SPEND_OPTIONAL = ["coinTreeRoot", "anchorHeaders"];
 const GUARD_RESTORE_FIELDS = ["chainId", "treeIndex", ...TREE_FIELDS];
+const GUARD_RESTORE_OPTIONAL = ["coinTreeRoot", "anchorHeaders"];
 
-// What the wallet trusts for Guard, by chain id (decimal string): the coin
-// commit entry and the Guard policy { address, codehash } (0x hex). The
-// defaults are config.mjs's; only the tests give others.
-export const TRUSTED_GUARD = Object.freeze({ commitEntries: COMMIT_ENTRIES, policies: GUARD_POLICIES });
+// What the wallet trusts for Guard and chain identity, by chain id (decimal
+// string): the coin commit entry, the Guard policy { address, codehash },
+// pinned genesis hashes, and header-chain PoW parameters for public networks.
+// The defaults are config.mjs's; only the tests give others.
+export const TRUSTED_GUARD = Object.freeze({
+  commitEntries: COMMIT_ENTRIES,
+  policies: GUARD_POLICIES,
+  genesisHashes: GENESIS_HASHES,
+  networkParams: NETWORK_PARAMS,
+});
 const REMAINDER_RULES = ["plain", "guard"];
+
+// Salted coin commit payload (version 0x0003, F, salt, 380-byte note, 16-byte
+// lookup tag) and Guard.release(bytes32) calldata (selector 0x67d42a8b + marker).
+const COMMIT_DATA_BYTES = 2 + 32 + SALT_BYTES + NOTE_BYTES + 16;
+const GUARD_RELEASE_CALLDATA_BYTES = 36;
+const GUARD_RELEASE_SELECTOR = Uint8Array.of(0x67, 0xd4, 0x2a, 0x8b);
+const MIN_GUARD_SPEND_LEAVES = 2;
 
 // The account schemes (spec 09, section 5): plain ML-DSA-44, the rescue-key
 // account every new account is, and the rescue signature of the latter.
@@ -157,7 +172,7 @@ export function checkRequest(message, trust = TRUSTED_GUARD) {
     exactKeys(message, ["id", "method"], "the request");
     return { id: message.id, method: NEW_RECEIVE_ADDRESS, fields: null };
   }
-  if (message.method === RESCUE) return { id: message.id, method: RESCUE, fields: checkRescue(message) };
+  if (message.method === RESCUE) return { id: message.id, method: RESCUE, fields: checkRescue(message, trust) };
   const guard = GUARD_CHECKS[message.method];
   if (guard) {
     exactKeys(message, ["id", "method", "params"], "the request");
@@ -167,11 +182,12 @@ export function checkRequest(message, trust = TRUSTED_GUARD) {
   exactKeys(message, ["id", "method", "params"], "the request");
   const p = message.params;
   exactKeys(p, SIGN_FIELDS, "params", SIGN_OPTIONAL);
+  const chainId = chainIdField(p);
   const fields = {
     // The address that signs: account 0 when left out.
     from: Object.hasOwn(p, "from") ? bytesField(p, "from", 20) : null,
-    chainId: quantityField(p, "chainId", U64_MAX),
-    genesis: bytesField(p, "genesisHash", 32),
+    chainId,
+    genesis: genesisField(p, chainId, trust),
     nonce: quantityField(p, "nonce", U64_MAX),
     maxPriorityFeePerGas: quantityField(p, "maxPriorityFeePerGas", U256_MAX),
     maxFeePerGas: quantityField(p, "maxFeePerGas", U256_MAX),
@@ -181,29 +197,70 @@ export function checkRequest(message, trust = TRUSTED_GUARD) {
     value: quantityField(p, "value", U256_MAX),
     data: bytesField(p, "data"),
   };
-  if (!CHAIN_IDS.includes(fields.chainId)) throw refuse(`chainId ${fields.chainId} is not a network this wallet signs for`);
   if (fields.maxPriorityFeePerGas > fields.maxFeePerGas) throw refuse("maxPriorityFeePerGas is above maxFeePerGas");
+  fields.txKind = classifySignTransaction(fields, trust);
   return { id: message.id, method: SIGN_TRANSACTION, fields };
+}
+
+// Checks and classifies a ghost_signTransaction request so the wallet never
+// blind-signs arbitrary contract calldata. Allowed shapes:
+// - salted coin commit (version 0x0003, 446 bytes, non-zero F and tag, value > 0)
+//   to the chain's trusted commit entry;
+// - account key registration (value 0, empty data) to KEY_REGISTRY_ACCOUNT;
+// - Guard slot release (value 0, 36-byte release(bytes32)) to the chain's
+//   trusted Guard policy;
+// - plain value transfer (empty data) to any other address.
+function classifySignTransaction(fields, trust) {
+  const to = toHex(fields.to);
+  const entry = trustedFor(trust.commitEntries ?? COMMIT_ENTRIES, fields.chainId)?.toLowerCase();
+  if (entry && to === entry) {
+    if (fields.value === 0n) throw refuse("a coin commit must deposit more than 0 wei");
+    if (fields.data.length !== COMMIT_DATA_BYTES || fields.data[0] !== 0x00 || fields.data[1] !== 0x03) {
+      throw refuse(`data to the coin commit entry must be a ${COMMIT_DATA_BYTES}-byte 0x0003 commit payload`);
+    }
+    if (fields.data.subarray(2, 34).every((b) => b === 0)) throw refuse("commit commitment is zero");
+    if (fields.data.subarray(COMMIT_DATA_BYTES - 16).every((b) => b === 0)) throw refuse("commit lookup tag is zero");
+    return "coinCommit";
+  }
+  if (to === KEY_REGISTRY_ACCOUNT) {
+    if (fields.value !== 0n || fields.data.length !== 0) {
+      throw refuse("key registration must send 0 value and empty data");
+    }
+    return "keyRegistration";
+  }
+  const policy = trustedFor(trust.policies ?? GUARD_POLICIES, fields.chainId);
+  if (policy && to === policy.address.toLowerCase()) {
+    const okSelector = GUARD_RELEASE_SELECTOR.every((b, i) => fields.data[i] === b);
+    if (fields.value !== 0n || fields.data.length !== GUARD_RELEASE_CALLDATA_BYTES || !okSelector) {
+      throw refuse("call to the Guard policy must be release(bytes32) with 0 value");
+    }
+    if (fields.data.subarray(4, 36).every((b) => b === 0)) throw refuse("Guard release marker is zero");
+    return "guardRelease";
+  }
+  if (fields.data.length !== 0) {
+    throw refuse("arbitrary contract calldata is not supported: this wallet only signs plain transfers, coin commits, key registrations and Guard releases");
+  }
+  return "transfer";
 }
 
 // The params of ghost_rescue: a `to`, `value` or `data` is an unknown field,
 // and the balance must pay the most the gas can cost with something left
 // to move.
-function checkRescue(message) {
+function checkRescue(message, trust) {
   exactKeys(message, ["id", "method", "params"], "the request");
   const p = message.params;
   exactKeys(p, RESCUE_FIELDS, "params", SIGN_OPTIONAL);
+  const chainId = chainIdField(p);
   const fields = {
     from: Object.hasOwn(p, "from") ? bytesField(p, "from", 20) : null,
-    chainId: quantityField(p, "chainId", U64_MAX),
-    genesis: bytesField(p, "genesisHash", 32),
+    chainId,
+    genesis: genesisField(p, chainId, trust),
     nonce: quantityField(p, "nonce", U64_MAX),
     maxPriorityFeePerGas: quantityField(p, "maxPriorityFeePerGas", U256_MAX),
     maxFeePerGas: quantityField(p, "maxFeePerGas", U256_MAX),
     gasLimit: quantityField(p, "gasLimit", U64_MAX),
     balance: quantityField(p, "balance", U256_MAX),
   };
-  if (!CHAIN_IDS.includes(fields.chainId)) throw refuse(`chainId ${fields.chainId} is not a network this wallet signs for`);
   if (fields.maxPriorityFeePerGas > fields.maxFeePerGas) throw refuse("maxPriorityFeePerGas is above maxFeePerGas");
   fields.maxFee = fields.gasLimit * fields.maxFeePerGas;
   if (fields.balance <= fields.maxFee) throw refuse("balance does not cover gasLimit * maxFeePerGas with anything left to move");
@@ -215,6 +272,17 @@ function chainIdField(p) {
   const chainId = quantityField(p, "chainId", U64_MAX);
   if (!CHAIN_IDS.includes(chainId)) throw refuse(`chainId ${chainId} is not a network this wallet signs for`);
   return chainId;
+}
+
+// Checks `genesisHash` against the wallet's pinned genesis for `chainId` when
+// one is configured (every public network).
+function genesisField(p, chainId, trust) {
+  const genesis = bytesField(p, "genesisHash", 32);
+  const pinned = trustedFor(trust.genesisHashes ?? GENESIS_HASHES, chainId);
+  if (pinned && toHex(genesis) !== pinned.toLowerCase()) {
+    throw refuse(`genesisHash does not match the pinned genesis of chainId ${chainId}`);
+  }
+  return genesis;
 }
 
 // The trusted value of chain `chainId` in `table`, or undefined.
@@ -240,6 +308,56 @@ function commitEntryField(p, chainId, trust) {
   if (!entry) throw refuse(`this wallet has no trusted commit entry for chainId ${chainId}`);
   if (toHex(to) !== entry.toLowerCase()) throw refuse(`to is not the commit entry of chainId ${chainId}`);
   return to;
+}
+
+function anchorHeadersField(p) {
+  if (!Object.hasOwn(p, "anchorHeaders")) return null;
+  if (!Array.isArray(p.anchorHeaders) || p.anchorHeaders.length === 0) {
+    throw refuse("anchorHeaders must be a non-empty list of RLP headers");
+  }
+  return p.anchorHeaders.map((raw, i) => bytesField({ [`anchorHeaders[${i}]`]: raw }, `anchorHeaders[${i}]`));
+}
+
+// Extracts item 16 (`coinTreeRoot`, 32 bytes) from a canonical 23-field Ghost
+// block header RLP list (already validated by ghost_chain_start/add).
+function headerCoinTreeRoot(rlp) {
+  let at = 0;
+  function readItem() {
+    if (at >= rlp.length) throw refuse("truncated header RLP");
+    const prefix = rlp[at];
+    at += 1;
+    if (prefix < 0x80) return { list: false, data: rlp.subarray(at - 1, at) };
+    const isList = prefix >= 0xc0;
+    const base = isList ? 0xc0 : 0x80;
+    let len;
+    if (prefix <= base + 55) {
+      len = prefix - base;
+    } else {
+      const lenBytes = prefix - (base + 55);
+      if (at + lenBytes > rlp.length) throw refuse("truncated header RLP length");
+      len = 0;
+      for (let i = 0; i < lenBytes; i += 1) len = len * 256 + rlp[at + i];
+      at += lenBytes;
+    }
+    if (at + len > rlp.length) throw refuse("truncated header RLP payload");
+    const data = rlp.subarray(at, at + len);
+    at += len;
+    return { list: isList, data };
+  }
+  const outer = readItem();
+  if (!outer.list || at !== rlp.length) throw refuse("anchor header is not a single RLP list");
+  rlp = outer.data;
+  at = 0;
+  const items = [];
+  while (at < rlp.length) {
+    const item = readItem();
+    if (item.list) throw refuse("anchor header contains unexpected nested list");
+    items.push(item.data);
+  }
+  if (items.length !== 23 || items[16].length !== 32) {
+    throw refuse("anchor header does not carry a 23-field Ghost coinTreeRoot");
+  }
+  return items[16];
 }
 
 function roomField(p) {
@@ -268,7 +386,7 @@ const GUARD_CHECKS = {
     const fields = {
       from: Object.hasOwn(p, "from") ? bytesField(p, "from", 20) : null,
       chainId,
-      genesis: bytesField(p, "genesisHash", 32),
+      genesis: genesisField(p, chainId, trust),
       nonce: quantityField(p, "nonce", U64_MAX),
       maxPriorityFeePerGas: quantityField(p, "maxPriorityFeePerGas", U256_MAX),
       maxFeePerGas: quantityField(p, "maxFeePerGas", U256_MAX),
@@ -284,14 +402,20 @@ const GUARD_CHECKS = {
     return fields;
   },
   [GUARD_SPEND](p, trust) {
-    exactKeys(p, GUARD_SPEND_FIELDS, "params");
+    exactKeys(p, GUARD_SPEND_FIELDS, "params", GUARD_SPEND_OPTIONAL);
     if (!REMAINDER_RULES.includes(p.remainder)) throw refuse('remainder is not "plain" or "guard"');
     const chainId = chainIdField(p);
+    const tree = treeField(p);
+    if (tree.records.length / LEAF_RECORD_BYTES < MIN_GUARD_SPEND_LEAVES) {
+      throw refuse(`the coin tree holds fewer than ${MIN_GUARD_SPEND_LEAVES} leaves: refusing to prove a Guard spend with no anonymity set`);
+    }
     return {
       chainId,
-      domain: bytesField(p, "genesisHash", 32),
+      domain: genesisField(p, chainId, trust),
       policy: trustedPolicy(chainId, trust),
-      ...treeField(p),
+      ...tree,
+      coinTreeRoot: Object.hasOwn(p, "coinTreeRoot") ? bytesField(p, "coinTreeRoot", 32) : null,
+      anchorHeaders: anchorHeadersField(p),
       recipient: bytesField(p, "recipient", 20),
       out: quantityField(p, "out", U256_MAX),
       fee: quantityField(p, "fee", U256_MAX),
@@ -300,22 +424,35 @@ const GUARD_CHECKS = {
     };
   },
   [GUARD_WORDS_ONLY_SPEND](p, trust) {
-    exactKeys(p, GUARD_WORDS_ONLY_FIELDS, "params");
+    exactKeys(p, GUARD_WORDS_ONLY_FIELDS, "params", GUARD_SPEND_OPTIONAL);
     const chainId = chainIdField(p);
+    const tree = treeField(p);
+    if (tree.records.length / LEAF_RECORD_BYTES < MIN_GUARD_SPEND_LEAVES) {
+      throw refuse(`the coin tree holds fewer than ${MIN_GUARD_SPEND_LEAVES} leaves: refusing to prove a Guard spend with no anonymity set`);
+    }
     return {
       chainId,
-      domain: bytesField(p, "genesisHash", 32),
+      domain: genesisField(p, chainId, trust),
       policy: trustedPolicy(chainId, trust),
-      ...treeField(p),
+      ...tree,
+      coinTreeRoot: Object.hasOwn(p, "coinTreeRoot") ? bytesField(p, "coinTreeRoot", 32) : null,
+      anchorHeaders: anchorHeadersField(p),
       recipient: bytesField(p, "recipient", 20),
       fee: quantityField(p, "fee", U256_MAX),
       baseFee: quantityField(p, "baseFee", U256_MAX),
     };
   },
   [GUARD_RESTORE](p, trust) {
-    exactKeys(p, GUARD_RESTORE_FIELDS, "params");
+    exactKeys(p, GUARD_RESTORE_FIELDS, "params", GUARD_RESTORE_OPTIONAL);
     const chainId = chainIdField(p);
-    return { chainId, policy: trustedPolicy(chainId, trust), treeIndex: Number(quantityField(p, "treeIndex", 0xffffffffn)), ...treeField(p) };
+    return {
+      chainId,
+      policy: trustedPolicy(chainId, trust),
+      treeIndex: Number(quantityField(p, "treeIndex", 0xffffffffn)),
+      ...treeField(p),
+      coinTreeRoot: Object.hasOwn(p, "coinTreeRoot") ? bytesField(p, "coinTreeRoot", 32) : null,
+      anchorHeaders: anchorHeadersField(p),
+    };
   },
 };
 
@@ -611,7 +748,12 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
     // Ghost.call overwrites the 32 random bytes with zeros.
     const words = creating ? ghost.call("ghost_wallet_new", random(32)) : await restore();
     try {
-      if (creating) await backup(words);
+      if (creating) {
+        // Verify that the generated phrase round-trips cleanly through the
+        // wallet seed parser before showing or sealing it.
+        account(ghost, words, ACCOUNT_INDEX, SCHEME_RESCUE_KEY);
+        await backup(words);
+      }
       for (;;) {
         try {
           await seal(words, await chooseLock());
@@ -764,6 +906,7 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
   // with the warning of each coin that has a rule. Nothing is unlocked: the
   // words alone restore.
   async function guardRestore(f, origin) {
+    verifiedGuardTree(f);
     const key = await typedKey({ kind: "guardRestore", origin });
     const coins = guardCoins(f, key);
     await ui.showCoins(
@@ -788,10 +931,64 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
     };
   }
 
+  // Extracts the 32-byte leaf commitments from 412-byte leaf records and
+  // computes the tree root; if the caller supplied `coinTreeRoot`, verifies it
+  // matches; and whenever the network has a pinned genesis (every public
+  // network) or `anchorHeaders` is supplied, verifies the full PoW header chain
+  // from the pinned genesis in WASM and requires the anchor header's
+  // `coinTreeRoot` to equal the computed root.
+  function verifiedGuardTree(f) {
+    const count = f.records.length / LEAF_RECORD_BYTES;
+    const leaves = new Uint8Array(count * 32);
+    for (let i = 0; i < count; i += 1) {
+      leaves.set(f.records.subarray(i * LEAF_RECORD_BYTES, i * LEAF_RECORD_BYTES + 32), i * 32);
+    }
+    const treeRoot = toHex(guarded(() => ghost.treeRoots(leaves).root));
+    if (f.coinTreeRoot && treeRoot !== toHex(f.coinTreeRoot)) {
+      throw refuse("leaves do not match coinTreeRoot");
+    }
+    const pinnedGenesis = trustedFor(guard.genesisHashes ?? GENESIS_HASHES, f.chainId);
+    const params = trustedFor(guard.networkParams ?? NETWORK_PARAMS, f.chainId);
+    if (pinnedGenesis || f.anchorHeaders !== null) {
+      if (!f.anchorHeaders || f.anchorHeaders.length === 0) {
+        throw refuse("anchorHeaders are required on a pinned network to authenticate the coin tree");
+      }
+      if (!params) {
+        throw refuse(`this wallet has no PoW header parameters for chainId ${f.chainId}`);
+      }
+      const firstHash = toHex(guarded(() => ghost.keccak256(f.anchorHeaders[0])));
+      const expectedGenesis = pinnedGenesis ? pinnedGenesis.toLowerCase() : f.domain ? toHex(f.domain) : null;
+      if (expectedGenesis && firstHash !== expectedGenesis) {
+        throw refuse("anchorHeaders[0] does not match the chain's genesis hash");
+      }
+      guarded(() => ghost.chainStart({ params, start: { header: f.anchorHeaders[0] } }));
+      if (f.anchorHeaders.length > 1) {
+        const rest = f.anchorHeaders.slice(1).map((rlp) => ({
+          hash: guarded(() => ghost.keccak256(rlp)),
+          rlp,
+        }));
+        const now = Math.floor(Date.now() / 1000);
+        const added = guarded(() => ghost.chainAdd({ now, headers: rest }));
+        if (added.refused || added.adopted !== rest.length) {
+          throw refuse(`anchorHeaders failed PoW verification: ${added.refused?.reason ?? "header rejected"}`);
+        }
+        if (toHex(added.best.hash) !== toHex(rest.at(-1).hash)) {
+          throw refuse("anchorHeaders do not end at the best PoW chain tip");
+        }
+      }
+      const anchorRoot = toHex(headerCoinTreeRoot(f.anchorHeaders.at(-1)));
+      if (anchorRoot !== treeRoot) {
+        throw refuse("the coin tree root does not match the PoW-verified anchor header");
+      }
+    }
+    return { treeRoot, treeLeaves: count };
+  }
+
   // ghost_guardSpend: the normal spend of the typed key's Guard coin, with
   // the override opened by this wallet's guard secret; the remainder is
   // plain or under a new Guard rule of the stop root typed on approval.
   async function guardSpend(f, origin) {
+    const { treeRoot, treeLeaves } = verifiedGuardTree(f);
     const key = await typedKey({ kind: "guardSpend", origin });
     const coin = unspentGuardCoin(f, key);
     if (coin.amount < f.out + f.fee) throw refuse("out and fee are more than the coin holds");
@@ -804,6 +1001,8 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
       recipient: toHex(f.recipient),
       remainder: formatGhost(coin.amount - f.out - f.fee),
       remainderRule: f.remainder,
+      treeRoot,
+      treeLeaves,
       chainId: String(f.chainId),
     };
     return approved(summary, (words, approval) => {
@@ -844,6 +1043,7 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
   // into Guard's escrow slot for the recipient after the hold. It needs the
   // words alone: nothing is unlocked, no guard secret and no stop root.
   async function guardWordsOnlySpend(f, origin) {
+    const { treeRoot, treeLeaves } = verifiedGuardTree(f);
     const key = await typedKey({ kind: "guardWordsOnly", origin });
     const coin = unspentGuardCoin(f, key);
     if (coin.amount <= f.fee) throw refuse("the fee is not less than the coin holds: nothing would go to the slot");
@@ -857,6 +1057,8 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
       fee: formatGhost(f.fee),
       recipient: toHex(f.recipient),
       actionCost: formatGhost(check.actionCost),
+      treeRoot,
+      treeLeaves,
       chainId: String(f.chainId),
       warnings: warningTexts(check.warnings),
     };
@@ -938,6 +1140,7 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
         origin,
         from: named,
         scheme,
+        nonce: String(f.nonce),
         amount: formatGhost(f.value),
         maxFee: formatGhost(f.gasLimit * f.maxFeePerGas),
         to: toHex(f.to),
@@ -993,6 +1196,7 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
         kind: "rescue",
         origin,
         from: named,
+        nonce: String(f.nonce),
         balance: formatGhost(f.balance),
         amount: formatGhost(f.value),
         maxFee: formatGhost(f.maxFee),
@@ -1011,10 +1215,12 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
 
     const summary = {
       kind: "sign",
+      txKind: f.txKind,
       origin,
       from: named,
       scheme,
       rescueKey: scheme === null ? null : scheme === SCHEME_RESCUE_KEY,
+      nonce: String(f.nonce),
       amount: formatGhost(f.value),
       maxFee: formatGhost(f.gasLimit * f.maxFeePerGas),
       to: toHex(f.to),

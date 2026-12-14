@@ -308,15 +308,19 @@ test("the stop card's cancel re-commits the slot to a new key, and restore from 
   const cancel = cancelOf();
   const settled = COMMITTED - FEE - 2n * ACTION_COST;
   assert.equal(cancel.newCoin.amount, settled);
-  assert.equal(cancel.calldata.length, 432);
+  assert.equal(cancel.calldata.length, 516);
   assert.ok(equalBytes(cancel.calldata.subarray(0, 4), CANCEL_SELECTOR));
   assert.equal(cancel.envelope.length, 1 + 1_412_220);
   assert.equal(cancel.envelope[0], 0x54);
 
-  // Guard's re-commit as the escrow native does it, from the calldata alone.
+  // Guard's re-commit as the escrow native does it, from the 516-byte Solidity ABI calldata.
   const fingerprint = cancel.calldata.slice(4, 36);
   const salt = cancel.calldata.slice(36, 52);
-  const note = cancel.calldata.slice(52);
+  assert.ok(cancel.calldata.slice(52, 68).every((b) => b === 0), "bytes16 salt right-padded");
+  assert.equal(cancel.calldata[99], 0x60, "ABI offset 0x60");
+  assert.equal((cancel.calldata[130] << 8) | cancel.calldata[131], NOTE_BYTES, "ABI note length 380");
+  const note = cancel.calldata.slice(132, 132 + NOTE_BYTES);
+  assert.ok(cancel.calldata.slice(132 + NOTE_BYTES).every((b) => b === 0), "note right-padded to 32-byte word");
   const leaf = ghost.coinCommitment(fingerprint, settled, 2);
   assert.ok(equalBytes(leaf, cancel.newCoin.commitment));
   const position = push(leaf, note, salt);

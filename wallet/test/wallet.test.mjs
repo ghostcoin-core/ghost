@@ -8,7 +8,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fromHex, toHex } from "../../webapp/src/bytes.mjs";
+import { concat, fromHex, toHex } from "../../webapp/src/bytes.mjs";
+import { COMMIT_DATA_BYTES, COMMIT_DATA_VERSION } from "../../webapp/src/flow.mjs";
+import { KEY_REGISTRY_ACCOUNT } from "../src/config.mjs";
 import { PBKDF2_ITERATIONS, checkRequest, createWallet, formatGhost, vaultStore } from "../src/wallet.mjs";
 import {
   PASSWORD,
@@ -27,6 +29,7 @@ const APP = "https://app.example";
 const ghost = await loadTestGhost();
 const encoder = new TextEncoder();
 
+const COMMIT_DATA_BYTES_ARR = concat([COMMIT_DATA_VERSION, Uint8Array.from({ length: COMMIT_DATA_BYTES - 2 }, (_, i) => (i * 7 + 3) & 0xff)]);
 const PARAMS = {
   chainId: "0x76aae9",
   genesisHash: `0x${"ab".repeat(32)}`,
@@ -36,7 +39,7 @@ const PARAMS = {
   gasLimit: "0x1df78",
   to: `0x67686f7374${"0".repeat(28)}05`,
   value: "0xde0b6b3a7640000",
-  data: "0x0002ab",
+  data: toHex(COMMIT_DATA_BYTES_ARR),
 };
 const SIGN = { id: 2, method: "ghost_signTransaction", params: PARAMS };
 const ACCOUNT = { id: 1, method: "ghost_getAccount" };
@@ -189,15 +192,17 @@ test("an approved signature is the module's for the same words, fields and rando
   const summary = ui.approvals.at(-1);
   assert.deepEqual(summary, {
     kind: "sign",
+    txKind: "coinCommit",
     origin: APP,
     from: account.address,
     scheme: "0x0003",
     rescueKey: true,
+    nonce: "3",
     amount: "1",
     maxFee: formatGhost(0x1df78n * 0xb2d05e00n),
     to: PARAMS.to,
     chainId: "7777001",
-    dataBytes: 3,
+    dataBytes: COMMIT_DATA_BYTES,
   });
   assert.equal(summary.maxFee, "0.000368232");
 
@@ -220,7 +225,7 @@ test("an approved signature is the module's for the same words, fields and rando
   assert.equal(toHex(verified.to), PARAMS.to);
   assert.equal(verified.value, 10n ** 18n);
   assert.equal(verified.nonce, 3n);
-  assert.deepEqual([...verified.data], [0x00, 0x02, 0xab]);
+  assert.deepEqual(verified.data, COMMIT_DATA_BYTES_ARR);
 
   // Every decrypted buffer was overwritten with zeros once used.
   assert.ok(subtle.decrypted.length >= 2);
@@ -302,6 +307,10 @@ test("every malformed request is refused, naming the field, before any screen", 
     [sign({ ...PARAMS, value: "-0x1" }), -32602, /value is not a 0x quantity/],
     [sign({ ...PARAMS, data: "0x0" }), -32602, /data is not 0x hex bytes/],
     [sign({ ...PARAMS, data: "zz" }), -32602, /data is not 0x hex bytes/],
+    [sign({ ...PARAMS, data: "0x0002ab" }), -32602, /0x0003 commit payload/],
+    [sign({ ...PARAMS, value: "0x0" }), -32602, /must deposit more than 0 wei/],
+    [sign({ ...PARAMS, to: `0x${"44".repeat(20)}`, data: "0xdeadbeef" }), -32602, /arbitrary contract calldata is not supported/],
+    [sign({ ...PARAMS, to: KEY_REGISTRY_ACCOUNT, value: "0x1", data: "0x" }), -32602, /key registration must send 0 value/],
     [sign({ ...PARAMS, maxPriorityFeePerGas: "0xb2d05e01" }), -32602, /maxPriorityFeePerGas is above maxFeePerGas/],
   ];
   for (const name of Object.keys(PARAMS)) cases.push([sign(without(name)), -32602, new RegExp(`missing field ${name}`)]);
@@ -322,6 +331,15 @@ test("every malformed request is refused, naming the field, before any screen", 
   }
   // The well-formed request still passes the same check.
   assert.equal(checkRequest(SIGN).fields.chainId, 7777001n);
+  assert.equal(checkRequest(SIGN).fields.txKind, "coinCommit");
+  assert.equal(checkRequest({ ...SIGN, params: { ...PARAMS, to: `0x${"44".repeat(20)}`, data: "0x" } }).fields.txKind, "transfer");
+  assert.equal(checkRequest({ ...SIGN, params: { ...PARAMS, to: KEY_REGISTRY_ACCOUNT, value: "0x0", data: "0x" } }).fields.txKind, "keyRegistration");
+  const guardTrust = { commitEntries: { 7777001: PARAMS.to }, policies: { 7777001: { address: `0x${"47".repeat(20)}`, codehash: `0x${"5a".repeat(32)}` } } };
+  const releaseData = `0x67d42a8b${"11".repeat(32)}`;
+  assert.equal(
+    checkRequest({ ...SIGN, params: { ...PARAMS, to: `0x${"47".repeat(20)}`, value: "0x0", data: releaseData } }, guardTrust).fields.txKind,
+    "guardRelease",
+  );
   assert.equal(checkRequest({ ...SIGN, params: { ...PARAMS, maxPriorityFeePerGas: PARAMS.maxFeePerGas } }).id, 2);
 });
 

@@ -176,16 +176,56 @@ impl core::error::Error for SeedError {}
 pub struct WalletSeed([u8; SEED_BYTES]);
 
 impl WalletSeed {
+    /// Whether `bytes` yields a 24-word seed accepted by [`Self::from_words`]
+    /// (neither passing the Phantom Key check nor parsing as Phantom Key words).
+    fn is_valid_seed_bytes(bytes: &[u8; SEED_BYTES]) -> bool {
+        if passes_key_check(bytes, checksum(bytes)) {
+            return false;
+        }
+        let seed = Self(*bytes);
+        let words = seed.to_words();
+        let ok = Self::from_words(words.as_str()).is_ok();
+        drop(words);
+        drop(seed);
+        ok
+    }
+
     /// A new seed from the caller's secure generator. A seed whose words
     /// would also pass the Phantom Key check (about 1 draw in 256) is drawn
-    /// again, so a seed typed into a key field always fails there.
+    /// again, so a seed typed into a key field always fails there and always
+    /// round-trips through [`Self::from_words`].
     pub fn generate<R: CryptoRng + ?Sized>(rng: &mut R) -> Self {
         let mut bytes = [0u8; SEED_BYTES];
         loop {
             rng.fill_bytes(&mut bytes);
-            if !passes_key_check(&bytes, checksum(&bytes)) {
+            if Self::is_valid_seed_bytes(&bytes) {
                 return Self(bytes);
             }
+        }
+    }
+
+    /// A new seed from 32 bytes of caller-supplied entropy. Uses `bytes`
+    /// directly when its 24 words round-trip through [`Self::from_words`];
+    /// otherwise (the ~1 in 256 collision with the Phantom Key check),
+    /// deterministically resamples with SHAKE256 until valid seed bytes are
+    /// found.
+    pub fn from_entropy(mut bytes: [u8; SEED_BYTES]) -> Self {
+        if Self::is_valid_seed_bytes(&bytes) {
+            return Self(bytes);
+        }
+        let mut counter: u32 = 1;
+        loop {
+            let ctr = counter.to_be_bytes();
+            let mut candidate = crate::hash::x::<SEED_BYTES>(
+                "ghost/wallet-seed-resample/v1",
+                &[bytes.as_slice(), &ctr],
+            );
+            if Self::is_valid_seed_bytes(&candidate) {
+                wipe(&mut bytes);
+                return Self(candidate);
+            }
+            wipe(&mut candidate);
+            counter = counter.wrapping_add(1);
         }
     }
 
@@ -971,5 +1011,41 @@ mod tests {
         assert_eq!(r.bytes().unwrap(), &[0x05]);
         let mut r = rlp::Reader::new(&[0x80]);
         assert_eq!(r.uint_u128().unwrap(), 0);
+    }
+
+    #[test]
+    fn from_entropy_resamples_phantom_key_collisions_and_always_round_trips() {
+        // Find a 32-byte value whose 24-word BIP-39 phrase also parses as a
+        // valid Phantom Key (~1 in 256 draws).
+        let mut colliding = None;
+        for i in 0u32..4096 {
+            let mut raw = [0u8; SEED_BYTES];
+            raw[..4].copy_from_slice(&i.to_be_bytes());
+            let raw_words = WalletSeed::from_bytes(raw).to_words();
+            if matches!(WalletSeed::from_words(raw_words.as_str()), Err(SeedError::PhantomKey)) {
+                colliding = Some(raw);
+                break;
+            }
+        }
+        let colliding = colliding.expect("expected a colliding seed within 4096 draws");
+        let resampled = WalletSeed::from_entropy(colliding);
+        assert_ne!(resampled.as_bytes(), &colliding, "colliding entropy must be resampled");
+        let words = resampled.to_words();
+        assert_eq!(
+            WalletSeed::from_words(words.as_str()).expect("resampled seed must round-trip").as_bytes(),
+            resampled.as_bytes()
+        );
+
+        // Non-colliding entropy is returned verbatim.
+        let mut normal = [0u8; SEED_BYTES];
+        for i in 0u32..4096 {
+            normal[..4].copy_from_slice(&i.to_be_bytes());
+            if WalletSeed::is_valid_seed_bytes(&normal) {
+                break;
+            }
+        }
+        let kept = WalletSeed::from_entropy(normal);
+        assert_eq!(kept.as_bytes(), &normal);
+        assert_eq!(WalletSeed::from_words(kept.to_words().as_str()).unwrap().as_bytes(), kept.as_bytes());
     }
 }

@@ -30,8 +30,9 @@ use ghost_client::lookup::{key_lookup_tag, LookupTag, NO_POSITION, ZERO_TAG};
 use ghost_client::note::{encrypt_note, Capsule, NoteContents, NOTE_BYTES};
 use ghost_client::restore::{restore_coins_at, Current, TreeLeaf};
 use ghost_client::restore_requests::{
-    hint_bucket, plan, restore_requests, Answer, Database, LookupHint, LookupSource, MarkerHint, Probed, QueryKind,
-    QueryShape, Request, RestoreRequests, MINIPAGE_LEAVES, PAGE_LEAVES, QUERIES,
+    hint_bucket, plan, restore_requests, restore_requests_walking_tags, Answer, Database, LookupHint, LookupSource,
+    MarkerHint, Probed, QueryKind, QueryShape, Request, RestoreRequests, DEFAULT_TAG_WALK_SESSIONS, MINIPAGE_LEAVES,
+    PAGE_LEAVES, QUERIES,
 };
 use ghost_client::{KeyFormat, PhantomKey};
 use rand::rngs::StdRng;
@@ -708,4 +709,29 @@ fn a_second_independent_lookupsource_restores_the_same_result() {
         assert_eq!(scan.seen[0].record, hint_bucket(&tag, scan.records(Database::LookupHints)));
         assert_eq!(table.seen[0].record, hint_bucket(&tag, table.records(Database::LookupHints)));
     }
+}
+
+#[test]
+fn restore_requests_walking_tags_skips_multiple_front_run_decoys() {
+    let mut rng = StdRng::seed_from_u64(0x51a9_401c);
+    let victim = key(&mut rng);
+    let mut chain = Chain::new(&mut rng);
+    let coins = chain.history(&victim, 4, &mut rng);
+    let remainder = pending(&victim, 5, wei_of(5), &mut rng);
+    let decoy1 = chain.copy(remainder.leaf.tag, remainder.leaf.note, &mut rng);
+    let decoy2 = chain.copy(remainder.leaf.tag, remainder.leaf.note, &mut rng);
+    let decoy3 = chain.copy(remainder.leaf.tag, remainder.leaf.note, &mut rng);
+    let five = chain.reveal(&coins[4], remainder);
+    chain.noise(&mut rng);
+
+    let mut server = ScanServer::new(&chain);
+    let walked = restore_requests_walking_tags(&victim, CHAIN_ID, DEFAULT_TAG_WALK_SESSIONS, &mut server, &mut rng);
+    assert_eq!(walked.probed, Probed::Found { number: 5, position: five.position });
+    assert_eq!(walked.sessions.len(), 4, "3 decoy sessions plus 1 real session");
+    let tag5 = key_lookup_tag(&victim, 5);
+    assert_eq!(walked.skipped, vec![(tag5, decoy1), (tag5, decoy2), (tag5, decoy3)]);
+    let note = walked.verified_note.expect("verified note returned");
+    assert_eq!(note.number, 5);
+    assert_eq!(note.amount.wei(), five.wei);
+    assert_sessions_seen(&server.seen, 4);
 }

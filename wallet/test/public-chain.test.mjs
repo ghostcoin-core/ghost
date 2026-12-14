@@ -14,7 +14,7 @@ import { COMMIT_DATA_BYTES, COMMIT_DATA_VERSION, DEFAULT_COMMIT_ENTRY } from "..
 import { NETWORKS } from "../../webapp/src/header.mjs";
 import { popupConnector } from "../../webapp/src/popup-wallet.mjs";
 import { PUBLIC_CHAIN_ID } from "../../webapp/src/rpc.mjs";
-import { CHAIN_IDS, COMMIT_ENTRIES, GUARD_POLICIES } from "../src/config.mjs";
+import { CHAIN_IDS, COMMIT_ENTRIES, GENESIS_HASHES, GUARD_POLICIES } from "../src/config.mjs";
 import { TRUSTED_GUARD, checkRequest, createWallet, vaultStore } from "../src/wallet.mjs";
 import { buildModuleIfMissing, wasmPath } from "../../webapp/test/support/env.mjs";
 import { PASSWORD, fakeIndexedDB, loadTestGhost, scriptedUi, settle, spyGhost, spySubtle, testRandom, until } from "./fakes.mjs";
@@ -159,6 +159,14 @@ test("the wallet signs a Vanish on chain 6777972 that the node verifier accepts 
   const other = await ask(vanish(PUBLIC + 1n, PUBLIC_GENESIS, 5));
   assert.equal(other.error.code, -32602);
   assert.match(other.error.message, /chainId 6777973 is not a network this wallet signs for/);
+  assert.equal(ui.log.length, shown);
+  assert.equal(signs().length, 2);
+
+  // On the public network, a mismatched genesisHash is refused before any screen.
+  assert.equal(GENESIS_HASHES[String(PUBLIC)], PUBLIC_GENESIS);
+  const wrongGenesis = await ask(vanish(PUBLIC, `0x${"ff".repeat(32)}`, 6));
+  assert.equal(wrongGenesis.error.code, -32602);
+  assert.match(wrongGenesis.error.message, /genesisHash does not match the pinned genesis/);
   assert.equal(ui.log.length, shown);
   assert.equal(signs().length, 2);
 });

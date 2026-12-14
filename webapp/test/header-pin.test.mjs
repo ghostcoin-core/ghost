@@ -12,8 +12,8 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { toHex } from "../src/bytes.mjs";
-import { DEFAULT_COMMIT_ENTRY, createFlow, headersStage, readingStage } from "../src/flow.mjs";
-import { EPOCH_BLOCKS, NETWORKS, SERVED_PIN_URL, loadNetworks, withServedPin } from "../src/header.mjs";
+import { DEFAULT_COMMIT_ENTRY, createFlow, headersStage, keccak256, readingStage } from "../src/flow.mjs";
+import { EPOCH_BLOCKS, NETWORKS, SERVED_PIN_URL, loadNetworks, readHeader, withServedPin } from "../src/header.mjs";
 import { checkPin, makePin } from "../scripts/make-pin.mjs";
 import { loadModule, nodeProver, openTestWallet } from "./support/env.mjs";
 import { FAKE_CHAIN_ID, startFakeNode } from "./support/fake-node.mjs";
@@ -308,4 +308,123 @@ test("a served pin is taken only when well formed and newer than the build's", a
     PINNED,
     "a failed fetch",
   );
+});
+
+test("from a pinned start, pre-pin spent markers and notes are still authenticated from genesis", async () => {
+  const ghost = await loadModule();
+  const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY });
+  const prover = recordingProver();
+  const RECIPIENT = "0x2222222222222222222222222222222222222222";
+  try {
+    // Commit and fully claim a coin BEFORE the pinned block height.
+    const setupFlow = createFlow({
+      prover,
+      endpoint: node.url,
+      networks: node.networks(),
+      pollMs: 5,
+      maxPolls: 20,
+      sleep: async () => node.mine(),
+    });
+    await openTestWallet(setupFlow, node);
+    node.foreignCommits(1);
+    const { key } = await vanish(setupFlow, "1");
+    node.mineTo(node.tip() + 36);
+    const opened = await setupFlow.summonOpen(key);
+    assert.equal(opened.status, "unclaimed");
+    await setupFlow.summonReveal({ amount: "0.9", recipient: RECIPIENT });
+    // Now advance past the spend and build a pin AFTER both the commit and the reveal.
+    node.mineTo(node.tip() + 10);
+    const pinHeight = node.tip() - 4;
+    assert.ok(pinHeight > node.reveals[0].block, "pin is strictly after the spend block");
+
+    // Scan from a fresh flow starting at `pinHeight`: it must NOT seal-check
+    // pre-pin headers, yet MUST authenticate pre-pin receipts from genesis so
+    // the pre-pin spend is seen (and no spent marker is dropped).
+    const pinnedProver = recordingProver();
+    const pinnedFlow = createFlow({
+      prover: pinnedProver,
+      endpoint: node.url,
+      networks: node.networks({ pinAt: pinHeight }),
+      pollMs: 5,
+      maxPolls: 20,
+      sleep: async () => node.mine(),
+    });
+    try {
+      const state = await pinnedFlow.summonOpen(key);
+      assert.equal(state.status, "unclaimed", "partial spend leaves the remainder unspent");
+      assert.equal(state.coins.filter((c) => c.spent).length, 1, "pre-pin spent marker is recognized");
+      assert.equal(state.current.number, 1n, "pre-pin spent coin 0 is not shown as unspent");
+
+      // Tampering with a pre-pin note served by the node must be caught against
+      // the pre-pin block receipts rather than blindly trusted.
+      const savedNote = node.leaves[1].note.slice();
+      node.leaves[1].note[10] ^= 0xff;
+      await assert.rejects(
+        pinnedFlow.summonOpen(key),
+        /the endpoint's coin tree does not match the block receipts/,
+        "tampered pre-pin note is refused",
+      );
+      node.leaves[1].note.set(savedNote);
+    } finally {
+      pinnedProver.terminate();
+    }
+  } finally {
+    prover.terminate();
+    await node.close();
+  }
+});
+
+test("make-pin enforces ASERT difficulty, prior-pin continuity, and multi-endpoint quorum", async () => {
+  const ghost = await loadModule();
+  const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY });
+  try {
+    node.mineTo(20);
+    const networks = node.networks();
+    const pin10 = await makePin({ endpoints: [node.url], networks, depth: 10 });
+    assert.equal(pin10.height, 10);
+
+    // Advancing from priorPin succeeds; rolling back or diverging is refused.
+    const pin15 = await makePin({ endpoints: [node.url], networks, depth: 5, priorPin: pin10 });
+    assert.equal(pin15.height, 15);
+    await assert.rejects(
+      makePin({ endpoints: [node.url], networks, depth: 12, priorPin: pin10 }),
+      /refusing rollback/,
+    );
+    await assert.rejects(
+      makePin({ endpoints: [node.url], networks, depth: 5, priorPin: { ...pin10, hash: `0x${"11".repeat(32)}` } }),
+      /disagrees with prior pin/,
+    );
+
+    // Quorum enforcement: 2 endpoints configured, 1 unreachable -> fails when minAgreed defaults to 2.
+    await assert.rejects(
+      makePin({ endpoints: [node.url, "http://127.0.0.1:1"], networks, depth: 5 }),
+      /only 1 of 2 endpoints agreed/,
+    );
+
+    // Tampered ASERT difficulty with a valid self-consistent header hash must be
+    // rejected by makePin's ASERT check.
+    node.dishonest.header = (json) => {
+      if (json.number !== "0x3") return json;
+      const forged = { ...json, difficulty: `0x${(BigInt(json.difficulty) + 1n).toString(16)}` };
+      forged.hash = toHex(keccak256(readHeader(forged).rlp));
+      return forged;
+    };
+    await assert.rejects(makePin({ endpoints: [node.url], networks, depth: 5 }), /does not match ASERT required difficulty/);
+    node.dishonest.header = null;
+
+    // Non-monotonic timestamp with a valid self-consistent header hash must be
+    // rejected.
+    let block2Ts = null;
+    node.dishonest.header = (json) => {
+      if (json.number === "0x2") block2Ts = json.timestamp;
+      if (json.number !== "0x3") return json;
+      const forged = { ...json, timestamp: block2Ts };
+      forged.hash = toHex(keccak256(readHeader(forged).rlp));
+      return forged;
+    };
+    await assert.rejects(makePin({ endpoints: [node.url], networks, depth: 5 }), /is not after parent timestamp/);
+    node.dishonest.header = null;
+  } finally {
+    await node.close();
+  }
 });

@@ -1047,13 +1047,15 @@ fn wallet_seed(text: &str) -> Result<WalletSeed, String> {
     WalletSeed::from_words(text).map_err(|e| format!("not a valid wallet seed: {e}"))
 }
 
-/// A new wallet seed (spec 09, section 9). Input: 32 random bytes, used as
-/// the seed itself. Output: its 24 words separated by spaces.
+/// A new wallet seed (spec 09, section 9). Input: 32 random bytes of entropy.
+/// Rejection-samples if the entropy collides with Phantom Key words so every
+/// returned 24-word seed round-trips through `WalletSeed::from_words`.
+/// Output: its 24 words separated by spaces.
 #[unsafe(no_mangle)]
 pub extern "C" fn ghost_wallet_new(ptr: *const u8, len: usize) -> u32 {
     run(ptr, len, |input| {
         let mut bytes = input.array::<32>()?;
-        let seed = WalletSeed::from_bytes(bytes);
+        let seed = WalletSeed::from_entropy(bytes);
         wipe(&mut bytes);
         Ok(seed.to_words().as_str().as_bytes().to_vec())
     })
@@ -2045,7 +2047,7 @@ mod guard {
     /// it), the head's height (8), the cancel selector (4), seed (32),
     /// zero-knowledge randomness (32). Refuses a cancel with no stop root and
     /// as the client library does. Output: the new coin's `C` (32), marker
-    /// (32), amount word (32) and rule (32), the calldata (432), then the
+    /// (32), amount word (32) and rule (32), the ABI-encoded calldata (516), then the
     /// envelope.
     #[unsafe(no_mangle)]
     pub extern "C" fn ghost_guard_cancel(ptr: *const u8, len: usize) -> u32 {

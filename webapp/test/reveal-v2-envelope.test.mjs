@@ -199,6 +199,16 @@ test("a version 2 reveal log carries the whole 380-byte note under the one revea
   for (const bad of [data.subarray(1), concat([data, Uint8Array.of(0)]), old.subarray(1), concat([old, Uint8Array.of(0)])]) {
     assert.throws(() => coinRecord(log(topics.reveal, bad), topics), /reveal log's data is not its length/);
   }
+  // Policy reveal log (type 0x53): 504 bytes under ghost/policy-reveal-receipt/v1.
+  const policyTopic = tagTopic("ghost/policy-reveal-receipt/v1");
+  const policyData = concat([head, note, new Uint8Array(20).fill(0x47), word(2n), new Uint8Array(32).fill(0x99)]);
+  assert.equal(policyData.length, 504);
+  const policyRec = coinRecord(log(policyTopic, policyData), { ...topics, policyReveal: policyTopic });
+  assert.equal(toHex(policyRec.note), toHex(note));
+  assert.equal(toHex(policyRec.marker), toHex(marker));
+  assert.equal(policyRec.position, 4);
+  assert.equal(policyRec.salt, null);
+  assert.throws(() => coinRecord(log(policyTopic, policyData.subarray(1)), { ...topics, policyReveal: policyTopic }), /policy reveal log's data is not its length/);
 });
 
 test("Vanish, a partial Summon and a Claim send version 2 reveals with 380-byte notes that restore", async () => {

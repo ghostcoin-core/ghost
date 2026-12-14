@@ -11,7 +11,8 @@ import { test } from "node:test";
 import { WEBAPP_ORIGINS } from "../../wallet/src/config.mjs";
 import { createWallet, vaultStore } from "../../wallet/src/wallet.mjs";
 import { fakeIndexedDB, loadTestGhost, scriptedUi, settle, spyGhost, testRandom } from "../../wallet/test/fakes.mjs";
-import { fromHex, toHex } from "../src/bytes.mjs";
+import { concat, fromHex, toHex } from "../src/bytes.mjs";
+import { COMMIT_DATA_BYTES, COMMIT_DATA_VERSION } from "../src/flow.mjs";
 import { POPUP_WALLET, POPUP_WALLET_ORIGIN, PopupBlocked, popupConnector } from "../src/popup-wallet.mjs";
 import { WalletRejected } from "../src/wallet-connect.mjs";
 
@@ -28,7 +29,7 @@ const FIELDS = {
   gasLimit: 122_744n,
   to: fromHex(`0x67686f7374${"0".repeat(28)}05`, 20),
   value: 10n ** 18n,
-  data: Uint8Array.of(0x00, 0x02, 0xab),
+  data: concat([COMMIT_DATA_VERSION, Uint8Array.from({ length: COMMIT_DATA_BYTES - 2 }, (_, i) => (i * 7 + 3) & 0xff)]),
 };
 
 // The page's window on APP. window.open makes a pop-up on WALLET running
