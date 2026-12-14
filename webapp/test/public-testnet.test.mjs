@@ -1,15 +1,14 @@
 // The public test network, the one the one-line installer joins: this
 // build's entry for it (header.mjs, NETWORKS) and its real chain.
 //
-// The entry's params are the network's own in ghost-node at a5688a47307c
+// The entry's params are the network's own in ghost-node at v0.2.0 (3eee2bb08902)
 // (params/ghost/testnet.go, TestNetParams: the 30-second launch preset of
 // consensus/ghostrules with its own start and minimum difficulty), and its
 // genesis is TestNetGenesis there, whose header carries the four lookup
 // fields of decision 0004. The fixture holds blocks 0 to 24 of that chain as
-// eth_getBlockByNumber (full transactions off) returned them, recorded once
-// from two release nodes built at a5688a47307c and started on the network's
-// genesis, peered only with each other (no discovery, no seeds) and mining:
-// 23-item headers with real RandomX seals at the network's constants.
+// eth_getBlockByNumber (full transactions off) returned them, recorded from
+// the v0.2.0 public test network: 23-item headers with real RandomX seals at
+// the network's constants.
 //
 // The recorded headers are fed through the module's header chain at the
 // entry's params, and through the flow itself with this build's entry
@@ -32,9 +31,9 @@ import { buildModuleIfMissing, loadModule, nodeProver, wasmPath } from "./suppor
 buildModuleIfMissing(wasmPath);
 
 const CHAIN_ID = 6_777_972;
-const GENESIS_HASH = "0x55e21eefc811cd2a463619c39284ded25eec129124ce02a6326f864bcc3e03eb";
-const GENESIS_TIMESTAMP = 1_795_971_600;
-// ghost-node at a5688a47307c: ghostrules.Launch30s() for the block time,
+const GENESIS_HASH = "0x7c89bbc7eaa62e1924c31cad47fa0d00228bd1c88af64a720ce7882e2783605f";
+const GENESIS_TIMESTAMP = 1_797_256_800;
+// ghost-node at v0.2.0 (3eee2bb08902): ghostrules.Launch30s() for the block time,
 // half-life and drift; TestNetStartDifficulty (2^14) and TestNetMinDifficulty
 // (2^12).
 const GHOST_NODE_PARAMS = { blockTime: 30, halfLife: 3600, startDifficulty: 16384, minDifficulty: 4096, futureDrift: 30 };
@@ -93,7 +92,7 @@ test("the module's header chain at the entry's params adopts the recorded header
   assert.equal(added.best.work, work, "the total work is the sum of the recorded difficulties");
 
   // At other constants the same headers carry the wrong difficulty.
-  ghost.chainStart({ params: { ...entry.params, minDifficulty: 8192 }, start: { header: headers[0].rlp } });
+  ghost.chainStart({ params: { ...entry.params, halfLife: 1800 }, start: { header: headers[0].rlp } });
   const wrong = ghost.chainAdd({ now: NOW, headers: [headers[1]] });
   assert.equal(wrong.refused.why, "check");
   assert.match(wrong.refused.reason, /required difficulty/);

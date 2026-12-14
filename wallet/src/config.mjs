@@ -15,7 +15,7 @@ export const CHAIN_IDS = Object.freeze([6777972n, 7777001n]);
 // NETWORKS). On a pinned chain, any signing or Guard request carrying another
 // genesisHash is refused before any screen.
 export const GENESIS_HASHES = Object.freeze({
-  6777972: "0x55e21eefc811cd2a463619c39284ded25eec129124ce02a6326f864bcc3e03eb",
+  6777972: "0x7c89bbc7eaa62e1924c31cad47fa0d00228bd1c88af64a720ce7882e2783605f",
 });
 
 // Consensus header-chain parameters for pinned public networks (matching
