@@ -714,3 +714,21 @@ test("the page leaves the endpoint box alone when it is saved unchanged, so the 
   assert.equal(page.flow().state.endpoint, SPARK);
   assert.equal(page.$("node-name").textContent, "Public test node");
 });
+
+test("a streamed block reply is bounded before parsing, even with no length header", async () => {
+  let cancelled = 0;
+  const encode = (s) => new TextEncoder().encode(s);
+  const rpc = createRpc(TYPED, {
+    fetch: async () => new Response(new ReadableStream({
+      start(controller) {
+        controller.enqueue(encode('{"result":"'));
+        controller.enqueue(encode('1234567890'));
+      },
+      cancel() { cancelled++; },
+    })),
+  });
+  await assert.rejects(rpc.call("eth_getBlockReceipts", [], 20), /download limit/);
+  assert.equal(cancelled, 1);
+  const correct = createRpc(TYPED, { fetch: async () => Response.json({ result: 2 }) });
+  assert.equal(await correct.call("eth_getBlockReceipts", [], 12), 2);
+});

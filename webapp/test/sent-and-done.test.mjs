@@ -354,11 +354,25 @@ test("a reorganisation that drops a reveal shown Done is said plainly, and it ca
 test("an endpoint's missing receipt never shows a reveal dropped, and a dropped reveal that comes back is not paid again", async () => {
   // With `hide` set the endpoint answers every receipt lookup with null, as
   // one that wants a reveal that went through to look dropped.
-  const endpoint = { hide: false, envelopes: [] };
+  const endpoint = { hide: false, omitBody: false, loseScan: false, failNextTip: false, tipReads: 0, envelopes: [] };
   const fetch = async (url, init) => {
     const call = JSON.parse(init.body);
     if (call.method === "eth_getTransactionReceipt" && endpoint.hide) {
       return new Response(JSON.stringify({ jsonrpc: "2.0", id: call.id, result: null }), { status: 200 });
+    }
+    if (call.method === "eth_blockNumber" && endpoint.tipReads > 0 && --endpoint.tipReads === 0) {
+      return Response.json({ jsonrpc: "2.0", id: call.id, result: "0x50" }); // block 80, before the reveal
+    }
+    if (call.method === "eth_blockNumber" && endpoint.failNextTip) {
+      endpoint.failNextTip = false;
+      throw new Error("balance update unavailable");
+    }
+    if (call.method === "eth_getRawTransactionByBlockHashAndIndex" && endpoint.loseScan) {
+      endpoint.failNextTip = true;
+      endpoint.loseScan = false;
+    }
+    if (call.method === "eth_getRawTransactionByBlockHashAndIndex" && endpoint.omitBody) {
+      return Response.json({ jsonrpc: "2.0", id: call.id, result: null });
     }
     if (isRevealSend(call)) endpoint.envelopes.push(call.params[0]);
     return globalThis.fetch(url, init);
@@ -388,12 +402,37 @@ test("an endpoint's missing receipt never shows a reveal dropped, and a dropped 
     assert.equal(s.current.number, 1n, "the remainder is the key's coin");
 
     // A reorganisation replaces the block, and the reveal lands again in a
-    // later one; the receipt is still hidden. The chain holds the reveal's
-    // new coin, so it stays Done.
+    // later one. Its new coin alone is not enough to keep the old
+    // success if the node omits the transaction from the block evidence.
     node.reorg(1);
     await resendOriginal();
     assert.equal(node.reveals.length, 1);
+    endpoint.omitBody = true;
+    await assert.rejects(flow.summonRefresh());
+    assert.equal(s.lastReveal.stage, "sent");
+    assert.equal(s.pinned.number, coin.number);
+    assert.equal(endpoint.envelopes.length, 1);
+    endpoint.omitBody = false;
+    endpoint.loseScan = true;
+    await assert.rejects(flow.summonRefresh(), /balance update unavailable/);
+    assert.equal(s.lastReveal.stage, "done", "the exact confirmation stands");
+    assert.equal(s.current, null, "the old balance is no longer available");
+    assert.equal(s.available, 0n);
+    assert.equal(s.pinned.number, coin.number);
+    await assert.rejects(flow.summonReveal({ amount: "0.25", recipient: RECIPIENT }), /no coin to reveal/);
+    assert.equal(endpoint.envelopes.length, 1);
+    // A later read returning an older ancestor cannot restore the
+    // original balance or release the pin either.
+    endpoint.tipReads = 2;
+    await assert.rejects(flow.summonRefresh(), /behind the checked chain/);
+    assert.equal(s.lastReveal.stage, "done");
+    assert.equal(s.current, null);
+    assert.equal(s.pinned.number, coin.number);
+    await assert.rejects(flow.summonReveal({ amount: "0.25", recipient: RECIPIENT }), /no coin to reveal/);
+    assert.equal(endpoint.envelopes.length, 1);
     s = await flow.summonRefresh();
+    assert.equal(s.lastReveal.block, node.reveals[0].block);
+    assert.deepEqual(s.lastReveal.blockHash, node.blocks[s.lastReveal.block].hash);
     assert.equal(s.lastReveal.stage, "done", "a reveal the chain still holds is not shown dropped");
     assert.equal(s.pinned, null);
     assert.equal(s.current.number, 1n);
@@ -503,6 +542,138 @@ test("a receipt from a block a reorganisation replaced while the app checked it 
     assert.equal(node.reveals.length, 0);
     assert.equal((await flow.summonRefresh()).status, "unclaimed", "the old key still holds its coin");
     assert.ok(flow.state.summon.current, "and can claim again");
+  } finally {
+    await done();
+  }
+});
+
+test("a payment cannot take credit for another transaction that creates the same coin", async () => {
+  let copy = true;
+  let replacement = null;
+  const appendCopy = async () => {
+    const [tx] = node.accountTxs;
+    await node.wallet(RECIPIENT).request({
+      method: "eth_sendTransaction",
+      params: [{ from: RECIPIENT, to: toHex(tx.to), value: tx.value.toString(), data: toHex(tx.data) }],
+    });
+    return node.blocks.at(-1);
+  };
+  const { node, flow, work, snapshots, done } = await setUp({
+    fetch: async (url, init) => {
+      const call = JSON.parse(init.body);
+      const response = await globalThis.fetch(url, init);
+      if (!copy || call.method !== "eth_getTransactionReceipt") return response;
+      const reply = await response.json();
+      const other = replacement ?? await appendCopy();
+      reply.result = {
+        transactionHash: call.params[0],
+        blockNumber: other.json.number,
+        blockHash: toHex(other.hash),
+        status: "0x1",
+      };
+      return Response.json(reply);
+    },
+  });
+  try {
+    await assert.rejects(vanish(flow, "1"), /transaction root differs/);
+    const v = flow.state.vanish;
+    assert.equal(v.stage, "sent");
+    assert.equal(firstAt(snapshots, "vanish", "done"), undefined);
+    assert.deepEqual(node.leaves.at(-1).commitment, node.leaves.at(-2).commitment);
+    assert.ok(work.some((w) => w.op === "confirmCoin"));
+
+    copy = false;
+    await flow.vanishRecheck();
+    assert.equal(v.stage, "done");
+    assert.equal(v.block, node.tip() - 1);
+    node.reorg(2);
+    replacement = await appendCopy();
+    await flow.vanishRecheck();
+    assert.equal(v.stage, "sent", "a replacement with the same commitment cannot carry over the old success");
+    copy = true;
+    await assert.rejects(flow.vanishRecheck(), /intended transaction was not found/);
+    assert.equal(v.stage, "sent");
+    assert.equal(node.requests.filter((r) => r.method === "eth_sendRawTransaction").length, 1);
+  } finally {
+    await done();
+  }
+});
+
+test("a mixed block needs both complete ordered lists and a successful receipt at the exact slot", async () => {
+  let mode = "other bytes";
+  const reads = [];
+  const { node, flow, work, snapshots, done } = await setUp({
+    fetch: async (url, init) => {
+      const call = JSON.parse(init.body);
+      const response = await globalThis.fetch(url, init);
+      if (call.method === "eth_sendRawTransaction") node.foreignCommitsInOneBlock(1);
+      if (call.method === "eth_getBlockReceipts") {
+        const reply = await response.json();
+        if (mode === "missing") reply.result = [];
+        if (mode === "order") reply.result.reverse();
+        if (mode === "failure") reply.result[0].status = "0x0";
+        if (mode === "location") {
+          const log = reply.result[0].logs[0];
+          log.data = "0x0000000000000000" + log.data.slice(18);
+        }
+        return Response.json(reply);
+      }
+      if (call.method === "eth_getRawTransactionByBlockHashAndIndex") {
+        reads.push(call.params);
+        if (mode === "other bytes") return Response.json({ jsonrpc: "2.0", id: call.id, result: "0x01" });
+      }
+      return response;
+    },
+  });
+  try {
+    node.pool.on = true;
+    await assert.rejects(vanish(flow, "1"), /transaction root differs/);
+    const block = toHex(node.blocks.at(-1).hash);
+    assert.deepEqual(reads, [[block, "0x1"]], "the original payment was already available locally");
+    assert.equal(flow.state.vanish.key, null);
+    for (mode of ["missing", "order", "failure", "location"]) {
+      await assert.rejects(flow.vanishRecheck(), /receipts/);
+      assert.equal(flow.state.vanish.stage, "sent");
+      assert.equal(firstAt(snapshots, "vanish", "done"), undefined);
+      assert.equal(reads.length, 1, "no further transactions for an unverified receipt list");
+    }
+    mode = "honest";
+    await flow.vanishRecheck();
+    assert.equal(flow.state.vanish.stage, "done");
+    assert.equal(flow.state.vanish.block, node.tip());
+    assert.deepEqual(reads, [[block, "0x1"], [block, "0x0"], [block, "0x1"]]);
+    assert.equal(work.filter((w) => w.op === "confirmCoin").length, 2);
+    assert.equal(node.requests.filter((r) => r.method === "eth_sendRawTransaction").length, 1);
+  } finally {
+    await done();
+  }
+});
+
+test("lost and inconsistent submission replies keep the local payment pending for a read-only check", async () => {
+  let lost = true;
+  const { node, flow, done } = await setUp({
+    fetch: async (url, init) => {
+      const call = JSON.parse(init.body);
+      const response = await globalThis.fetch(url, init);
+      if (call.method === "eth_getTransactionByHash") throw new Error("no pool reply");
+      if (call.method !== "eth_sendRawTransaction") return response;
+      if (lost) throw new Error("no submission reply");
+      return Response.json({ jsonrpc: "2.0", id: call.id, result: "0x" + "00".repeat(32) });
+    },
+  });
+  try {
+    for (lost of [true, false]) {
+      const key = await flow.vanishStart("1");
+      const answers = answersFor(key, flow.vanishSaved());
+      await assert.rejects(flow.vanishCheck(answers), lost ? /no submission reply/ : /another transaction/);
+      const pending = flow.state.vanish;
+      assert.equal(pending.stage, "sent");
+      assert.equal(pending.key, null);
+      assert.equal(pending.txHash, node.accountTxs.at(-1).hash);
+      await assert.rejects(flow.vanishCheck(answers), /check has not started/);
+      assert.equal((await flow.vanishRecheck()).stage, "done");
+    }
+    assert.equal(node.requests.filter((r) => r.method === "eth_sendRawTransaction").length, 2);
   } finally {
     await done();
   }

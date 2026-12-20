@@ -8,8 +8,9 @@
 //   chain adopts only once their difficulty and proof-of-work seal check,
 //   from the start this build pins for the network; the coin tree in whole
 //   pages, the block receipts of every block of the page's header chain
-//   (eth_getBlockReceipts by block hash), transaction receipts, and the
-//   reveal transaction. No request names a key, a commitment, a position or
+//   (eth_getBlockReceipts by block hash), and raw transactions by
+//   block hash and transaction index for checking an action the page
+//   sent. It also reads transaction receipts and sends the transaction. No request names a key, a commitment, a position or
 //   a marker; the reveal itself carries only public fields. Every leaf, note
 //   and salt a scan reads is checked against the block receipts, the spent
 //   markers are taken from those receipts' reveal logs, and the receipts are
@@ -181,6 +182,8 @@ const HELD_BLOCKS = 2;
 // Times a receipt that names a replaced block is read again before the
 // transaction counts as dropped by a reorganisation.
 const REREADS = 3;
+// Local download bounds for an ordered transaction or receipt list.
+const EVIDENCE_BYTES = 16 * 1024 * 1024;
 
 // Headers the worker's chain is given in one request at most.
 const CHAIN_BATCH = 256;
@@ -1437,6 +1440,9 @@ export function createFlow({
         hc.known.set(record.hash, { ...header, rlpHex: toHex(rlp) });
         hc.records.set(record.hash, record);
       }
+      // A scan can adopt a different branch even after receipt checking
+      // finished. Retire the displaced successes before displaying it.
+      if (added.removed > 0n) retireReplaced(hc, added.best.hash);
       i += added.adopted;
       const { refused } = added;
       if (!refused) continue;
@@ -1460,6 +1466,9 @@ export function createFlow({
           `(tip at block ${view.best.height}): the app keeps the heavier chain and ${NO_CONFIRMATIONS}`,
       );
     }
+    // An ancestor of the selected tip also has positive confirmations.
+    // It cannot replace that tip for a balance scan or a drop decision.
+    if (toHex(view.best.hash) !== tipHash) throw new Error("the endpoint is behind the checked chain; refresh later");
     state.chainRefused = null;
     await saveAdopted(hc, view.best);
     return hc.known.get(tipHash);
@@ -1880,28 +1889,76 @@ export function createFlow({
     return untilBlock(own.length === 0 ? top : Math.max(...own) + SETTLE_DEPTH, top, stage);
   }
 
-  // A receipt is the endpoint's word only. A transaction sent when the
-  // endpoint's tip was block `sentAfter` can only be in a later block. It
-  // counts as settled when the chain shows what it did: the coin trees as
-  // of the tip, each checked against its root (readTrees), hold `commitment`
-  // (the new leaf every commit, reveal and claim appends) at a position the
-  // receipt's block added, read from the coin roots of that block and its
-  // parent on the page's header chain, the one with the most work, that
-  // leads to the tip. The first
-  // block that holds it is enough (CONFIRMATIONS counts the transaction's own
-  // block): no block on top is waited for. `receipt`, when given, is the one
-  // already read for `hash`. The result carries the block's number and hash.
-  //
-  // A receipt whose block hash is not the chain's block of that number is
-  // from a block a reorganisation replaced. Neither that receipt nor a
-  // missing one says the transaction is gone: only the chain does. When the
-  // tip's verified coin tree does not hold `commitment`, that is a
-  // DroppedError; when it does, the receipt is read again to find the block
-  // that holds it now, a bounded number of times.
-  async function waitSettled(hash, commitment, sentAfter, receipt = null, reread = 0) {
+  // Look up only public block hashes and transaction slots. Authenticate
+  // the receipt list before using its size to fetch additional transactions.
+  async function evidenceReceipts(block) {
+    const list = await rpc.call("eth_getBlockReceipts", [toHex(block.hash)], EVIDENCE_BYTES);
+    if (!Array.isArray(list) || list.length < 1 || list.length > 4096) {
+      throw new Error("the endpoint did not return the block's receipts");
+    }
+    return list;
+  }
+
+  async function confirmAction(action, parent, block, trees, raw = null, supplied = null) {
+    const { commitment, hash } = action;
+    const added = await coinInterval(prover, trees, parent.coinTreeRoot, block.coinTreeRoot, treeDepth);
+    if (!added) throw new Error(`the endpoint's tree does not match the header of block ${block.number}`);
+    const { tree, before, after } = added;
+    if (findLeaf(tree.leaves, commitment, before, after) < 0) {
+      throw new Error(`block ${block.number} does not hold the transaction's new coin; it has not settled`);
+    }
+
+    const list = supplied ?? await evidenceReceipts(block);
+    const receipts = list.map(receiptBytes);
+    // A one-transaction block normally needs no further download. Reuse
+    // the bytes just sent while this call still has them. A receipt's
+    // transactionHash can suggest a slot but cannot prove it.
+    const local = !raw ? -1 : list.length === 1 ? 0 :
+      list.findIndex((r) => r.transactionHash?.toLowerCase() === hash);
+    if (list.length > 1 || local < 0) {
+      const { root } = await prover.request("receiptsRoot", { receipts });
+      if (!equalBytes(root, block.receiptsRoot)) throw new Error("the receipts do not match the checked block");
+    }
+    const transactions = [];
+    let left = EVIDENCE_BYTES;
+    for (let index = 0; index < list.length; index += 1) {
+      let tx = raw;
+      if (index !== local) {
+        const params = [toHex(block.hash), toQuantity(index)];
+        const hex = await rpc.call("eth_getRawTransactionByBlockHashAndIndex", params, left * 2 + 1024);
+        tx = fromHex(hex);
+      }
+      if (!tx.length || tx.length > left) throw new Error("missing or oversized transaction evidence");
+      left -= tx.length;
+      transactions.push(tx);
+    }
+    const { treeIndex, position } = await prover.request("confirmCoin", {
+      chainId: action.chainId,
+      genesis: fromHex(headerChain.network.genesisHash, 32),
+      txHash: fromHex(hash, 32),
+      commitment,
+      height: block.number,
+      blockHash: block.hash,
+      transactions,
+      receipts,
+    });
+    if (treeIndex !== tree.treeIndex || !Number.isInteger(position) || position < before || position >= after ||
+        !equalBytes(tree.leaves.subarray(position * 32, (position + 1) * 32), commitment)) {
+      throw new Error("the checked receipt does not identify the transaction's coin in the checked tree");
+    }
+    return { blockNumber: block.number, blockHash: block.hash, position };
+  }
+
+  // A receipt is a hint only. Require the approved transaction and its
+  // successful effect at one index under both roots of the selected block.
+  // The event must identify the very leaf appended by this block. The
+  // first block counts for display. Spending keeps its separate depth rule.
+  async function waitSettled(action, raw, sentAfter, receipt = null, reread = 0) {
+    const { hash, commitment } = action;
     receipt ??= await waitReceipt(hash);
     progress("checking the block");
     let top = await blockNumber();
+    if (headerChain.chainId !== action.chainId) throw new Error("the transaction belongs to another network");
     if (receipt.blockNumber <= sentAfter) {
       throw new Error(`the receipt names block ${receipt.blockNumber}, which was in the chain before the transaction was sent`);
     }
@@ -1912,84 +1969,98 @@ export function createFlow({
       if (reread === 0 && receipt.blockNumber === top + 1) {
         await sleep(pollMs);
         const again = await receiptOf(hash);
-        if (again) return waitSettled(hash, commitment, sentAfter, again, reread + 1);
+        if (again) return waitSettled(action, raw, sentAfter, again, reread + 1);
       }
       throw new Error(`the receipt names block ${receipt.blockNumber}, not a block of the chain`);
     }
     const needed = receipt.blockNumber + CONFIRMATIONS - 1;
     top = await untilBlock(needed, top);
+    if (headerChain.chainId !== action.chainId) throw new Error("the transaction belongs to another network");
     const headers = await chainRange(receipt.blockNumber - 1, top);
     const [parent, block] = headers;
     const tip = headers[headers.length - 1];
     if (receipt.blockHash && toHex(receipt.blockHash) !== toHex(block.hash)) {
-      if (!(await treeHolds(commitment))) throw new DroppedError(block.number);
+      const trees = await readTrees(tip, { keepNotes: false });
+      if (!trees.some((t) => findLeaf(t.leaves, commitment, 0, t.count) >= 0)) throw new DroppedError(block.number);
       const again = reread < REREADS ? await receiptOf(hash) : null;
       if (!again) {
         throw new Error(`the transaction's new coin is in the chain, but the endpoint names no block of the chain for it; refresh later`);
       }
-      return waitSettled(hash, commitment, sentAfter, again, reread + 1);
+      return waitSettled(action, raw, sentAfter, again, reread + 1);
     }
-    const trees = await readTrees(tip, { keepNotes: false });
-    const added = await coinInterval(prover, trees, parent.coinTreeRoot, block.coinTreeRoot, treeDepth);
-    if (!added) throw new Error(`the endpoint's tree does not match the header of block ${block.number}`);
-    const { tree, before, after } = added;
-    const position = findLeaf(tree.leaves, commitment, before, after);
-    if (position >= 0) return { blockNumber: block.number, blockHash: block.hash, position };
-    throw new Error(`block ${block.number} does not hold the transaction's new coin; it has not settled`);
+    return confirmAction(action, parent, block, await readTrees(tip, { keepNotes: false }), raw);
   }
 
-  // Whether the coin trees as of the tip, each checked against its root
-  // (readTrees), hold `commitment`. Every tree is read whole, so no request
-  // names the leaf.
-  async function treeHolds(commitment) {
-    const tip = await syncTip();
-    for (const tree of await readTrees(tip, { keepNotes: false })) {
-      if (findLeaf(tree.leaves, commitment, 0, tree.count) >= 0) return true;
+  function retireReplaced(hc, bestHash) {
+    const confirmed = ownSent.filter((r) => r.stage === "done" && r.chainId === hc.chainId);
+    let cursor = hc.known.get(toHex(bestHash));
+    for (const record of confirmed.sort((a, b) => b.block - a.block)) {
+      while (cursor && cursor.number > record.block) cursor = hc.known.get(toHex(cursor.parentHash));
+      if (cursor && cursor.number === record.block && equalBytes(cursor.hash, record.blockHash)) continue;
+      record.stage = "sent";
+      const s = state.summon;
+      if (s && (s.lastReveal === record || s.claim === record)) s.pinned ??= record.coin;
     }
-    return false;
   }
 
-  // Asks again whether the transaction of a step shown Sent, Done or
-  // dropped (`record`, with its `txHash`, `block`, `blockHash` and
-  // `commitment`) is in the chain, since Done comes at the first block and a
-  // reorganisation can still replace it. The receipt is not the evidence: an
-  // endpoint can answer null for a transaction that went through. While the
-  // chain's verified header at `block` is still the one Done was shown in, it
-  // stays Done. Otherwise a Done step shows dropped only when the tip's
-  // verified coin tree no longer holds the transaction's new coin (a Sent
-  // one stays Sent); when the tree does hold it (moved to another block, or
-  // back after a drop) it shows Done, in the block its receipt names if that
-  // block is the chain's. Returns the stage before.
+  // A moved payment may be in a later block while its individual
+  // transaction lookup is still missing. Look for a hint by public block
+  // hash only. Never treat a hint or a matching leaf as confirmation.
+  async function recentHint(hash, top) {
+    const from = Math.max(headerChain.startHeight + 1, top - 15);
+    if (from > top) return null;
+    const blocks = await chainRange(from, top);
+    for (const block of blocks.reverse()) {
+      if (toHex(block.receiptsRoot) === EMPTY_RECEIPTS_ROOT) continue;
+      const list = await evidenceReceipts(block);
+      if (list.some((r) => r?.transactionHash?.toLowerCase() === hash)) return { block, list };
+    }
+    return null;
+  }
+
+  // A previous success stands while the selected branch still holds that
+  // exact block. Replacing it retires the old success before reading the
+  // replacement. If a matching coin exists, require fresh evidence of the
+  // precise payment or reveal. Missing evidence leaves it pending.
   async function recheckDone(record, what) {
     if (!record || !["sent", "done", "dropped"].includes(record.stage) || !record.commitment) return null;
     const was = record.stage;
-    const top = await blockNumber();
+    const tip = await syncTip();
+    const top = tip.number;
+    if (headerChain.chainId !== record.chainId) {
+      if (was === "done") record.stage = "sent";
+      throw new Error("the transaction belongs to another network");
+    }
     if (was === "done" && record.block <= top && toHex((await headerAt(record.block)).hash) === toHex(record.blockHash)) {
       return was;
     }
-    if (!(await treeHolds(record.commitment))) {
-      if (was === "done") {
+    if (was === "done") record.stage = "sent";
+    const trees = await readTrees(tip, { keepNotes: false });
+    if (!trees.some((tree) => findLeaf(tree.leaves, record.commitment, 0, tree.count) >= 0)) {
+      if (record.block != null) {
         record.stage = "dropped";
         record.dropped = droppedMessage(what, record.block);
       }
       return was;
     }
-    const receipt = await receiptOf(record.txHash).catch(() => null);
-    let held = null;
-    if (receipt && receipt.blockHash && receipt.blockNumber <= top) {
-      const header = await headerAt(receipt.blockNumber);
-      if (toHex(header.hash) === toHex(receipt.blockHash)) held = { block: receipt.blockNumber, blockHash: header.hash };
-    }
-    // A Sent step is Done only in a block of the chain: with none named yet
-    // it stays Sent, to be checked again.
-    if (was === "sent" && !held) return was;
-    record.stage = "done";
+    record.stage = "sent";
     record.dropped = null;
-    if (!ownSent.includes(record)) ownSent.push(record);
-    if (held) {
-      record.block = held.block;
-      record.blockHash = held.blockHash;
+    const hash = record.txHash;
+    const receipt = await receiptOf(hash).catch(() => null);
+    let hint = null;
+    if (receipt && receipt.blockNumber > headerChain.startHeight && receipt.blockNumber <= top) {
+      const block = await headerAt(receipt.blockNumber);
+      if (!receipt.blockHash || equalBytes(receipt.blockHash, block.hash)) hint = { block };
     }
+    hint ??= await recentHint(hash, top);
+    if (!hint || hint.block.number + CONFIRMATIONS - 1 > top) return was;
+    const parent = await headerAt(hint.block.number - 1);
+    const action = { hash, commitment: record.commitment, chainId: record.chainId };
+    const confirmed = await confirmAction(action, parent, hint.block, trees, null, hint.list);
+    record.stage = "done";
+    record.block = confirmed.blockNumber;
+    record.blockHash = confirmed.blockHash;
+    if (!ownSent.includes(record)) ownSent.push(record);
     return was;
   }
 
@@ -2077,8 +2148,8 @@ export function createFlow({
   // an endpoint that took a send and still answered with the refusal cannot
   // have the remainder pay the same reveal again.
   //
-  // A send the node takes is reported at once through `request.onSent({
-  // hash, fee, remainder, coin })`, so the page shows it Sent, and then waited for here until a
+  // Keep the locally checked hash and input even if the reply is
+  // ambiguous. A send the node acknowledges is waited for here until a
   // block holds it (`waitTaken`). When the node lets it go first, as its pool does with a
   // held reveal that fails its check on a new head, that send counts as
   // refused: the same envelope again, or a new proof of the same coin, whose
@@ -2151,28 +2222,34 @@ export function createFlow({
       }
       if (failure) throw failure;
       progress("sending the reveal");
+      const hash = toHex(proved.txHash);
+      const { chainId } = args;
+      const sent = () => request.onSent?.({ hash, chainId, fee: scan.fee, remainder: proved.remainder, coin: pinned });
       for (let sends = 1; ; sends += 1) {
-        let hash;
+        let answer;
         let refusal = null;
         try {
-          hash = await rpc.call("eth_sendRawTransaction", [toHex(proved.envelope)]);
+          answer = await rpc.call("eth_sendRawTransaction", [toHex(proved.envelope)]);
         } catch (err) {
           if (isWindowFeeRefused(err)) {
             feeChanges += 1;
             progress("the fee window changed; proving again with its fee");
             continue attempts;
           }
-          if (!isHeadMoved(err)) throw err;
+          if (!isHeadMoved(err)) {
+            sent();
+            throw err;
+          }
           refusal = err;
         }
         if (!refusal) {
-          if (String(hash).toLowerCase() !== toHex(proved.txHash)) {
-            throw new Error("the endpoint returned another transaction hash");
-          }
-          request.onSent?.({ hash, fee: scan.fee, remainder: proved.remainder, coin: pinned });
+          sent();
+          if (String(answer).toLowerCase() !== hash) throw new Error("the endpoint returned another transaction hash");
           progress("waiting for a block");
           const receipt = await waitTaken(hash, tip.number);
-          if (receipt) return { hash, fee: scan.fee, remainder: proved.remainder, sentAfter: tip.number, receipt };
+          if (receipt) {
+            return { hash, chainId, commitment: proved.remainder.commitment, raw: proved.envelope, sentAfter: tip.number, receipt };
+          }
           letGo += 1;
         }
         const giveUp = () =>
@@ -2374,16 +2451,28 @@ export function createFlow({
     try {
       answered = await rpc.call("eth_sendRawTransaction", [raw]);
     } catch (err) {
-      // A node can take the transaction and still answer with an error:
-      // ghost-node's eth_sendRawTransaction does for type 0x52 once its pool
-      // has it. The commit counts as sent only if the node then holds it;
-      // whether a block holds it is checked against the chain as for any
-      // commit.
-      if (!(await rpc.call("eth_getTransactionByHash", [txHash]))) throw err;
+      // A lost reply or an empty pool lookup cannot prove that it is
+      // safe to pay again. Some nodes return an error for an accepted
+      // account transaction.
+      const held = await rpc.call("eth_getTransactionByHash", [txHash]).catch(() => null);
+      if (!held) return { txHash, uncertain: err };
       answered = txHash;
     }
-    if (String(answered).toLowerCase() !== txHash) throw new Error("the endpoint answered with another transaction's hash");
-    return txHash;
+    if (String(answered).toLowerCase() !== txHash) {
+      return { txHash, uncertain: new Error("the endpoint answered with another transaction's hash") };
+    }
+    return { txHash, envelope };
+  }
+
+  // Retire a spent balance as soon as its action is confirmed. The
+  // original input stays pinned until a complete scan has replaced it.
+  // This also covers confirmation during a later read-only refresh.
+  function forgetSpentBalance(s, record) {
+    if (!record.coin || !s.pinned || !sameCoin(s.pinned, record.coin)) return;
+    Object.assign(s, {
+      status: "pending", current: null, coins: [], amountMatches: null,
+      fee: null, smallestCoin: null, available: 0n, tip: null, cover: null, wait: null,
+    });
   }
 
   async function refreshSummon() {
@@ -2412,38 +2501,53 @@ export function createFlow({
       }
       throw err;
     }
+    // Do not release a pinned input against an earlier snapshot, an
+    // unrelated history, or one which still reports that input unspent.
+    const confirmed = [s.lastReveal, s.claim].filter((r) => r?.stage === "done");
+    for (const r of confirmed) {
+      if (r.chainId !== scan.chain.chainId || r.block > scan.chain.tip.number ||
+          !equalBytes((await headerAt(r.block)).hash, r.blockHash) ||
+          scan.found.some((c) => sameCoin(c, r.coin) && !c.spent)) {
+        throw new Error("the balance does not reflect the confirmed transaction; check again");
+      }
+    }
     const { status, current } = keyStatus(scan.found);
     const { fee } = scan;
-    s.coins = scan.found.map(({ number, amount, treeIndex, position, spent }) => ({ number, amount, treeIndex, position, spent }));
-    s.status = status;
-    s.current = current
+    const next = {};
+    next.coins = scan.found.map(({ number, amount, treeIndex, position, spent }) => ({ number, amount, treeIndex, position, spent }));
+    next.status = status;
+    next.current = current
       ? { number: current.number, amount: current.amount, treeIndex: current.treeIndex, position: current.position }
       : null;
-    s.fee = fee;
+    next.fee = fee;
     // A coin below this could not be summoned again for long at this fee:
     // the level of the page's warning for a partial Summon's remainder.
-    s.smallestCoin = MIN_VANISH_FEES * fee;
-    s.available = current && current.amount > fee ? current.amount - fee : 0n;
-    s.tip = scan.chain.tip.number;
+    next.smallestCoin = MIN_VANISH_FEES * fee;
+    next.available = current && current.amount > fee ? current.amount - fee : 0n;
+    next.tip = scan.chain.tip.number;
     // How many commits in the receipts the page checked are of the coin's
     // amount, the key's own commit included: a full Summon publishes
     // `out + fee`, which is that amount (null with no coin).
-    s.amountMatches = current ? (scan.commitsByAmount.get(current.amount) ?? 0) : null;
+    next.amountMatches = current ? (scan.commitsByAmount.get(current.amount) ?? 0) : null;
     // What a reveal now would prove against, as information: the block and
     // how many coins its tree covers, or why the app waits. The rule is
     // asked for every key, a coin or not.
-    s.cover = null;
-    s.wait = null;
+    next.cover = null;
+    next.wait = null;
     if (current) {
       try {
         const plan = await planReveal(prover, scan, current);
-        s.cover = { height: plan.height, covers: plan.covers, total: scan.trees[current.treeIndex ?? 0].count };
+        next.cover = { height: plan.height, covers: plan.covers, total: scan.trees[current.treeIndex ?? 0].count };
       } catch (err) {
         if (!(err instanceof WaitError)) throw err;
-        s.wait = { message: err.message, from: err.from };
+        next.wait = { message: err.message, from: err.from };
       }
     }
     await askRuleForDecoy(prover, scan);
+    Object.assign(s, next);
+    if (s.pinned && confirmed.some((r) => sameCoin(s.pinned, r.coin))) {
+      s.pinned = null;
+    }
     emit();
     return s;
   }
@@ -2470,28 +2574,27 @@ export function createFlow({
     }
   }
 
-  // `settle` for a reveal or claim of the open key, keeping its pin: the
-  // input coin of a send that may still go through (`s.pinned`, set when the
-  // node takes it) is cleared once the send is Done, and kept when it is
-  // dropped, so a send again can only spend that same coin.
   async function settleSummon(s, record, what, commitment, wait) {
     const receipt = await settle(record, what, commitment, wait);
-    s.pinned = null;
+    forgetSpentBalance(s, record);
     return receipt;
   }
 
-  // Refresh's second look at the open key's last reveal and claim. A step
-  // the chain shows dropped keeps its input coin pinned; one the chain shows
-  // Done after all releases the pin, as its coin is then spent for good.
   async function recheckSummon(s) {
     for (const [record, what] of [
       [s.lastReveal, "reveal"],
       [s.claim, "claim"],
     ]) {
-      const was = await recheckDone(record, what);
+      let was;
+      try {
+        was = await recheckDone(record, what);
+      } finally {
+        // A replaced block can leave the outcome unresolved. Keep the
+        // original input pinned even if reading the replacement failed.
+        if (record?.stage === "dropped" || record?.stage === "sent") s.pinned ??= record.coin;
+      }
       if (was === null) continue;
-      if (record.stage === "dropped") s.pinned ??= record.coin;
-      if (record.stage === "done" && was !== "done" && s.pinned && sameCoin(s.pinned, record.coin)) s.pinned = null;
+      if (record.stage === "done") forgetSpentBalance(s, record);
     }
   }
 
@@ -2733,17 +2836,21 @@ export function createFlow({
           throw new Error(`the commit is not ${COMMIT_DATA_BYTES} bytes of version 3; nothing was sent`);
         }
         const from = state.wallet && state.wallet.address;
-        const txHash = await sendFromWallet({ chainId, to, value, data: commit.payload, at: sentAfter }, requireCurrent);
+        const { txHash, envelope, uncertain } = await sendFromWallet({ chainId, to, value, data: commit.payload, at: sentAfter }, requireCurrent);
         // sendFromWallet sends only what the account `from` signed.
         if (!state.vanishedFrom.includes(from)) state.vanishedFrom.push(from);
-        // The user has the key; the app no longer needs it. The node took
-        // the commit: the page shows it Sent at once.
+        // Keep the local identifier even if the reply was lost. The
+        // holder saved the key. The page no longer needs the words.
         dropKey(v);
         v.stage = "sent";
         v.txHash = txHash;
+        v.chainId = chainId;
+        v.commitment = commit.commitment;
         emit();
+        if (uncertain) throw uncertain;
         progress("waiting for a block");
-        const receipt = await settle(v, "commit", commit.commitment, () => waitSettled(txHash, commit.commitment, sentAfter));
+        const action = { hash: txHash, chainId, commitment: commit.commitment };
+        const receipt = await settle(v, "commit", commit.commitment, () => waitSettled(action, envelope, sentAfter));
         await readBalance();
         return { ok: true, txHash, block: receipt.blockNumber };
       });
@@ -2753,7 +2860,7 @@ export function createFlow({
     // dropped, with the reason, when a reorganisation took it out. A commit
     // still shown Sent (its wait for a block gave up, or a step of it did
     // not answer in time) is asked about again: Done once the chain holds
-    // its coin in a block of the chain, Sent otherwise.
+    // its exact transaction and successful receipt, Sent otherwise.
     vanishRecheck() {
       return run("checking the commit", async () => {
         const v = state.vanish;
@@ -2824,11 +2931,12 @@ export function createFlow({
         if (to === ZERO_ADDRESS) throw new Error("the zero address cannot receive a reveal: the amount would be lost");
         // Shown Sent, with the amount and hash, as soon as the node takes it.
         // From then on its input coin is pinned until it is Done.
-        const onSent = ({ hash, fee, remainder, coin }) => {
+        const onSent = ({ hash, chainId, fee, remainder, coin }) => {
           s.pinned = coin;
           s.lastReveal = {
             stage: "sent",
             txHash: hash,
+            chainId,
             out,
             recipient: to,
             fee,
@@ -2844,10 +2952,11 @@ export function createFlow({
         await settleFirst(s.wait ? s.wait.message : "waiting for the chain to move on");
         const sent = await revealAndSend({ key: s.key, kind: "partial", out, recipient: to, onSent, pinned: s.pinned });
         progress("checking the block");
-        await settleSummon(s, s.lastReveal, "reveal", sent.remainder.commitment, () =>
-          waitSettled(sent.hash, sent.remainder.commitment, sent.sentAfter, sent.receipt),
+        await settleSummon(s, s.lastReveal, "reveal", sent.commitment, () =>
+          waitSettled(sent, sent.raw, sent.sentAfter, sent.receipt),
         );
         await refreshSummon();
+        if (s.lastReveal.stage !== "done") throw new Error("the reveal's block changed; check again");
         return s.lastReveal;
       });
     },
@@ -2894,11 +3003,12 @@ export function createFlow({
         if (wrong.length > 0) return { ok: false, wrong };
         // Shown Sent, with the amount and hash, as soon as the node takes it.
         // From then on its input coin is pinned until it is Done.
-        const onSent = ({ hash, remainder, coin }) => {
+        const onSent = ({ hash, chainId, remainder, coin }) => {
           s.pinned = coin;
           dropKey(c);
           c.stage = "sent";
           c.txHash = hash;
+          c.chainId = chainId;
           c.amount = remainder.amount;
           c.coin = coin;
           c.commitment = remainder.commitment;
@@ -2906,11 +3016,12 @@ export function createFlow({
         };
         const sent = await revealAndSend({ key: s.key, kind: "claim", out: 0n, newKey: c.key, onSent, pinned: s.pinned });
         progress("checking the block");
-        const receipt = await settleSummon(s, c, "claim", sent.remainder.commitment, () =>
-          waitSettled(sent.hash, sent.remainder.commitment, sent.sentAfter, sent.receipt),
+        const receipt = await settleSummon(s, c, "claim", sent.commitment, () =>
+          waitSettled(sent, sent.raw, sent.sentAfter, sent.receipt),
         );
         await refreshSummon();
-        return { ok: true, txHash: sent.hash, block: receipt.blockNumber, amount: sent.remainder.amount };
+        if (c.stage !== "done") throw new Error("the claim's block changed; check again");
+        return { ok: true, txHash: sent.hash, block: receipt.blockNumber, amount: c.amount };
       });
     },
 

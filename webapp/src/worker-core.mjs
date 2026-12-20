@@ -119,6 +119,10 @@ const OPS = {
     return ghost.chainView(args);
   },
 
+  confirmCoin(ghost, args) {
+    return ghost.confirmCoin(args);
+  },
+
   // The block receipts (lib.rs, ghost_receipts_*): each block's receipts
   // checked against its header's receiptsRoot and its coin tree records
   // kept, then a scan's leaves, notes, salts and markers checked against

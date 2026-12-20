@@ -712,6 +712,17 @@ export class Ghost {
     return { adopted, refused, best: readBest(out), removed: out.u64() };
   }
 
+  // Check the approved action against both ordered roots of one block on
+  // this worker's selected branch. Only return the authenticated location.
+  confirmCoin({ chainId, genesis, txHash, commitment, height, blockHash, transactions, receipts }) {
+    const input = new Input().u64(chainId).bytes(genesis, 32).bytes(txHash, 32).bytes(commitment, 32)
+      .u64(height).bytes(blockHash, 32);
+    byteStrings(input, transactions);
+    byteStrings(input, receipts);
+    const out = new Output(this.call("ghost_confirm_coin", input));
+    return { treeIndex: out.u32(), position: out.u32() };
+  }
+
   // The receipts root of `receipts`, each a receipt's consensus encoding
   // (Uint8Array), in block order.
   receiptsRoot(receipts) {

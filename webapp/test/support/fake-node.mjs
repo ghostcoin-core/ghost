@@ -484,6 +484,10 @@ export async function startFakeNode({
     }));
     const receiptsRoot = ghost.receiptsRoot(txReceipts.map(receiptRlp));
     const json = headerFields(number, parentHash, coinTreeRoot, receiptsRoot);
+    // The test's stranger transactions have no signer. Use distinct
+    // opaque bodies for those entries and the submitted bytes for ours.
+    const transactions = txReceipts.map((r) => r.raw ?? fromHex(r.hash, 32));
+    if (transactions.length) json.transactionsRoot = toHex(ghost.receiptsRoot(transactions));
     const hash = ghost.keccak256(headerRlp(json));
     blocks.push({
       number,
@@ -494,6 +498,7 @@ export async function startFakeNode({
       coinTreeRoot,
       leafCount,
       spentCount: spent.length,
+      transactions,
       receipts: txReceipts.map((r, index) => receiptJson(r, { index, blockNumber: number, blockHash: hash })),
     });
     for (const hash of held.keys()) dropped.push(hash);
@@ -542,7 +547,7 @@ export async function startFakeNode({
 
   // A commit in a new block, or, with `pooled`, in the pool until the next.
   // Its salt is stored with its leaf.
-  function appendCommit(fingerprint, value, note, salt, { pooled = false, txHash = null } = {}) {
+  function appendCommit(fingerprint, value, note, salt, { pooled = false, txHash = null, raw = null } = {}) {
     if (note.length !== NOTE_BYTES) throw new Error(`a note is ${NOTE_BYTES} bytes`);
     const commitment = ghost.coinCommitment(fingerprint, value, 2);
     const hash = txHash ?? toHex(sha256("fake commit", String((nonce += 1))));
@@ -551,7 +556,7 @@ export async function startFakeNode({
       marker: null,
       apply: (n) => {
         leaves.push({ commitment, note, salt, block: n });
-        blockReceipts.push({ hash, type: txHash ? 0x52 : 0x02, logs: [commitLog(leaves.length - 1, commitment, value, note, salt)] });
+        blockReceipts.push({ hash, raw, type: txHash ? 0x52 : 0x02, logs: [commitLog(leaves.length - 1, commitment, value, note, salt)] });
       },
       after: (n) =>
         receipts.set(hash, {
@@ -583,7 +588,7 @@ export async function startFakeNode({
   // the value. It refuses what the real node refuses, in its words where it
   // has them, and anything it cannot read as a commit, among it the 206-byte
   // commit of version 0x0002 and the 190-byte commit of version 0x0001.
-  function walletCommit({ to, value, data }, txHash = null) {
+  function walletCommit({ to, value, data }, txHash = null, raw = null) {
     if (typeof to !== "string" || to.toLowerCase() !== String(commitEntry).toLowerCase()) {
       throw new Error("not the commit entry address");
     }
@@ -610,7 +615,7 @@ export async function startFakeNode({
     if (fingerprint.every((b) => b === 0)) throw new Error("all-zero fingerprint");
     const note = payload.slice(34 + SALT_BYTES, 34 + SALT_BYTES + NOTE_BYTES);
     if (payload.slice(34 + SALT_BYTES + NOTE_BYTES).every((b) => b === 0)) throw new Error(COMMIT_LOOKUP_TAG_ERROR);
-    const result = appendCommit(fingerprint, v, note, salt, { pooled: pool.on, txHash });
+    const result = appendCommit(fingerprint, v, note, salt, { pooled: pool.on, txHash, raw });
     commits.push({ ...result, value: v });
     return result.hash;
   }
@@ -628,7 +633,7 @@ export async function startFakeNode({
     if (tx.gasLimit < ACCOUNT_INTRINSIC_GAS) throw new Error("intrinsic gas too low");
     const balance = balances.get(from) || 0n;
     if (balance < tx.value + tx.gasLimit * tx.maxFeePerGas) throw new Error("insufficient funds for gas * price + value");
-    const hash = walletCommit({ to: tx.to ? toHex(tx.to) : null, value: q(tx.value), data: toHex(tx.data) }, toHex(tx.txHash));
+    const hash = walletCommit({ to: tx.to ? toHex(tx.to) : null, value: q(tx.value), data: toHex(tx.data) }, toHex(tx.txHash), envelope);
     nonces.set(from, next + 1n);
     balances.set(from, balance - tx.value);
     accountTxs.push({ ...tx, hash, from });
@@ -705,7 +710,7 @@ export async function startFakeNode({
         leaves.push({ commitment: reveal.remainder, note: reveal.note, salt: null, block: n });
         spent.push({ marker: reveal.marker, block: n });
         position = leaves.length - 1;
-        blockReceipts.push({ hash, type: 0x50, logs: [revealLog(position, reveal)] });
+        blockReceipts.push({ hash, raw, type: 0x50, logs: [revealLog(position, reveal)] });
       },
       after: (number) => {
         const recipient = toHex(reveal.recipient);
@@ -764,6 +769,11 @@ export async function startFakeNode({
     // The receipts of the block of that hash, in transaction order, as
     // geth's eth_getBlockReceipts returns them; null for a block it does not
     // know.
+    eth_getRawTransactionByBlockHashAndIndex: ([hash, index]) => {
+      const block = blocks.find((b) => toHex(b.hash) === String(hash).toLowerCase());
+      const tx = block?.transactions[Number(BigInt(index))];
+      return tx ? toHex(tx) : null;
+    },
     eth_getBlockReceipts: ([hash]) => {
       const block = blocks.find((b) => toHex(b.hash) === String(hash).toLowerCase());
       if (!block) return null;
