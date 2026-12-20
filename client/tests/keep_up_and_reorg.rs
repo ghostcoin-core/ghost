@@ -1024,6 +1024,54 @@ fn a_fork_out_of_reach_is_refused() {
 }
 
 #[test]
+fn a_failed_switch_at_the_checkpoint_restores_every_witness_and_can_be_retried() {
+    let w = world();
+    for window in [3, 4, 5, 64] {
+        let mut trees = CanonicalTrees::with_window(w.genesis_hash(), window);
+        follow_ok(&mut trees, &w.prefix_proof, &w.prefix.blocks(1, FORK));
+        follow_ok(&mut trees, &w.a_proof, &w.a.blocks(FORK + 1, 7));
+        let before = trees.clone();
+        let roots = tree_roots(&trees);
+        let witnesses = |trees: &CanonicalTrees| {
+            let index = trees.lookup_index();
+            let markers = trees.marker_set();
+            let paths: Vec<_> = (0..index.len()).map(|i| index.witness_at(i).unwrap().to_bytes()).collect();
+            let spends: Vec<_> = (0..markers.len()).map(|i| markers.witness_at(i).unwrap().to_bytes()).collect();
+            (paths, spends, trees.marker_status(&w.unrelated))
+        };
+        let expected = witnesses(&trees);
+
+        // C moves the spend one position later. Fail after inserting it,
+        // then again after checking all three of the changed roots.
+        let mut wrong_position = w.c.blocks(5, 8);
+        wrong_position[1].appended[0] = Some(3);
+        let mut wrong_last = w.c.blocks(5, 8);
+        wrong_last[3].hash[0] ^= 1;
+        for bad in [&wrong_position, &wrong_last, &wrong_position] {
+            assert!(trees.follow(&w.c_proof, bad).is_err());
+            assert_eq!(trees, before);
+            assert_eq!(tree_roots(&trees), roots);
+            assert_eq!(witnesses(&trees), expected);
+        }
+
+        assert_eq!(
+            follow_ok(&mut trees, &w.c_proof, &w.c.blocks(5, 8)),
+            Followed::Reorganised { ancestor_height: FORK, disconnected: w.a.hashes(5, 7), connected: 4 }
+        );
+        let mut fresh = CanonicalTrees::with_window(w.genesis_hash(), window);
+        follow_ok(&mut fresh, &w.prefix_proof, &w.prefix.blocks(1, FORK));
+        follow_ok(&mut fresh, &w.c_proof, &w.c.blocks(5, 8));
+        assert_eq!(trees, fresh);
+        assert_eq!(tree_roots(&trees), header_roots(w.c.roots(8)));
+        assert_eq!(witnesses(&trees), witnesses(&fresh));
+        assert_eq!(trees.checkpoint_height(), 8u64.saturating_sub(window));
+        for h in trees.checkpoint_height()..=8 {
+            assert_eq!(trees.hash_at(h), Some(w.c.hash(h)));
+        }
+    }
+}
+
+#[test]
 fn failed_extension_restores_cached_paths_and_can_be_retried() {
     let w = world();
     let mut trees = CanonicalTrees::genesis(w.genesis_hash());
@@ -1063,4 +1111,85 @@ fn holding_uses_the_settled_data_root_and_current_branch_marker_root() {
     for height in [1, 6, 7, 8, u64::MAX] {
         assert_eq!(context(&w.a_proof, height), None);
     }
+}
+
+/// Run in release mode to measure the cost of following a small fork after
+/// a large common history. Fixture creation and seal checks are not timed.
+#[test]
+#[ignore = "release-mode canonical tree timing"]
+fn branch_change_cost() {
+    use std::time::Instant;
+
+    let mut prefix = Branch::genesis();
+    let size = 32_768u64;
+    let mut batch = Contents::default();
+    for i in 0..size {
+        let mut bytes = [0; 32];
+        bytes[..8].copy_from_slice(&(i + 1).wrapping_mul(0x9e3779b97f4a7c15).to_be_bytes());
+        batch.coins.push((bytes[..16].try_into().unwrap(), Commitment::from_bytes(bytes)));
+        batch.spends.push((bytes, Some(i)));
+    }
+    prefix.push(1, batch);
+    prefix.empty(1, FORK - 1);
+    let mut a = prefix.clone();
+    let mut b = prefix.clone();
+    for (branch, id, len) in [(&mut a, 0xa0, 3), (&mut b, 0xb0, 4)] {
+        for i in 0..len {
+            let byte = id + i;
+            branch.push(id, Contents {
+                coins: vec![(tag(id), coin(byte))],
+                spends: vec![([byte; 32], Some(size + u64::from(i)))],
+            });
+        }
+    }
+
+    let mut sampler = HeaderSampler::new(
+        &prefix.drafts[0].rlp(),
+        CHAIN,
+        SampleSettings { tail_headers: TAIL, check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 } },
+    )
+    .unwrap();
+    let mut rng = StdRng::seed_from_u64(0x666f_726b);
+    let p_proof = prove(&mut sampler, &prefix, &mut rng);
+    let a_proof = prove(&mut sampler, &a, &mut rng);
+    let b_proof = prove(&mut sampler, &b, &mut rng);
+    drop(sampler);
+    let initial = prefix.blocks(1, FORK);
+    let old = a.blocks(FORK + 1, a.tip());
+    let new = b.blocks(FORK + 1, b.tip());
+    let old_roots = header_roots(a.roots(a.tip()));
+    let new_roots = header_roots(b.roots(b.tip()));
+    let mut invalid = new.clone();
+    invalid.last_mut().unwrap().coin_leaves[0] = coin(0xee);
+    let genesis = prefix.hash(0);
+    drop((prefix, a, b));
+
+    let start = Instant::now();
+    let mut trees = CanonicalTrees::with_window(genesis, 3);
+    follow_ok(&mut trees, &p_proof, &initial);
+    follow_ok(&mut trees, &a_proof, &old);
+    let build = start.elapsed();
+    assert_eq!(trees.checkpoint_height(), FORK);
+    assert_eq!(tree_roots(&trees), old_roots);
+
+    let start = Instant::now();
+    for _ in 0..32 {
+        assert_eq!(
+            trees.follow(&b_proof, &invalid),
+            Err(CanonicalError::Root { height: 8, root: TreeRoot::CoinTree })
+        );
+    }
+    let refused = start.elapsed();
+    let start = Instant::now();
+    assert_eq!(tree_roots(&trees), old_roots);
+    let restored = start.elapsed();
+    let start = Instant::now();
+    assert!(matches!(follow_ok(&mut trees, &b_proof, &new), Followed::Reorganised { .. }));
+    let accepted = start.elapsed();
+    assert_eq!(tree_roots(&trees), new_roots);
+    assert_eq!(trees.checkpoint_height(), FORK + 1);
+    println!(
+        "pairs={size} build_us={} refused_us={} restored_us={} accepted_us={} roots={:02x?}",
+        build.as_micros(), refused.as_micros(), restored.as_micros(), accepted.as_micros(), new_roots
+    );
 }
