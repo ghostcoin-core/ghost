@@ -178,7 +178,7 @@ func projectReveal(f *ast.File) (string, string) {
 }
 
 func main() {
-	if len(os.Args) != 3 || os.Args[1] != revision {
+	if len(os.Args) != 4 || os.Args[1] != revision {
 		panic("review the spend projection for the selected node revision")
 	}
 	dir := os.Args[2]
@@ -188,6 +188,7 @@ func main() {
 	accounts := read(dir, "params/ghost/treeaccounts.go", "69466b2b47372e3d985b611ef03939086f36959d596433ca2094650ea5451922")
 
 	coin, data := projectReveal(reveal)
+	projectWire(dir, reveal, tree, markers, os.Args[3])
 	function(tree, "valid").exact("return k == Coin || k == Data")
 	function(tree, "MarkerAccount").exact(
 		"if kind == Data { return ghost.DataMarkerAccount }",
