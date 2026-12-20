@@ -644,3 +644,6 @@ impl<AB: AirBuilder<F = F>> Air<AB> for StatementAir {
         }
     }
 }
+
+#[cfg(test)]
+mod amount_check;
