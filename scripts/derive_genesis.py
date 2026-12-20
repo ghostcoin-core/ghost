@@ -12,8 +12,9 @@ agree (section 8.6).
 
 The file is the raw concatenation of 80-byte Bitcoin headers in order, possibly
 with competing branches. Every header but the first must link to an earlier
-header in the file. On success it prints five lines on stdout; on any refusal
-it prints the reason on stderr, nothing on stdout, and exits with code 1.
+header in the file. The first must be the Bitcoin mainnet checkpoint. On
+success it prints six lines on stdout. On refusal it prints the reason on
+stderr, nothing on stdout, and exits with code 1.
 
 Standard library only. Keccak-256 is implemented here because hashlib's
 sha3_256 is the NIST variant, whose padding differs.
@@ -22,6 +23,7 @@ sha3_256 is the NIST variant, whose padding differs.
 import argparse
 import hashlib
 import sys
+from typing import NamedTuple, Optional
 
 # Spec 06, section 8.2.
 CONFIRMATIONS = 6
@@ -30,8 +32,20 @@ GENESIS_OFFSET = 6000
 START_DIFFICULTY = 16_777_216
 # Median time past spans a block and its 10 predecessors (section 8.3).
 MTP_SPAN = 11
-# Bitcoin mainnet's proof-of-work limit, as compact bits.
-DEFAULT_POWLIMIT_BITS = 0x1D00FFFF
+RETARGET_INTERVAL = 2016
+TARGET_TIMESPAN = 14 * 24 * 60 * 60
+
+
+class Chain(NamedTuple):
+    hash_hex: str
+    height: int
+    bits: int
+    pow_limit: int
+
+
+# A period boundary so that the first retarget has a known start time.
+MAINNET = Chain("00000000000000000000c185f0906690a08d62d6fe842682a888d5560217e467",
+                971712, 0x17020093, (1 << 224) - 1)
 
 HEADER_SIZE = 80
 
@@ -41,6 +55,10 @@ EMPTY_COIN_TREE_ROOT = bytes.fromhex("8e66512042388a7863d500c4f96861466ae48b9d64
 EMPTY_DATA_TREE_ROOT = bytes.fromhex("3d5cea4ec4750f6e39c05a6464043afed27b95090a4d93a304d88204e9a3fe03")
 # The data marker-set tree holding only its sentinel (spec 05, section 6).
 EMPTY_DATA_MARKER_SET_ROOT = bytes.fromhex("0ef484d17824d5fefb2533c70af81a3267af1169dd091395ad7607762aeee0a3")
+EMPTY_COIN_LOOKUP_ROOT = bytes.fromhex("994a8bc5ba72f53f4449d4981c3ea8294d504b148afa58abec873819b143554b")
+EMPTY_DATA_LOOKUP_ROOT = bytes.fromhex("c0ad355e8462fbe6093fa0ac37c0afc450b36cbe679bb7de3050a9a1b2cddece")
+EMPTY_COIN_MARKER_SET_ROOT = bytes.fromhex("84e7c602ab3870f46bf300eff5581ae88029f7c58afb3758a652e0129e9e85cc")
+EMPTY_LOOKUP_DIGEST = bytes.fromhex("9217af84b49597c35c570275e095d6a0245cab03c6f0126ce995acaa5023cd7b")
 GENESIS_GAS_LIMIT = 30_000_000
 GENESIS_BASE_FEE = 1_000_000_000
 
@@ -221,70 +239,100 @@ def link_headers(headers):
     return parents
 
 
-def check_work(headers, powlimit):
-    """Proof of work of each header against its own bits, and the bits against
-    the limit. Returns each header's work."""
-    works = []
+def target_to_bits(target):
+    """Truncate to the high bytes, reserving the sign bit."""
+    size = (target.bit_length() + 7) // 8
+    mantissa = target >> (8 * (size - 3)) if size > 3 else target << (8 * (3 - size))
+    if mantissa & 0x800000:
+        size += 1
+        mantissa >>= 8
+    return size << 24 | mantissa
+
+
+def retarget(bits, elapsed, limit):
+    span = min(4 * TARGET_TIMESPAN, max(TARGET_TIMESPAN // 4, elapsed))
+    target = bits_to_target(bits) * span // TARGET_TIMESPAN
+    return target_to_bits(min(target, limit))
+
+
+class Checked(NamedTuple):
+    height: int
+    work: int
+    period_start: int
+    mtp: Optional[int]
+    selected: Optional[int]  # Index of the first qualifying block on this branch.
+
+
+def check_headers(headers, parents, chain, t_l):
+    """Verify every branch from the checkpoint, including losing branches."""
+    if chain.height % RETARGET_INTERVAL:
+        raise Refusal("checkpoint must start a difficulty period")
+    checked = []
     for i, header in enumerate(headers):
         target = bits_to_target(header.bits)
-        if target > powlimit:
-            raise Refusal("header %d (%s) has bits %08x, easier than the proof-of-work limit"
-                          % (i, header.hash_hex, header.bits))
+        if target > chain.pow_limit:
+            raise Refusal("header %d exceeds the proof-of-work limit" % i)
         if int.from_bytes(header.digest, "little") > target:
-            raise Refusal("header %d (%s) does not meet the target of its bits %08x"
-                          % (i, header.hash_hex, header.bits))
-        works.append(2 ** 256 // (target + 1))
-    return works
+            raise Refusal("header %d does not meet the target of its bits %08x" % (i, header.bits))
+        work = (1 << 256) // (target + 1)
+        parent = parents[i]
+        if parent is None:
+            if header.hash_hex != chain.hash_hex or header.bits != chain.bits:
+                raise Refusal("first header must be the Bitcoin checkpoint at %d" % chain.height)
+            height, start, selected = chain.height, header.time, None
+        else:
+            prev, state = headers[parent], checked[parent]
+            height = state.height + 1
+            work += state.work
+            start, selected = state.period_start, state.selected
+            expected = prev.bits
+            if height % RETARGET_INTERVAL == 0:
+                expected = retarget(prev.bits, prev.time - start, chain.pow_limit)
+                start = header.time
+            if header.bits != expected:
+                raise Refusal("wrong difficulty at height %d, want %08x" % (height, expected))
+            if state.mtp is not None and header.time <= state.mtp:
+                raise Refusal("header %d must be later than its parent's median time past" % i)
+        times = []
+        ancestor = i
+        while ancestor is not None and len(times) < MTP_SPAN:
+            times.append(headers[ancestor].time)
+            ancestor = parents[ancestor]
+        mtp = sorted(times)[MTP_SPAN // 2] if len(times) == MTP_SPAN else None
+        if selected is None and mtp is not None and mtp >= t_l:
+            selected = i
+        checked.append(Checked(height, work, start, mtp, selected))
+    return checked
 
 
-def best_chain(headers, parents, works):
-    """Indices from the first header to the tip with the most accumulated
-    work. A tie for the most work is refused."""
-    total = []
-    has_child = [False] * len(headers)
-    for i, parent in enumerate(parents):
-        total.append(works[i] + (total[parent] if parent is not None else 0))
-        if parent is not None:
-            has_child[parent] = True
-    tips = [i for i in range(len(headers)) if not has_child[i]]
-    most = max(total[i] for i in tips)
-    best = [i for i in tips if total[i] == most]
-    if len(best) > 1:
-        raise Refusal("branches tie for the most work: tips %s"
-                      % ", ".join(headers[i].hash_hex for i in best))
-    chain = []
-    i = best[0]
-    while i is not None:
-        chain.append(i)
-        i = parents[i]
-    chain.reverse()
-    return chain
-
-
-def median_time_past(times):
-    ordered = sorted(times)
-    return ordered[len(ordered) // 2]
-
-
-def select(headers, chain, t_l):
-    """Position in the chain of B, the lowest block with MTP(B) >= T_L, and its MTP."""
-    times = [headers[i].time for i in chain]
-    for pos in range(MTP_SPAN - 1, len(chain)):
-        mtp = median_time_past(times[pos - MTP_SPAN + 1:pos + 1])
-        if mtp >= t_l:
-            if pos < MTP_SPAN:
-                raise Refusal("block %s is the first with median time past >= %d, but the "
-                              "file has %d headers before it, want at least %d to show no "
-                              "lower block qualifies"
-                              % (headers[chain[pos]].hash_hex, t_l, pos, MTP_SPAN))
-            return pos, mtp
-    raise Refusal("no block on the best chain has median time past >= %d" % t_l)
+def select(headers, checked, chain):
+    """Every branch sharing the greatest work must independently confirm B."""
+    most = max(state.work for state in checked)
+    choice = None
+    for tip in checked:
+        if tip.work != most:
+            continue
+        i = tip.selected
+        if i is None:
+            raise Refusal("no block on a best chain has median time past at or above T_L")
+        selected = checked[i]
+        if selected.height - chain.height < MTP_SPAN:
+            raise Refusal("headers start too late to establish the previous median time past")
+        confirmations = tip.height - selected.height + 1
+        if confirmations < CONFIRMATIONS:
+            raise Refusal("selected block has too few confirmations: block %s has %d, want %d"
+                          % (headers[i].hash_hex, confirmations, CONFIRMATIONS))
+        if choice is None:
+            choice = i, confirmations
+        elif choice[0] != i:
+            raise Refusal("branches tied for the most work disagree on the selected block")
+    return choice
 
 
 # --- Genesis -----------------------------------------------------------------
 
 def genesis_header(mtp, bitcoin_hash_hex):
-    """The 19 header fields of spec 05 section 10, in order, RLP-encoded."""
+    """The 23 header fields of spec 05 section 10, in order, RLP-encoded."""
     fields = [
         rlp_bytes(bytes(32)),                           # parentHash
         rlp_bytes(keccak256(rlp_list([]))),             # uncleHash
@@ -305,27 +353,31 @@ def genesis_header(mtp, bitcoin_hash_hex):
         rlp_bytes(EMPTY_COIN_TREE_ROOT),                # coinTreeRoot
         rlp_bytes(EMPTY_DATA_TREE_ROOT),                # dataTreeRoot
         rlp_bytes(EMPTY_DATA_MARKER_SET_ROOT),          # dataMarkerRoot
+        rlp_bytes(EMPTY_COIN_LOOKUP_ROOT),              # coinLookupRoot
+        rlp_bytes(EMPTY_DATA_LOOKUP_ROOT),              # dataLookupRoot
+        rlp_bytes(EMPTY_COIN_MARKER_SET_ROOT),          # coinMarkerRoot
+        rlp_bytes(EMPTY_LOOKUP_DIGEST),                 # lookupDigest
     ]
     return rlp_list(fields)
 
 
-def derive(data, t_l, powlimit_bits=DEFAULT_POWLIMIT_BITS):
-    """The five output lines for a raw header file, or a Refusal."""
-    powlimit = bits_to_target(powlimit_bits)
+def derive(data, t_l):
+    """The six output lines for raw Bitcoin mainnet headers, or a Refusal."""
+    return _derive(data, t_l, MAINNET)
+
+
+def _derive(data, t_l, chain):
+    if not 0 < t_l < 1 << 64:
+        raise Refusal("launch time must be a positive unsigned 64-bit integer")
     headers = parse_headers(data)
-    parents = link_headers(headers)
-    works = check_work(headers, powlimit)
-    chain = best_chain(headers, parents, works)
-    pos, mtp = select(headers, chain, t_l)
-    selected = headers[chain[pos]]
-    confirmations = len(chain) - pos
-    if confirmations < CONFIRMATIONS:
-        raise Refusal("selected block has too few confirmations: block %s has %d, want %d"
-                      % (selected.hash_hex, confirmations, CONFIRMATIONS))
+    checked = check_headers(headers, link_headers(headers), chain, t_l)
+    i, confirmations = select(headers, checked, chain)
+    selected, mtp = headers[i], checked[i].mtp
     header = genesis_header(mtp, selected.hash_hex)
     block = rlp_list([header, rlp_list([]), rlp_list([])])
     return [
         "bitcoin-block %s" % selected.hash_hex,
+        "bitcoin-height %d" % checked[i].height,
         "confirmations %d" % confirmations,
         "median-time-past %d" % mtp,
         "genesis-hash %s" % keccak256(header).hex(),
@@ -342,17 +394,13 @@ class _Parser(argparse.ArgumentParser):
 
 def main(argv=None):
     parser = _Parser(description="Derive Ghost's genesis block from raw Bitcoin headers.")
-    parser.add_argument("-tl", required=True, type=int, help="T_L, the launch time in Unix seconds")
+    parser.add_argument("-tl", required=True, help="T_L, the launch time in decimal Unix seconds")
     parser.add_argument("-headers", required=True, help="file of raw 80-byte Bitcoin headers")
-    parser.add_argument("-powlimit-bits", default="%08x" % DEFAULT_POWLIMIT_BITS,
-                        help="proof-of-work limit as compact bits in hex (default %(default)s)")
     args = parser.parse_args(argv)
-    try:
-        powlimit_bits = int(args.powlimit_bits, 16)
-    except ValueError:
-        parser.error("-powlimit-bits %r is not hexadecimal" % args.powlimit_bits)
-    if not 0 <= powlimit_bits <= 0xFFFFFFFF:
-        parser.error("-powlimit-bits must fit in 32 bits")
+    # An initial zero can mean octal to other command-line parsers.
+    if (not args.tl.isascii() or not args.tl.isdecimal() or args.tl.startswith("0")
+            or len(args.tl) > 20):
+        parser.error("launch time must be positive decimal seconds without leading zeros")
     try:
         with open(args.headers, "rb") as handle:
             data = handle.read()
@@ -360,7 +408,7 @@ def main(argv=None):
         print("derive_genesis: cannot read %s: %s" % (args.headers, err), file=sys.stderr)
         return 1
     try:
-        lines = derive(data, args.tl, powlimit_bits)
+        lines = derive(data, int(args.tl))
     except Refusal as err:
         print("derive_genesis: %s" % err, file=sys.stderr)
         return 1
