@@ -14,6 +14,7 @@ import test from "node:test";
 import { toHex } from "../src/bytes.mjs";
 import { DEFAULT_COMMIT_ENTRY, createFlow, headersStage, keccak256, readingStage } from "../src/flow.mjs";
 import { EPOCH_BLOCKS, NETWORKS, SERVED_PIN_URL, loadNetworks, readHeader, withServedPin } from "../src/header.mjs";
+import { HEADER_BATCH, PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
 import { checkPin, makePin } from "../scripts/make-pin.mjs";
 import { loadModule, nodeProver, openTestWallet } from "./support/env.mjs";
 import { FAKE_CHAIN_ID, startFakeNode } from "./support/fake-node.mjs";
@@ -52,7 +53,9 @@ function recordingProver() {
   return {
     sealed,
     starts,
+    restores: 0,
     request(op, args, onProgress) {
+      if (op === "restore") this.restores += 1;
       if (op === "chainAdd") for (const { hash } of args.headers) sealed.push(toHex(hash));
       if (op === "chainStart") starts.push(args.start);
       return inner.request(op, args, onProgress);
@@ -310,13 +313,79 @@ test("a served pin is taken only when well formed and newer than the build's", a
   );
 });
 
+// Use the public read path without sending any requests outside the fixture.
+function publicReads(node, change = () => {}) {
+  return {
+    endpoint: PUBLIC_ENDPOINTS[0],
+    fetch: async (url, init) => {
+      assert.equal(url, PUBLIC_ENDPOINTS[0]);
+      const response = await fetch(node.url, init);
+      const calls = JSON.parse(init.body);
+      if (!Array.isArray(calls)) return response;
+      const answers = await response.json();
+      change(answers, Number(calls[0].params[0]));
+      return new Response(JSON.stringify(answers.reverse()));
+    },
+  };
+}
+
+test("pre-pin public reads check heights, hashes, batch boundaries and both anchors before opening any note", async () => {
+  const ghost = await loadModule();
+  const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY });
+  const prover = recordingProver();
+  try {
+    const key = ghost.newKey(new Uint8Array(32).fill(7));
+    const pinAt = HEADER_BATCH + 5;
+    node.foreignCommits(1);
+    node.mineTo(pinAt + 4);
+    const batches = [];
+    let change = () => {};
+    const flow = createFlow({
+      prover,
+      networks: node.networks({ pinAt }),
+      ...publicReads(node, (answers, first) => {
+        batches.push([first, answers.length]);
+        change(answers, first);
+      }),
+    });
+    function rehash({ result }) {
+      result.extraData = "0xabcd";
+      result.hash = toHex(keccak256(readHeader(result).rlp));
+    }
+    for (const [first, mutate, reason] of [
+      [0, (a) => rehash(a[0]), /genesis hash/],
+      [0, (a) => rehash(a.at(-1)), /does not follow block/],
+      [HEADER_BATCH, (a) => a.pop(), /incomplete header batch/],
+      [HEADER_BATCH, (a) => { a[0].result = null; }, /no block/],
+      [HEADER_BATCH, (a) => { a[0].result = a[1].result; }, /returned block/],
+      [HEADER_BATCH, (a) => { a[0].result.hash = a[1].result.hash; }, /does not hash/],
+      [HEADER_BATCH, (a) => rehash(a.at(-1)), /pinned start block/],
+    ]) {
+      change = (a, at) => { if (first === at) mutate(a); };
+      await assert.rejects(flow.summonOpen(key), reason);
+      assert.equal(prover.restores, 0);
+    }
+    change = () => {};
+    batches.length = 0;
+    assert.equal((await flow.summonOpen(key)).status, "not-found");
+    assert.deepEqual(batches, [[0, HEADER_BATCH], [HEADER_BATCH, 5]], "no partial answer cached");
+    assert.equal(prover.restores, 1);
+    assert.deepEqual(prover.sealed, node.blocks.slice(pinAt + 1).map((b) => toHex(b.hash)));
+    await flow.summonOpen(key);
+    assert.equal(batches.length, 2, "fully validated range reused");
+  } finally {
+    prover.terminate();
+    await node.close();
+  }
+});
+
 test("from a pinned start, pre-pin spent markers and notes are still authenticated from genesis", async () => {
   const ghost = await loadModule();
   const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY });
   const prover = recordingProver();
   const RECIPIENT = "0x2222222222222222222222222222222222222222";
   try {
-    // Commit and fully claim a coin BEFORE the pinned block height.
+    // Commit and partially reveal a coin before the pinned block height.
     const setupFlow = createFlow({
       prover,
       endpoint: node.url,
@@ -340,33 +409,35 @@ test("from a pinned start, pre-pin spent markers and notes are still authenticat
     // Scan from a fresh flow starting at `pinHeight`: it must NOT seal-check
     // pre-pin headers, yet MUST authenticate pre-pin receipts from genesis so
     // the pre-pin spend is seen (and no spent marker is dropped).
-    const pinnedProver = recordingProver();
-    const pinnedFlow = createFlow({
-      prover: pinnedProver,
-      endpoint: node.url,
-      networks: node.networks({ pinAt: pinHeight }),
-      pollMs: 5,
-      maxPolls: 20,
-      sleep: async () => node.mine(),
-    });
-    try {
-      const state = await pinnedFlow.summonOpen(key);
-      assert.equal(state.status, "unclaimed", "partial spend leaves the remainder unspent");
-      assert.equal(state.coins.filter((c) => c.spent).length, 1, "pre-pin spent marker is recognized");
-      assert.equal(state.current.number, 1n, "pre-pin spent coin 0 is not shown as unspent");
+    for (const transport of [{ endpoint: node.url }, publicReads(node)]) {
+      const pinnedProver = recordingProver();
+      const pinnedFlow = createFlow({
+        prover: pinnedProver,
+        ...transport,
+        networks: node.networks({ pinAt: pinHeight }),
+        pollMs: 5,
+        maxPolls: 20,
+        sleep: async () => node.mine(),
+      });
+      try {
+        const state = await pinnedFlow.summonOpen(key);
+        assert.equal(state.status, "unclaimed", "partial spend leaves the remainder unspent");
+        assert.equal(state.coins.filter((c) => c.spent).length, 1, "pre-pin spent marker is recognized");
+        assert.equal(state.current.number, 1n, "pre-pin spent coin 0 is not shown as unspent");
 
-      // Tampering with a pre-pin note served by the node must be caught against
-      // the pre-pin block receipts rather than blindly trusted.
-      const savedNote = node.leaves[1].note.slice();
-      node.leaves[1].note[10] ^= 0xff;
-      await assert.rejects(
-        pinnedFlow.summonOpen(key),
-        /the endpoint's coin tree does not match the block receipts/,
-        "tampered pre-pin note is refused",
-      );
-      node.leaves[1].note.set(savedNote);
-    } finally {
-      pinnedProver.terminate();
+        // Tampering with a pre-pin note served by the node must be caught against
+        // the pre-pin block receipts rather than blindly trusted.
+        const savedNote = node.leaves[1].note.slice();
+        node.leaves[1].note[10] ^= 0xff;
+        await assert.rejects(
+          pinnedFlow.summonOpen(key),
+          /the endpoint's coin tree does not match the block receipts/,
+          "tampered pre-pin note is refused",
+        );
+        node.leaves[1].note.set(savedNote);
+      } finally {
+        pinnedProver.terminate();
+      }
     }
   } finally {
     prover.terminate();

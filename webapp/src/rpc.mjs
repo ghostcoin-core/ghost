@@ -31,6 +31,10 @@ export const NODE_CHECK_MS = 4000;
 // prompt) fails after this instead of holding the page.
 export const REQUEST_TIMEOUT_MS = 30000;
 
+// A bounded run of historical headers. Only the built-in public nodes
+// are known to accept this many calls in a single request.
+export const HEADER_BATCH = 256;
+
 // geth's code for an error a method returned (its rpc package, errcodeDefault).
 export const SERVER_ERROR = -32000;
 
@@ -137,34 +141,75 @@ export function createRpc(
     return moving ?? Promise.resolve();
   }
 
+  async function post(payload) {
+    const at = url;
+    try {
+      const response = await fetch(at, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+        credentials: "omit",
+        cache: "no-store",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (!response.ok) throw new RpcError(`the endpoint answered HTTP ${response.status}`, response.status);
+      return await response.json();
+    } catch (err) {
+      await moveOn(at);
+      throw err;
+    }
+  }
+
+  function result(reply) {
+    if (reply.error) {
+      const { message, code, data } = reply.error;
+      throw new RpcError(String(message ?? "") || "the endpoint returned an error", Number(code), data);
+    }
+    return reply.result;
+  }
+
+  function request(method, params) {
+    return { jsonrpc: "2.0", id: ++id, method, params };
+  }
+
+  async function call(method, params = []) {
+    return result(await post(request(method, params)));
+  }
+
+  // This operation can only read a consecutive range of numbered blocks.
+  // A batch reply can arrive in any order. Require each requested id once
+  // and restore request order before checking heights, hashes and links.
+  async function historicalHeaders(first, count) {
+    if (!Number.isSafeInteger(first) || first < 0 || !Number.isInteger(count) || count < 1 ||
+        count > HEADER_BATCH || !Number.isSafeInteger(first + (count - 1))) {
+      throw new Error("invalid historical header range");
+    }
+    const method = "eth_getBlockByNumber";
+    const params = Array.from({ length: count }, (_, i) => [`0x${(first + i).toString(16)}`, false]);
+    if (!PUBLIC_ENDPOINTS.includes(url)) return Promise.all(params.map((p) => call(method, p)));
+    const requests = params.map((p) => request(method, p));
+    const replies = await post(requests);
+    if (!Array.isArray(replies) || replies.length !== count) throw new Error("incomplete header batch");
+    const byId = new Map();
+    for (const reply of replies) {
+      if (reply?.jsonrpc !== "2.0" || !Number.isSafeInteger(reply.id) ||
+          reply.id < requests[0].id || reply.id > requests[count - 1].id || byId.has(reply.id)) {
+        throw new Error("unexpected or repeated header reply");
+      }
+      const hasError = Object.hasOwn(reply, "error");
+      if (hasError === Object.hasOwn(reply, "result") || (hasError && !reply.error)) {
+        throw new Error("invalid header reply");
+      }
+      byId.set(reply.id, result(reply));
+    }
+    return requests.map((r) => byId.get(r.id));
+  }
+
   return {
     get url() {
       return url;
     },
-    async call(method, params = []) {
-      id += 1;
-      const at = url;
-      let body;
-      try {
-        const response = await fetch(at, {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
-          credentials: "omit",
-          cache: "no-store",
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-        if (!response.ok) throw new RpcError(`the endpoint answered HTTP ${response.status}`, response.status);
-        body = await response.json();
-      } catch (err) {
-        await moveOn(at);
-        throw err;
-      }
-      if (body.error) {
-        const { message, code, data } = body.error;
-        throw new RpcError(String(message ?? "") || "the endpoint returned an error", Number(code), data);
-      }
-      return body.result;
-    },
+    call,
+    historicalHeaders,
   };
 }
