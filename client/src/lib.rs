@@ -44,6 +44,9 @@
 //!   `0x0002`, a 380-byte note version 3 remainder note with the empty
 //!   rule's capsule), proved by the proofs crate (section 8; spec 02,
 //!   section 4).
+//! - [`coin`]: a fresh key, a local check of its backup and an exact
+//!   payment for an ordinary coin commitment. [`funding`] checks signed
+//!   account transactions for both coin and data commitments.
 //! - [`data`]: a fresh key and public data commit payload, an optional
 //!   encrypted off-chain copy, repeatable proofs of holding, then a one-time
 //!   reveal or revocation from checked recovery (spec 04, sections 4 to 8).
@@ -106,9 +109,11 @@
 //! restore by private lookup go to a lookup source the caller implements.
 
 pub mod account;
+pub mod coin;
 pub mod commit;
 pub mod data;
 pub mod derive;
+pub mod funding;
 pub mod guard;
 pub mod hash;
 pub mod header_chain;
@@ -134,6 +139,7 @@ pub use account::{
     VerifiedAccountTx, WalletSeed, RESCUE_PUBLIC_KEY_BYTES, SCHEME_RESCUE, SCHEME_RESCUE_KEY,
     SLH_DSA_SIGNATURE_BYTES,
 };
+pub use coin::{COIN_COMMIT_ENTRY, CoinCommitError, CoinDraft, PreparedCoinCommit, prepare_coin_commit};
 pub use commit::{
     check_data_commit_value, salted_commit_data, Amount, CoinCommit, Commitment, CommitError, Content,
     ContentFingerprint, DataCommit, Fingerprint, Marker, Rule, Salt, TypeTag, COIN_V2, DATA_RESERVE_WEI, DATA_V2,
@@ -145,6 +151,7 @@ pub use data::{
     EncryptedDataCopy, IssuedDataHold, PreparedDataCommit, prepare_data_commit, prepare_data_with_copy,
 };
 pub use derive::{Blinding, DataKey, KeyBytes, NoteKey, RevealSecret, Secret};
+pub use funding::{CommitFunding, CommitFundingError, CommitFundingTerms};
 pub use ghost_proofs::DataPurpose;
 pub use guard::{
     guard_cancel, guard_commit, guard_release, guard_spend, guard_transfer, restore_guard_coins, words_only_spend,
