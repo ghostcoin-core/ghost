@@ -12,7 +12,7 @@
 //! The test headers are decision 0004's 23-item headers, with the four roots
 //! the wallet reads in their own fields: `coinTreeRoot` in field 16, and
 //! `coinLookupRoot`, `coinMarkerRoot` and `lookupDigest` in fields 19, 21
-//! and 22. The test's reader reads them from the header's bytes. Every root is built here, apart from
+//! and 22. Every root is built here, apart from
 //! the trees under test: the lookup index and marker set from the library's
 //! tree builders, the coin tree level by level over the proofs crate's hash.
 //!
@@ -80,7 +80,7 @@ fn keccak(bytes: &[u8]) -> [u8; 32] {
 }
 
 // ---------------------------------------------------------------------------
-// Headers, with the roots in their stand-in fields.
+// Headers with the roots in their specified fields.
 
 fn int(value: u64) -> Vec<u8> {
     let bytes = value.to_be_bytes();
@@ -111,58 +111,6 @@ fn rlp_list(fields: &[Vec<u8>]) -> Vec<u8> {
     let mut out = rlp_length(payload.len(), 0xc0);
     out.extend(payload);
     out
-}
-
-/// An RLP prefix at `at`: (prefix length, payload length).
-fn rlp_prefix(bytes: &[u8], at: usize) -> Option<(usize, usize)> {
-    let first = *bytes.get(at)?;
-    let long = |base: u8| -> Option<(usize, usize)> {
-        let size = usize::from(first - base);
-        let digits = bytes.get(at + 1..at + 1 + size)?;
-        Some((1 + size, digits.iter().fold(0usize, |acc, &d| (acc << 8) | usize::from(d))))
-    };
-    match first {
-        0x00..=0x7f => Some((0, 1)),
-        0x80..=0xb7 => Some((1, usize::from(first - 0x80))),
-        0xb8..=0xbf => long(0xb7),
-        0xc0..=0xf7 => Some((1, usize::from(first - 0xc0))),
-        _ => long(0xf7),
-    }
-}
-
-/// The items of a header's RLP list.
-fn rlp_items(bytes: &[u8]) -> Option<Vec<&[u8]>> {
-    let (header, len) = rlp_prefix(bytes, 0)?;
-    let end = header + len;
-    let mut items = Vec::new();
-    let mut at = header;
-    while at < end {
-        let (prefix, item) = rlp_prefix(bytes, at)?;
-        items.push(bytes.get(at + prefix..at + prefix + item)?);
-        at += prefix + item;
-    }
-    (at == end && end == bytes.len()).then_some(items)
-}
-
-/// The test's reader: the four roots from their fields of the header's own
-/// bytes.
-fn read_roots(header: &[u8]) -> Option<HeaderRoots> {
-    let items = rlp_items(header)?;
-    if items.len() != 23 {
-        return None;
-    }
-    let field = |index: usize| <[u8; 32]>::try_from(items[index]).ok();
-    Some(HeaderRoots {
-        coin_tree_root: field(16)?,
-        coin_lookup_root: field(19)?,
-        coin_marker_root: field(21)?,
-        lookup_digest: field(22)?,
-    })
-}
-
-/// A reader that finds no roots in any header.
-fn read_nothing(_: &[u8]) -> Option<HeaderRoots> {
-    None
 }
 
 #[derive(Clone)]
@@ -642,11 +590,11 @@ impl World {
 }
 
 fn follow_ok(trees: &mut CanonicalTrees, proof: &ProvenChain, blocks: &[CanonicalBlock]) -> Followed {
-    trees.follow(proof, blocks, &read_roots).unwrap()
+    trees.follow(proof, blocks).unwrap()
 }
 
 fn status(world: &World, proof: &ProvenChain, answer: &KeepUpAnswer) -> Result<KeepUpStatus, KeepUpError> {
-    check_keep_up(&world.marker, proof, answer, &read_roots).map(|checked| checked.status)
+    check_keep_up(&world.marker, proof, answer).map(|checked| checked.status)
 }
 
 /// The trees' coin tree, lookup index and marker set roots.
@@ -687,8 +635,15 @@ fn the_proofs_link_what_the_branches_hold() {
     // The prefix fits the tail: linked from genesis.
     assert_eq!((w.prefix_proof.first_height(), w.prefix_proof.linked_from()), (0, 0));
     assert_eq!(w.prefix_proof.hash_at(0), Some(w.genesis_hash()));
-    // The test reader reads the roots from the header's bytes.
-    assert_eq!(read_roots(a.header_at(5).unwrap()), Some(w.a.roots(5)));
+    // The linked parent has only a hash, and future headers are absent.
+    assert_eq!(a.recovery_roots_at(1), None);
+    assert_eq!(a.recovery_roots_at(8), None);
+    assert_eq!(a.recovery_roots_at(u64::MAX), None);
+    for height in a.first_height()..=a.tip_height() {
+        assert_eq!(a.recovery_roots_at(height), Some(w.a.roots(height)));
+    }
+    assert_eq!(w.b_proof.recovery_roots_at(5), Some(w.b.roots(5)));
+    assert_ne!(w.b_proof.recovery_roots_at(5), a.recovery_roots_at(5));
 }
 
 #[test]
@@ -697,7 +652,7 @@ fn keep_up_reads_the_spent_status_from_a_later_proof() {
     // Before the spend: absent from the prefix tip's set.
     let before = w.prefix.answer(FORK, &w.marker);
     assert_eq!(
-        check_keep_up(&w.marker, &w.prefix_proof, &before, &read_roots),
+        check_keep_up(&w.marker, &w.prefix_proof, &before),
         Ok(KeepUp {
             status: KeepUpStatus::Unspent,
             snapshot_height: FORK,
@@ -711,7 +666,7 @@ fn keep_up_reads_the_spent_status_from_a_later_proof() {
     let spent = KeepUpStatus::Spent(SpentAt::Snapshot { set_position: 1, appended: Some(3) });
     assert_eq!(status(w, &w.a_proof, &w.a.answer(5, &w.marker)), Ok(spent));
     assert_eq!(status(w, &w.a_proof, &w.a.answer(7, &w.marker)), Ok(spent));
-    let checked = check_keep_up(&w.marker, &w.a_proof, &w.a.answer(5, &w.marker), &read_roots).unwrap();
+    let checked = check_keep_up(&w.marker, &w.a_proof, &w.a.answer(5, &w.marker)).unwrap();
     assert_eq!((checked.snapshot_height, checked.tip_height, checked.tip_hash), (5, 7, w.a.hash(7)));
 
     // A snapshot below the spend: absent there, found in block 5's list.
@@ -722,7 +677,7 @@ fn keep_up_reads_the_spent_status_from_a_later_proof() {
     // Another key's marker is unspent on A, from any snapshot.
     for snapshot in 2..=7 {
         let answer = w.a.answer(snapshot, &w.unrelated);
-        let checked = check_keep_up(&w.unrelated, &w.a_proof, &answer, &read_roots);
+        let checked = check_keep_up(&w.unrelated, &w.a_proof, &answer);
         assert_eq!(checked.map(|c| c.status), Ok(KeepUpStatus::Unspent), "snapshot {snapshot}");
     }
 }
@@ -777,12 +732,6 @@ fn keep_up_refuses_a_wrong_or_missing_item() {
         Ok(KeepUpStatus::Spent(SpentAt::Snapshot { appended: Some(3), .. })) => {}
         result => panic!("a wrong witness gave {result:?}"),
     }
-
-    // A header without readable roots.
-    assert_eq!(
-        check_keep_up(&w.marker, proof, &honest, &read_nothing),
-        Err(KeepUpError::Roots { height: FORK })
-    );
 }
 
 #[test]
@@ -819,7 +768,7 @@ fn chain_change_tracks_the_checked_chain_across_a_reorganisation() {
 fn a_keep_up_result_holds_only_at_the_tip_it_was_checked_to() {
     let w = world();
     let check = |proof: &ProvenChain, branch: &Branch, snapshot: u64| {
-        check_keep_up(&w.marker, proof, &branch.answer(snapshot, &w.marker), &read_roots).unwrap()
+        check_keep_up(&w.marker, proof, &branch.answer(snapshot, &w.marker)).unwrap()
     };
 
     // Unspent at the prefix's tip.
@@ -986,7 +935,7 @@ fn a_refused_follow_changes_nothing() {
     let trees = w.trees_on(&w.a, &w.a_proof);
     let try_follow = |proof: &ProvenChain, blocks: &[CanonicalBlock]| {
         let mut copy = trees.clone();
-        let result = copy.follow(proof, blocks, &read_roots);
+        let result = copy.follow(proof, blocks);
         // Nothing changes on a refusal, the disconnection included.
         assert_eq!(copy, trees, "{result:?}");
         assert!(matches!(copy.marker_status(&w.marker), MarkerStatus::Spent { .. }));
@@ -1031,11 +980,6 @@ fn a_refused_follow_changes_nothing() {
     extra[0].coin_leaves.push(coin(0xef));
     assert_eq!(try_follow(&w.b_proof, &extra), Err(CanonicalError::Counts { height: 5 }));
 
-    // Headers without readable roots.
-    let mut copy = trees.clone();
-    assert_eq!(copy.follow(&w.b_proof, &w.b.blocks(5, 8), &read_nothing), Err(CanonicalError::Roots { height: 5 }));
-    assert_eq!(copy, trees);
-
     // The honest blocks are followed.
     let mut copy = trees.clone();
     assert!(matches!(follow_ok(&mut copy, &w.b_proof, &w.b.blocks(5, 8)), Followed::Reorganised { .. }));
@@ -1058,7 +1002,7 @@ fn a_fork_out_of_reach_is_refused() {
     // B forks at 4, below the checkpoint at 5: refused, and nothing changes.
     let before = trees.clone();
     assert_eq!(
-        trees.follow(&w.b_proof, &w.b.blocks(5, 8), &read_roots),
+        trees.follow(&w.b_proof, &w.b.blocks(5, 8)),
         Err(CanonicalError::TooDeep { checkpoint_height: 5 })
     );
     assert_eq!(trees, before);
@@ -1070,11 +1014,11 @@ fn a_fork_out_of_reach_is_refused() {
 
     // A proof whose linked headers start above the trees' tip.
     let mut genesis = CanonicalTrees::genesis(w.genesis_hash());
-    assert_eq!(genesis.follow(&w.a_proof, &w.a.blocks(1, 7), &read_roots), Err(CanonicalError::NoCommonHeader));
+    assert_eq!(genesis.follow(&w.a_proof, &w.a.blocks(1, 7)), Err(CanonicalError::NoCommonHeader));
     let mut at_prefix = CanonicalTrees::genesis(w.genesis_hash());
     follow_ok(&mut at_prefix, &w.prefix_proof, &w.prefix.blocks(1, FORK));
     assert_eq!(
-        at_prefix.follow(&w.b_long_proof, &w.b_long.blocks(5, 12), &read_roots),
+        at_prefix.follow(&w.b_long_proof, &w.b_long.blocks(5, 12)),
         Err(CanonicalError::NoCommonHeader)
     );
 }
@@ -1092,7 +1036,7 @@ fn failed_extension_restores_cached_paths_and_can_be_retried() {
     // new roots have already been checked and cached.
     blocks.last_mut().unwrap().hash[0] ^= 1;
     assert_eq!(
-        trees.follow(&w.a_proof, &blocks, &read_roots),
+        trees.follow(&w.a_proof, &blocks),
         Err(CanonicalError::BlockHash { height: 7 })
     );
     assert_eq!(trees, before);
