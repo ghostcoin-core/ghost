@@ -5,6 +5,9 @@ use ghost_client::{
 };
 use ghost_proofs::merkle_root;
 
+#[path = "data_history.rs"]
+mod history;
+
 const EXAMPLE: &str = "data-commit-salted";
 const SECOND: &str = "data-commit-salted-other";
 const COMMITS: &str = include_str!("../../../docs/spec/01-commitments-and-keys.md");
@@ -231,6 +234,7 @@ fn a_tree_of_mixed_leaves_returns_each_authority_once_with_its_own_path() {
     assert_eq!(matches.len(), 2);
     assert_eq!((matches[0].position(), matches[1].position()), (1, 4));
     assert!(matches!(matches[0].status_at(&proof), Ok(DataMarkerStatus::Spent { position: 1 })));
+    assert_eq!(matches[0].spent_purpose_at(&proof).unwrap(), None);
     assert!(matches!(matches[1].status_at(&proof), Ok(DataMarkerStatus::Unspent { .. })));
     let empty_files = proof.restore_data(&key(), CHAIN_ID, 1, &leaves, &markers).unwrap();
     assert_eq!(empty_files.len(), 1);

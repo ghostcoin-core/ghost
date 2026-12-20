@@ -136,6 +136,7 @@ pub use commit::{
     SALTED_COMMIT_DATA_BYTES, SALTED_COMMIT_FORMAT_VERSION, SALT_BYTES, V_MAX,
 };
 pub use derive::{Blinding, DataKey, KeyBytes, NoteKey, RevealSecret, Secret};
+pub use ghost_proofs::DataPurpose;
 pub use guard::{
     guard_cancel, guard_commit, guard_release, guard_spend, guard_transfer, restore_guard_coins, words_only_spend,
     ActionSalt, BuiltCancel, BuiltGuardSpend, BuiltWordsOnlySpend, CancelTerms, ChainHead, EscrowSlot, GuardChain,
@@ -167,9 +168,9 @@ pub use receipts::{
 };
 pub use restore::{
     check_keep_up, keep_up_holds, restore_coins, restore_coins_at, CanonicalBlock, CanonicalError, CanonicalTrees,
-    Current, DataRestoreError, DiscardReason, DiscardedNote, Followed, FoundCoin, FoundData, HeaderRoots, KeepUp,
-    KeepUpAnswer, KeepUpError, KeepUpStatus, MarkerStatus, RestoreError, Restored, SpentAt, TreeLeaf, TreeRoot,
-    MAX_TREE_LEAVES, REORG_WINDOW,
+    Current, DataHistoryError, DataRestoreError, DiscardReason, DiscardedNote, Followed, FoundCoin, FoundData,
+    HeaderRoots, KeepUp, KeepUpAnswer, KeepUpError, KeepUpStatus, MarkerStatus, RestoreError, Restored, SpentAt,
+    TreeLeaf, TreeRoot, MAX_TREE_LEAVES, REORG_WINDOW,
 };
 pub use reveal::{
     claim_to_new_key, full_reveal, partial_reveal, prove_reveal, reveal_params, BuiltReveal, OwnedCoin,

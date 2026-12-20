@@ -1,15 +1,18 @@
 //! Local recovery of data commitments (spec 04, section 8).
 
+mod history;
+pub use history::DataHistoryError;
+
 use core::fmt;
 use std::collections::BTreeMap;
 
-use ghost_proofs::{Tree, empty_leaf, tree_node};
+use ghost_proofs::{DataPurpose, Tree, empty_leaf, tree_node};
 
 use super::{MAX_TREE_LEAVES, TREE_DEPTH, TreeLeaf};
 use crate::header_sample::CheckedTip;
 use crate::{
-    CheckedDataMarkers, Content, DATA_V2, DataCommit, DataMarkerError, DataMarkerStatus, NoteError, PhantomKey,
-    ProvenChain, decrypt_note,
+    CheckedDataMarkers, Commitment, Content, DATA_V2, DataCommit, DataMarkerError, DataMarkerStatus, NoteError,
+    NoteKey, PhantomKey, ProvenChain, decrypt_note,
 };
 
 /// Why the data tree or a note belonging to the key could not be checked.
@@ -60,10 +63,11 @@ pub struct FoundData {
     commit: DataCommit,
     content_length: u64,
     position: u32,
-    path: [[u8; 32]; TREE_DEPTH],
+    path: Box<[[u8; 32]; TREE_DEPTH]>,
     root: [u8; 32],
     tip: CheckedTip,
     status: DataMarkerStatus,
+    purpose: Option<DataPurpose>,
 }
 
 impl FoundData {
@@ -106,6 +110,15 @@ impl FoundData {
         }
         Ok(&self.status)
     }
+
+    /// The purpose of the spend when recovered from checked receipts.
+    /// A marker list alone cannot distinguish a reveal from a revocation.
+    /// Use [`Self::status_at`] for spend status. `None` here can mean
+    /// either an unspent commitment or a spent one without receipts.
+    pub fn spent_purpose_at(&self, current: &ProvenChain) -> Result<Option<DataPurpose>, DataMarkerError> {
+        self.status_at(current)?;
+        Ok(self.purpose)
+    }
 }
 
 impl ProvenChain {
@@ -118,7 +131,7 @@ impl ProvenChain {
     /// The settled root binds the commitments. It does not authenticate the
     /// availability of their notes. A missing match can also mean the wrong
     /// key or chain identifier, or an altered note. Establish completeness
-    /// separately from checked records of the original commits. Unsettled
+    /// with [`Self::restore_data_from_receipts`]. Unsettled
     /// commitments and other trees are outside this result.
     ///
     /// Each match opens its leaf under this key. An identical copy gives
@@ -132,91 +145,185 @@ impl ProvenChain {
         leaves: &[TreeLeaf],
         markers: &CheckedDataMarkers<'_>,
     ) -> Result<Vec<FoundData>, DataRestoreError> {
-        let (root, _) = self.settled_data_roots(tree_height).ok_or(DataRestoreError::NoSettledRoot)?;
+        let (root, _) = self
+            .settled_data_roots(tree_height)
+            .ok_or(DataRestoreError::NoSettledRoot)?;
         markers.ensure_tip(self).map_err(DataRestoreError::Markers)?;
         if leaves.len() as u64 > MAX_TREE_LEAVES {
             return Err(DataRestoreError::InvalidTree);
         }
 
-        let mut found: Vec<FoundData> = Vec::new();
-        let mut seen = BTreeMap::new();
-        let note_key = key.note_key();
-        let empty = empty_leaf();
-        for (i, leaf) in leaves.iter().enumerate() {
-            if leaf.commitment.as_bytes() == &empty {
-                return Err(DataRestoreError::InvalidTree);
-            }
-            let salt = leaf.salt.ok_or(DataRestoreError::MissingSalt)?;
-            let note = match decrypt_note(&note_key, chain_id, &leaf.commitment, &leaf.note) {
-                Ok(note) => note,
-                Err(NoteError::Unauthentic) => continue,
-                Err(error) => return Err(DataRestoreError::Malformed(error)),
-            };
-            if note.type_tag != DATA_V2 || note.number != 0 || note.amount.wei() != 0 || !note.rule.is_empty() {
-                return Err(DataRestoreError::InvalidData);
-            }
-            let commit = key.data_commit_from_fingerprint(note.content_fingerprint, salt);
-            if salt != note.salt || commit.commitment != leaf.commitment {
-                return Err(DataRestoreError::LeafMismatch);
-            }
-            let record = (commit.commitment, note.content_length);
-            if let Some(prior) = seen.insert(*commit.marker.as_bytes(), record) {
-                if prior != record {
-                    return Err(DataRestoreError::ConflictingMarker);
-                }
-                continue;
-            }
-            found.push(FoundData {
-                status: markers.status_at(self, &commit.marker).map_err(DataRestoreError::Markers)?,
-                commit,
-                content_length: note.content_length,
-                position: i as u32,
-                path: [[0; 32]; TREE_DEPTH],
-                root,
-                tip: self.checked_tip(),
-            });
+        let mut scan = DataScan::new(key, chain_id);
+        for leaf in leaves {
+            scan.push(leaf)?;
         }
-
-        let mut zeros = [empty; TREE_DEPTH + 1];
-        for level in 0..TREE_DEPTH {
-            zeros[level + 1] = tree_node(Tree::Data, level as u8, &zeros[level], &zeros[level]);
-        }
-        if subtree(TREE_DEPTH, leaves, &mut found, &zeros) != root {
-            return Err(DataRestoreError::InvalidTree);
-        }
-        if found.is_empty() {
-            return Err(DataRestoreError::NoMatch);
-        }
-        Ok(found)
+        scan.finish(self, root, markers, None)
     }
 }
 
-// Visit each populated subtree once. Keep one sibling per level per match
-// and a stack of depth 32, without copying the whole list of leaf hashes.
-fn subtree(
-    height: usize,
-    leaves: &[TreeLeaf],
-    matches: &mut [FoundData],
-    zeros: &[[u8; 32]; TREE_DEPTH + 1],
-) -> [u8; 32] {
-    if leaves.is_empty() {
-        return zeros[height];
+// A note opening is provisional until both membership and status are
+// checked. Keep only the matches and the right edge of the current tree.
+struct Opening {
+    commit: DataCommit,
+    content_length: u64,
+    position: u32,
+    path: Box<[[u8; 32]; TREE_DEPTH]>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Subtree {
+    hash: [u8; 32],
+    // Index of the first opening in this subtree, or the end if empty.
+    first: usize,
+}
+
+impl Subtree {
+    // The two subtrees are adjacent and together end at the latest leaf.
+    // At the level where they meet, each is the other's missing sibling.
+    fn join(self, right: Self, level: usize, openings: &mut [Opening]) -> Self {
+        for item in &mut openings[self.first..right.first] {
+            item.path[level] = right.hash;
+        }
+        for item in &mut openings[right.first..] {
+            item.path[level] = self.hash;
+        }
+        Self {
+            hash: tree_node(Tree::Data, level as u8, &self.hash, &right.hash),
+            first: self.first,
+        }
     }
-    if height == 0 {
-        return *leaves[0].commitment.as_bytes();
+}
+
+struct DataScan<'a> {
+    key: &'a PhantomKey,
+    chain_id: u64,
+    note_key: NoteKey,
+    empty: [u8; 32],
+    count: u64,
+    // One completed subtree for each set bit in count. The last slot
+    // holds the full root when all 2^32 positions have been filled.
+    left: [Subtree; TREE_DEPTH + 1],
+    openings: Vec<Opening>,
+    seen: BTreeMap<[u8; 32], (Commitment, u64)>,
+}
+
+impl<'a> DataScan<'a> {
+    fn new(key: &'a PhantomKey, chain_id: u64) -> Self {
+        Self {
+            key,
+            chain_id,
+            note_key: key.note_key(),
+            empty: empty_leaf(),
+            count: 0,
+            left: [Subtree::default(); TREE_DEPTH + 1],
+            openings: Vec::new(),
+            seen: BTreeMap::new(),
+        }
     }
-    let level = height - 1;
-    let (left, right) = leaves.split_at(leaves.len().min(1 << level));
-    // Within a subtree, all lower positions precede all upper positions.
-    let split = matches.partition_point(|item| item.position & (1 << level) == 0);
-    let (low, high) = matches.split_at_mut(split);
-    let a = subtree(level, left, low, zeros);
-    let b = subtree(level, right, high, zeros);
-    for item in low {
-        item.path[level] = b;
+
+    fn push(&mut self, leaf: &TreeLeaf) -> Result<(), DataRestoreError> {
+        let hash = *leaf.commitment.as_bytes();
+        if self.count == MAX_TREE_LEAVES || hash == self.empty {
+            return Err(DataRestoreError::InvalidTree);
+        }
+        let mut node = Subtree {
+            hash,
+            first: self.openings.len(),
+        };
+        self.try_note(leaf)?;
+        let height = self.count.trailing_ones() as usize;
+        for level in 0..height {
+            node = self.left[level].join(node, level, &mut self.openings);
+        }
+        self.left[height] = node;
+        self.count += 1;
+        Ok(())
     }
-    for item in high {
-        item.path[level] = a;
+
+    fn try_note(&mut self, leaf: &TreeLeaf) -> Result<(), DataRestoreError> {
+        let salt = leaf.salt.ok_or(DataRestoreError::MissingSalt)?;
+        let note = match decrypt_note(&self.note_key, self.chain_id, &leaf.commitment, &leaf.note) {
+            Ok(note) => note,
+            Err(NoteError::Unauthentic) => return Ok(()),
+            Err(error) => return Err(DataRestoreError::Malformed(error)),
+        };
+        if note.type_tag != DATA_V2 || note.number != 0 || note.amount.wei() != 0 || !note.rule.is_empty() {
+            return Err(DataRestoreError::InvalidData);
+        }
+        let commit = self.key.data_commit_from_fingerprint(note.content_fingerprint, salt);
+        if salt != note.salt || commit.commitment != leaf.commitment {
+            return Err(DataRestoreError::LeafMismatch);
+        }
+        let record = (commit.commitment, note.content_length);
+        if let Some(prior) = self.seen.insert(*commit.marker.as_bytes(), record) {
+            if prior != record {
+                return Err(DataRestoreError::ConflictingMarker);
+            }
+            return Ok(());
+        }
+        self.openings.push(Opening {
+            commit,
+            content_length: note.content_length,
+            position: self.count as u32,
+            path: Box::new([[0; 32]; TREE_DEPTH]),
+        });
+        Ok(())
     }
-    tree_node(Tree::Data, level as u8, &a, &b)
+
+    fn complete_paths(&mut self) -> [u8; 32] {
+        if self.count == MAX_TREE_LEAVES {
+            return self.left[TREE_DEPTH].hash;
+        }
+        let mut zero = Subtree {
+            hash: self.empty,
+            first: self.openings.len(),
+        };
+        let mut node = zero;
+        for level in 0..TREE_DEPTH {
+            node = if self.count >> level & 1 == 1 {
+                self.left[level].join(node, level, &mut self.openings)
+            } else {
+                node.join(zero, level, &mut self.openings)
+            };
+            zero.hash = tree_node(Tree::Data, level as u8, &zero.hash, &zero.hash);
+        }
+        node.hash
+    }
+
+    fn finish(
+        mut self,
+        chain: &ProvenChain,
+        root: [u8; 32],
+        markers: &CheckedDataMarkers<'_>,
+        purposes: Option<&[DataPurpose]>,
+    ) -> Result<Vec<FoundData>, DataRestoreError> {
+        if self.complete_paths() != root {
+            return Err(DataRestoreError::InvalidTree);
+        }
+        if self.openings.is_empty() {
+            return Err(DataRestoreError::NoMatch);
+        }
+        let mut found = Vec::with_capacity(self.openings.len());
+        for item in self.openings {
+            let status = markers
+                .status_at(chain, &item.commit.marker)
+                .map_err(DataRestoreError::Markers)?;
+            let purpose = match (&status, purposes) {
+                // Positions in the checked set start at one, after the sentinel.
+                (DataMarkerStatus::Spent { position }, Some(list)) => Some(list[*position as usize - 1]),
+                _ => None,
+            };
+            found.push(FoundData {
+                commit: item.commit,
+                content_length: item.content_length,
+                position: item.position,
+                path: item.path,
+                root,
+                tip: chain.checked_tip(),
+                status,
+                purpose,
+            });
+        }
+        Ok(found)
+    }
 }

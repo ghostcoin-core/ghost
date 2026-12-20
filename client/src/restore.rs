@@ -77,7 +77,7 @@
 
 mod data;
 
-pub use data::{DataRestoreError, FoundData};
+pub use data::{DataHistoryError, DataRestoreError, FoundData};
 
 use std::collections::{BTreeSet, VecDeque, vec_deque};
 use std::sync::OnceLock;
