@@ -48,7 +48,8 @@
 //!   section 4).
 //! - [`coin`]: a fresh key, a local check of its backup and an exact
 //!   payment for an ordinary coin commitment. [`funding`] checks signed
-//!   account transactions for both coin and data commitments.
+//!   account transactions for both coin and data commitments. Check the
+//!   exact payment and its successful receipt with [`CommitFunding::confirm`].
 //! - [`data`]: a fresh key and public data commit payload, an optional
 //!   encrypted off-chain copy, repeatable proofs of holding, then a one-time
 //!   reveal or revocation from checked recovery (spec 04, sections 4 to 8).
@@ -113,6 +114,7 @@
 pub mod account;
 pub mod coin;
 pub mod commit;
+pub mod confirmation;
 pub mod data;
 pub mod derive;
 mod fees;
@@ -149,6 +151,7 @@ pub use commit::{
     ContentFingerprint, DataCommit, Fingerprint, Marker, Rule, Salt, TypeTag, COIN_V2, DATA_RESERVE_WEI, DATA_V2,
     SALTED_COMMIT_DATA_BYTES, SALTED_COMMIT_FORMAT_VERSION, SALT_BYTES, V_MAX,
 };
+pub use confirmation::{ConfirmationError, ConfirmedCommit, Inclusion};
 pub use data::{
     BuiltDataReveal, DATA_COMMIT_ENTRY, DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE,
     DataBackupError, DataCopyError, DataError, DataFunding, DataFundingError, DataFundingTerms, DataHoldTerms,

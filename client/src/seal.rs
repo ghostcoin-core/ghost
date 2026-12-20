@@ -293,6 +293,13 @@ pub fn header_fields(header: &[u8]) -> Result<HeaderFields, HeaderError> {
     Ok(link_fields(header, &decoded))
 }
 
+/// Ordered transaction and receipt roots from the same canonical header.
+pub(crate) fn execution_roots(header: &[u8]) -> Result<([u8; 32], [u8; 32]), HeaderError> {
+    let decoded = decode(header)?;
+    let field = |i| decoded.value(header, i).try_into().map_err(|_| HeaderError::FieldSize);
+    Ok((field(4)?, field(5)?))
+}
+
 /// The link fields and receipt commitment from one canonical header
 /// decoding. As with [`header_fields`], the caller verifies the chain.
 pub fn receipt_header(header: &[u8]) -> Result<(HeaderFields, [u8; 32]), HeaderError> {

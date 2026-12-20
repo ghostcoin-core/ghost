@@ -60,6 +60,8 @@ use tiny_keccak::{Hasher, Keccak};
 
 #[path = "keep_up_and_reorg/coin_history.rs"]
 mod coin_history;
+#[path = "keep_up_and_reorg/confirmation.rs"]
+mod confirmation;
 #[path = "keep_up_and_reorg/data_restore.rs"]
 mod data_restore;
 
@@ -146,6 +148,7 @@ struct Draft {
     timestamp: u64,
     difficulty: u64,
     branch: u8,
+    transactions_root: [u8; 32],
     receipts_root: [u8; 32],
     data_root: [u8; 32],
     data_markers: [u8; 32],
@@ -161,7 +164,7 @@ impl Draft {
             vec![0x1d; 32],
             coinbase,
             vec![0x11; 32],
-            vec![0x22; 32],
+            self.transactions_root.to_vec(),
             self.receipts_root.to_vec(),
             vec![0; 256],
             int(self.difficulty),
@@ -266,6 +269,7 @@ impl Branch {
             timestamp: GENESIS_TIME,
             difficulty: 4096,
             branch: 0,
+            transactions_root: [0x22; 32],
             receipts_root: [0x33; 32],
             data_root: [0; 32],
             data_markers: [0; 32],
@@ -303,6 +307,7 @@ impl Branch {
             timestamp,
             difficulty: required(number, timestamp),
             branch,
+            transactions_root: [0x22; 32],
             receipts_root: [0x33; 32],
             data_root: [number as u8; 32],
             data_markers: [(branch << 4) | number as u8; 32],
