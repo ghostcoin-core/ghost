@@ -331,3 +331,70 @@ fn a_matching_leaf_in_the_wrong_outcome_cannot_confirm_a_payment() {
         }
     }
 }
+
+// Use real, locally encoded reveals from the spend tests. These synthetic
+// branches select individual transaction and receipt roots. The tests
+// exercise confirmation, without running a block execution engine.
+pub(super) fn reveal(
+    sampler: &mut HeaderSampler,
+    pending: ghost_client::PendingReveal,
+    tx: &[u8],
+    marker: [u8; 32],
+    payload: &[u8],
+    changes: &[usize],
+) -> (ProvenChain, ghost_client::Inclusion) {
+    let (account, tag) = match tx[0] {
+        0x50 => (COIN_TREE_ACCOUNT, "ghost/reveal-receipt/v1"),
+        0x51 => (DATA_TREE_ACCOUNT, "ghost/data-reveal-receipt/v1"),
+        _ => panic!("unexpected type"),
+    };
+    let typed_log = |code, success, marker, data: &[u8]| {
+        let event = log(account, &[tagged(tag, &[]), marker], data);
+        [vec![code], receipt(success, &[event])].concat()
+    };
+    let mut rng = StdRng::seed_from_u64(31063);
+    let mut txs = [tx.to_vec()];
+    let outcome = typed_log(tx[0], 1, marker, payload);
+    let outcomes = std::slice::from_ref(&outcome);
+    let mut block = branch(2, &txs, outcomes);
+    let current = prove(sampler, &block, &mut rng);
+    let inclusion = pending.confirm(&current, 1, &txs, outcomes).unwrap();
+    assert_eq!(inclusion.transaction_hash(), keccak(tx));
+    assert_eq!(pending.transaction_hash(), keccak(tx));
+    assert_eq!(inclusion.depth_at(&current), Ok(0));
+    block.empty(2, 2);
+    let later = prove(sampler, &block, &mut rng);
+    assert_eq!(inclusion.settled_at(&later), Ok(true));
+    assert_eq!(pending.confirm(&later, 1, &txs, outcomes), Ok(inclusion));
+    assert_eq!(pending.confirm(&later, 1, &txs, &outcomes[..0]), Err(Error::Body));
+    txs[0][191] ^= 1;
+    assert_eq!(
+        pending.confirm(&later, 1, &txs, outcomes),
+        Err(Error::Transactions)
+    );
+    let other = prove(sampler, &branch(1, &txs, outcomes), &mut rng);
+    assert_eq!(
+        pending.confirm(&other, 1, &txs, outcomes),
+        Err(Error::Transaction)
+    );
+    txs[0][191] ^= 1;
+    let mut wrong = marker;
+    wrong[0] ^= 1;
+    let mut bad = vec![
+        typed_log(tx[0], 1, wrong, payload),
+        typed_log(tx[0], 0, marker, payload),
+        typed_log(ACCOUNT_TX_TYPE, 1, marker, payload),
+        typed_log(tx[0], 1, marker, &payload[1..]),
+    ];
+    for &i in changes {
+        let mut changed = payload.to_vec();
+        changed[i] ^= 1;
+        bad.push(typed_log(tx[0], 1, marker, &changed));
+    }
+    for receipt in bad {
+        let outcomes = [receipt];
+        let changed = prove(sampler, &branch(1, &txs, &outcomes), &mut rng);
+        assert_eq!(pending.confirm(&changed, 1, &txs, &outcomes), Err(Error::Effect));
+    }
+    (later, inclusion)
+}

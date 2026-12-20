@@ -46,7 +46,7 @@ use crate::{
 // Ordinary version 2 in the pinned node's tx_ghost_private.go and reveal.go.
 // Type, version, chain, marker, root, remainder, recipient, output and fee.
 const PROOF_START: usize = 1 + 2 + 8 + 3 * 32 + 20 + 2 * 32;
-const NOTE_START: usize = PROOF_START + PROOF_FIELD_BYTES;
+pub(crate) const NOTE_START: usize = PROOF_START + PROOF_FIELD_BYTES;
 /// The full transaction, including its type byte and fixed proof field.
 pub const COIN_REVEAL_BYTES: usize = NOTE_START + NOTE_BYTES + LOOKUP_TAG_BYTES;
 /// Gas charged for one ordinary version 2 coin reveal.

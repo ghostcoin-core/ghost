@@ -511,7 +511,7 @@ pub(crate) fn read_receipt<'a>(
 
 /// Reads a commit or reveal log of the coin tree account, which must be
 /// exactly the layout.
-fn coin_record(topics: &[[u8; 32]], data: &[u8]) -> Result<CoinRecord, &'static str> {
+pub(crate) fn coin_record(topics: &[[u8; 32]], data: &[u8]) -> Result<CoinRecord, &'static str> {
     let first = topics.first().ok_or("the log has no topic")?;
     if *first == k(TAG_COMMIT_RECEIPT, &[]) {
         if topics.len() != 1 {
