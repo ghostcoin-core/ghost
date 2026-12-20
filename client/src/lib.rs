@@ -139,9 +139,9 @@ pub use commit::{
     SALTED_COMMIT_DATA_BYTES, SALTED_COMMIT_FORMAT_VERSION, SALT_BYTES, V_MAX,
 };
 pub use data::{
-    BuiltDataReveal, DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE, DataCopyError, DataError,
-    DataHoldTerms, DataRevealTerms, EncryptedDataCopy, IssuedDataHold, PreparedDataCommit, prepare_data_commit,
-    prepare_data_with_copy,
+    BuiltDataReveal, DATA_COMMIT_ENTRY, DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE,
+    DataCopyError, DataError, DataFunding, DataFundingError, DataFundingTerms, DataHoldTerms, DataRevealTerms,
+    EncryptedDataCopy, IssuedDataHold, PreparedDataCommit, prepare_data_commit, prepare_data_with_copy,
 };
 pub use derive::{Blinding, DataKey, KeyBytes, NoteKey, RevealSecret, Secret};
 pub use ghost_proofs::DataPurpose;

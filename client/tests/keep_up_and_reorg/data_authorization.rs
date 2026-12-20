@@ -80,6 +80,31 @@ fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
     assert_eq!(found.position(), 1);
     assert_eq!(found.chain_id(), CHAIN_ID);
     assert_eq!(found.commit().commitment, prepared.leaf());
+    // An unrelated funding account signs only the public commit.
+    let mut pay_rng = StdRng::seed_from_u64(402);
+    let payer = ghost_client::WalletSeed::generate(&mut pay_rng).account(1);
+    let funding = prepared
+        .funding(ghost_client::DataFundingTerms {
+            chain_id: CHAIN_ID,
+            genesis_hash: before.expected_genesis_hash(),
+            sender: *payer.address(),
+            scheme: ghost_client::account::SCHEME_ML_DSA_44,
+            nonce: 0,
+            max_priority_fee_per_gas: 1,
+            max_fee_per_gas: 2_000_000_000,
+            debit_limit: DATA_RESERVE_WEI + 1_000_000_000_000_000,
+        })
+        .unwrap();
+    let signed = payer.sign(funding.transaction(), funding.genesis_hash(), &mut pay_rng);
+    drop(payer);
+    assert_eq!(funding.verify(&signed.envelope), Ok(signed.hash));
+    let c = found.commit();
+    for raw in [&signed.envelope, &entries[0].0[0]] {
+        fields::no_key(raw, &key);
+        assert!(!fields::contains(raw, c.content_fingerprint.as_bytes()));
+        assert!(!fields::contains(raw, c.marker.as_bytes()));
+        assert!(fields::contains(raw, &b.note));
+    }
     // The next block starts a window. The empty parent predicts a base fee
     // of 875,000,000. The earlier window began at 1,000,000,000.
     let current = before.data_reveal_fee().unwrap();
@@ -113,6 +138,13 @@ fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
         verify_salted_data_reveal(params, tx, built.proof()).unwrap();
 
         let bytes = built.encode_for(&before, found).unwrap();
+        fields::no_key(&bytes, &key);
+        assert!(!fields::links_commit(&bytes, &key, c));
+        assert!(!fields::contains(&bytes, &signed.sender));
+        assert!(!fields::contains(&bytes, &signed.hash));
+        // A deliberately linked output carrying the original leaf must fail.
+        let linked = [&bytes[..43], c.commitment.as_bytes()].concat();
+        assert!(fields::links_commit(&linked, &key, c));
         assert_eq!(bytes.len(), 1_638_747);
         assert_eq!(&bytes[..3], &[0x51, 0, 1]);
         assert_eq!(bytes[3..11], CHAIN_ID.to_be_bytes());

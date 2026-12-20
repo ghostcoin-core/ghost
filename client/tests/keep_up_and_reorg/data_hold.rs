@@ -67,6 +67,9 @@ fn a_fresh_challenge_can_be_repeated_but_an_answer_can_be_accepted_only_once() {
 
     let another = answer(found, &before, &next, &mut rng).unwrap();
     assert_ne!(another, proof);
+    for response in [&proof, &another] {
+        fields::holding(response.as_bytes(), &holder(), found.commit());
+    }
     assert!(matches!(found.status_at(&before), Ok(DataMarkerStatus::Unspent { .. })));
     // One more block changed neither of the selected roots.
     entries.push((vec![], root));

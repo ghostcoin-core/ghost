@@ -689,9 +689,10 @@ pub struct VerifiedAccountTx {
 
 /// Decodes an envelope strictly and checks it as the node's signer does, in
 /// its order: the type, the canonical twelve-item list, the scheme and the
-/// lengths, the chain identifier, the sender, and the signature last. For
-/// the web app's stand-in node and the tests; integers wider than this
-/// type's fields are refused.
+/// lengths, the chain identifier, the sender, and the signature last.
+/// Integers wider than this type's fields are refused. This checks the
+/// signature and encoding only. Check the recovered sender and fields
+/// against the intended payment before submission.
 pub fn verify_envelope(envelope: &[u8], chain_id: u64, genesis: &[u8; 32]) -> Result<VerifiedAccountTx, AccountTxError> {
     use AccountTxError::Encoding;
     let (&ty, body) = envelope.split_first().ok_or(AccountTxError::Type)?;
