@@ -1,4 +1,4 @@
-//! Lookup tags, lookup index witnesses, the coin spent-marker set tree and
+//! Lookup tags, lookup index witnesses, the spent-marker sets and
 //! the block lookup digest (spec 01, section 7; spec 05, sections 2, 3 and 6;
 //! decision 0004).
 //!
@@ -28,6 +28,8 @@
 //! - [`verify_marker_membership`]: a coin marker is spent, and the global
 //!   position of the leaf its reveal appended.
 //! - [`verify_marker_absence`]: a coin marker is unspent.
+//! - [`CheckedDataMarkers`]: the data marker history matches the checked
+//!   tip. Membership and private absence witnesses are computed locally.
 //!
 //! A witness authenticates only its own leaf's fields: tags, markers and
 //! global positions, never the commitment or the note at the position it
@@ -40,6 +42,10 @@
 //! the canonical chain: after a reorganisation the wallet rebuilds from the
 //! common ancestor, and a spend only on a disconnected block is absent from
 //! every new root.
+
+mod data_markers;
+
+pub use data_markers::{CheckedDataMarkers, DataMarkerError, DataMarkerStatus};
 
 use std::collections::BTreeMap;
 use std::fmt;
