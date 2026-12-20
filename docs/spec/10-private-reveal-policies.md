@@ -1074,6 +1074,14 @@ of section 17 asks whether to change it.
 
 ### 10.5 Data constants
 
+> **Implementation note.** The draft figures below use the earlier proof
+> field. The [node revision used for integration](../../webapp/test/e2e/NODE_COMMIT)
+> and [client encoder](../../client/src/data/wire.rs) use a 1,638,400-byte
+> proof field, 1,638,746-byte payload, 1,638,747-byte envelope and
+> 26,333,252 gas. The 156-byte slot still holds the fingerprint followed
+> by 124 zero bytes. The envelope uses purpose values 1 and 2 for reveal
+> and revoke. The corresponding proof statement uses 2 and 3.
+
 The data reveal (type `0x51`) is separated from the coin reveals in every path
 that shares a constant today, so that data pricing and the data envelope do
 not change:

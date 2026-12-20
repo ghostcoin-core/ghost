@@ -66,19 +66,32 @@ fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
     let b = decode(&prepared);
     let root = data_root(&[a.clone(), b.clone()]);
     let commits = receipt(1, &[commit(0, &a), commit(1, &b)]);
-    let (before, blocks) = history(
-        &mut sampler,
-        vec![(vec![commits], root), (vec![], root), (vec![], root)],
-        hex(field(TREES, "marker-set-empty", "root")),
-    );
+    let mut entries = vec![(vec![commits], root), (vec![], root), (vec![], root)];
+    let empty = hex(field(TREES, "marker-set-empty", "root"));
+    let (before, blocks) = history(&mut sampler, entries.clone(), empty);
+    let other_record = restore(&before, &blocks, 1).unwrap();
     let records = before.restore_data_from_receipts(&key, CHAIN_ID, 1, blocks).unwrap();
     assert_eq!(records.len(), 1);
     let found = &records[0];
     assert_eq!(found.position(), 1);
     assert_eq!(found.chain_id(), CHAIN_ID);
     assert_eq!(found.commit().commitment, prepared.leaf());
-    for (purpose, party) in [(DataPurpose::Reveal, [0x35; 20]), (DataPurpose::Revoke, [0; 20])] {
-        let terms = DataRevealTerms { purpose, party, fee: Amount::new(32_588_847_707_826_578).unwrap() };
+    // The next block starts a window. The empty parent predicts a base fee
+    // of 875,000,000. The earlier window began at 1,000,000,000.
+    let current = before.data_reveal_fee().unwrap();
+    assert_eq!(current.wei(), 28_515_241_747_969_078);
+    let previous = Amount::new(32_588_847_707_826_578).unwrap();
+    assert_eq!(before.check_data_reveal_fee(previous), Ok(()));
+    // Model a change of tip during proving. The fixture's fourth header
+    // has the original base fee, so only the second quote still matches.
+    entries.push((vec![], root));
+    let (later, blocks) = history(&mut sampler, entries, empty);
+    let fresh = later.restore_data_from_receipts(&key, CHAIN_ID, 1, blocks).unwrap();
+    assert_eq!(later.data_reveal_fee(), Ok(previous));
+    for (purpose, party, fee, code) in
+        [(DataPurpose::Reveal, [0x35; 20], current, 1), (DataPurpose::Revoke, [0; 20], previous, 2)]
+    {
+        let terms = DataRevealTerms { purpose, party, fee };
         let built = found.prove_data_reveal(&before, &key, terms, &mut rng).unwrap();
         let params = built.params();
         assert_eq!(params.domain, before.expected_genesis_hash());
@@ -94,6 +107,32 @@ fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
         assert_eq!(&tx.marker, found.commit().marker.as_bytes());
         assert_eq!(&tx.cf, found.commit().content_fingerprint.as_bytes());
         verify_salted_data_reveal(params, tx, built.proof()).unwrap();
+
+        let bytes = built.encode_for(&before, found).unwrap();
+        assert_eq!(bytes.len(), 1_638_747);
+        assert_eq!(&bytes[..3], &[0x51, 0, 1]);
+        assert_eq!(bytes[3..11], CHAIN_ID.to_be_bytes());
+        assert_eq!(bytes[11..43], tx.marker);
+        assert_eq!(bytes[43..75], tx.root);
+        assert_eq!(bytes[75..106], [0; 31]);
+        assert_eq!(bytes[106], code);
+        assert_eq!(bytes[107..127], party);
+        assert_eq!(bytes[127..159], [0; 32]);
+        assert_eq!(bytes[159..191], tx.fee);
+        let proof_slot = &bytes[191..1_638_591];
+        let (proof, padding) = proof_slot.split_at(built.proof().as_bytes().len());
+        assert!(proof == built.proof().as_bytes());
+        assert!(padding.iter().all(|&byte| byte == 0));
+        ghost_proofs::verify_salted_data_reveal_framed(params, tx, proof_slot).unwrap();
+        assert_eq!(bytes[1_638_591..1_638_623], tx.cf);
+        assert_eq!(bytes[1_638_623..], [0; 124]);
+        assert_eq!(built.encode_for(&before, &other_record[0]).err(), Some(DataError::RecordMismatch));
+        assert_eq!(built.encode_for(&later, found).err(), Some(DataError::WrongTip));
+        if fee == current {
+            assert_eq!(built.encode_for(&later, &fresh[0]).err(), Some(DataError::FeeWindow));
+        } else {
+            assert!(built.encode_for(&later, &fresh[0]).unwrap() == bytes);
+        }
         let mut changed = tx.clone();
         changed.purpose =
             if purpose == DataPurpose::Reveal { DataPurpose::Revoke } else { DataPurpose::Reveal };
@@ -119,13 +158,34 @@ fn proof_requires_the_holder_a_valid_reserve_and_a_current_unspent_record() {
     let found = &records[0];
     let terms = DataRevealTerms { purpose: DataPurpose::Revoke, party: [0; 20], fee: Amount::new(1).unwrap() };
     assert_eq!(found.prove_data_reveal(&before, &key(), terms, &mut rng).err(), Some(DataError::WrongKey));
+    assert_eq!(found.prove_data_reveal(&before, &holder(), terms, &mut rng).err(), Some(DataError::FeeWindow));
     for wei in [0, DATA_RESERVE_WEI + 1] {
         let invalid = DataRevealTerms { fee: Amount::new(wei).unwrap(), ..terms };
         assert_eq!(found.prove_data_reveal(&before, &holder(), invalid, &mut rng).err(), Some(DataError::Fee));
     }
+    let valid = DataRevealTerms { fee: before.data_reveal_fee().unwrap(), ..terms };
+    let built = found.prove_data_reveal(&before, &holder(), valid, &mut rng).unwrap();
     entries[2].0.push(spend(1));
     let (other, blocks) = history(&mut sampler, entries, hex(field(TREES, "marker-set-one-marker", "root")));
     assert_eq!(found.prove_data_reveal(&other, &holder(), terms, &mut rng).err(), Some(DataError::WrongTip));
     let spent = restore(&other, &blocks, 1).unwrap();
     assert_eq!(spent[0].prove_data_reveal(&other, &holder(), terms, &mut rng).err(), Some(DataError::Spent));
+    assert_eq!(built.encode_for(&other, &spent[0]).err(), Some(DataError::Spent));
+    assert_eq!(built.encode_for(&other, found).err(), Some(DataError::WrongTip));
+}
+
+#[test]
+fn the_checked_tail_must_contain_each_fee_reference_used() {
+    let mut sampler = sampler();
+    let empty = hex(field(TREES, "marker-set-empty", "root"));
+    let (early, _) = history(&mut sampler, vec![(vec![], data_root(&[])); 2], empty);
+    let wrong = Amount::new(17).unwrap();
+    assert_eq!(early.check_data_reveal_fee(wrong), Err(DataError::FeeWindow));
+    let (later, _) = history(&mut sampler, vec![(vec![], data_root(&[])); 6], empty);
+    assert_eq!(later.first_height(), 1);
+    // Block 7 uses header 4. A nonmatching quote also requires header 0,
+    // which is already outside the checked tail.
+    assert_eq!(later.data_reveal_fee(), early.data_reveal_fee());
+    assert_eq!(later.check_data_reveal_fee(later.data_reveal_fee().unwrap()), Ok(()));
+    assert_eq!(later.check_data_reveal_fee(wrong), Err(DataError::FeeHeader));
 }

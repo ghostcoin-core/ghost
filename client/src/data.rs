@@ -9,6 +9,13 @@
 //! Both actions publish the content fingerprint. Anyone with a candidate
 //! file can compare it. Neither action sends the file or its decryption key.
 //! Revocation consumes the commitment and cannot erase existing copies.
+//!
+//! For a new proof use [`ProvenChain::data_reveal_fee`]. Before sending,
+//! call [`BuiltDataReveal::encode_for`] with the latest checked record.
+//! The result is a complete native transaction. This library never sends it.
+
+mod wire;
+pub use wire::{DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE};
 
 use core::fmt;
 
@@ -40,6 +47,18 @@ pub enum DataError {
     WrongKey,
     /// The fee must be positive and fit the data reserve.
     Fee,
+    /// A necessary checked fee header is missing or has invalid gas fields.
+    FeeHeader,
+    /// A fee calculation exceeded the client's numeric range.
+    FeeRange,
+    /// Neither the current nor the preceding window matches this fee.
+    FeeWindow,
+    /// The fee is below the next block's base fee times the data gas.
+    FeeCover,
+    /// This authorization belongs to a different data record or root.
+    RecordMismatch,
+    /// The proof does not fit the node's fixed proof field.
+    ProofSize,
     /// The proof system refused this opening or request.
     Proof(ProofError),
 }
@@ -52,6 +71,12 @@ impl fmt::Display for DataError {
             Self::Spent => f.write_str("the data commitment has already been used"),
             Self::WrongKey => f.write_str("this key does not open the data commitment"),
             Self::Fee => f.write_str("the data fee must be positive and within the reserve"),
+            Self::FeeHeader => f.write_str("a checked header with valid fee fields is required"),
+            Self::FeeRange => f.write_str("the data fee exceeds the supported range"),
+            Self::FeeWindow => f.write_str("the data fee does not match an accepted window"),
+            Self::FeeCover => f.write_str("the data fee cannot cover the next block"),
+            Self::RecordMismatch => f.write_str("the proof and the recovered data record do not match"),
+            Self::ProofSize => f.write_str("the data proof exceeds the transaction field"),
             Self::Proof(error) => error.fmt(f),
         }
     }
@@ -140,6 +165,7 @@ pub struct DataRevealTerms {
 /// A complete data authorization. Anyone with it can submit it.
 pub struct BuiltDataReveal {
     params: ChainParams,
+    network: crate::header_sample::Network,
     statement: DataReveal,
     proof: Proof,
 }
@@ -182,12 +208,20 @@ impl Drop for Inputs {
 }
 
 impl FoundData {
+    fn require_unspent(&self, current: &ProvenChain) -> Result<(), DataError> {
+        match self.status_at(current).map_err(|_| DataError::WrongTip)? {
+            DataMarkerStatus::Unspent { .. } => Ok(()),
+            DataMarkerStatus::Spent { .. } => Err(DataError::Spent),
+        }
+    }
+
     /// Prove a single reveal or revocation locally. The supplied chain
     /// must still be the selected chain at the tip used for recovery.
     /// The original file is optional, including when revoking a lost file.
     /// Check [`Self::matches_content`] before representing any file as a match.
     ///
-    /// Supply the applicable window fee. This checks the reserve bound.
+    /// Supply [`ProvenChain::data_reveal_fee`] or a still valid previous
+    /// window fee. Both the reserve and the cover rule are checked.
     /// Inclusion depends on the node's fee and chain checks at that time.
     /// Proving does not mark the commitment spent. Only inclusion does.
     pub fn prove_data_reveal<R: CryptoRng + ?Sized>(
@@ -197,9 +231,7 @@ impl FoundData {
         terms: DataRevealTerms,
         rng: &mut R,
     ) -> Result<BuiltDataReveal, DataError> {
-        if let DataMarkerStatus::Spent { .. } = self.status_at(current).map_err(|_| DataError::WrongTip)? {
-            return Err(DataError::Spent);
-        }
+        self.require_unspent(current)?;
         if !(1..=DATA_RESERVE_WEI).contains(&terms.fee.wei()) {
             return Err(DataError::Fee);
         }
@@ -207,6 +239,7 @@ impl FoundData {
         if key.data_commit_from_fingerprint(commit.content_fingerprint, commit.salt) != *commit {
             return Err(DataError::WrongKey);
         }
+        current.check_data_reveal_fee(terms.fee)?;
         let params = ChainParams {
             chain_id: self.chain_id().to_be_bytes(),
             version: PROTOCOL_VERSION_1,
@@ -238,6 +271,6 @@ impl FoundData {
         let (statement, proof) =
             prove_salted_data_reveal(&params, &inputs.opening, &request, inputs.randomness)
                 .map_err(DataError::Proof)?;
-        Ok(BuiltDataReveal { params, statement, proof })
+        Ok(BuiltDataReveal { params, network: current.network(), statement, proof })
     }
 }

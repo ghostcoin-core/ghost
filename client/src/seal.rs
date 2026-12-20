@@ -258,6 +258,18 @@ pub(crate) fn data_marker_root(header: &[u8]) -> Option<[u8; 32]> {
     decode(header).ok()?.value(header, 18).try_into().ok()
 }
 
+/// Gas limit, gas used and base fee from a checked Ghost header. A base
+/// fee too large for the client's arithmetic must never be truncated.
+pub(crate) fn fee_fields(header: &[u8]) -> Option<(u64, u64, u128)> {
+    let decoded = decode(header).ok()?;
+    let field = |index| decoded.value(header, index);
+    let mut fee = [0; 16];
+    let base = field(15);
+    let start = fee.len().checked_sub(base.len())?;
+    fee[start..].copy_from_slice(base);
+    Some((integer(field(9)), integer(field(10)), u128::from_be_bytes(fee)))
+}
+
 /// The fields of a decoded header that link it into a chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeaderFields {
@@ -435,6 +447,7 @@ mod tests {
 
     #[test]
     fn crafted_length_is_refused() {
+        assert_eq!(fee_fields(&crafted_header()), None);
         assert_eq!(header_fields(&crafted_header()).err(), Some(HeaderError::NonCanonicalRlp));
         assert!(matches!(seal_hash(&crafted_header()), Err(SealError::Header(HeaderError::NonCanonicalRlp))));
     }
@@ -446,6 +459,7 @@ mod tests {
         let mut header = vec![0xf9, 0x10, 0x00];
         header.resize(3 + 4096, 0x80);
         let check = |bytes: &[u8], error| {
+            assert_eq!(fee_fields(bytes), None);
             assert_eq!(recovery_roots(bytes), Err(error));
             assert_eq!(header_fields(bytes), Err(error));
             assert_eq!(seal_hash(bytes), Err(SealError::Header(error)));

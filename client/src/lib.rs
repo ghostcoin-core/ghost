@@ -138,7 +138,10 @@ pub use commit::{
     ContentFingerprint, DataCommit, Fingerprint, Marker, Rule, Salt, TypeTag, COIN_V2, DATA_RESERVE_WEI, DATA_V2,
     SALTED_COMMIT_DATA_BYTES, SALTED_COMMIT_FORMAT_VERSION, SALT_BYTES, V_MAX,
 };
-pub use data::{BuiltDataReveal, DataError, DataRevealTerms, PreparedDataCommit, prepare_data_commit};
+pub use data::{
+    BuiltDataReveal, DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE, DataError, DataRevealTerms,
+    PreparedDataCommit, prepare_data_commit,
+};
 pub use derive::{Blinding, DataKey, KeyBytes, NoteKey, RevealSecret, Secret};
 pub use ghost_proofs::DataPurpose;
 pub use guard::{
