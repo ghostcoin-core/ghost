@@ -9,7 +9,7 @@
 //! Anyone holding the revealed bytes computes the fingerprint and compares it
 //! with the reveal's `cf`.
 //!
-//! The S3 prover exists only under the `unsettled-points-test` feature, so
+//! The S3 test helpers require the `unsettled-points-test` feature, so
 //! the file is built with it. Every negative test starts from the honest proof, asserted to
 //! verify, and changes one thing. Proving runs one test at a time to bound
 //! memory.

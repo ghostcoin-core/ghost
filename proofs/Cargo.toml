@@ -18,11 +18,9 @@ crate-type = ["rlib", "staticlib"]
 default = []
 # Multi-threaded proving through Plonky3's rayon wrapper. Off by default.
 parallel = ["p3-maybe-rayon/parallel", "p3-uni-stark/parallel"]
-# Builds the test-only prover of the proof of holding (prove_salted_hold, its
-# claiming variants for lying-prover tests, test_absence_witness) and the
-# test-only verifiers beside it. It covers the proof of holding only: the
-# data reveal is built and verified without it. The public verify_hold
-# verifies a proof of holding whether or not it is on.
+# Adds the test-only prove_salted_hold, its claiming variants,
+# test_absence_witness and the test-only verifiers. The standard
+# prove_data_hold and verify_hold need no features.
 unsettled-points-test = []
 
 # Every Plonky3 crate is pinned to the revision of decision 0003.

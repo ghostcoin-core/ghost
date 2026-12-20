@@ -13,7 +13,7 @@
 //! - S2, the one-time reveal of data: [`prove_salted_data_reveal`] and
 //!   [`verify_salted_data_reveal`], which checks the fee against the reserve
 //!   `DATA_RESERVE` (spec 04, section 6) and then the proof.
-//! - S3, the proof of holding: [`verify_hold`], for `DATA_V2` commitments,
+//! - S3, the proof of holding: [`prove_data_hold`] and [`verify_hold`] for `DATA_V2` commitments,
 //!   which checks the opening, the marker and its absence from the
 //!   spent-marker set. [`verify_hold_with_book`] also redeems a fresh
 //!   challenge from the verifier's [`ChallengeBook`]. Holding of coins
@@ -43,9 +43,8 @@
 //! [`verify_coin_reveal_v2`] and the verifiers of a bundle's root proof and
 //! the public root proof, with its header in `include/ghost_proofs.h`.
 //!
-//! The S3 prover is compiled only under the `unsettled-points-test` feature,
-//! for tests. The public [`verify_hold`] verifies whether or not the feature
-//! is on.
+//! The data holding prover and verifier work in the default build. The
+//! `unsettled-points-test` feature adds test fixtures and test-only provers.
 //!
 //! **Proof system** (decision 0003): Plonky3's uni-STARK over BabyBear with a
 //! degree-5 extension, hiding FRI at blowup 2^3 (rate 1/8) with 43 queries,
@@ -139,8 +138,8 @@ pub use native::{
     know_action_public_values, know_preimage_public_values, prove_know_action_claiming, prove_know_preimage_claiming,
 };
 pub use hold::{
-    AbsenceWitness, ChallengeBook, HoldContext, SaltedHoldOpening, hold_binding, verify_hold, verify_hold_framed,
-    verify_hold_with_book,
+    AbsenceWitness, ChallengeBook, HoldContext, SaltedHoldOpening, hold_binding, prove_data_hold, verify_hold,
+    verify_hold_framed, verify_hold_with_book,
 };
 #[cfg(feature = "unsettled-points-test")]
 pub use hold::{prove_salted_hold, test_absence_witness, verify_hold_unsettled, verify_hold_unsettled_with_book};
@@ -224,7 +223,8 @@ pub enum ProofError {
     ZeroRemainderTag,
     /// The low leaf of a proof of holding's absence witness, folded with its
     /// siblings along its position, does not give the context's
-    /// `marker_set_root`, or its position is not below 2^40.
+    /// `marker_set_root`, its position is not below 2^40, or its interval
+    /// does not establish the marker's absence.
     NotInMarkerSet,
     /// A native statement's private value does not hash to its public one:
     /// an `action_root` that does not give the slot's `action_tag` under its
@@ -297,7 +297,7 @@ impl fmt::Display for ProofError {
             Self::OverrideNotSet => f.write_str("the rule has no override"),
             Self::WrongOverrideSecret => f.write_str("the override secret does not match the rule"),
             Self::ZeroRemainderTag => f.write_str("the remainder's lookup tag is zero"),
-            Self::NotInMarkerSet => f.write_str("the low leaf of the absence witness is not under the marker-set root"),
+            Self::NotInMarkerSet => f.write_str("the witness does not establish absence under the marker-set root"),
             Self::NotThePreimage => f.write_str("the private value does not hash to the public one"),
             Self::CalldataTooLong => f.write_str("action calldata over 1,024 bytes"),
             Self::UnknownType => f.write_str("unknown type tag"),
