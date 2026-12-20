@@ -11,10 +11,15 @@ HERE = Path(__file__).resolve().parent
 MODULES = (
     "FieldLaw RevealEquations Conservation MarkerStep SpendOnce OpeningLayout NodeWire "
     "Opening Wire Retained Accounting Leaf Membership Identity Change Interval Index Holding Content Binding "
-    "Sample SampleValues Examples Outcomes BoundCases"
+    "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases"
 ).split()
 REQUIRED = {
     *("Ghost." + t for t in "amountBytes conservation sequenceConservation emptyCannotPay".split()),
+    *("Ghost.Root." + t for t in (
+        "locate lowest keepEarlier dropFirst moveIsRebuild atFork probePrefix answer eligible orphanExcluded "
+        "backedByHeader stillChecksOnSide movingView mismatchedEntry faultRefused walkOK fallback "
+        "lookupBounds canonicalCost canonicalHit"
+    ).split()),
     *("Ghost.Spend." + t for t in (
         "recordedOccupied recordedOnce accounting spendOnce alreadyUsed consumed "
         "releaseExcludesRevoke firstWins separateAccounts"
@@ -30,12 +35,15 @@ REQUIRED = {
         "dataEffects noHoldAfterRetainedUse Sample.canonical Sample.stable Sample.constrains "
         "contentFormat dataContentMatches holdContentMatches sameContent purposeMeans decision "
         "logUnique revokeRulesOutRelease bindingFormat bindingDigest fieldsAgree paymentBound "
-        "dataBound holdingBound differentPurpose separateDomains"
+        "dataBound holdingBound differentPurpose separateDomains inHistory selectedRoot "
+        "replayAppend branchState alignedAfter supportedAppend incomingRoots supportedSound origin "
+        "checkedAfter checkedAlways retainedOrigin oneAfterReorg noReleaseAfterReorg"
     ).split()),
     *("Ghost.Opening.Samples." + t for t in (
         "coinFields dataFields checkedPayments checkedData allReachable alternatives charges "
         "actualWins exactChange changePaid positiveSpend retainedExamples "
-        "exampleContent releaseContent coinsBound actionsBound alternativeBindings"
+        "exampleContent releaseContent coinsBound actionsBound alternativeBindings "
+        "startOK takesPayment takesReplacement observedReorg droppedRoot singlePaid commitThen"
     ).split()),
 }
 LEAN = ["lean", "-j1", "-t0", "-DmaxRecDepth=8192", "-DwarningAsError=true"]
@@ -119,6 +127,27 @@ def drift(work):
     print("The kernel rejected the deliberately misrouted marker byte.")
 
 
+def fork_drift(work):
+    # Move the common ancestor outside the accepted interval in a
+    # scratch copy and rerun the exact public boundary assertions.
+    bad = work / "boundary"
+    bad.mkdir()
+    source = (work / "RootStep.lean").read_text()
+    require(source.count("n ≤ fork") == 1, "Review the first-height comparison")
+    (bad / "RootStep.lean").write_text(source.replace("n ≤ fork", "n < fork"))
+    run([*LEAN, "-o", "RootStep.olean", "RootStep.lean"], bad, LEAN_PATH=str(bad))
+    route = (work / "RootIndex.lean").read_text()
+    test = route[route.index("theorem atFork"):route.index("theorem probePrefix")]
+    (bad / "Excluded.lean").write_text(
+        "import RootStep\nnamespace Ghost.Root\n" + test + "\nend Ghost.Root\n")
+    result = subprocess.run([*LEAN, "Excluded.lean"], cwd=bad,
+                            env={**os.environ, "LEAN_PATH": str(bad)},
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+    require(result.returncode == 1 and "decide" in result.stdout and "false" in result.stdout,
+            "Expected the boundary assertion to reject an exclusive fork.\n" + result.stdout)
+    print("The kernel rejected the deliberately excluded common ancestor.")
+
+
 def main(work, node, library):
     current = rust(work, node, HERE.parent, "current")
     pinned = rust(work, node, library, "pinned")
@@ -140,6 +169,7 @@ def main(work, node, library):
         seen.update(check_axioms(output, name))
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
     drift(work)
+    fork_drift(work)
     print("Checked the retained-use and accounting theorems against both projections.")
 
 
