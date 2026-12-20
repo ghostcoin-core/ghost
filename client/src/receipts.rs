@@ -458,12 +458,12 @@ fn check_sequence<'a>(blocks: impl Iterator<Item = &'a CheckedBlock>) -> Result<
 
 /// Decodes one receipt, `[status, cumulativeGasUsed, logsBloom, logs]`
 /// optionally after a type byte, and visits the selected account's logs.
-fn read_receipt(
+pub(crate) fn read_receipt<'a>(
     index: usize,
-    bytes: &[u8],
+    bytes: &'a [u8],
     account: &[u8; 20],
-    mut visit: impl FnMut(usize, bool, &[[u8; 32]], &[u8]) -> Result<(), ReceiptError>,
-) -> Result<(), ReceiptError> {
+    mut visit: impl FnMut(usize, bool, &[[u8; 32]], &'a [u8]) -> Result<(), ReceiptError>,
+) -> Result<usize, ReceiptError> {
     let bad = |reason| ReceiptError::Receipt { receipt: index, reason };
     let body = match bytes.first() {
         None => return Err(bad("the receipt is empty")),
@@ -506,7 +506,7 @@ fn read_receipt(
         }
         log_index += 1;
     }
-    Ok(())
+    Ok(log_index)
 }
 
 /// Reads a commit or reveal log of the coin tree account, which must be
