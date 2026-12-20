@@ -61,6 +61,7 @@ impl std::error::Error for DataRestoreError {}
 /// Keep this with the holder. It contains neither the file nor the key.
 pub struct FoundData {
     commit: DataCommit,
+    chain_id: u64,
     content_length: u64,
     position: u32,
     path: Box<[[u8; 32]; TREE_DEPTH]>,
@@ -74,6 +75,11 @@ impl FoundData {
     /// The original commitment, including its content fingerprint and salt.
     pub fn commit(&self) -> &DataCommit {
         &self.commit
+    }
+
+    /// The chain identifier used to authenticate the note.
+    pub fn chain_id(&self) -> u64 {
+        self.chain_id
     }
 
     /// The length reported by the authenticated note. Check any actual
@@ -315,6 +321,7 @@ impl<'a> DataScan<'a> {
             };
             found.push(FoundData {
                 commit: item.commit,
+                chain_id: self.chain_id,
                 content_length: item.content_length,
                 position: item.position,
                 path: item.path,

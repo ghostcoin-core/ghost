@@ -1,0 +1,131 @@
+//! From an ordinary account's public payload to an authorized data spend.
+use super::*;
+use ghost_client::{
+    DATA_RESERVE_WEI, DataError, DataRevealTerms, PreparedDataCommit, check_data_commit_value, decrypt_note,
+    key_lookup_tag, prepare_data_commit,
+};
+use ghost_proofs::{EMPTY_RULE, PROTOCOL_VERSION_1, verify_salted_data_reveal};
+
+fn decode(prepared: &PreparedDataCommit) -> TreeLeaf {
+    let payload = prepared.payload();
+    assert_eq!(payload.len(), 446);
+    assert_eq!(payload[..2], ghost_client::SALTED_COMMIT_FORMAT_VERSION);
+    TreeLeaf {
+        commitment: prepared.leaf(),
+        salt: Some(Salt::from_bytes(payload[34..50].try_into().unwrap())),
+        note: payload[50..430].try_into().unwrap(),
+    }
+}
+
+#[test]
+fn each_payload_has_its_own_key_and_an_authenticated_salted_note() {
+    let mut rng = StdRng::seed_from_u64(123);
+    for bytes in [vec![], vec![0], (0..=255).cycle().take(65537).collect()] {
+        let content = Content::new(bytes);
+        let (key, prepared) = prepare_data_commit(CHAIN_ID, &content, &mut rng).unwrap();
+        let (other, again) = prepare_data_commit(CHAIN_ID, &content, &mut rng).unwrap();
+        assert_eq!(prepared.chain_id(), CHAIN_ID);
+        assert_eq!(prepared.value().wei(), DATA_RESERVE_WEI);
+        assert_eq!(check_data_commit_value(prepared.value().wei()), Ok(()));
+        assert_ne!(prepared.leaf(), again.leaf());
+        let leaf = decode(&prepared);
+        let salt = leaf.salt.unwrap();
+        assert_ne!(leaf.salt, decode(&again).salt);
+        let expected = key.data_commit_with_salt(&content, Rule::EMPTY, salt).unwrap();
+        let payload = prepared.payload();
+        assert_eq!(leaf.commitment, expected.commitment);
+        assert_eq!(&payload[2..34], expected.fingerprint.as_bytes());
+        assert_eq!(&payload[430..], &key_lookup_tag(&key, 0));
+        assert_ne!(&payload[430..], &again.payload()[430..]);
+        let recovered = PhantomKey::parse(key.format_groups().as_str()).unwrap();
+        let note_key = recovered.note_key();
+        let note = decrypt_note(&note_key, CHAIN_ID, &leaf.commitment, &leaf.note).unwrap();
+        assert_eq!(note.type_tag, DATA_V2);
+        assert_eq!(note.number, 0);
+        assert_eq!(note.amount.wei(), 0);
+        assert_eq!(note.rule, Rule::EMPTY);
+        assert_eq!(note.salt, salt);
+        assert_eq!(note.content_length, content.len() as u64);
+        assert!(note.content_fingerprint == content.fingerprint());
+        assert!(decrypt_note(&other.note_key(), CHAIN_ID, &leaf.commitment, &leaf.note).is_err());
+        assert!(decrypt_note(&note_key, CHAIN_ID + 1, &leaf.commitment, &leaf.note).is_err());
+        assert!(decrypt_note(&note_key, CHAIN_ID, &again.leaf(), &leaf.note).is_err());
+    }
+}
+
+#[test]
+fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
+    let mut sampler = sampler();
+    let mut rng = StdRng::seed_from_u64(165);
+    let (original, prepared) =
+        prepare_data_commit(CHAIN_ID, &Content::new(vec![0x80, 0, 0xff]), &mut rng).unwrap();
+    let digits = original.format_groups();
+    drop(original);
+    let key = PhantomKey::parse(digits.as_str()).unwrap();
+    let a = example(EXAMPLE, &mut rng);
+    let b = decode(&prepared);
+    let root = data_root(&[a.clone(), b.clone()]);
+    let commits = receipt(1, &[commit(0, &a), commit(1, &b)]);
+    let (before, blocks) = history(
+        &mut sampler,
+        vec![(vec![commits], root), (vec![], root), (vec![], root)],
+        hex(field(TREES, "marker-set-empty", "root")),
+    );
+    let records = before.restore_data_from_receipts(&key, CHAIN_ID, 1, blocks).unwrap();
+    assert_eq!(records.len(), 1);
+    let found = &records[0];
+    assert_eq!(found.position(), 1);
+    assert_eq!(found.chain_id(), CHAIN_ID);
+    assert_eq!(found.commit().commitment, prepared.leaf());
+    for (purpose, party) in [(DataPurpose::Reveal, [0x35; 20]), (DataPurpose::Revoke, [0; 20])] {
+        let terms = DataRevealTerms { purpose, party, fee: Amount::new(32_588_847_707_826_578).unwrap() };
+        let built = found.prove_data_reveal(&before, &key, terms, &mut rng).unwrap();
+        let params = built.params();
+        assert_eq!(params.domain, before.expected_genesis_hash());
+        assert_eq!(params.chain_id, CHAIN_ID.to_be_bytes());
+        assert_eq!(params.version, PROTOCOL_VERSION_1);
+        let tx = built.statement();
+        assert_eq!(tx.purpose, purpose);
+        assert_eq!(&tx.party[..12], &[0; 12]);
+        assert_eq!(&tx.party[12..], &party);
+        assert_eq!(tx.fee, terms.fee.to_bytes());
+        assert_eq!(tx.rule, EMPTY_RULE);
+        assert_eq!(tx.root, root);
+        assert_eq!(&tx.marker, found.commit().marker.as_bytes());
+        assert_eq!(&tx.cf, found.commit().content_fingerprint.as_bytes());
+        verify_salted_data_reveal(params, tx, built.proof()).unwrap();
+        let mut changed = tx.clone();
+        changed.purpose =
+            if purpose == DataPurpose::Reveal { DataPurpose::Revoke } else { DataPurpose::Reveal };
+        assert!(verify_salted_data_reveal(params, &changed, built.proof()).is_err());
+        let mut changed = tx.clone();
+        changed.party[31] ^= 1;
+        assert!(verify_salted_data_reveal(params, &changed, built.proof()).is_err());
+        let other = ghost_proofs::ChainParams { domain: [5; 32], ..*params };
+        assert!(verify_salted_data_reveal(&other, tx, built.proof()).is_err());
+    }
+}
+
+#[test]
+fn proof_requires_the_holder_a_valid_reserve_and_a_current_unspent_record() {
+    let mut sampler = sampler();
+    let mut rng = StdRng::seed_from_u64(166);
+    let a = example(EXAMPLE, &mut rng);
+    let root = data_root(std::slice::from_ref(&a));
+    let mut entries = vec![(vec![receipt(1, &[commit(0, &a)])], root), (vec![], root), (vec![], root)];
+    let (before, blocks) =
+        history(&mut sampler, entries.clone(), hex(field(TREES, "marker-set-empty", "root")));
+    let records = restore(&before, &blocks, 1).unwrap();
+    let found = &records[0];
+    let terms = DataRevealTerms { purpose: DataPurpose::Revoke, party: [0; 20], fee: Amount::new(1).unwrap() };
+    assert_eq!(found.prove_data_reveal(&before, &key(), terms, &mut rng).err(), Some(DataError::WrongKey));
+    for wei in [0, DATA_RESERVE_WEI + 1] {
+        let invalid = DataRevealTerms { fee: Amount::new(wei).unwrap(), ..terms };
+        assert_eq!(found.prove_data_reveal(&before, &holder(), invalid, &mut rng).err(), Some(DataError::Fee));
+    }
+    entries[2].0.push(spend(1));
+    let (other, blocks) = history(&mut sampler, entries, hex(field(TREES, "marker-set-one-marker", "root")));
+    assert_eq!(found.prove_data_reveal(&other, &holder(), terms, &mut rng).err(), Some(DataError::WrongTip));
+    let spent = restore(&other, &blocks, 1).unwrap();
+    assert_eq!(spent[0].prove_data_reveal(&other, &holder(), terms, &mut rng).err(), Some(DataError::Spent));
+}
