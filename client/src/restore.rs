@@ -85,7 +85,7 @@ mod data;
 mod history;
 mod paths;
 
-pub use coins::{CoinHistory, CoinHistoryError, CoinStatus, RecoveredCoin};
+pub use coins::{CoinHistory, CoinHistoryError, CoinRecovery, CoinStatus, RecoveredCoin};
 pub use data::{DataHistoryError, DataRestoreError, FoundData};
 
 use std::collections::{BTreeSet, VecDeque, vec_deque};

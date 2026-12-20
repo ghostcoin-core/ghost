@@ -314,7 +314,10 @@ fn partial_payment_can_keep_its_proof_only_on_a_checked_unspent_ancestor() {
     let original = event(&holder, 0, VALUE, 34, None);
     let other = event(&holder, 0, VALUE, 35, None);
     let mut entries = vec![vec![original, other], vec![], vec![], vec![], vec![]];
-    let (current, records) = checked(&mut sampler, &holder, &entries);
+    let (current, blocks) = History::new(&entries).check(&mut sampler);
+    let (mut session, records) = current
+        .begin_coin_recovery(&holder, CHAIN_ID, blocks)
+        .unwrap();
     let record = &records.coins()[0];
     let fee = current.coin_reveal_fee().unwrap();
     let paid = VALUE - fee.wei() - 1;
@@ -345,6 +348,10 @@ fn partial_payment_can_keep_its_proof_only_on_a_checked_unspent_ancestor() {
     .unwrap();
     let (different, fresh) = checked(&mut different, &holder, &entries);
     assert_eq!(different.tip_hash(), current.tip_hash());
+    assert!(matches!(
+        session.refresh(&different, Vec::<Block>::new()),
+        Err(Error::WrongContext)
+    ));
     assert_eq!(
         built.encode_for(&different, &fresh.coins()[0]).err(),
         Some(Refusal::WrongContext)
@@ -352,7 +359,9 @@ fn partial_payment_can_keep_its_proof_only_on_a_checked_unspent_ancestor() {
 
     entries[3].push(event(&holder, 0, VALUE, 36, None));
     entries.resize(7, vec![]);
-    let (next, fresh) = checked(&mut sampler, &holder, &entries);
+    let (next, blocks) = History::new(&entries).check(&mut sampler);
+    assert_eq!(session.first_height(), 4);
+    let fresh = session.refresh(&next, blocks.into_iter().skip(3)).unwrap();
     assert_ne!(header(&next, 5).root, built.statement().root);
     assert_ne!(next.coin_reveal_fee().unwrap(), fee);
     assert_eq!(next.check_coin_reveal_fee(fee), Ok(()));
@@ -375,7 +384,11 @@ fn partial_payment_can_keep_its_proof_only_on_a_checked_unspent_ancestor() {
     // An authenticated change note spends the input even at the tip.
     let mut spent = entries.clone();
     spent[6].push(event(&holder, 1, 5, 39, Some(original.coin.marker)));
-    let (alternate, changed) = checked(&mut sampler, &holder, &spent);
+    let (alternate, blocks) = History::new(&spent).check(&mut sampler);
+    assert_eq!(session.first_height(), 6);
+    let changed = session
+        .refresh(&alternate, blocks.into_iter().skip(5))
+        .unwrap();
     assert_eq!(
         built.encode_for(&alternate, &changed.coins()[0]).err(),
         Some(Refusal::Spent)

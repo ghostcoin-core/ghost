@@ -8,6 +8,7 @@ use super::{MAX_TREE_LEAVES, TREE_DEPTH};
 
 type Hash = [u8; 32];
 
+#[derive(Clone)]
 pub(super) struct Opening<T> {
     pub(super) item: T,
     pub(super) path: Box<[Hash; TREE_DEPTH]>,
@@ -40,6 +41,7 @@ impl Subtree {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Paths<T> {
     tree: Tree,
     zeros: [Hash; TREE_DEPTH],

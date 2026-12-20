@@ -2,7 +2,7 @@
 
 use core::fmt;
 
-use super::super::history::{Sequence, visit_blocks};
+use super::super::history::{Boundary, Sequence, visit_blocks};
 use super::{DataRestoreError, DataScan, FoundData};
 use crate::receipts::{ReceiptError, read_data_block};
 use crate::{PhantomKey, ProvenChain, TreeLeaf};
@@ -86,10 +86,12 @@ impl ProvenChain {
         let mut sequence = Sequence::new();
         visit_blocks(
             self,
+            Boundary::genesis(self),
             blocks,
             |height| DataHistoryError::Chain { height },
             |height, source| DataHistoryError::Block { height, source },
-            |height, _, receipts_root, receipts| {
+            |boundary, _, receipts_root, receipts| {
+                let height = boundary.height;
                 read_data_block(
                     receipts,
                     receipts_root,
