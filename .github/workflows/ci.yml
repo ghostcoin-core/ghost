@@ -128,6 +128,13 @@ jobs:
             ~/.cargo/git/db
             proofs/target
           key: cargo-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-proofs-${{ matrix.suite }}-${{ hashFiles('proofs/Cargo.lock') }}
+      - name: Generate independent test roots concurrently
+        if: matrix.suite == 'roots'
+        run: |
+          echo "GHOST_PARALLEL_ROOT_TEST=1" >> "$GITHUB_ENV"
+          if grep -qw avx2 /proc/cpuinfo; then
+            echo "RUSTFLAGS=-C target-feature=+avx2" >> "$GITHUB_ENV"
+          fi
       - name: Run the interface tests and check the executed counts
         env:
           SUITE: ${{ matrix.suite }}

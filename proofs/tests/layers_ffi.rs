@@ -289,9 +289,8 @@ fn bundle_root_through_the_c_interface() -> Vec<u8> {
 }
 
 /// The public root over two real ML-DSA-44 signatures on testnet1: one chunk
-/// of two, a batch over it, a root over the batch, the shrink. `bundle_field`
-/// is a bundle's shrink, refused here.
-fn public_root_through_the_c_interface(bundle_field: &[u8]) {
+/// of two, a batch over it, a root over the batch, the shrink.
+fn public_root_through_the_c_interface() -> (Vec<u8>, Vec<u8>) {
     let t = std::time::Instant::now();
     let binding = layers::Binding {
         chain_id: *b"testnet1",
@@ -359,16 +358,15 @@ fn public_root_through_the_c_interface(bundle_field: &[u8]) {
     assert_changed_bytes_refused(ghost_verify_public_root, &key, &inputs, shrink.len(), &field);
     assert_changed_key_refused(ghost_verify_public_root, &key, &inputs, &field);
 
-    // The root's proof, or a bundle's shrink, in the public root field.
+    // The root's proof in the public root field.
     let status = public(&key, &inputs, &field_of(&root));
     assert!(rejects(status), "the root's proof in the public root field: status {status}");
-    let status = public(&key, &inputs, bundle_field);
-    assert!(rejects(status), "a bundle's shrink in the public root field: status {status}");
 
     // The public key is not a bundle root key.
     let bundle_inputs = root_inputs_to_bytes(&binding, &[vec![0; REVEAL_PUBLIC_BYTES]]);
     assert_eq!(bundle(&key, &bundle_inputs, &field), GHOST_PROOFS_BAD_ARGUMENT);
-    progress(&format!("public: every check done after {:?}", t.elapsed()));
+    progress(&format!("public: proof checked after {:?}", t.elapsed()));
+    (key.to_vec(), inputs)
 }
 
 /// A real test-shape shrink of a bundle and a real test-shape public root
@@ -377,8 +375,18 @@ fn public_root_through_the_c_interface(bundle_field: &[u8]) {
 /// field are refused.
 #[test]
 fn a_real_shrink_and_root_proof_verify_through_the_c_interface() {
-    let bundle_field = bundle_root_through_the_c_interface();
-    public_root_through_the_c_interface(&bundle_field);
+    // Run both builders together on hosts with enough memory for two proofs.
+    let (bundle_field, (key, inputs)) = if std::env::var_os("GHOST_PARALLEL_ROOT_TEST").is_some() {
+        std::thread::scope(|scope| {
+            let bundle = scope.spawn(bundle_root_through_the_c_interface);
+            let public_inputs = public_root_through_the_c_interface();
+            (bundle.join().expect("bundle proof worker failed"), public_inputs)
+        })
+    } else {
+        (bundle_root_through_the_c_interface(), public_root_through_the_c_interface())
+    };
+    let status = public(&key, &inputs, &bundle_field);
+    assert!(rejects(status), "a bundle's shrink in the public root field: status {status}");
 }
 
 /// A root key's words, little endian: the path, blowup 2^2 and two queries,
