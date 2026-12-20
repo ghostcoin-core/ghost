@@ -1,6 +1,6 @@
 # Specification 10: private reveal policies and Ghost Guard
 
-Status: draft for the founder's review, 2026-11-02. Nothing here is built. The
+This design dates from 2026-11-02. The
 rules marked **Proposed** are choices this document makes and the founder can
 change; everything else follows from the founder's request of 2026-10-30
 (bring back open reveal policies, keep them private and secure, and make Ghost
@@ -35,6 +35,21 @@ constraints, the gas constants, the escrow functions, the frozen-context
 opcode table and the pool rules that the drafts left open. Section 2 lists
 what this document corrects in version 4 of the draft. It writes no node code,
 no circuit and no contract. The build tickets of section 18 do.
+
+**Current sizes and gas.** Use these figures for integration with the
+[pinned node](../../webapp/test/e2e/NODE_COMMIT). The numbered sections
+preserve the earlier design and its worked examples. In particular, the
+original proof lengths, envelope sizes and gas examples use older inputs.
+The current proof fields come from [stark.rs](../../proofs/src/stark.rs)
+and [native.rs](../../proofs/src/native.rs). Each envelope includes one type
+byte. To calculate the fee, multiply the gas units by the gas price.
+
+| Transaction | Proof field in bytes | Payload in bytes | Envelope in bytes | Gas |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary | 1,638,400 | 1,638,986 | 1,638,987 | 26,614,792 |
+| Policy | 1,638,400 | 1,639,130 | 1,639,131 | 26,847,096 |
+| Action | 1,411,072 | 1,412,220 | 1,412,221 | 23,311,536 |
+| Data | 1,638,400 | 1,638,746 | 1,638,747 | 26,333,252 |
 
 ## 1. Decisions at a glance
 
@@ -1076,9 +1091,8 @@ of section 17 asks whether to change it.
 
 > **Implementation note.** The draft figures below use the earlier proof
 > field. The [node revision used for integration](../../webapp/test/e2e/NODE_COMMIT)
-> and [client encoder](../../client/src/data/wire.rs) use a 1,638,400-byte
-> proof field, 1,638,746-byte payload, 1,638,747-byte envelope and
-> 26,333,252 gas. The 156-byte slot still holds the fingerprint followed
+> and [client encoder](../../client/src/data/wire.rs) use the Data row
+> above section 1. The 156-byte slot still holds the fingerprint followed
 > by 124 zero bytes. The envelope uses purpose values 1 and 2 for reveal
 > and revoke. The corresponding proof statement uses 2 and 3.
 
@@ -1481,17 +1495,18 @@ G_DATA           = 16*1,311,067 + 21,000 + 92,300 = 21,090,372
 
 A Keccak-256 input of `n` bytes takes `floor(n / 136) + 1` permutations: the
 padding adds at least one byte, so an input of exactly 136 bytes takes two.
-The proof-length bounds are `proof_length_bound(rows, columns)` of
-`proofs/src/stark.rs`.
+The original calculation `proof_length_bound(rows, columns)` uses the
+draft parameters preserved in the worksheet checker.
 
 `scripts/check_private_reveal_policies.py` (standard library only) recomputes
 the formulas above, every payload, binding and trace table, the permutation
-counts, the proof-length bounds (with a port of `proof_length_bound`), the
+counts, the historical proof-length estimates, the
 verification charge of section 10.2, the constants of section 10.3, the two
 worked window fees and the section structure, and exits non-zero when any one
-of them is damaged; `scripts/test_check_private_reveal_policies.py` damages
-each in turn. With `--constants` it prints the recomputed constants, the
-RP-24 gas among them, for the node's test to compare with. It checks the
+of them is damaged. `scripts/test_check_private_reveal_policies.py` damages
+each in turn. The checker separately compares the current Rust constants
+and the table above section 1. With `--constants` it prints the current
+RP-24 figures for comparison with the node's fixture. It checks the
 charge against the recorded 10.61 ms and against the node's measurement of
 1,000 verifications per statement (section 10.2), which raised each charge to
 its own slowest.

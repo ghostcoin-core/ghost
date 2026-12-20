@@ -5,8 +5,9 @@
 # Usage: scripts/ci-gate.sh [step]
 #   step: required-files, markdown-lint, shell-lint, rust-proofs, rust-client
 #         or all. With no step, every step runs. rust-proofs runs the proofs
-#         crate's fast tests only; its heavy proving tests run after merge
-#         in CI. list-proofs-tests prints the integration tests rust-proofs
+#         crate's fast default tests. Run scripts/check-proof-interfaces.sh
+#         separately for the markers and roots jobs.
+#         list-proofs-tests prints the integration tests rust-proofs
 #         runs. CI runs the client in two parallel parts, rust-client-headers
 #         and rust-client-commitments. rust-client still runs it all locally.
 #
@@ -31,9 +32,13 @@ need_tool() {
 }
 
 step_required_files() {
-  scripts/check-required-files.sh
+  local status=0
+  scripts/check-required-files.sh || status=1
   need_tool python3 required-files
-  python3 -B tests/genesis/test_derive_genesis.py -v
+  python3 -B tests/genesis/test_derive_genesis.py -v || status=1
+  python3 -B scripts/run_spec_checks.py || status=1
+  python3 -B scripts/consensus_check.py || status=1
+  return "$status"
 }
 
 step_markdown_lint() {
@@ -92,34 +97,29 @@ rust_client_part() {
   fi
 }
 
-# The proofs crate's heavy test files: the recursion layers (layers.rs and
-# every layers_*.rs) and the ML-DSA chunk proofs (mldsa_chunk.rs). Their real
-# proofs take minutes each, so they stay out of this gate and run after merge
-# in the rust-proofs-layers-* and rust-proofs-mldsa-* jobs of
-# .github/workflows/ci.yml. scripts/check-ci-gate-fast.sh fails if one of
-# them comes back into the gate's list.
-proofs_heavy_test() {
+# Expensive proving jobs run separately. Four witness suites require
+# a test-only feature and otherwise report zero tests.
+proofs_separate_test() {
   case "$1" in
     layers | layers_* | mldsa_chunk) return 0 ;;
+    marker_absence | marker_ordering | content_fingerprint | salted_data) return 0 ;;
     *) return 1 ;;
   esac
 }
 
-# The proofs crate's fast integration tests, one name per line: every file in
-# proofs/tests/ except the heavy ones, so a new test file runs in the gate
-# without editing a list. The same set as the rust-proofs job of CI.
+# Include new tests by default. The same list drives CI.
 proofs_fast_tests() {
   local f name
   for f in proofs/tests/*.rs; do
     name="$(basename "$f" .rs)"
-    if ! proofs_heavy_test "$name"; then
+    if ! proofs_separate_test "$name"; then
       echo "$name"
     fi
   done
 }
 
 # The proofs crate's fast tests only: the library, doc and fast integration
-# tests, then the wasm32 check, as the rust-proofs job of CI runs them. They
+# tests, then the wasm32 check, as the rust-proofs-core job of CI runs them. They
 # build with the parallel feature, as that job does: proving is
 # single-threaded without it.
 rust_proofs_fast() {

@@ -88,16 +88,60 @@ jobs:
   # self-hosted runners. The toolchain is pinned to an exact version, and
   # RUSTUP_TOOLCHAIN hands that same version to the script.
   #
-  # The proofs crate is split across parallel jobs so each fits its
-  # 10-minute limit: rust-proofs runs the library, doc and integration tests
-  # except the recursion layers and the ML-DSA chunk proofs (built with the
-  # parallel feature), then the wasm32 check; the rust-proofs-layers-* jobs
-  # run the recursion layer tests (proofs/tests/layers*.rs); the
-  # rust-proofs-mldsa* jobs run the ML-DSA chunk proof tests
-  # (proofs/tests/mldsa_chunk.rs). Together they run the same tests as the
-  # rust-proofs step of scripts/ci-gate.sh.
+  # Keep the existing required name and fail it if any of the independent
+  # interface jobs, core tests or source-linked Lean checks do not pass.
   rust-proofs:
     name: rust-proofs
+    needs: [rust-proofs-core, proof-interfaces, reveal-conservation]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Require all proof checks
+        env:
+          CORE: ${{ needs.rust-proofs-core.result }}
+          INTERFACES: ${{ needs.proof-interfaces.result }}
+          LEAN: ${{ needs.reveal-conservation.result }}
+        run: test "$CORE" = success && test "$INTERFACES" = success && test "$LEAN" = success
+
+  proof-interfaces:
+    name: proof-interfaces (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [markers, roots]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUSTUP_TOOLCHAIN: 1.99.1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            proofs/target
+          key: cargo-${{ runner.os }}-${{ env.RUSTUP_TOOLCHAIN }}-proofs-${{ matrix.suite }}-${{ hashFiles('proofs/Cargo.lock') }}
+      - name: Generate independent test roots concurrently
+        if: matrix.suite == 'roots'
+        run: |
+          echo "GHOST_PARALLEL_ROOT_TEST=1" >> "$GITHUB_ENV"
+          if grep -qw avx2 /proc/cpuinfo; then
+            echo "RUSTFLAGS=-C target-feature=+avx2" >> "$GITHUB_ENV"
+          fi
+      - name: Run the interface tests and check the executed counts
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: scripts/check-proof-interfaces.sh "$SUITE"
+
+  rust-proofs-core:
+    name: rust-proofs-core
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -121,35 +165,10 @@ jobs:
           # "parallel" in the key: these tests build with the parallel
           # feature, so a cache saved by a build without it is not reused.
           key: cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-proofs-parallel-${{ hashFiles('proofs/Cargo.lock') }}
-      # Every file in proofs/tests/ except layers.rs, layers_*.rs and
-      # mldsa_chunk.rs, so a new test file runs here without editing this
-      # list. mldsa_chunk_bench.rs stays here: its benchmark is #[ignore] and
-      # runs only by hand with -- --ignored --nocapture.
-      # The tests build with the parallel feature, as the rust-proofs-mldsa*
-      # jobs do: proving is single-threaded without it, and single-threaded
-      # this step ran within a minute of the 10-minute limit. The doc tests
-      # take the same feature so they reuse that build of the library.
-      - name: Test (release, all but the recursion layers and ML-DSA chunks)
-        shell: bash
+      - name: Run core tests, doc tests and the wasm32 check
         env:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
-        run: |
-          set -euo pipefail
-          tests=()
-          for f in proofs/tests/*.rs; do
-            name="$(basename "$f" .rs)"
-            case "$name" in
-              layers | layers_* | mldsa_chunk) ;;
-              *) tests+=(--test "$name") ;;
-            esac
-          done
-          echo "integration tests: ${tests[*]}"
-          cargo test --release --locked --features parallel --manifest-path proofs/Cargo.toml --lib "${tests[@]}"
-          cargo test --release --locked --features parallel --manifest-path proofs/Cargo.toml --doc
-      - name: Check wasm32-unknown-unknown
-        env:
-          RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
-        run: cargo check --locked --manifest-path proofs/Cargo.toml --lib --target wasm32-unknown-unknown
+        run: scripts/ci-gate.sh rust-proofs
 
   rust-proofs-layers-reveal:
     name: rust-proofs-layers-reveal

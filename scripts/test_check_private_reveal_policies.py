@@ -17,6 +17,7 @@ ROOT = HERE.parent
 SPEC = ROOT / "docs" / "spec" / "10-private-reveal-policies.md"
 RECORD = ROOT / "docs" / "benchmarks" / "reveal-parameters.md"
 STARK = ROOT / "proofs" / "src" / "stark.rs"
+NATIVE = STARK.with_name("native.rs")
 
 _spec = importlib.util.spec_from_file_location("check_private_reveal_policies",
                                                HERE / "check_private_reveal_policies.py")
@@ -305,7 +306,7 @@ class CheckerTest(unittest.TestCase):
     def test_specification_passes(self):
         self.assertEqual(checker.check_text(self.text), [])
         record, stark = RECORD.read_text(encoding="utf-8"), STARK.read_text(encoding="utf-8")
-        self.assertEqual(checker.check_text(self.text, record, stark), [])
+        self.assertEqual(checker.check_text(self.text, record, stark, NATIVE.read_text(encoding="utf-8")), [])
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(checker.main(["x", str(SPEC)]), 0)
 
@@ -397,18 +398,43 @@ class CheckerTest(unittest.TestCase):
         self.assert_gap(self.text, "the benchmark record's slowest verification is None",
                         record="no table", stark_source=stark)
 
-    def test_stark_source_damaged(self):
-        record, stark = RECORD.read_text(encoding="utf-8"), STARK.read_text(encoding="utf-8")
-        for old, new, name in (("pub const MAX_TRACE_WIDTH: usize = 3890;",
-                                "pub const MAX_TRACE_WIDTH: usize = 3824;", "MAX_TRACE_WIDTH"),
-                               ("pub const NUM_QUERIES: usize = 43;",
-                                "pub const NUM_QUERIES: usize = 57;", "NUM_QUERIES"),
-                               ("pub const LOG_BLOWUP: usize = 3;",
-                                "pub const LOG_BLOWUP: usize = 2;", "LOG_BLOWUP")):
-            with self.subTest(name=name):
-                self.assertEqual(stark.count(old), 1)
-                self.assert_gap(self.text, f"proofs/src/stark.rs sets {name}",
-                                record=record, stark_source=stark.replace(old, new))
+    def test_current_sources_damaged(self):
+        for path, argument, names in ((STARK, "stark_source", checker.CURRENT_STARK),
+                                      (NATIVE, "native_source", ("ACTION_PROOF_BYTES",))):
+            source = path.read_text(encoding="utf-8")
+            for name in names:
+                declaration, = re.findall(rf"^pub const {name}: usize = [0-9_]+;", source, re.M)
+                for damaged in ("", declaration + "\n" + declaration, f"pub const {name}: usize = 1;"):
+                    with self.subTest(name=name, damaged=damaged):
+                        self.assert_gap(self.text, f"proofs/src/{path.name} sets {name}",
+                                        **{argument: source.replace(declaration, damaged)})
+
+    def test_all_current_rows_and_sources_are_checked(self):
+        damaged = self.text.replace("| 1,638,400 |", "| 1,310,720 |").replace("| 1,411,072 |", "| 1 |")
+        errors = checker.check_text(damaged, stark_source="", native_source="")
+        for name in ("Ordinary", "Policy", "Action", "Data"):
+            self.assertTrue(any(f"current {name} row" in e for e in errors), errors)
+        for name in (*checker.CURRENT_STARK, "ACTION_PROOF_BYTES"):
+            self.assertTrue(any(f"sets {name} " in e for e in errors), errors)
+
+    def test_ambiguous_current_sizes_fail(self):
+        row, = [line for line in self.text.splitlines() if line.startswith("| Ordinary | 1,638,400")]
+        self.assert_gap(self.damaged(row, row + "\n" + row.replace("1,638,400", "1")),
+                        "expected one current size and gas table")
+        self.assert_gap(self.damaged("| Proof field in bytes |", "| Envelope |"),
+                        "expected one current size and gas table")
+
+    def test_absent_sources_block_constants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "docs" / "spec" / "10.md"
+            path.parent.mkdir(parents=True)
+            path.write_text(self.text, encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertNotEqual(checker.main(["x", "--constants", str(path)]), 0)
+            self.assertNotIn("{", out.getvalue())
+            for source in (RECORD, STARK, NATIVE):
+                self.assertIn(f"missing required input {source.name}", out.getvalue())
 
     # The constants a node pins (RP-24)
 
@@ -418,15 +444,19 @@ class CheckerTest(unittest.TestCase):
             self.assertEqual(checker.main(["x", "--constants", str(SPEC)]), 0)
         printed = json.loads(out.getvalue())
         self.assertEqual(printed, checker.constants())
-        # The RP-24 gas of each type, as section 10.3 and 10.5 state it.
         self.assertEqual({k: printed[k] for k in checker.RP24},
-                         {"G_PRIV": 21_371_912, "G_POLICY": 21_604_216, "G_ACTION": 15_905_968,
-                          "G_DATA": 21_090_372})
+                         {"G_PRIV": 26_614_792, "G_POLICY": 26_847_096, "G_ACTION": 23_311_536,
+                          "G_DATA": 26_333_252})
+        self.assertEqual((printed["ORD_ENVELOPE_BYTES"], printed["POLICY_ENVELOPE_BYTES"],
+                          printed["ACTION_ENVELOPE_BYTES"], printed["ACTION_PROOF_BYTES"]),
+                         (1_638_987, 1_639_131, 1_412_221, 1_411_072))
+        self.assertEqual(checker.current_sizes()["DATA_ENVELOPE_BYTES"], 1_638_747)
+        # The original calculations continue to match the dated worksheet.
         table = checker.Checker(self.text)
-        table.run()
-        for name, value in printed.items():
-            if name in table.params:
-                self.assertEqual(table.params[name], value, name)
+        self.assertEqual(table.run(), [])
+        draft = checker.expected()
+        for name in printed.keys() & table.params.keys():
+            self.assertEqual(table.params[name], draft.get(name, printed[name]), name)
         self.assertEqual(printed["VERIFY_GAS_ORD"], 370_000)
         self.assertEqual(printed["VERIFY_GAS_POLICY"], 440_000)
         self.assertEqual(printed["VERIFY_GAS_ACTION"], 430_000)
@@ -499,8 +529,8 @@ class CheckerTest(unittest.TestCase):
 
     # The arithmetic itself
 
-    def test_bound_port_matches_the_prover(self):
-        # The values pinned by proofs/src/stark.rs's own tests.
+    def test_original_worksheet_bounds(self):
+        # The values from the original parameter set.
         self.assertEqual(checker.proof_length_bound(2048, 3824), 1_056_723)
         self.assertEqual(checker.proof_length_bound(2048, 3890), 1_070_715)
         self.assertEqual(checker.proof_length_bound(2048, 3856), 1_063_507)
@@ -511,7 +541,7 @@ class CheckerTest(unittest.TestCase):
         # Below the zero-knowledge minimum height (106) every trace is padded
         # to 128.
         self.assertEqual(checker.proof_length_bound(72, 3722), 947_283)
-        self.assertLessEqual(checker.proof_length_bound(2048, 3890), checker.PROOF_FIELD_BYTES)
+        self.assertLessEqual(checker.proof_length_bound(2048, 3890), checker.DRAFT_PROOF_FIELD_BYTES)
 
     def test_permutations(self):
         self.assertEqual(checker.permutations(0), 1)

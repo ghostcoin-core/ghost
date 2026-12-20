@@ -111,7 +111,7 @@ a fresh nonzero marker actually works when all other checks succeed.
 
 ### Reproduce the marker proof
 
-Use Lean 4.24.0, Go with its standard library and Git. From the repository
+Use Lean 4.24.0, Go, Python 3 and Git. From the repository
 root run
 
 ```sh
@@ -121,9 +121,28 @@ scripts/check-spend-once.sh
 The script fetches the public node revision in
 [NODE_COMMIT](../../webapp/test/e2e/NODE_COMMIT). To work offline, pass
 the root of that node source tree as the only argument. In both modes the script checks
-the project’s revision pin and the four source file digests.
-It parses node source as data and does not build or start a node.
+the project’s revision pin and the four source file digests. It parses node
+source as data and does not build or start a node. It also compares the current envelope and gas constants byte for byte with
+the pinned node's RP-24 fixture. The historical worksheet is checked with
+its original inputs. Run `scripts/ci-gate.sh required-files` to repeat
+the specification, reference-vector, consensus and genesis checks.
 The `reveal-conservation` job checks both proofs.
+
+### Exercise the verifier interfaces
+
+Run each suite from the repository root.
+
+```sh
+scripts/check-proof-interfaces.sh markers
+scripts/check-proof-interfaces.sh roots
+```
+
+The first command enables a test-only witness builder and exercises
+absence, ordering, content binding, salts, holding and challenge handling.
+The second runs the two linked root and shrink tests with the default
+features. Each suite has an expected number of passing cases. A missing
+feature or a filter that silently selects zero cases fails the check.
+These are execution examples, separate from the Lean theorems.
 
 ### How the marker rules reach Lean
 

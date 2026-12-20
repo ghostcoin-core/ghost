@@ -22,6 +22,7 @@ elif (( $# == 0 )); then
     https://github.com/ghostcoin-core/ghost-node.git "$pin"
   test "$(git -C "$work/repository" rev-parse FETCH_HEAD)" = "$pin"
   git -C "$work/repository" archive "$pin" -- \
+    core/ghostpriv/testdata/rp24_constants.json \
     core/ghostpriv/reveal.go core/ghosttree/tree.go \
     core/ghosttree/markerset.go params/ghost/treeaccounts.go |
     tar -xf - -C "$source_dir"
@@ -29,6 +30,10 @@ else
   echo "Supply at most one local directory of node sources." >&2
   exit 1
 fi
+
+# Recompute the current envelope sizes and gas used by the node's own test.
+python3 -B scripts/check_private_reveal_policies.py --constants > "$work/rp24.json"
+cmp "$work/rp24.json" "$source_dir/core/ghostpriv/testdata/rp24_constants.json"
 
 # The same file digests and revision are required in online and offline mode.
 GO111MODULE=off GOPROXY=off GOTOOLCHAIN=local go run proofs/verification/project-spend.go \
