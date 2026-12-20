@@ -1,4 +1,10 @@
-# What an ordinary coin reveal can pay
+# Ordinary reveal checks
+
+[Amount conservation](#what-an-ordinary-coin-reveal-can-pay) and
+[one use per marker](#one-successful-use-per-marker-on-a-branch) address
+different properties of the same spend.
+
+## What an ordinary coin reveal can pay
 
 The amount rules in an ordinary v2 reveal conserve value. For every trace
 satisfying the checked arithmetic conditions, the following equality holds
@@ -14,7 +20,7 @@ and the final remainder equal the initial balance. A sequence starting
 at zero cannot pay anything. These statements include zero amounts and
 the maximum encodable value.
 
-## Reproduce the result
+### Reproduce the result
 
 Use Rust 1.99.1 and [Lean 4.24.0](https://github.com/leanprover/lean4/releases/tag/v4.24.0)
 on the command path. From the repository root run
@@ -32,7 +38,7 @@ The `reveal-conservation` job runs this check on proposed changes and on
 the main branch. The Rust library tests also check the evaluator projection
 with the parallel feature.
 
-## From the evaluator to the theorem
+### From the evaluator to the theorem
 
 1. [The Rust test](../src/air/amount_check.rs) runs the symbolic evaluator
    obtained from `Statement::CoinRevealV2.air()`. It reads the actual
@@ -63,7 +69,7 @@ meaning on a satisfying trace. The Rust test and this interpretation of
 the side conditions are part of the trusted link. The six equations
 themselves are generated from the assertions.
 
-## Limits
+### Limits
 
 The proof starts from the stated trace conditions. It does not establish
 that an accepted cryptographic proof has a corresponding trace, that
@@ -75,3 +81,82 @@ is an explicit premise of the sequence result. The Rust compiler,
 symbolic builder, extraction code and Lean kernel are trusted. No
 conclusion about other transaction types or a running binary follows
 from this check alone.
+
+## One successful use per marker on a branch
+
+A payout and a transfer can compete for the same coin marker. A data
+release and revocation use the same data marker. In either case, only
+one can succeed in a single retained history. The coin and data accounts
+are distinct, so a coin marker and a data marker with identical bytes can
+both be used.
+
+This is a [separate proof](SpendOnce.lean) from amount conservation. For
+a fixed account and marker, let `used` equal 1 when its storage word is
+nonzero and 0 otherwise. The main bound, `Ghost.Spend.recordedOnce`, is
+
+```text
+used at the start + number of successful uses in this history ≤ 1
+```
+
+It holds for every finite history of the modeled events, including other
+commits, refusals and reverted transactions. There is no limit on the
+number of events or the choice of the 256-bit markers. The guard is
+checked again at the update itself. In the ordinary marker model,
+`accounting` gives equality with the final value of `used`.
+`spendOnce`, `alreadyUsed` and `consumed` rule out duplicates, reuse of
+a preexisting marker and a second use after any winning prefix.
+`releaseExcludesRevoke` covers both orderings. `firstWins` checks that
+a fresh nonzero marker actually works when all other checks succeed.
+`separateAccounts` checks independence of the two kinds.
+
+### Reproduce the marker proof
+
+Use Lean 4.24.0, Go with its standard library and Git. From the repository
+root run
+
+```sh
+scripts/check-spend-once.sh
+```
+
+The script fetches the public node revision in
+[NODE_COMMIT](../../webapp/test/e2e/NODE_COMMIT). To work offline, pass
+the root of that node source tree as the only argument. In both modes the script checks
+the project’s revision pin and the four source file digests.
+It parses node source as data and does not build or start a node.
+The `reveal-conservation` job checks both proofs.
+
+### How the marker rules reach Lean
+
+1. [The projection](project-spend.go) checks the syntax of the ordinary
+   coin and data entry points, the two accepted data purposes and the
+   calls to `IsSpent` and `MarkSpent`. The successful paths must mark
+   the checked kind and marker. The call sites must revert and return
+   an error on failure.
+2. It checks the storage lookup, account selection, zero-marker refusal,
+   second spent check and write. It extracts the two account addresses,
+   the action routing, the comparisons and the word written. All four
+   files are pinned in full so a change to unmodeled statements also
+   requires a review.
+3. The script compares the result byte for byte with
+   [MarkerStep.lean](MarkerStep.lean) and compiles the generated file
+   and theorem in a fresh directory. It checks the axiom list of every
+   conclusion. The projection is a small, revision-specific translation.
+   It relies on the review of the pinned statements, Go syntax tools,
+   translation code and Lean kernel.
+
+### What the marker proof assumes
+
+The storage read must see preceding transactions on the selected branch.
+A retained success must follow the projected guard and write. A refused
+or reverted transaction has no retained success. The simple model tracks
+only marker flags. The more general `Recorded` relation allows changes
+to every other slot, including the tree metadata. It requires that
+other writes and intervening operations cannot clear a nonzero value
+at the slot being tracked. This includes later writes by the indexed set.
+That storage property and transaction atomicity are assumptions.
+
+The result is about the same marker. It does not establish that every
+possible proof about a particular input has that marker. It does not
+verify the proof system, the full node, the policy or bundle paths, or
+the choice of branch. A reorganization can replace a winning history
+with one in which the other action wins.

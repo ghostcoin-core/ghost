@@ -79,6 +79,8 @@ jobs:
           echo "$RUNNER_TEMP/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
       - name: Check the ordinary v2 evaluator and conservation theorems
         run: scripts/check-reveal-conservation.sh
+      - name: Check single use of coin and data markers against the pinned node
+        run: scripts/check-spend-once.sh
 
   # One job per Rust crate: release tests, then a library check for the
   # browser target. Both run on the GitHub-hosted image like the jobs above:
