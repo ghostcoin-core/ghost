@@ -1078,3 +1078,27 @@ fn a_fork_out_of_reach_is_refused() {
         Err(CanonicalError::NoCommonHeader)
     );
 }
+
+#[test]
+fn failed_extension_restores_cached_paths_and_can_be_retried() {
+    let w = world();
+    let mut trees = CanonicalTrees::genesis(w.genesis_hash());
+    follow_ok(&mut trees, &w.prefix_proof, &w.prefix.blocks(1, FORK));
+    let roots = tree_roots(&trees);
+    let status = trees.marker_status(&w.marker);
+    let before = trees.clone();
+    let mut blocks = w.a.blocks(FORK + 1, 7);
+    // Fail only after the first block has changed all three trees and the
+    // new roots have already been checked and cached.
+    blocks.last_mut().unwrap().hash[0] ^= 1;
+    assert_eq!(
+        trees.follow(&w.a_proof, &blocks, &read_roots),
+        Err(CanonicalError::BlockHash { height: 7 })
+    );
+    assert_eq!(trees, before);
+    assert_eq!(tree_roots(&trees), roots);
+    assert_eq!(trees.marker_status(&w.marker), status);
+    follow_ok(&mut trees, &w.a_proof, &w.a.blocks(FORK + 1, 7));
+    assert_eq!(tree_roots(&trees), header_roots(w.a.roots(7)));
+    assert!(matches!(trees.marker_status(&w.marker), MarkerStatus::Spent { .. }));
+}

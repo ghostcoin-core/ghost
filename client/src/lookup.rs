@@ -41,7 +41,9 @@
 //! common ancestor, and a spend only on a disconnected block is absent from
 //! every new root.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::OnceLock;
 
 use crate::derive::NoteKey;
 use crate::hash::{
@@ -165,6 +167,65 @@ fn fold(node_tag: &str, leaf: [u8; 32], index: u64, siblings: &[[u8; 32]; TREE_D
     current
 }
 
+/// Only internal nodes with at least one used leaf need a slot. Leaves stay
+/// in append order in the owning tree. A cold read builds each needed node
+/// once, even after a whole block of insertions. Shared readers can safely
+/// fill slots, but only an exclusive writer can invalidate them.
+#[derive(Clone, Debug)]
+struct MerkleCache {
+    tag: &'static str,
+    zeros: Box<[[u8; 32]; TREE_DEPTH + 1]>,
+    levels: Vec<Vec<OnceLock<[u8; 32]>>>,
+}
+
+impl MerkleCache {
+    fn new(tag: &'static str) -> Self {
+        Self {
+            tag,
+            zeros: Box::new(empty_subtrees(tag)),
+            // The sentinel is already present.
+            levels: (0..TREE_DEPTH).map(|_| vec![OnceLock::new()]).collect(),
+        }
+    }
+
+    // Insertions and their inverses affect the predecessor and the right
+    // edge. On removal the old right edge either disappears entirely at a
+    // level or shares its parent with the new last leaf.
+    fn changed(&mut self, mut low: usize, mut last: usize) {
+        for row in &mut self.levels {
+            low /= 2;
+            last /= 2;
+            row.resize_with(last + 1, OnceLock::new);
+            row[low].take();
+            row[last].take();
+        }
+    }
+
+    fn subtree(&self, height: usize, at: usize, leaf: &impl Fn(usize) -> Option<[u8; 32]>) -> [u8; 32] {
+        if height == 0 {
+            return leaf(at).unwrap_or(self.zeros[0]);
+        }
+        let level = height - 1;
+        let Some(slot) = self.levels[level].get(at) else {
+            return self.zeros[height];
+        };
+        *slot.get_or_init(|| {
+            let left = self.subtree(level, 2 * at, leaf);
+            let right = self.subtree(level, 2 * at + 1, leaf);
+            node(self.tag, level, &left, &right)
+        })
+    }
+
+    fn siblings(&self, mut at: usize, leaf: impl Fn(usize) -> Option<[u8; 32]>) -> [[u8; 32]; TREE_DEPTH] {
+        std::array::from_fn(|level| {
+            let sibling = self.subtree(level, at ^ 1, &leaf);
+            at /= 2;
+            sibling
+        })
+    }
+}
+
+#[cfg(test)]
 /// The root of a tree whose used positions `0..leaves.len()` hold these leaf
 /// hashes, and the siblings of the leaf at `index`, if one is asked for.
 fn root_and_path(node_tag: &str, leaves: Vec<[u8; 32]>, index: Option<usize>) -> ([u8; 32], [[u8; 32]; TREE_DEPTH]) {
@@ -494,11 +555,22 @@ pub fn verify_lookup(
 
 /// A lookup index rebuilt from the tags of the leaves of one type, in append
 /// order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct LookupIndex {
     tree: LookupTree,
     leaves: Vec<LookupLeaf>,
+    positions: BTreeMap<(LookupTag, u64), usize>,
+    cache: MerkleCache,
 }
+
+// The index and cached hashes are derived. Reading a witness cannot change equality.
+impl PartialEq for LookupIndex {
+    fn eq(&self, other: &Self) -> bool {
+        self.tree == other.tree && self.leaves == other.leaves
+    }
+}
+
+impl Eq for LookupIndex {}
 
 impl LookupIndex {
     /// The genesis index: the sentinel alone.
@@ -506,6 +578,8 @@ impl LookupIndex {
         Self {
             tree,
             leaves: vec![LookupLeaf::SENTINEL],
+            positions: BTreeMap::from([(LookupLeaf::SENTINEL.key(), 0)]),
+            cache: MerkleCache::new(tree.node_tag()),
         }
     }
 
@@ -556,7 +630,7 @@ impl LookupIndex {
             return Err(InsertError::Full);
         }
         let key = (tag, position);
-        if self.leaves.iter().any(|leaf| leaf.key() == key) {
+        if self.positions.contains_key(&key) {
             return Err(InsertError::Duplicate);
         }
         let low = self.low_index(key);
@@ -572,7 +646,25 @@ impl LookupIndex {
         rewritten.next_tag = tag;
         rewritten.next_position = position;
         rewritten.next_index = n;
+        let last = self.leaves.len() - 1;
+        self.positions.insert(key, last);
+        self.cache.changed(low, last);
         Ok(n)
+    }
+
+    // Undo in reverse append order. The popped leaf still carries the
+    // successor its predecessor had just before the insertion.
+    pub(crate) fn rewind(&mut self, len: u64) {
+        assert!((1..=self.len()).contains(&len));
+        while self.len() > len {
+            let leaf = self.leaves.pop().expect("a leaf above the sentinel");
+            self.positions.remove(&leaf.key());
+            let low = self.low_index(leaf.key());
+            self.leaves[low].next_tag = leaf.next_tag;
+            self.leaves[low].next_position = leaf.next_position;
+            self.leaves[low].next_index = leaf.next_index;
+            self.cache.changed(low, self.leaves.len() - 1);
+        }
     }
 
     /// The index position of the low leaf of `key`: the used leaf whose key is
@@ -580,26 +672,19 @@ impl LookupIndex {
     /// inserted is never in the index, so its next key is above it; the
     /// lookup of `t || 0^5` can meet an entry at position 0 as its next key.
     fn low_index(&self, key: (LookupTag, u64)) -> usize {
-        self.leaves
-            .iter()
-            .position(|leaf| leaf.key() < key && leaf.next_key().is_none_or(|next| key <= next))
-            .expect("the sentinel is below every key")
+        *self.positions.range(..key).next_back().expect("the sentinel is below every key").1
     }
 
     /// The root of the index.
     pub fn root(&self) -> [u8; 32] {
-        root_and_path(self.tree.node_tag(), self.hashes(), None).0
-    }
-
-    fn hashes(&self) -> Vec<[u8; 32]> {
-        self.leaves.iter().map(|leaf| leaf.hash(self.tree)).collect()
+        self.cache.subtree(TREE_DEPTH, 0, &|i| self.leaves.get(i).map(|leaf| leaf.hash(self.tree)))
     }
 
     /// The witness of the leaf at `index_position`, if it is used.
     pub fn witness_at(&self, index_position: u64) -> Option<LookupWitness> {
         let at = usize::try_from(index_position).ok()?;
         let leaf = *self.leaves.get(at)?;
-        let siblings = root_and_path(self.tree.node_tag(), self.hashes(), Some(at)).1;
+        let siblings = self.cache.siblings(at, |i| self.leaves.get(i).map(|leaf| leaf.hash(self.tree)));
         Some(LookupWitness {
             leaf,
             index_position,
@@ -610,7 +695,7 @@ impl LookupIndex {
     /// The membership witness of the pair (`tag`, `position`), if it is in
     /// the index.
     pub fn membership_witness(&self, tag: &LookupTag, position: u64) -> Option<LookupWitness> {
-        let at = self.leaves.iter().position(|leaf| leaf.key() == (*tag, position))?;
+        let at = *self.positions.get(&(*tag, position))?;
         self.witness_at(at as u64)
     }
 
@@ -790,10 +875,21 @@ pub fn verify_marker_absence(root: &[u8; 32], witness: &[u8], marker: &[u8; 32])
 /// The coin spent-marker set tree rebuilt from the coin markers in the
 /// order they were spent, each with the global position its reveal
 /// appended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct CoinMarkerSet {
     leaves: Vec<CoinMarkerLeaf>,
+    positions: BTreeMap<[u8; 32], usize>,
+    cache: MerkleCache,
 }
+
+// The index and cached hashes are derived. Reading a witness cannot change equality.
+impl PartialEq for CoinMarkerSet {
+    fn eq(&self, other: &Self) -> bool {
+        self.leaves == other.leaves
+    }
+}
+
+impl Eq for CoinMarkerSet {}
 
 impl Default for CoinMarkerSet {
     fn default() -> Self {
@@ -806,6 +902,8 @@ impl CoinMarkerSet {
     pub fn new() -> Self {
         Self {
             leaves: vec![CoinMarkerLeaf::SENTINEL],
+            positions: BTreeMap::from([([0; 32], 0)]),
+            cache: MerkleCache::new(TAG_COIN_MARKER_SET_NODE),
         }
     }
 
@@ -843,7 +941,7 @@ impl CoinMarkerSet {
 
     /// Whether `marker` is in the set.
     pub fn contains(&self, marker: &[u8; 32]) -> bool {
-        marker != &[0; 32] && self.leaves.iter().any(|leaf| &leaf.value == marker)
+        marker != &[0; 32] && self.positions.contains_key(marker)
     }
 
     /// Inserts the spend of `marker` whose reveal appended the coin leaf at
@@ -874,30 +972,40 @@ impl CoinMarkerSet {
         let rewritten = &mut self.leaves[low];
         rewritten.next_value = marker;
         rewritten.next_index = n;
+        let last = self.leaves.len() - 1;
+        self.positions.insert(marker, last);
+        self.cache.changed(low, last);
         Ok(n)
     }
 
+    // Undo in reverse append order. The popped leaf still carries the
+    // successor its predecessor had just before the insertion.
+    pub(crate) fn rewind(&mut self, len: u64) {
+        assert!((1..=self.len()).contains(&len));
+        while self.len() > len {
+            let leaf = self.leaves.pop().expect("a leaf above the sentinel");
+            self.positions.remove(&leaf.value);
+            let low = self.low_index(&leaf.value);
+            self.leaves[low].next_value = leaf.next_value;
+            self.leaves[low].next_index = leaf.next_index;
+            self.cache.changed(low, self.leaves.len() - 1);
+        }
+    }
+
     fn low_index(&self, marker: &[u8; 32]) -> usize {
-        self.leaves
-            .iter()
-            .position(|leaf| &leaf.value < marker && (marker < &leaf.next_value || leaf.next_value == [0; 32]))
-            .expect("the sentinel is below every marker")
+        *self.positions.range(..*marker).next_back().expect("the sentinel is below every key").1
     }
 
     /// The root of the set.
     pub fn root(&self) -> [u8; 32] {
-        root_and_path(TAG_COIN_MARKER_SET_NODE, self.hashes(), None).0
-    }
-
-    fn hashes(&self) -> Vec<[u8; 32]> {
-        self.leaves.iter().map(CoinMarkerLeaf::hash).collect()
+        self.cache.subtree(TREE_DEPTH, 0, &|i| self.leaves.get(i).map(CoinMarkerLeaf::hash))
     }
 
     /// The witness of the leaf at `position`, if it is used.
     pub fn witness_at(&self, position: u64) -> Option<CoinMarkerWitness> {
         let at = usize::try_from(position).ok()?;
         let leaf = *self.leaves.get(at)?;
-        let siblings = root_and_path(TAG_COIN_MARKER_SET_NODE, self.hashes(), Some(at)).1;
+        let siblings = self.cache.siblings(at, |i| self.leaves.get(i).map(CoinMarkerLeaf::hash));
         Some(CoinMarkerWitness {
             leaf,
             position,
@@ -910,7 +1018,7 @@ impl CoinMarkerSet {
         if marker == &[0; 32] {
             return None;
         }
-        let at = self.leaves.iter().position(|leaf| &leaf.value == marker)?;
+        let at = *self.positions.get(marker)?;
         self.witness_at(at as u64)
     }
 
@@ -1065,4 +1173,78 @@ impl BlockLookupList {
 /// Whether the list is the one a header's `lookupDigest` commits to.
 pub fn check_lookup_digest(list: &BlockLookupList, lookup_digest: &[u8; 32]) -> bool {
     list.digest().is_ok_and(|digest| &digest == lookup_digest)
+}
+
+#[cfg(test)]
+mod incremental_tests {
+    use super::*;
+
+    // Use the previous full, level-by-level reconstruction as an independent
+    // oracle. Check the predecessor links separately from the Merkle paths.
+    fn compare(index: &LookupIndex, set: &CoinMarkerSet) {
+        let n = index.leaves().len();
+        assert_eq!(set.leaves().len(), n);
+        let mut keys: Vec<_> = (0..n).collect();
+        keys.sort_unstable_by_key(|&i| index.leaves()[i].key());
+        for (&i, &next) in keys.iter().zip(keys.iter().cycle().skip(1)) {
+            let leaf = index.leaves()[i];
+            assert_eq!(leaf.next_index, next as u64);
+            assert_eq!((leaf.next_tag, leaf.next_position), index.leaves()[next].key());
+        }
+        keys.sort_unstable_by_key(|&i| set.leaves()[i].value);
+        for (&i, &next) in keys.iter().zip(keys.iter().cycle().skip(1)) {
+            assert_eq!(set.leaves()[i].next_index, next as u64);
+            assert_eq!(set.leaves()[i].next_value, set.leaves()[next].value);
+        }
+        for at in [0, n / 2, n - 1] {
+            let hashes = index.leaves().iter().map(|x| x.hash(index.tree())).collect();
+            let (root, siblings) = root_and_path(index.tree().node_tag(), hashes, Some(at));
+            let leaf = index.leaves()[at];
+            let witness = index.membership_witness(&leaf.tag, leaf.position).unwrap();
+            assert_eq!(witness.index_position, at as u64);
+            assert_eq!(witness.siblings, siblings);
+            assert_eq!(index.root(), root);
+
+            let hashes = set.leaves().iter().map(CoinMarkerLeaf::hash).collect();
+            let (root, siblings) = root_and_path(TAG_COIN_MARKER_SET_NODE, hashes, Some(at));
+            assert_eq!(set.witness_at(at as u64).unwrap().siblings, siblings);
+            assert_eq!(set.root(), root);
+            if at > 0 {
+                assert_eq!(set.membership_witness(&set.leaves()[at].value).unwrap().position, at as u64);
+            }
+        }
+    }
+
+    #[test]
+    fn cached_trees_match_reconstruction_across_forks_and_repeated_tags() {
+        for tree in [LookupTree::Coin, LookupTree::Data] {
+            let mut index = LookupIndex::new(tree);
+            let mut set = CoinMarkerSet::new();
+            compare(&index, &set);
+            for i in 1u64..=257 {
+                let tag = [(i * 13 % 23 + 1) as u8; 16];
+                let mut marker = [0; 32];
+                marker[..8].copy_from_slice(&i.wrapping_mul(0x9e3779b97f4a7c15).to_be_bytes());
+                let position = 257 - i;
+                index.insert(tag, position).unwrap();
+                set.insert(marker, Some(position)).unwrap();
+                if i <= 16 || i.is_power_of_two() || (i + 1).is_power_of_two() || i % 31 == 0 {
+                    compare(&index, &set);
+                    assert_eq!(index.lookup_witness(&tag).unwrap().leaf.next_position, position);
+                    assert_eq!(index.insert(tag, position), Err(InsertError::Duplicate));
+                    assert_eq!(set.insert(marker, None), Err(InsertError::Duplicate));
+                }
+            }
+            let mut fork = (index.clone(), set.clone());
+            for len in [257, 256, 129, 128, 127, 63, 3, 2, 1] {
+                fork.0.rewind(len);
+                fork.1.rewind(len);
+                compare(&fork.0, &fork.1);
+            }
+            fork.0.insert([255; 16], NO_POSITION - 1).unwrap();
+            fork.1.insert([255; 32], None).unwrap();
+            compare(&fork.0, &fork.1);
+            compare(&index, &set);
+        }
+    }
 }

@@ -907,6 +907,41 @@ impl Trees {
     }
 }
 
+/// Append provisionally without copying both complete indexes on every
+/// extension. The fixed-size coin frontier and two lengths suffice to undo
+/// even a partially applied block. A reader that unwinds also rolls back.
+struct Extension<'a> {
+    trees: &'a mut Trees,
+    index_len: u64,
+    marker_len: u64,
+    previous: Option<CoinFrontier>,
+}
+
+impl<'a> Extension<'a> {
+    fn begin(trees: &'a mut Trees) -> Self {
+        Self {
+            index_len: trees.index.len(),
+            marker_len: trees.markers.len(),
+            previous: Some(trees.coins.clone()),
+            trees,
+        }
+    }
+
+    fn commit(mut self) {
+        self.previous = None;
+    }
+}
+
+impl Drop for Extension<'_> {
+    fn drop(&mut self) {
+        if let Some(coins) = self.previous.take() {
+            self.trees.index.rewind(self.index_len);
+            self.trees.markers.rewind(self.marker_len);
+            self.trees.coins = coins;
+        }
+    }
+}
+
 /// A block connected to the canonical trees, with its header's work.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Connected {
@@ -1077,15 +1112,16 @@ impl CanonicalTrees {
 
         // The trees at the ancestor: the current ones when nothing is
         // disconnected, else rebuilt from the checkpoint.
-        let mut trees = if disconnected.is_empty() {
-            self.current.clone()
+        let mut branch = if disconnected.is_empty() {
+            None
         } else {
             let mut trees = self.checkpoint.clone();
             for connected in &self.blocks[..kept] {
                 trees.apply(&connected.block)?;
             }
-            trees
+            Some(trees)
         };
+        let extension = Extension::begin(branch.as_mut().unwrap_or(&mut self.current));
         let mut connected = Vec::with_capacity(blocks.len());
         for block in blocks {
             let height = block.height;
@@ -1096,8 +1132,8 @@ impl CanonicalTrees {
             if !crate::lookup::check_lookup_digest(&block.list, &roots.lookup_digest) {
                 return Err(CanonicalError::LookupDigest { height });
             }
-            trees.apply(block)?;
-            trees.check_roots(height, &roots)?;
+            extension.trees.apply(block)?;
+            extension.trees.check_roots(height, &roots)?;
             let work = proof.work_at(height).expect("a tail header has its work");
             connected.push(Connected {
                 block: block.clone(),
@@ -1106,9 +1142,12 @@ impl CanonicalTrees {
         }
 
         // Every block checked: commit.
+        extension.commit();
+        if let Some(trees) = branch {
+            self.current = trees;
+        }
         let gone: Vec<[u8; 32]> = self.blocks.drain(kept..).map(|connected| connected.block.hash).collect();
         self.blocks.extend(connected);
-        self.current = trees;
         self.fold();
         Ok(if gone.is_empty() {
             Followed::Extended {
@@ -1125,8 +1164,9 @@ impl CanonicalTrees {
 
     /// Moves the checkpoint up until at most `window` blocks are above it.
     fn fold(&mut self) {
-        while self.blocks.len() as u64 > self.window {
-            let oldest = self.blocks.remove(0);
+        let retained = usize::try_from(self.window).unwrap_or(usize::MAX);
+        let excess = self.blocks.len().saturating_sub(retained);
+        for oldest in self.blocks.drain(..excess) {
             self.checkpoint
                 .apply(&oldest.block)
                 .expect("a block connected once connects again on the same trees");
