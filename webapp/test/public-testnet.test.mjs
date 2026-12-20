@@ -100,8 +100,9 @@ test("the module's header chain at the entry's params adopts the recorded header
 
 // A stand-in endpoint on the network that serves `blocks` and nothing but
 // headers and their (empty) receipts.
-function fixtureEndpoint(blocks) {
+function fixtureEndpoint(blocks, calls) {
   const answer = (method, params) => {
+    calls.push(method);
     if (method === "eth_chainId") return { result: `0x${CHAIN_ID.toString(16)}` };
     if (method === "eth_blockNumber") return { result: blocks.at(-1).number };
     if (method === "eth_getBlockByNumber") {
@@ -121,6 +122,7 @@ function fixtureEndpoint(blocks) {
 // The flow with this build's table (no `networks` given), its saves kept.
 function flowOn(blocks) {
   const saves = [];
+  const calls = [];
   const headerStore = {
     async load() {
       return [];
@@ -131,22 +133,21 @@ function flowOn(blocks) {
     async clear() {},
   };
   const prover = nodeProver();
-  const flow = createFlow({ prover, fetch: fixtureEndpoint(blocks), networks: FROM_GENESIS, headerStore, clock: () => NOW, sleep: async () => {} });
-  return { flow, prover, saves };
+  const flow = createFlow({ prover, fetch: fixtureEndpoint(blocks, calls), networks: FROM_GENESIS, headerStore, clock: () => NOW, sleep: async () => {} });
+  return { flow, prover, saves, calls };
 }
 
 test("the page adopts the public test network's chain from its genesis", async () => {
-  const { flow, prover, saves } = flowOn(BLOCKS);
+  const { flow, prover, saves, calls } = flowOn(BLOCKS);
   try {
     const { key } = await prover.request("newKey");
-    // The headers pass; the scan then stops at the coin tree, which the
-    // stand-in does not serve.
-    await assert.rejects(flow.summonOpen(key), (err) => {
-      assert.ok(!err.message.startsWith(POW_FAILED), err.message);
-      assert.doesNotMatch(err.message, /no pinned start|shows no confirmations/);
-      assert.match(err.message, /the stand-in serves no ghost_/);
-      return true;
-    });
+    // The checked genesis has pristine coin roots. All 24 subsequent
+    // headers have empty receipt roots, so this is a complete balance
+    // check even though the stand-in serves no historical tree pages.
+    const balance = await flow.summonOpen(key);
+    assert.equal(balance.status, "not-found");
+    assert.deepEqual(balance.coins, []);
+    assert.ok(!calls.some((method) => method.startsWith("ghost_")), "no historical tree requests");
     assert.equal(flow.state.chainRefused, null);
     assert.equal(saves.length, 1, "the adopted headers are saved once");
     assert.equal(saves[0].key, `${CHAIN_ID}:${GENESIS_HASH}`, "kept for this network from its genesis");
