@@ -64,6 +64,11 @@ const OPS = {
     return { roots: ghost.prefixRoots(leaves, from, to) };
   },
 
+  checkCoinPrefixes(ghost, { leaves, boundaries }) {
+    ghost.checkCoinPrefixes(leaves, boundaries);
+    return { ok: true };
+  },
+
   walletNew(ghost) {
     return { words: ghost.walletNew(random(32)) };
   },

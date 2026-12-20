@@ -3,8 +3,8 @@
 // without bias and kept per coin for the page session), the one record at a
 // position and its check against the coin's leaf, note and salt. Then, against
 // the stand-in (support/fake-node.mjs) with the real module in a worker and the
-// whole-chain check stood down, a scan whose coin record is changed, dropped
-// or repeated in the receipts of the coin's block is refused after restore.
+// worker's receipt checks stood down, counts must still agree before restore.
+// Changes that leave counts intact are checked again in the coin's own block.
 
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -238,9 +238,8 @@ test("the decoy blocks are drawn once per coin and reused on every later scan", 
 const answersFor = (key, positions) => positions.map((p) => key.split(" ")[p - 1]);
 
 // A flow with its own worker on `node`. With `standDown`, the worker's
-// whole-chain steps (receiptsAdd, receiptsCheck) answer without checking, so
-// only the check of the coin's own block stands between a changed receipt
-// and the key's coins.
+// receiptsAdd and receiptsCheck answer without checking. Keep the boundary
+// checks and the separate check of the coin's own record.
 function freshFlow(node, { standDown = false } = {}) {
   const worker = nodeProver();
   const ops = [];
@@ -257,7 +256,7 @@ function freshFlow(node, { standDown = false } = {}) {
     networks: node.networks(),
     pollMs: 5,
     maxPolls: 20,
-    sleep: async () => node.mine(),
+    sleep: async () => (node.pool.entries.length ? node.foreignCommitsInOneBlock(1) : node.mine()),
   });
   return { flow, ops, close: () => worker.terminate() };
 }
@@ -270,7 +269,10 @@ async function chainWithCoin() {
   try {
     await openTestWallet(flow, node);
     const key = await flow.vanishStart("1");
+    // Another commit in this block lets a substitution preserve the count.
+    node.pool.on = true;
     assert.equal((await flow.vanishCheck(answersFor(key, flow.vanishSaved()))).ok, true);
+    node.pool.on = false;
     const position = node.leaves.findIndex((l) => toHex(l.commitment) === toHex(node.commits[0].commitment));
     node.foreignCommits(2);
     node.mineTo(node.tip() + 3);
@@ -294,7 +296,7 @@ async function openOnFreshPage(node, key, options) {
   }
 }
 
-test("a coin record changed, dropped or repeated in its own block's receipts is refused after restore", async () => {
+test("a changed append count is refused before restore and a substituted record after restore", async () => {
   const { node, key, position } = await chainWithCoin();
   try {
     const block = node.leaves[position].block;
@@ -329,17 +331,36 @@ test("a coin record changed, dropped or repeated in its own block's receipts is 
         new RegExp(`the note at position ${position} of coin tree 0 differs from its receipt`),
       );
     }
-    // The key's commit dropped from its block.
+    const refusedBeforeRestore = (opened) => {
+      assert.ok(opened.outcome.error?.startsWith(RECEIPTS_FAILED), opened.outcome.error);
+      assert.ok(!opened.ops.includes("restore"));
+      assert.ok(!opened.ops.includes("prove"));
+      assert.ok(!opened.requests.some((r) => r.method === "eth_sendRawTransaction"));
+    };
+    // An omission or repetition changes the block's count.
     node.dishonest.receipts = (number, list) => (number === block ? [] : list);
-    refusedAfterRestore(await openOnFreshPage(node, key, { standDown: true }), new RegExp(`no record at position ${position} of coin tree 0`));
-    // The key's commit served twice.
+    refusedBeforeRestore(await openOnFreshPage(node, key, { standDown: true }));
     node.dishonest.receipts = (number, list) => (number === block ? [...list, ...list] : list);
+    refusedBeforeRestore(await openOnFreshPage(node, key, { standDown: true }));
+    // Drop the key's record or repeat it without changing the count.
+    node.dishonest.receipts = (number, list) => (number === block ? [list[1], list[1]] : list);
+    refusedAfterRestore(await openOnFreshPage(node, key, { standDown: true }), new RegExp(`no record at position ${position} of coin tree 0`));
+    node.dishonest.receipts = (number, list) => (number === block ? [list[0], list[0]] : list);
     refusedAfterRestore(await openOnFreshPage(node, key, { standDown: true }), new RegExp(`2 records at position ${position} of coin tree 0`));
-    // A stranger's record changed is not this check's: the whole-chain check
-    // covers it.
+    // The count check covers strangers' blocks too. A changed note in
+    // another block is covered by the worker's whole-chain comparison.
     const stranger = node.leaves.findIndex((l, i) => i !== position && l.block !== block);
     const strangerBlock = node.leaves[stranger].block;
     node.dishonest.receipts = (number, list) => (number === strangerBlock ? [] : list);
+    refusedBeforeRestore(await openOnFreshPage(node, key, { standDown: true }));
+    node.dishonest.receipts = (number, list) => {
+      if (number === strangerBlock) {
+        const data = list[0].logs[0].data;
+        const at = 2 + 2 * 120;
+        list[0].logs[0].data = data.slice(0, at) + (data[at] === "0" ? "1" : "0") + data.slice(at + 1);
+      }
+      return list;
+    };
     assert.deepEqual((await openOnFreshPage(node, key, { standDown: true })).outcome, { status: "unclaimed" });
     node.dishonest.receipts = null;
     assert.deepEqual((await openOnFreshPage(node, key)).outcome, { status: "unclaimed" });

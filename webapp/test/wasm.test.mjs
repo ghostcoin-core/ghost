@@ -33,6 +33,39 @@ test("tree roots match spec 05, section 11", () => {
   assert.equal(prefixes[1], toHex(ghost.treeRoots(fromHex(LEAF_A)).root));
 });
 
+test("coin boundaries check the requested counts in order through the final leaf", () => {
+  const leaves = Uint8Array.from({ length: 32 * 259 }, (_, i) => (i * 7 + Math.floor(i / 32)) % 256);
+  const all = ghost.prefixRoots(leaves, 0, 259);
+  const point = (n, root = all[n]) => {
+    const bytes = new Uint8Array(36);
+    new DataView(bytes.buffer).setUint32(0, n);
+    bytes.set(root, 4);
+    return bytes;
+  };
+  const counts = [0, 1, 3, 4, 12, 127, 128, 129, 255, 256, 259];
+  const boundaries = concat(counts.map((n) => point(n, ghost.treeRoots(leaves.subarray(0, 32 * n)).root)));
+  const check = (...rows) => ghost.checkCoinPrefixes(leaves, concat(rows));
+  ghost.checkCoinPrefixes(new Uint8Array(), point(0));
+  check(point(259));
+  check(...all.map((root, n) => point(n, root)));
+  check(boundaries);
+  for (let i = 0; i < counts.length; i += 1) {
+    const wrong = boundaries.slice();
+    wrong[36 * i + 4 + (i % 32)] ^= 1;
+    assert.throws(() => check(wrong), /differs from its header/);
+  }
+  assert.throws(() => check(point(127, all[128]), point(259)), /after 127 leaves/);
+  assert.throws(() => check(point(4), point(4), point(259)), /not increasing/);
+  assert.throws(() => check(point(3), point(1), point(259)), /not increasing/);
+  assert.throws(() => check(point(260, all[259])), /outside the leaves/);
+  assert.throws(() => check(point(258)), /whole coin tree/);
+  assert.throws(() => check(), /whole coin tree/);
+  assert.throws(() => check(boundaries.subarray(1)), /records of 36 bytes/);
+  assert.throws(() => ghost.prefixRoots(leaves, 7, 6), /outside the leaves/);
+  assert.deepEqual(ghost.prefixRoots(leaves, 120, 138), all.slice(120, 139));
+  check(boundaries);
+});
+
 // Spec 05, vector header-block-one-example, as the JSON-RPC names its fields.
 const BLOCK_ONE = {
   parentHash: "0x039d14f59db29e2e76c8ed76f90b70de42e48f8a67dba060b363501af50e3ba4",

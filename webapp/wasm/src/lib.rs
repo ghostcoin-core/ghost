@@ -89,7 +89,7 @@ use ghost_client::header_chain::{
     Added, ChainError, ChainParams as ChainConstants, HeaderChain, ParsedHeader, PinnedStart, U256,
 };
 use ghost_client::receipts::{check_leaves_iter, check_markers_iter};
-use ghost_client::restore::scan_coin_notes;
+use ghost_client::restore::{CoinPrefixes, scan_coin_notes};
 use ghost_client::seal::receipt_header;
 use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, TREE_DEPTH};
 use ghost_client::{
@@ -384,42 +384,6 @@ fn witness(leaves: &[[u8; 32]], position: usize, z: &[[u8; 32]]) -> [[u8; 32]; T
         index >>= 1;
     }
     path
-}
-
-/// The roots of the tree after each number of leaves from `from` to `to`,
-/// with an incremental frontier.
-fn prefix_roots(leaves: &[[u8; 32]], from: usize, to: usize, z: &[[u8; 32]]) -> Vec<[u8; 32]> {
-    let mut branch = [[0u8; 32]; TREE_DEPTH];
-    let mut roots = Vec::with_capacity(to.saturating_sub(from) + 1);
-    for count in 0..=to {
-        if count >= from {
-            let mut node = z[0];
-            let mut size = count;
-            for (level, left) in branch.iter().enumerate() {
-                node = if size & 1 == 1 {
-                    tree_node(Tree::Coin, level as u8, left, &node)
-                } else {
-                    tree_node(Tree::Coin, level as u8, &node, &z[level])
-                };
-                size >>= 1;
-            }
-            roots.push(node);
-        }
-        if count == to {
-            break;
-        }
-        let mut node = leaves[count];
-        let mut size = count + 1;
-        for (level, left) in branch.iter_mut().enumerate() {
-            if size & 1 == 1 {
-                *left = node;
-                break;
-            }
-            node = tree_node(Tree::Coin, level as u8, left, &node);
-            size >>= 1;
-        }
-    }
-    roots
 }
 
 /// The envelope of the ordinary reveal (spec 07, section 3, with spec 10,
@@ -789,11 +753,46 @@ pub extern "C" fn ghost_prefix_roots(ptr: *const u8, len: usize) -> u32 {
     run(ptr, len, |input| {
         let from = input.count()?;
         let to = input.count()?;
-        let leaves = input.records::<32>()?;
+        let leaves = input.record_slice::<32>()?;
         if from > to || to > leaves.len() {
             return Err(String::from("the prefix range is outside the leaves"));
         }
-        Ok(prefix_roots(&leaves, from, to, &zeros()).concat())
+        let mut tree = CoinPrefixes::new(leaves);
+        let mut out = Vec::with_capacity((to - from + 1) * 32);
+        for count in from..=to {
+            let root = tree.root_at(count).ok_or("the prefix range is outside the tree")?;
+            out.extend_from_slice(&root);
+        }
+        Ok(out)
+    })
+}
+
+/// Check the coin roots at the counts from checked block receipts. Input:
+/// the leaves (count, 32 each), then the distinct block boundaries (count,
+/// then a 4-byte leaf count and 32-byte header root each). Quiet blocks
+/// sharing a boundary must have the same root, checked by the caller.
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_check_coin_prefixes(ptr: *const u8, len: usize) -> u32 {
+    run(ptr, len, |input| {
+        let leaves = input.record_slice::<32>()?;
+        let points = input.record_slice::<36>()?;
+        let mut tree = CoinPrefixes::new(leaves);
+        let mut previous = None;
+        for point in points {
+            let count = u32::from_be_bytes(point[..4].try_into().expect("four bytes")) as usize;
+            if previous.is_some_and(|last| last >= count) {
+                return Err(String::from("the coin tree counts are not increasing"));
+            }
+            let root = tree.root_at(count).ok_or("the coin tree count is outside the leaves")?;
+            if root != point[4..] {
+                return Err(format!("the coin root after {count} leaves differs from its header"));
+            }
+            previous = Some(count);
+        }
+        if previous != Some(leaves.len()) {
+            return Err(String::from("the last block does not account for the whole coin tree"));
+        }
+        Ok(Vec::new())
     })
 }
 

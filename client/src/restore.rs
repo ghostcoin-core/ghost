@@ -721,6 +721,37 @@ impl CoinFrontier {
     }
 }
 
+/// Incremental roots at selected leaf counts within one coin tree. The
+/// caller supplies the leaves in append order, and can check just the
+/// counts in canonical headers without retaining any intermediate roots.
+pub struct CoinPrefixes<'a> {
+    leaves: &'a [[u8; 32]],
+    frontier: CoinFrontier,
+}
+
+impl<'a> CoinPrefixes<'a> {
+    /// Start before the first leaf. The leaves are borrowed for the scan.
+    pub fn new(leaves: &'a [[u8; 32]]) -> Self {
+        Self {
+            leaves,
+            frontier: CoinFrontier::new(),
+        }
+    }
+
+    /// The root after `count` leaves. Counts must be nondecreasing. A
+    /// count outside this tree or behind the current position returns
+    /// `None` and leaves the frontier unchanged.
+    pub fn root_at(&mut self, count: usize) -> Option<[u8; 32]> {
+        if count as u64 > TREE_POSITIONS {
+            return None;
+        }
+        for leaf in self.leaves.get(self.frontier.count as usize..count)? {
+            self.frontier.append(leaf);
+        }
+        Some(self.frontier.root())
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Canonical trees across reorganisations
 // ---------------------------------------------------------------------------
@@ -1387,6 +1418,28 @@ mod tests {
                 .collect();
         }
         (level_nodes[0], path)
+    }
+
+    #[test]
+    fn selected_coin_prefixes_match_whole_trees_and_reject_invalid_counts_without_advancing() {
+        let leaves: Vec<_> = (0..259u32)
+            .map(|i| {
+                let mut bytes = [0; 32];
+                bytes[..4].copy_from_slice(&i.to_be_bytes());
+                bytes
+            })
+            .collect();
+        let mut scan = CoinPrefixes::new(&leaves);
+        for count in [0, 1, 2, 3, 7, 8, 31, 33, 127, 128, 255, 256, 259] {
+            let expected = naive_root_and_path(&leaves[..count], 0).0;
+            assert_eq!(scan.root_at(count), Some(expected));
+            assert_eq!(scan.root_at(leaves.len() + 1), None);
+            if count != 0 {
+                assert_eq!(scan.root_at(count - 1), None);
+            }
+            assert_eq!(scan.root_at(count), Some(expected));
+        }
+        assert_eq!(CoinPrefixes::new(&[]).root_at(0), Some(coin_zeros()[TREE_DEPTH]));
     }
 
     #[test]
