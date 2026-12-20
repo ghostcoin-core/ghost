@@ -9,6 +9,7 @@
         "X-Content-Type-Options": "nosniff",
         "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
         "Cross-Origin-Embedder-Policy": "require-corp",
+        "Document-Isolation-Policy": "isolate-and-require-corp",
         "X-Frame-Options": "DENY"
       },
       "continue": true

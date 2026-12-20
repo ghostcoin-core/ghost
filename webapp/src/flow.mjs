@@ -1192,8 +1192,11 @@ export function createFlow({
   };
 
   const emit = () => onChange(state);
-  const progress = (stage) => {
+  // Header and tree reads occur both before proving and after receiving a
+  // receipt. Keep the distinction until this run clears its progress.
+  const progress = (stage, checkingPayment = state.progress?.checkingPayment) => {
     state.progress = { stage, since: now() };
+    if (checkingPayment) state.progress.checkingPayment = true;
     emit();
   };
 
@@ -1956,7 +1959,7 @@ export function createFlow({
   async function waitSettled(action, raw, sentAfter, receipt = null, reread = 0) {
     const { hash, commitment } = action;
     receipt ??= await waitReceipt(hash);
-    progress("checking the block");
+    progress("checking the block", true);
     let top = await blockNumber();
     if (headerChain.chainId !== action.chainId) throw new Error("the transaction belongs to another network");
     if (receipt.blockNumber <= sentAfter) {

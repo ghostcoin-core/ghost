@@ -180,6 +180,7 @@ function startPage({ amount = 2n * GHOST, wallet = true, refuse = null, recheck 
   const screens = () => ["form", "confirm", "waiting", "done"].filter((s) => !$(`summon-${s}`).hidden);
   const steps = () => ["proof", "send", "confirm"].map((s) => $(`summon-step-${s}`).dataset.state || "-").join(" ");
   const log = { opens: [], reveals: [], closes: 0, steps: [], bars: [], waitingAmount: [], connects: [], disconnects: 0, fresh: 0 };
+  log.status = [];
   let held = amount;
 
   function createFlow({ onChange }) {
@@ -195,9 +196,10 @@ function startPage({ amount = 2n * GHOST, wallet = true, refuse = null, recheck 
       summon: null,
     };
     const emit = () => onChange(state);
-    const progress = (stage) => {
-      state.progress = stage ? { stage, since: 0 } : null;
+    const progress = (stage, checkingPayment = false) => {
+      state.progress = stage ? { stage, since: 0, checkingPayment } : null;
       emit();
+      log.status.push($("summon-waiting-step").textContent);
       log.steps.push(steps());
       log.bars.push($("summon-bar").dataset.step);
       log.waitingAmount.push($("summon-waiting-amount").textContent);
@@ -275,9 +277,11 @@ function startPage({ amount = 2n * GHOST, wallet = true, refuse = null, recheck 
           s.lastReveal = { stage: "sent", txHash: "0x01", out, recipient, fee: FEE, block: null };
           progress("waiting for a block");
           await null;
-          progress("checking the block");
+          progress("checking the block", true);
+          progress("reading the coin tree", true);
           s.lastReveal.stage = "done";
           s.lastReveal.block = 9;
+          progress("looking for the key's coins", true);
           held -= out + FEE;
           coinState(s);
           return s.lastReveal;
@@ -393,7 +397,10 @@ test("the waiting screen: Summoning, a thin bar, three steps and keep this page 
     ["summon-step-proof", "summon-step-send", "summon-step-confirm"].map((id) => words(element(id))),
     ["Making your proof", "Sending to the network", "Confirming"],
   );
-  assert.ok(words(screen).endsWith("Keep this page open. This takes about 10 seconds."), words(screen));
+  assert.ok(words(screen).endsWith("Keep this page open."), words(screen));
+  assert.doesNotMatch(screen, /\d+ seconds/);
+  assert.match(element("summon-waiting-step"), /role="status"/);
+  assert.doesNotMatch(element("summon-waiting-step"), /hidden/);
   // The steps follow the flow, not a clock: no timer moves them.
   const stepOf = fn("summonStepOf");
   assert.match(stepOf, /state\.progress/);
@@ -461,6 +468,16 @@ test("paste a key, summon part of it to a fresh address, see the rest, then summ
     "done done now",
   ]);
   assert.deepEqual(page.log.bars.slice(0, 5), ["1", "1", "2", "3", "3"]);
+  assert.deepEqual(page.log.bars.slice(5, 7), ["3", "3"]);
+  assert.deepEqual(page.log.status.slice(0, 7), [
+    "Checking the coin and network fee…",
+    "Making the proof on this device…",
+    "Sending the payment…",
+    "Sent. Waiting for a block…",
+    "Sent. Checking the payment against the block…",
+    "Sent. Checking the payment against the block…",
+    "Payment confirmed. Checking the remaining balance…",
+  ]);
   assert.equal(page.log.waitingAmount[0], "0.5");
   assert.deepEqual(page.screens(), ["done"]);
   assert.equal(page.$("summon-done-amount").textContent, "0.5");

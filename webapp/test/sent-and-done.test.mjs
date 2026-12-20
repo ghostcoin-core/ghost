@@ -53,6 +53,7 @@ async function setUp({ fetch = globalThis.fetch } = {}) {
     const r = state.summon?.lastReveal;
     const c = state.summon?.claim;
     snapshots.push({
+      progress: state.progress,
       vanish: v && { stage: v.stage, txHash: v.txHash, amount: v.amount, block: v.block },
       reveal: r && { stage: r.stage, txHash: r.txHash, out: r.out, block: r.block },
       claim: c && { stage: c.stage, txHash: c.txHash, amount: c.amount, block: c.block },
@@ -231,6 +232,15 @@ test("Vanish, a reveal and a claim show Sent when the node takes them and Done a
     assert.match(rSent.reveal.txHash, /^0x[0-9a-f]{64}$/);
     assert.deepEqual(rSent.pooled, [rSent.reveal.txHash], "while the node holds it in its pool");
     assert.equal(rSent.reveals, 0, "and no block holds it");
+    const steps = snapshots.slice(before).filter((s) => s.progress);
+    const checking = steps.findIndex((s) => s.progress.checkingPayment);
+    assert.ok(checking > 0);
+    assert.equal(steps[checking].progress.stage, "checking the block");
+    assert.ok(steps.slice(0, checking).some((s) => s.progress.stage === "waiting for a block"));
+    assert.ok(steps.slice(0, checking).some((s) => s.progress.stage === "reading the coin tree"));
+    assert.ok(steps.slice(checking).every((s) => s.progress.checkingPayment));
+    assert.ok(steps.slice(checking).some((s) => s.progress.stage === "reading the coin tree" && s.reveal.stage === "done"));
+    assert.equal(flow.state.progress, null);
     assert.equal(node.reveals.length, 1);
     assert.equal(node.reveals[0].hash, rSent.reveal.txHash);
     assert.ok(rSent.tip < node.reveals[0].block);

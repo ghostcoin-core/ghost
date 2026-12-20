@@ -52,11 +52,12 @@ function header(name) {
   return headers[key];
 }
 
-test("every path carries the opener and embedder policies the page is served with", () => {
+test("the page and workers request isolation while the wallet keeps its opener", () => {
   // Pop-ups keep their opener (hosting.test.mjs): the pop-up wallet on its
   // own origin answers the page over postMessage, which same-origin cuts.
   assert.equal(header("Cross-Origin-Opener-Policy"), "same-origin-allow-popups");
   assert.equal(header("Cross-Origin-Embedder-Policy"), "require-corp");
+  assert.equal(header("Document-Isolation-Policy"), "isolate-and-require-corp");
   const route = config.routes.find((r) => r.src === "/(.*)");
   assert.equal(config.routes.indexOf(route), 0, "the header route comes first");
   assert.equal(route.continue, true);

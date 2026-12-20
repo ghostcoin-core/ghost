@@ -5,10 +5,10 @@
 // work runs on all of them; the statement and its configuration are the
 // single-thread module's.
 //
-// Shared memory needs a cross-origin isolated page (Cross-Origin-Opener-Policy
-// same-origin and Cross-Origin-Embedder-Policy require-corp, set in
-// webapp/vercel/config.json). Without it, on a single core, or when anything
-// here fails, worker.mjs loads the single-thread module instead.
+// The hosted page requests document isolation while keeping the wallet
+// popup connected. Check the isolation the browser actually granted.
+// Without it, on a single core, or when anything here fails, worker.mjs
+// loads the single-thread module instead.
 
 // The memory build.sh links the threaded module with (--initial-memory and
 // --max-memory): the module imports a shared memory of exactly these limits.
