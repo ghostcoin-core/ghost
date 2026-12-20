@@ -57,8 +57,8 @@
 //! coin tree rebuilt along it, every root compared with its header's. When a
 //! later proof is on a heavier branch
 //! ([`crate::header_sample::ChainChange::Reorganised`]), the
-//! blocks above the common ancestor are disconnected, the trees are rebuilt
-//! from the last state below them and the new branch's blocks are connected
+//! blocks above the common ancestor are disconnected, the trees are rewound
+//! to its state and the new branch's blocks are connected
 //! (spec 05, section 7). A spend only on a disconnected block is then absent
 //! from every root, so the coin shows unspent again; a spend kept on the new
 //! branch stays spent.
@@ -70,7 +70,7 @@
 //! 23-item header. Both read them from the checked tail of [`ProvenChain`]
 //! through the seal decoder. No caller supplies replacement roots.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque, vec_deque};
 use std::sync::OnceLock;
 
 use core::fmt;
@@ -891,63 +891,87 @@ impl Trees {
     }
 }
 
-/// Append provisionally without copying both complete indexes on every
-/// extension. The fixed-size coin frontier and two lengths suffice to undo
-/// even a partially applied block. Unwinding also rolls back.
-struct Extension<'a> {
-    trees: &'a mut Trees,
+/// Undo information independent of the number of older commitments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct BeforeBlock {
     index_len: u64,
     marker_len: u64,
-    previous: Option<CoinFrontier>,
+    coins: CoinFrontier,
 }
 
-impl<'a> Extension<'a> {
-    fn begin(trees: &'a mut Trees) -> Self {
-        Self {
-            index_len: trees.index.len(),
-            marker_len: trees.markers.len(),
-            previous: Some(trees.coins.clone()),
-            trees,
+impl Trees {
+    fn snapshot(&self) -> BeforeBlock {
+        BeforeBlock {
+            index_len: self.index.len(),
+            marker_len: self.markers.len(),
+            coins: self.coins.clone(),
         }
     }
 
+    fn rewind(&mut self, before: &BeforeBlock) {
+        self.index.rewind(before.index_len);
+        self.markers.rewind(before.marker_len);
+        self.coins.clone_from(&before.coins);
+    }
+}
+
+/// One provisional change of branch. The old blocks stay in the journal
+/// until every replacement has passed all checks.
+struct Extension<'a> {
+    trees: &'a mut Trees,
+    ancestor: Option<BeforeBlock>,
+    disconnected: vec_deque::Iter<'a, Connected>,
+}
+
+impl<'a> Extension<'a> {
+    fn begin(trees: &'a mut Trees, disconnected: vec_deque::Iter<'a, Connected>) -> Self {
+        // Empty blocks leave the trees alone. The snapshot before the first
+        // change therefore gives the state at the common ancestor.
+        if let Some(before) = disconnected.clone().find_map(|old| old.before.as_deref()) {
+            trees.rewind(before);
+        }
+        Self { ancestor: Some(trees.snapshot()), trees, disconnected }
+    }
+
     fn commit(mut self) {
-        self.previous = None;
+        self.ancestor = None;
     }
 }
 
 impl Drop for Extension<'_> {
     fn drop(&mut self) {
-        if let Some(coins) = self.previous.take() {
-            self.trees.index.rewind(self.index_len);
-            self.trees.markers.rewind(self.marker_len);
-            self.trees.coins = coins;
+        if let Some(before) = self.ancestor.take() {
+            // Rewind even a partially applied block, then replay only the
+            // immutable suffix that previously passed on this same ancestor.
+            self.trees.rewind(&before);
+            for old in self.disconnected.by_ref() {
+                self.trees.apply(&old.block).expect("a checked block reconnects to its original parent");
+            }
         }
     }
 }
 
-/// A block connected to the canonical trees, with its header's work.
+/// A retained block, its header's work and the state before its changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Connected {
     block: CanonicalBlock,
     work: u128,
+    before: Option<Box<BeforeBlock>>,
 }
 
 /// The coin lookup index, coin marker-set tree and coin tree rebuilt along
 /// the checked chain, followed from one header proof to the next across
 /// reorganisations; see "Reorganisations" in the module documentation.
 ///
-/// It keeps a checkpoint, the trees after the block [`REORG_WINDOW`] blocks
-/// below the tip (genesis at first), and the blocks above it, so that a
-/// reorganisation rebuilds from the checkpoint and the blocks below the
-/// common ancestor. A fork below the checkpoint is refused
+/// A checkpoint identifies the oldest common ancestor still in reach.
+/// Only one copy of the trees is kept, with an undo journal for the last
+/// [`REORG_WINDOW`] blocks. A fork below the checkpoint is refused
 /// ([`CanonicalError::TooDeep`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CanonicalTrees {
-    checkpoint: Trees,
     checkpoint_height: u64,
     checkpoint_hash: [u8; 32],
-    blocks: Vec<Connected>,
+    blocks: VecDeque<Connected>,
     current: Trees,
     window: u64,
 }
@@ -963,10 +987,9 @@ impl CanonicalTrees {
     /// least one.
     pub fn with_window(genesis_hash: [u8; 32], window: u64) -> Self {
         Self {
-            checkpoint: Trees::genesis(),
             checkpoint_height: 0,
             checkpoint_hash: genesis_hash,
-            blocks: Vec::new(),
+            blocks: VecDeque::new(),
             current: Trees::genesis(),
             window: window.max(1),
         }
@@ -974,12 +997,12 @@ impl CanonicalTrees {
 
     /// The height of the last block connected.
     pub fn tip_height(&self) -> u64 {
-        self.blocks.last().map_or(self.checkpoint_height, |connected| connected.block.height)
+        self.blocks.back().map_or(self.checkpoint_height, |connected| connected.block.height)
     }
 
     /// The hash of the last block connected.
     pub fn tip_hash(&self) -> [u8; 32] {
-        self.blocks.last().map_or(self.checkpoint_hash, |connected| connected.block.hash)
+        self.blocks.back().map_or(self.checkpoint_hash, |connected| connected.block.hash)
     }
 
     /// The height of the checkpoint, the lowest block kept.
@@ -1073,9 +1096,9 @@ impl CanonicalTrees {
             };
         }
         let kept = usize::try_from(ancestor - self.checkpoint_height).expect("at most the window");
-        let disconnected = &self.blocks[kept..];
-        if !disconnected.is_empty() {
-            let ours = disconnected.iter().try_fold(0u128, |sum, connected| sum.checked_add(connected.work));
+        let disconnected = self.blocks.range(kept..);
+        if kept < self.blocks.len() {
+            let ours = disconnected.clone().try_fold(0u128, |sum, connected| sum.checked_add(connected.work));
             let theirs = proof.work_above(ancestor);
             if theirs.zip(ours).is_none_or(|(theirs, ours)| theirs <= ours) {
                 return Ok(Followed::KeptHeavier {
@@ -1093,19 +1116,17 @@ impl CanonicalTrees {
             });
         }
 
-        // The trees at the ancestor: the current ones when nothing is
-        // disconnected, else rebuilt from the checkpoint.
-        let mut branch = if disconnected.is_empty() {
-            None
+        // A long extension can roll the checkpoint past the old tip. Only
+        // keep undo information for blocks still reachable after this call.
+        let checkpoint = self.checkpoint_height.max(to.saturating_sub(self.window));
+        let checkpoint_hash = if checkpoint <= ancestor {
+            self.hash_at(checkpoint).expect("a retained ancestor")
         } else {
-            let mut trees = self.checkpoint.clone();
-            for connected in &self.blocks[..kept] {
-                trees.apply(&connected.block)?;
-            }
-            Some(trees)
+            // This block is checked along with every other incoming block.
+            blocks[(checkpoint - ancestor - 1) as usize].hash
         };
-        let extension = Extension::begin(branch.as_mut().unwrap_or(&mut self.current));
-        let mut connected = Vec::with_capacity(blocks.len());
+        let extension = Extension::begin(&mut self.current, disconnected);
+        let mut connected = Vec::with_capacity((to - ancestor.max(checkpoint)) as usize);
         for block in blocks {
             let height = block.height;
             if proof.hash_at(height) != Some(block.hash) {
@@ -1115,23 +1136,26 @@ impl CanonicalTrees {
             if !crate::lookup::check_lookup_digest(&block.list, &roots.lookup_digest) {
                 return Err(CanonicalError::LookupDigest { height });
             }
+            let changed = !block.coin_leaves.is_empty() || !block.appended.is_empty();
+            let before = (height > checkpoint && changed).then(|| Box::new(extension.trees.snapshot()));
             extension.trees.apply(block)?;
             extension.trees.check_roots(height, &roots)?;
-            let work = proof.work_at(height).expect("a tail header has its work");
-            connected.push(Connected {
-                block: block.clone(),
-                work,
-            });
+            if height > checkpoint {
+                connected.push(Connected {
+                    block: block.clone(),
+                    work: proof.work_at(height).expect("a tail header has its work"),
+                    before,
+                });
+            }
         }
 
-        // Every block checked: commit.
+        // Only now can the old branch and expired journal entries go.
         extension.commit();
-        if let Some(trees) = branch {
-            self.current = trees;
-        }
         let gone: Vec<[u8; 32]> = self.blocks.drain(kept..).map(|connected| connected.block.hash).collect();
+        self.blocks.drain(..(checkpoint.min(ancestor) - self.checkpoint_height) as usize);
+        self.checkpoint_height = checkpoint;
+        self.checkpoint_hash = checkpoint_hash;
         self.blocks.extend(connected);
-        self.fold();
         Ok(if gone.is_empty() {
             Followed::Extended {
                 connected: blocks.len() as u64,
@@ -1143,19 +1167,6 @@ impl CanonicalTrees {
                 connected: blocks.len() as u64,
             }
         })
-    }
-
-    /// Moves the checkpoint up until at most `window` blocks are above it.
-    fn fold(&mut self) {
-        let retained = usize::try_from(self.window).unwrap_or(usize::MAX);
-        let excess = self.blocks.len().saturating_sub(retained);
-        for oldest in self.blocks.drain(..excess) {
-            self.checkpoint
-                .apply(&oldest.block)
-                .expect("a block connected once connects again on the same trees");
-            self.checkpoint_height = oldest.block.height;
-            self.checkpoint_hash = oldest.block.hash;
-        }
     }
 }
 
@@ -1326,6 +1337,56 @@ mod tests {
             other.append(if index == 6 { &[0xee; 32] } else { leaf });
         }
         assert_ne!(other.root(), frontier.root());
+    }
+
+    #[test]
+    fn an_interrupted_branch_change_replays_the_old_blocks_across_rollover() {
+        let mut trees = Trees::genesis();
+        trees.coins.count = TREE_POSITIONS - 1;
+        trees.coins.left = core::array::from_fn(|i| coin_zeros()[i]);
+        let make = |height: u64, start: u64, bytes: &[u8]| CanonicalBlock {
+            height,
+            hash: [height as u8; 32],
+            list: BlockLookupList {
+                coin_start: start,
+                coin_tags: bytes.iter().map(|_| [7; 16]).collect(),
+                coin_markers: bytes.iter().map(|&v| [v; 32]).collect(),
+                ..BlockLookupList::default()
+            },
+            coin_leaves: bytes.iter().map(|&v| Commitment::from_bytes([v; 32])).collect(),
+            appended: (0..bytes.len() as u64).map(|i| Some(start + i)).collect(),
+        };
+        let mut old = VecDeque::new();
+        for (i, bytes) in [&[][..], &[4], &[], &[3, 5]].into_iter().enumerate() {
+            let block = make(i as u64 + 1, trees.coins.next_position(), bytes);
+            let before = (!bytes.is_empty()).then(|| Box::new(trees.snapshot()));
+            trees.apply(&block).unwrap();
+            old.push_back(Connected { block, work: 1, before });
+        }
+        let roots = |t: &Trees| (t.coins.root(), t.index.root(), t.markers.root());
+        let original = trees.clone();
+        let expected = roots(&trees);
+        let bad = make(1, TREE_POSITIONS - 1, &[2, 4, 2]);
+        {
+            let change = Extension::begin(&mut trees, old.iter());
+            assert!(matches!(
+                change.trees.apply(&bad),
+                Err(CanonicalError::Insert { error: InsertError::Duplicate, .. })
+            ));
+        }
+        assert_eq!(trees, original);
+        assert_eq!(roots(&trees), expected);
+        let mut reached = false;
+        let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let change = Extension::begin(&mut trees, old.iter());
+            change.trees.apply(&make(1, TREE_POSITIONS - 1, &[8, 6])).unwrap();
+            assert_ne!(roots(change.trees), expected);
+            reached = true;
+            panic!("interrupt the provisional change");
+        }));
+        assert!(reached && interrupted.is_err());
+        assert_eq!(trees, original);
+        assert_eq!(roots(&trees), expected);
     }
 
     #[test]
