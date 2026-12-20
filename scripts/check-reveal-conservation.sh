@@ -20,7 +20,7 @@ grep -Fxq "test $check ... ok" "$work/test.log"
 cd proofs/verification
 export LEAN_PATH="$work"
 for file in FieldLaw RevealEquations Conservation; do
-  lean -j1 -DwarningAsError=true -o "$work/$file.olean" "$file.lean" | tee "$work/$file.log"
+  lean -j1 -DmaxRecDepth=8192 -DwarningAsError=true -o "$work/$file.olean" "$file.lean" | tee "$work/$file.log"
 done
 for result in conservation sequenceConservation emptyCannotPay; do
   grep -Fxq "'Ghost.$result' depends on axioms: [propext, Classical.choice, Quot.sound]" "$work/Conservation.log"
