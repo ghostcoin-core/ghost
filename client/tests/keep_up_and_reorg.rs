@@ -120,6 +120,7 @@ struct Draft {
     timestamp: u64,
     difficulty: u64,
     branch: u8,
+    data_markers: [u8; 32],
     roots: HeaderRoots,
 }
 
@@ -146,7 +147,7 @@ impl Draft {
             int(1_000_000_000),
             self.roots.coin_tree_root.to_vec(),
             vec![self.number as u8; 32],
-            vec![(self.branch << 4) | self.number as u8; 32],
+            self.data_markers.to_vec(),
             self.roots.coin_lookup_root.to_vec(),
             vec![0x77; 32],
             self.roots.coin_marker_root.to_vec(),
@@ -227,8 +228,15 @@ impl Branch {
     fn genesis() -> Self {
         let state = State::genesis();
         let roots = state.roots(&BlockLookupList::default());
-        let genesis =
-            Draft { parent: [0; 32], number: 0, timestamp: GENESIS_TIME, difficulty: 4096, branch: 0, roots };
+        let genesis = Draft {
+            parent: [0; 32],
+            number: 0,
+            timestamp: GENESIS_TIME,
+            difficulty: 4096,
+            branch: 0,
+            data_markers: [0; 32],
+            roots,
+        };
         Self { drafts: vec![genesis], blocks: Vec::new(), states: vec![state] }
     }
 
@@ -255,7 +263,15 @@ impl Branch {
         let parent = self.drafts.last().unwrap().hash();
         let number = self.drafts.len() as u64;
         let timestamp = GENESIS_TIME + 30 * number + SLOW;
-        let draft = Draft { parent, number, timestamp, difficulty: required(number, timestamp), branch, roots };
+        let draft = Draft {
+            parent,
+            number,
+            timestamp,
+            difficulty: required(number, timestamp),
+            branch,
+            data_markers: [(branch << 4) | number as u8; 32],
+            roots,
+        };
         assert_eq!(draft.difficulty, 1);
         self.blocks.push(CanonicalBlock {
             height: number,
@@ -1111,6 +1127,127 @@ fn holding_uses_the_settled_data_root_and_current_branch_marker_root() {
     for height in [1, 6, 7, 8, u64::MAX] {
         assert_eq!(context(&w.a_proof, height), None);
     }
+}
+
+#[test]
+fn data_spends_match_the_checked_branch_and_the_spec_absence_path() {
+    use ghost_client::{DataMarkerError, DataMarkerStatus, lookup::InsertError};
+
+    // Published marker-set vectors, including a later spend with a smaller
+    // value. Their links and their positions have different orders.
+    let field = |name: &str, key: &str| {
+        let spec = include_str!("../../docs/spec/05-trees-and-headers.md");
+        let (_, body) = spec.split_once(&format!("\n[{name}]\n")).unwrap();
+        body.lines()
+            .take_while(|line| !line.is_empty())
+            .find_map(|line| line.strip_prefix(&format!("{key} = ")))
+            .unwrap()
+    };
+    let bytes = |s: &str| -> Vec<u8> {
+        (0..s.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+            .collect()
+    };
+    let word = |s: &str| -> [u8; 32] { bytes(s).try_into().unwrap() };
+    let two = "marker-set-two-markers";
+    let spends: Vec<_> = field(two, "markers").split_whitespace().map(word).collect();
+    let marker = Marker::from_bytes(word(field("marker-set-absence", "marker")));
+
+    let mut branch = Branch::genesis();
+    let mut sampler = HeaderSampler::new(
+        &branch.drafts[0].rlp(),
+        CHAIN,
+        SampleSettings {
+            tail_headers: TAIL,
+            check: HeaderCheck::Sampled {
+                attacker_ratio: 0.5,
+                assurance_bits: 4.0,
+            },
+        },
+    )
+    .unwrap();
+    let mut rng = StdRng::seed_from_u64(0x6d61_726b);
+    let mut extend = |chain: &mut Branch, id: u8, vector: &str| {
+        chain.empty(id, 1);
+        let tip = chain.drafts.last_mut().unwrap();
+        tip.data_markers = word(field(vector, "root"));
+        chain.blocks.last_mut().unwrap().hash = tip.hash();
+        prove(&mut sampler, chain, &mut rng)
+    };
+    let empty = extend(&mut branch, 1, "marker-set-empty");
+    let one = extend(&mut branch, 1, "marker-set-one-marker");
+    let other = extend(&mut branch.clone(), 2, "marker-set-one-marker");
+    let both = extend(&mut branch, 1, two);
+
+    let check_absent = |chain: &ProvenChain, n: usize, marker: &Marker| {
+        let set = chain.check_data_markers(&spends[..n]).unwrap();
+        let DataMarkerStatus::Unspent { witness } = set.status_at(chain, marker).unwrap() else {
+            panic!("expected an unused marker");
+        };
+        assert!(witness.low_value < *marker.as_bytes());
+        assert!(witness.low_next_value == [0; 32] || marker.as_bytes() < &witness.low_next_value);
+        witness
+    };
+    assert_eq!(check_absent(&empty, 0, &marker).position, 0);
+    assert_eq!(check_absent(&one, 1, &marker).position, 0);
+    assert_eq!(check_absent(&both, 2, &Marker::from_bytes([1; 32])).position, 0);
+    assert_eq!(check_absent(&both, 2, &Marker::from_bytes([0xff; 32])).position, 1);
+    let witness = check_absent(&both, 2, &marker);
+    let mut encoded = Vec::new();
+    encoded.extend(witness.low_value);
+    encoded.extend(witness.low_next_value);
+    encoded.extend(witness.low_next_index);
+    encoded.extend(ghost_client::lookup::position_bytes(witness.position).unwrap());
+    encoded.extend(witness.siblings.concat());
+    assert_eq!(encoded, bytes(field("marker-set-absence", "absence")));
+    assert_eq!(witness.root(), Some(word(field(two, "root"))));
+    assert_eq!(
+        both.data_hold_context(1, [1; 32], [2; 32], [3; 32])
+            .unwrap()
+            .marker_set_root,
+        witness.root().unwrap()
+    );
+
+    let set = both.check_data_markers(&spends).unwrap();
+    for (i, value) in spends.iter().enumerate() {
+        let marker = Marker::from_bytes(*value);
+        assert!(
+            matches!(set.status_at(&both, &marker), Ok(DataMarkerStatus::Spent { position }) if position == i as u64 + 1)
+        );
+    }
+    assert!(matches!(
+        set.status_at(&both, &Marker::from_bytes([0; 32])),
+        Err(DataMarkerError::Invalid(InsertError::ZeroKey))
+    ));
+    let first = one.check_data_markers(&spends[..1]).unwrap();
+    for tip in [&both, &other] {
+        assert!(matches!(first.status_at(tip, &marker), Err(DataMarkerError::WrongTip)));
+    }
+    let second = Marker::from_bytes(spends[1]);
+    let alternative = other.check_data_markers(&spends[..1]).unwrap();
+    assert!(matches!(
+        alternative.status_at(&other, &second),
+        Ok(DataMarkerStatus::Unspent { .. })
+    ));
+    assert!(matches!(set.status_at(&other, &second), Err(DataMarkerError::WrongTip)));
+    assert!(matches!(
+        both.check_data_markers(&spends[..1]),
+        Err(DataMarkerError::Root)
+    ));
+    assert!(matches!(one.check_data_markers(&spends), Err(DataMarkerError::Root)));
+    assert!(matches!(
+        both.check_data_markers(&[spends[1], spends[0]]),
+        Err(DataMarkerError::Root)
+    ));
+    assert!(matches!(
+        both.check_data_markers(&[spends[0]; 2]),
+        Err(DataMarkerError::Invalid(InsertError::Duplicate))
+    ));
+    assert!(matches!(
+        both.check_data_markers(&[[0; 32]]),
+        Err(DataMarkerError::Invalid(InsertError::ZeroKey))
+    ));
 }
 
 /// Run in release mode to measure the cost of following a small fork after

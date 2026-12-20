@@ -52,6 +52,8 @@ pub const TAG_DATA_LOOKUP_NODE: &str = "ghost/data-lookup-node/v1";
 pub const TAG_COIN_MARKER_SET_LEAF: &str = "ghost/coin-marker-set-leaf/v1";
 /// Inner node of the coin spent-marker set tree (Keccak-256).
 pub const TAG_COIN_MARKER_SET_NODE: &str = "ghost/coin-marker-set-node/v1";
+/// Inner node of the data marker set (Keccak-256).
+pub const TAG_DATA_MARKER_SET_NODE: &str = "ghost/data-marker-set-node/v1";
 /// Block lookup digest, the header field `lookupDigest` (Keccak-256).
 pub const TAG_BLOCK_LOOKUP_DIGEST: &str = "ghost/block-lookup-digest/v1";
 

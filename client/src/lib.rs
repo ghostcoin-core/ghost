@@ -12,7 +12,7 @@
 //!   rescue-key account (spec 09, section 5.1).
 //! - [`key`]: generating, formatting and parsing a Phantom Key, 24 words that
 //!   can also be shown as 21 digit groups, with its check (sections 5 and 6).
-//! - [`derive`]: every secret derived from the digits: the key bytes, `s`,
+//! - [`mod@derive`]: every secret derived from the digits: the key bytes, `s`,
 //!   `r`, the blinding `b_i`, the note key and the data key (section 7).
 //! - [`commit`]: the content fingerprint, the fingerprint, the commitment and
 //!   the marker of a coin or data commitment, salted (version 2, a fresh salt
@@ -33,7 +33,7 @@
 //!   version 1 reveal, which is no longer built.
 //! - [`lookup`]: the 16-byte lookup tag of a commitment number, membership,
 //!   first-entry and absence witnesses of the coin and data lookup indices,
-//!   membership and absence witnesses of the coin spent-marker set tree, the
+//!   spent status and absence witnesses for coin and data markers, the
 //!   trees rebuilt from a block's lists, and the block lookup digest (spec 01,
 //!   section 7; spec 05, section 6; decision 0004).
 //! - [`note_tag`]: the key-derived lookup tag at the start of every note's
@@ -152,8 +152,8 @@ pub use header_sample::{
 pub use key::{check_groups, FormattedKey, KeyError, KeyFormat, PhantomKey};
 pub use lookup::{
     check_lookup_digest, global_position, key_lookup_tag, verify_lookup, verify_lookup_membership,
-    verify_marker_absence, verify_marker_membership, BlockLookupList, CoinMarkerSet, LookupAnswer, LookupIndex,
-    LookupTree, WitnessError,
+    verify_marker_absence, verify_marker_membership, BlockLookupList, CheckedDataMarkers, CoinMarkerSet,
+    DataMarkerError, DataMarkerStatus, LookupAnswer, LookupIndex, LookupTree, WitnessError,
 };
 pub use note::{
     decrypt_note, decrypt_note_v2, decrypt_note_with_capsule, encrypt_note, encrypt_note_v2, pad_reveal_note, Capsule,
