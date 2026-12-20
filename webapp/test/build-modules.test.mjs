@@ -7,6 +7,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
@@ -171,4 +172,65 @@ test("build.sh stops when the page loads a module src does not have", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Inspect the actual inputs of both release builds without compiling or
+// fetching anything. A failure of the second build must also clean up.
+test("both release builds use the wrapper and keep a spaced checkout path intact", () => {
+  const repo = mkdtempSync(join(tmpdir(), "release with spaces "));
+  const dir = join(repo, "webapp");
+  try {
+    for (const sub of ["src", "wasm"]) mkdirSync(join(dir, sub), { recursive: true });
+    copyFileSync(buildPath, join(dir, "build.sh"));
+    copyFileSync(join(webapp, "wasm/release-rustc.sh"), join(dir, "wasm/release-rustc.sh"));
+    writeFileSync(join(dir, "index.html"), '<script type="module" src="src/main.mjs"></script>\n');
+    writeFileSync(join(dir, "src/main.mjs"), "");
+    const script = [
+      'rustup() { echo "rust-src (installed)"; }',
+      'rustc() { echo "$PWD/host toolchain"; }',
+      'cargo() {',
+      '  if [[ "$2" == fetch ]]; then return 0; fi',
+      '  [[ "$2" == build && "${!#}" == "$PWD/wasm/Cargo.toml" ]]',
+      '  [[ "$RUSTC_WRAPPER" == "$PWD/wasm/release-rustc.sh" && -x "$RUSTC_WRAPPER" ]]',
+      '  printf "%s" "$CARGO_ENCODED_RUSTFLAGS" > "$1.flags"',
+      '  if [[ "$1" == +nightly-* ]]; then return 42; fi',
+      '}',
+      'source build.sh',
+    ].join("\n");
+    const run = spawnSync("bash", ["-c", script], { cwd: dir, encoding: "utf8", timeout: 20000 });
+    assert.equal(run.status, 42, run.stderr);
+    const digest = createHash("sha256").update(readFileSync(join(dir, "wasm/release-rustc.sh"))).digest("hex");
+    const builds = readdirSync(dir).filter((file) => file.endsWith(".flags"));
+    assert.equal(builds.length, 2);
+    for (const file of builds) {
+      const flags = readFileSync(join(dir, file), "utf8").split("\x1f");
+      assert.ok(flags.includes(`-Cmetadata=ghost-release-${digest}`));
+      assert.ok(flags.includes(`--remap-path-prefix=${repo}=/ghost`));
+      assert.ok(flags.includes(`--remap-path-prefix=${dir}/host toolchain=/rustup/nightly`));
+    }
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test("release crate identifiers ignore local metadata and separate versions and enabled features", () => {
+  const wrapper = join(webapp, "wasm/release-rustc.sh");
+  function wrapped(args, version = "1.0.0") {
+    const run = spawnSync(wrapper, ["printf", "%s\\0", ...args], {
+      env: { ...process.env, CARGO_PKG_NAME: "example", CARGO_PKG_VERSION: version },
+      encoding: "utf8",
+    });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout.split("\0").slice(0, -1);
+  }
+  const native = ["--crate-type", "bin", "-C", "metadata=local", "src/build.rs"];
+  assert.deepEqual(wrapped(native), native);
+  assert.deepEqual(wrapped(["-vV"]), ["-vV"]);
+  const args = ["--target", "wasm32-unknown-unknown", "-C", "metadata=local", "--cfg", 'feature="alloc"', "-C", "opt-level=3", "path with spaces/lib.rs"];
+  const result = wrapped(args);
+  assert.match(result[3], /^metadata=[a-f0-9]{64}$/);
+  assert.deepEqual(result, args.with(3, result[3]));
+  assert.deepEqual(wrapped(args.with(3, "metadata=elsewhere")), result);
+  assert.notEqual(wrapped(args, "1.0.1")[3], result[3]);
+  assert.notEqual(wrapped(args.with(5, 'feature="rustc-dep-of-std"'))[3], result[3]);
 });

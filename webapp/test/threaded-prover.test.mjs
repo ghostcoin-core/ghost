@@ -86,13 +86,13 @@ test("build.sh builds the threaded module with threads, atomics and SIMD on a sh
   const flags = build.match(/threads_flags=\(\n([\s\S]*?)\n\)/);
   assert.ok(flags, "build.sh lists the threaded module's flags");
   for (const flag of [
-    "-C target-feature=+simd128,+atomics,+bulk-memory,+mutable-globals",
-    "-C link-arg=--shared-memory",
-    "-C link-arg=--import-memory",
-    "-C link-arg=--export=__stack_pointer",
-    "-C link-arg=--export=__wasm_init_tls",
-    "-C link-arg=--export=__tls_size",
-    "-C link-arg=--export=__tls_align",
+    "-Ctarget-feature=+simd128,+atomics,+bulk-memory,+mutable-globals",
+    "-Clink-arg=--shared-memory",
+    "-Clink-arg=--import-memory",
+    "-Clink-arg=--export=__stack_pointer",
+    "-Clink-arg=--export=__wasm_init_tls",
+    "-Clink-arg=--export=__tls_size",
+    "-Clink-arg=--export=__tls_align",
   ]) {
     assert.ok(flags[1].includes(`"${flag}"`), flag);
   }
@@ -100,7 +100,7 @@ test("build.sh builds the threaded module with threads, atomics and SIMD on a sh
     build,
     /cargo "\+\$threads_toolchain" build --release --locked --offline --target wasm32-unknown-unknown \\\n\s+-Z build-std=std,panic_abort --features threads --target-dir "\$threads_target"/,
   );
-  assert.match(build, /RUSTFLAGS="\$remap \$\{threads_flags\[\*\]\}"/);
+  assert.ok(build.includes('CARGO_ENCODED_RUSTFLAGS="$(build_flags "${threads_flags[@]}")"'));
   // The standard library's own crates are fetched before the offline build
   // rebuilds it.
   const fetchStd = build.search(
@@ -109,7 +109,7 @@ test("build.sh builds the threaded module with threads, atomics and SIMD on a sh
   assert.ok(fetchStd > 0, "build.sh fetches the standard library's crates with the nightly");
   assert.ok(fetchStd < build.indexOf("--offline --target wasm32-unknown-unknown \\\n"), "before the offline build");
   // The single-thread module keeps SIMD, as before.
-  assert.match(build, /RUSTFLAGS="\$remap -C target-feature=\+simd128" \\\n\s+cargo "\+\$toolchain" build --release --locked --offline/);
+  assert.match(build, /CARGO_ENCODED_RUSTFLAGS="\$\(build_flags -Ctarget-feature=\+simd128\)" \\\n\s+cargo "\+\$toolchain" build --release --locked --offline/);
 });
 
 test("build.sh ships both modules and the thread modules, and links the memory threads.mjs creates", () => {

@@ -115,26 +115,48 @@ cargo "+$toolchain" fetch --locked --manifest-path "$manifest"
 cargo "+$threads_toolchain" fetch --locked -Z build-std=std,panic_abort --target wasm32-unknown-unknown \
   --manifest-path "$manifest"
 
-remap="--remap-path-prefix=$repo=/ghost --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rustup_home=/rustup"
+# Keep the release in the directory the wallet and tests read. Only the
+# release builds use this wrapper for stable WebAssembly crate identifiers.
+export CARGO_TARGET_DIR="$here/wasm/target"
+export RUSTC_WRAPPER="$here/wasm/release-rustc.sh"
+# Cargo can reuse dependencies built without a wrapper or by a previous
+# version of it. Include its digest in the compiler flags Cargo tracks.
+wrapper_sum=$(sha256sum < "$RUSTC_WRAPPER")
 
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$remap -C target-feature=+simd128" \
+# Keep paths containing spaces together. The last remap also removes the
+# host triple from source paths in the rebuilt standard library.
+threads_sysroot="$(rustc "+$threads_toolchain" --print sysroot)"
+build_flags() {
+  local IFS=$'\x1f'
+  local flags=(
+    "-Cmetadata=ghost-release-${wrapper_sum%% *}"
+    "--remap-path-prefix=$repo=/ghost"
+    "--remap-path-prefix=$cargo_home=/cargo"
+    "--remap-path-prefix=$rustup_home=/rustup"
+    "--remap-path-prefix=$threads_sysroot=/rustup/nightly"
+    "$@"
+  )
+  printf '%s' "${flags[*]}"
+}
+
+CARGO_ENCODED_RUSTFLAGS="$(build_flags -Ctarget-feature=+simd128)" \
   cargo "+$toolchain" build --release --locked --offline --target wasm32-unknown-unknown --manifest-path "$manifest"
 
 # Threads and atomics: a shared memory imported from the page, and the
 # exports each prover thread's worker needs to give its instance its own
 # stack and thread-local storage (src/thread.mjs).
 threads_flags=(
-  "-C target-feature=+simd128,+atomics,+bulk-memory,+mutable-globals"
-  "-C link-arg=--shared-memory"
-  "-C link-arg=--import-memory"
-  "-C link-arg=--initial-memory=$threads_initial_memory"
-  "-C link-arg=--max-memory=$threads_max_memory"
-  "-C link-arg=--export=__stack_pointer"
-  "-C link-arg=--export=__wasm_init_tls"
-  "-C link-arg=--export=__tls_size"
-  "-C link-arg=--export=__tls_align"
+  "-Ctarget-feature=+simd128,+atomics,+bulk-memory,+mutable-globals"
+  "-Clink-arg=--shared-memory"
+  "-Clink-arg=--import-memory"
+  "-Clink-arg=--initial-memory=$threads_initial_memory"
+  "-Clink-arg=--max-memory=$threads_max_memory"
+  "-Clink-arg=--export=__stack_pointer"
+  "-Clink-arg=--export=__wasm_init_tls"
+  "-Clink-arg=--export=__tls_size"
+  "-Clink-arg=--export=__tls_align"
 )
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$remap ${threads_flags[*]}" \
+CARGO_ENCODED_RUSTFLAGS="$(build_flags "${threads_flags[@]}")" \
   cargo "+$threads_toolchain" build --release --locked --offline --target wasm32-unknown-unknown \
   -Z build-std=std,panic_abort --features threads --target-dir "$threads_target" --manifest-path "$manifest"
 
@@ -161,7 +183,7 @@ fi
 
 (
   cd "$dist"
-  find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | while read -r f; do
+  find . -type f ! -path ./SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | while read -r f; do
     sha256sum "$f"
   done > SHA256SUMS
 )
