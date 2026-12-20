@@ -158,6 +158,28 @@ test("the module's chain adopts sealed headers, refuses a wrong hash, difficulty
   assert.equal(ghost.chainView({ hash: ghost.keccak256(a[2]), from: 1, to: 0 }).confirmations, 0n);
 });
 
+test("saved headers check their claimed hash before adoption and only return heights held from the pin", async () => {
+  const ghost = await loadModule();
+  const pin = draft(5, zeros(32));
+  const pinHash = ghost.chainStart({
+    params: TEST_CHAIN_PARAMS,
+    start: { header: pin, height: 5, totalWork: 6n, genesisTimestamp: GENESIS_TIME, keyBlocks: [] },
+  });
+  const rlp = draft(6, toHex(pinHash));
+  const hash = ghost.keccak256(rlp);
+  const refused = ghost.chainAddSaved({ now: LATER, headers: [{ hash: pinHash, rlp }] });
+  assert.deepEqual([refused.adopted, refused.refused.why, refused.refused.number], [0, "hash", 6n]);
+  assert.equal(ghost.chainView({ hash, from: 5, to: 5 }).held, false);
+  assert.equal(ghost.chainAddSaved({ now: LATER, headers: [{ hash, rlp }] }).refused, null);
+  const view = ghost.chainView({ hash: pinHash, from: 5, to: 6 });
+  assert.deepEqual(view.hashes, [pinHash, hash]);
+  assert.equal(view.confirmations, 2n);
+  assert.throws(() => ghost.chainView({ hash, from: 4, to: 6 }), /no header at height 4/);
+  assert.throws(() => ghost.chainView({ hash, from: 5, to: 7 }), /no header at height 7/);
+  const beyond = 2 ** 32 + 5;
+  assert.throws(() => ghost.chainView({ hash, from: beyond, to: beyond }), /no header at height 4294967301/);
+});
+
 test("the module's chain refuses an unmined seal above a pinned start stamped ahead of the schedule", async () => {
   const ghost = await loadModule();
   // A pinned block 1000, 32 half-lives ahead of the schedule: its children

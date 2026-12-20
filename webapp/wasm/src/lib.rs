@@ -86,7 +86,7 @@ use std::collections::BTreeMap;
 
 use ghost_client::account::{AccountTx, WalletSeed, verify_envelope};
 use ghost_client::header_chain::{
-    Added, ChainError, ChainParams as ChainConstants, HeaderChain, PinnedStart, U256,
+    Added, ChainError, ChainParams as ChainConstants, HeaderChain, ParsedHeader, PinnedStart, U256,
 };
 use ghost_client::seal::header_fields;
 use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, TREE_DEPTH};
@@ -1289,7 +1289,7 @@ pub extern "C" fn ghost_chain_start(ptr: *const u8, len: usize) -> u32 {
 /// reorganisations (8).
 #[unsafe(no_mangle)]
 pub extern "C" fn ghost_chain_add(ptr: *const u8, len: usize) -> u32 {
-    add_headers(ptr, len, HeaderChain::add_header)
+    add_headers(ptr, len, HeaderChain::add_parsed_header)
 }
 
 /// Adds headers the page checked in full in an earlier session and read back
@@ -1298,13 +1298,13 @@ pub extern "C" fn ghost_chain_add(ptr: *const u8, len: usize) -> u32 {
 /// [`ghost_chain_add`]'s.
 #[unsafe(no_mangle)]
 pub extern "C" fn ghost_chain_add_saved(ptr: *const u8, len: usize) -> u32 {
-    add_headers(ptr, len, HeaderChain::add_saved_header)
+    add_headers(ptr, len, HeaderChain::add_saved_parsed_header)
 }
 
 fn add_headers(
     ptr: *const u8,
     len: usize,
-    add: fn(&mut HeaderChain, &[u8], u64) -> Result<Added, ChainError>,
+    add: fn(&mut HeaderChain, &ParsedHeader<'_>, u64) -> Result<Added, ChainError>,
 ) -> u32 {
     run(ptr, len, |input| {
         let now = input.u64()?;
@@ -1317,18 +1317,19 @@ fn add_headers(
             let claimed = input.array::<32>()?;
             let n = input.count()?;
             let header = input.take(n)?;
-            let fields = match header_fields(header) {
-                Ok(fields) => fields,
+            let parsed = match ParsedHeader::parse(header) {
+                Ok(parsed) => parsed,
                 Err(e) => {
                     refused = Some((0, REFUSED_CHECK, ChainError::Header(e).to_string()));
                     break;
                 }
             };
+            let fields = parsed.fields();
             if fields.hash != claimed {
                 refused = Some((fields.number, REFUSED_HASH, String::from("the header does not hash to the block hash returned")));
                 break;
             }
-            match add(chain, header, now) {
+            match add(chain, &parsed, now) {
                 Ok(added) => {
                     if let Added::Reorganised { removed: gone, .. } = added {
                         removed += gone;
@@ -1388,15 +1389,11 @@ pub extern "C" fn ghost_chain_view(ptr: *const u8, len: usize) -> u32 {
         if from <= to {
             let missing = |height: u64| format!("the best chain holds no header at height {height}");
             chain.best_hash_at(from).ok_or_else(|| missing(from))?;
-            // One walk down from `to` by parent hashes, rather than one walk
-            // from the tip per height; every header from `from` up is held.
-            let mut hashes = vec![chain.best_hash_at(to).ok_or_else(|| missing(to))?];
-            for _ in from..to {
-                let held = chain.header(hashes.last().expect("one hash")).expect("held");
-                hashes.push(header_fields(held).expect("a held header decodes").parent_hash);
-            }
-            for hash in hashes.iter().rev() {
-                out.extend_from_slice(hash);
+            chain.best_hash_at(to).ok_or_else(|| missing(to))?;
+            // Both ends belong to this contiguous branch. Copy its checked
+            // hashes in order without re-decoding headers or reversing a copy.
+            for height in from..=to {
+                out.extend_from_slice(&chain.best_hash_at(height).expect("held range"));
             }
         }
         Ok(out)
