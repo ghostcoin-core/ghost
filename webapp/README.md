@@ -113,11 +113,15 @@ Compare their `webapp/dist/SHA256SUMS` files with `cmp`. Both modules and
 every static file should be byte for byte identical. Use the same
 `GHOST_PIN_FILE` for both builds, or leave it unset for both.
 
-The release script links the existing sources into a temporary Cargo
-workspace so the local crate identifiers use relative paths. It keeps the
-locked dependencies and release settings. The threaded module also remaps
-the path of the nightly compiler's standard library, including the host
-architecture in that path.
+Cargo can put the checkout path and the platform that runs a dependency's
+build script into its crate identifier. The release script sets
+`RUSTC_WRAPPER` to [release-rustc.sh](wasm/release-rustc.sh). For WebAssembly
+only, it sets the compiler's crate metadata from the package name, version
+and enabled configuration flags. This keeps different builds of the same
+package distinct, including those used by the threaded standard library.
+The script also remaps source paths, including the host architecture in
+the nightly compiler's path. Start with a clean checkout when verifying a
+release.
 
 ## Check the hosted site
 

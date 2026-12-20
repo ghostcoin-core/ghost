@@ -115,33 +115,13 @@ cargo "+$toolchain" fetch --locked --manifest-path "$manifest"
 cargo "+$threads_toolchain" fetch --locked -Z build-std=std,panic_abort --target wasm32-unknown-unknown \
   --manifest-path "$manifest"
 
-# Cargo incorporates the absolute paths of local crates outside its
-# workspace in their identifiers before rustc remaps diagnostic paths.
-# Put the same sources under one temporary workspace, with the web app's
-# manifest, lockfile and release profiles. Keep the nested workspaces
-# separate and use relative paths for the two dependencies.
+# Keep the release in the directory the wallet and tests read. Only the
+# release builds use this wrapper for stable WebAssembly crate identifiers.
 export CARGO_TARGET_DIR="$here/wasm/target"
-mkdir -p "$CARGO_TARGET_DIR"
-workspace="$(mktemp -d "$CARGO_TARGET_DIR/workspace.XXXXXXXX")"
-clean_workspace() {
-  local entry
-  for entry in src client proofs Cargo.toml Cargo.lock; do
-    if [[ -L "$workspace/$entry" || -f "$workspace/$entry" ]]; then
-      unlink "$workspace/$entry"
-    fi
-  done
-  rmdir "$workspace"
-}
-trap clean_workspace EXIT
-ln -s "$here/wasm/src" "$workspace/src"
-ln -s "$repo/client" "$workspace/client"
-ln -s "$repo/proofs" "$workspace/proofs"
-sed -e 's|path = "../../client"|path = "client"|' \
-    -e 's|path = "../../proofs"|path = "proofs"|' \
-    -e '/^\[workspace\]$/a\
-exclude = ["client", "proofs"]' "$manifest" > "$workspace/Cargo.toml"
-cp "$here/wasm/Cargo.lock" "$workspace/"
-manifest="$workspace/Cargo.toml"
+export RUSTC_WRAPPER="$here/wasm/release-rustc.sh"
+# Cargo can reuse dependencies built without a wrapper or by a previous
+# version of it. Include its digest in the compiler flags Cargo tracks.
+wrapper_sum=$(sha256sum < "$RUSTC_WRAPPER")
 
 # Keep paths containing spaces together. The last remap also removes the
 # host triple from source paths in the rebuilt standard library.
@@ -149,6 +129,7 @@ threads_sysroot="$(rustc "+$threads_toolchain" --print sysroot)"
 build_flags() {
   local IFS=$'\x1f'
   local flags=(
+    "-Cmetadata=ghost-release-${wrapper_sum%% *}"
     "--remap-path-prefix=$repo=/ghost"
     "--remap-path-prefix=$cargo_home=/cargo"
     "--remap-path-prefix=$rustup_home=/rustup"
