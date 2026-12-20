@@ -44,7 +44,7 @@
 // as the step that needs it is done. The connection is not remembered
 // either.
 
-import { concat, fromHex, quantity, toHex, toQuantity } from "./bytes.mjs";
+import { concat, equalBytes, fromHex, quantity, toHex, toQuantity } from "./bytes.mjs";
 import {
   CONFIRMATIONS,
   MIN_VANISH_FEES,
@@ -98,8 +98,8 @@ const COMMIT_RECEIPT_TAG = "ghost/commit-receipt/v1";
 const REVEAL_RECEIPT_TAG = "ghost/reveal-receipt/v1";
 const POLICY_REVEAL_RECEIPT_TAG = "ghost/policy-reveal-receipt/v1";
 const EMPTY_RECEIPTS_ROOT = "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421";
-// Every scan reads the headers from this many blocks below the settled
-// block S (SETTLE_DEPTH below the tip) up to the tip, to find a leaf's block.
+// Recent header window below the settled block for fee and retry rules.
+// Receipt checks also cover the older headers back to genesis.
 export const LEAF_WINDOW = 32;
 // Every note in the tree is 380 bytes (note version 3, spec 10, section 3.2),
 // the remainder note of the app's version 2 reveal among them; a version 1
@@ -492,20 +492,13 @@ function saltOf(hex, which) {
   }
 }
 
-// A leaf's block, `{ height, root, count }`, as chooseTreeState is asked
-// about it, from what a scan reads for every key: headers of blocks S - 32
-// to the tip (S the settled block), each one's leaf count and a root for
-// every prefix of coin tree 0. Null when a leaf is past the tip's tree. A
-// leaf in S - 32 to the tip takes its first header holding it, and `count`
-// is that header's leaf count. A leaf older than S - 32 has no header here:
-// it takes block S - 32's height and a root of a tree ending at it (a count
-// of position + 1). Its real block's tree holds at least that many leaves,
-// so S's tree follows such a coin when it holds a later leaf, even if no
-// commitment came in S - 32 to S.
+// A complete scan starts at genesis with zero leaves. The first header
+// past this position is the actual block that added the leaf. A caller
+// supplying only a recent window can still give the older prefix roots.
 export function leafBlock({ rootHeaders: headers, rootCounts: counts, prefixRoots }, position) {
   const at = counts.findIndex((count) => count > position);
   if (at === -1) return null;
-  if (at > 0) return { height: headers[at].number, root: headers[at].coinTreeRoot, count: counts[at] };
+  if (at > 0 || !prefixRoots) return { height: headers[at].number, root: headers[at].coinTreeRoot, count: counts[at] };
   return { height: headers[0].number, root: prefixRoots[position + 1], count: position + 1 };
 }
 
@@ -919,37 +912,108 @@ export function treeCheckAt(depth, { pageRoots, leaves, root }) {
   if (toHex(top) !== toHex(root)) throw new Error("the page-root list does not give the header's coin root");
 }
 
-// The roots of a tree of `depth` levels after each number of leaves from
-// `from` to `to` (lib.rs, prefix_roots), with an incremental frontier. A
-// tree that holds 2^depth leaves keeps its root at level `depth`.
-export function prefixRootsAt(depth, leaves, from, to) {
+// The same incremental scan as CoinPrefixes, for small test trees.
+// A full tree keeps its root at level `depth`.
+function coinPrefixReader(depth, leaves) {
   checkDepth(depth);
-  if (from > to || to > leaves.length / 32 || to > 2 ** depth) throw new Error("the prefix range is outside the leaves");
   const z = zerosOf(depth);
   const branch = new Array(depth + 1);
+  let filled = 0;
+  return (count) => {
+    if (!Number.isInteger(count) || count < filled || count > leaves.length / 32 || count > 2 ** depth) {
+      throw new Error("the prefix range is outside the leaves");
+    }
+    while (filled < count) {
+      let node = leaves.subarray(32 * filled, 32 * (filled + 1));
+      filled += 1;
+      for (let level = 0, size = filled; level <= depth; level += 1, size = Math.floor(size / 2)) {
+        if (size % 2 === 1 || level === depth) {
+          branch[level] = node;
+          break;
+        }
+        node = treeNode(level, branch[level], node);
+      }
+    }
+    if (count === 2 ** depth) return branch[depth];
+    let node = z[0];
+    for (let level = 0, size = count; level < depth; level += 1, size = Math.floor(size / 2)) {
+      node = size % 2 === 1 ? treeNode(level, branch[level], node) : treeNode(level, node, z[level]);
+    }
+    return node;
+  };
+}
+
+export function prefixRootsAt(depth, leaves, from, to) {
+  const rootAt = coinPrefixReader(depth, leaves);
+  if (from > to || to > leaves.length / 32 || to > 2 ** depth) throw new Error("the prefix range is outside the leaves");
   const roots = [];
-  for (let count = 0; count <= to; count += 1) {
-    if (count >= from) {
-      let node = z[0];
-      if (count === 2 ** depth) node = branch[depth];
-      else {
-        for (let level = 0, size = count; level < depth; level += 1, size = Math.floor(size / 2)) {
-          node = size % 2 === 1 ? treeNode(level, branch[level], node) : treeNode(level, node, z[level]);
+  for (let count = from; count <= to; count += 1) roots.push(rootAt(count));
+  return roots;
+}
+
+// Every checked coin log appends one leaf. A block cannot append across a
+// tree boundary (spec 05, section 3). Only an append changes a root, so
+// compare quiet headers directly and fold each distinct count just once.
+// All blocks, including those before a pin, are checked for every key.
+export async function checkCoinBlockRoots(prover, trees, blocks, appends, { treeDepth, treeLeaves }) {
+  if (!blocks.length || blocks.length !== appends.length || appends[0] !== 0) {
+    throw new Error("the coin tree must start empty at genesis");
+  }
+  const changes = trees.map(() => []);
+  const places = [];
+  let treeIndex = 0;
+  let count = 0;
+  for (let i = 0; i < blocks.length; i += 1) {
+    const added = appends[i];
+    if (blocks[i].number !== i || blocks[i].coinTreeRoot.length !== 32 || !Number.isInteger(added) || added < 0) {
+      throw new Error(`invalid coin tree boundary at block ${i}`);
+    }
+    if (i > 0 && added === 0) {
+      if (!equalBytes(blocks[i].coinTreeRoot, blocks[i - 1].coinTreeRoot)) {
+        throw new Error(`block ${i} changed the coin root without appending a leaf`);
+      }
+      places.push(places[i - 1]);
+      continue;
+    }
+    if (count === treeLeaves) {
+      treeIndex += 1;
+      count = 0;
+    }
+    count += added;
+    if (!trees[treeIndex] || count > treeLeaves || count > trees[treeIndex].count) {
+      throw new Error(`block ${i} appended beyond coin tree ${treeIndex}`);
+    }
+    places.push({ treeIndex, count });
+    changes[treeIndex].push(i);
+  }
+
+  for (const tree of trees) {
+    const heights = changes[tree.treeIndex];
+    if (!heights.length || places[heights.at(-1)].count !== tree.count) {
+      throw new Error(`the receipts do not account for every leaf of coin tree ${tree.treeIndex}`);
+    }
+    if (treeDepth === TREE_DEPTH) {
+      // One packed count and root per boundary. No array of per-leaf
+      // roots travels back from the worker.
+      const boundaries = new Uint8Array(36 * heights.length);
+      const view = new DataView(boundaries.buffer);
+      heights.forEach((height, i) => {
+        const { count } = places[height];
+        if (count > 0xffffffff) throw new Error("the coin tree exceeds the worker's input size");
+        view.setUint32(36 * i, count);
+        boundaries.set(blocks[height].coinTreeRoot, 36 * i + 4);
+      });
+      await prover.request("checkCoinPrefixes", { leaves: tree.leaves, boundaries });
+    } else {
+      const rootAt = coinPrefixReader(treeDepth, tree.leaves);
+      for (const height of heights) {
+        if (!equalBytes(rootAt(places[height].count), blocks[height].coinTreeRoot)) {
+          throw new Error(`the coin root differs from the header of block ${height}`);
         }
       }
-      roots.push(node);
-    }
-    if (count === to) break;
-    let node = leaves.slice(32 * count, 32 * count + 32);
-    for (let level = 0, size = count + 1; level <= depth; level += 1, size = Math.floor(size / 2)) {
-      if (size % 2 === 1 || level === depth) {
-        branch[level] = node;
-        break;
-      }
-      node = treeNode(level, branch[level], node);
     }
   }
-  return roots;
+  return places;
 }
 
 // The tree check and the prefix roots of a tree of `depth` levels: the
@@ -1367,15 +1431,17 @@ export function createFlow({
 
   // Every coin tree as of `tip` (a header syncTip adopted), from tree 0 to
   // the tip's (fetchTrees). A full earlier tree's final root must be the
-  // coin root of a header of the page's best chain from its start to the
-  // tip. Only a chain whose tree has rolled over asks for those headers.
+  // coin root of a header of the page's best chain, possibly before the
+  // pin. Only rollover needs the earlier headers at this step.
   // Each full earlier tree carries `finalHeight`, the first block of that
   // chain whose header carries its final root (null for the tip's tree).
   async function readTrees(tip) {
     const finalAt = new Map();
     const headerWithRoot = async (root) => {
       const blocks = await chainRange(headerChain.startHeight, tip.number);
-      const block = blocks.find((b) => b && toHex(b.coinTreeRoot) === toHex(root));
+      const earlier = await ensurePrePinHeaders(headerChain, blocks[0]);
+      const holds = (b) => b && equalBytes(b.coinTreeRoot, root);
+      const block = earlier.find(holds) ?? blocks.find(holds);
       if (block) finalAt.set(toHex(root), block.number);
       return Boolean(block);
     };
@@ -1389,8 +1455,7 @@ export function createFlow({
   // tag's length byte and the tag), asked of the worker once per page
   // session.
   let logTopics = null;
-  // The same topics hashed in the page (commitAmounts, the spent markers of
-  // checkReceipts).
+  // The same topics hashed in the page when reading the checked logs.
   let logTopicsHere = null;
   const tagBytes = (tag) => concat([Uint8Array.of(tag.length), new TextEncoder().encode(tag)]);
   function topicsHere() {
@@ -1518,40 +1583,12 @@ export function createFlow({
     }
   }
 
-  // Checks a scan's tree against the block receipts and takes its spent
-  // markers from them (spec 05, section 8, item 5 and "Marker status"). The
-  // endpoint is never asked for a marker list: no header root covers one, and
-  // the checked receipts already hold every marker. The blocks are those of the
-  // page's header chain from its start (genesis, or the pinned header) to
-  // the tip, each the parent of the next. The receipts of each block the
-  // worker does not hold yet are asked for by its hash, one block after
-  // another in chain order, whatever the key; a block's receipts are fixed by
-  // its header's receiptsRoot, so each block is asked for once per page
-  // session and a later scan asks only for the blocks added since. The
-  // worker checks each block's receipts against the receiptsRoot of the
-  // header the page's chain holds for that hash, then the leaves, notes and
-  // salts from the start's leaf count (placed by its coin root among the
-  // prefix roots of the leaves, 0 at genesis) to the tip against the leaves
-  // and notes the receipts appended. The spent markers are those of the
-  // reveal logs of those checked receipts, of the blocks from the start up
-  // to `markerAnchor`, in block and log order (heldMarkers); they are still
-  // handed to the worker's check as its marker list, a guard that they are
-  // exactly what it holds. Any mismatch is refused. A chain from a pinned
-  // start holds no receipt before the pin, so a spend before it is not among
-  // the markers.
-  //
-  // `trees` are the scan's coin trees (readTrees) and `placeOf` gives the
-  // tree index and leaf count of each of their prefix roots. The worker's
-  // check covers coin tree 0 alone and rolls over only at 2^32 leaves, so
-  // once the tree has rolled over the same checks are made here, over every
-  // tree, from the coin tree logs of the receipts the worker has just checked
-  // against their receiptsRoot (checkTreesAgainstReceipts).
-  //
-  // Returns `{ commitsByAmount, spent, blocks }`: how many commits of each
-  // amount those checked receipts hold (commitAmounts), which a Summon's
-  // amount warning reads, the spent markers, 32 bytes each, and the headers
-  // of the chain's blocks from its start to the tip.
-  async function checkReceipts(chain, trees, placeOf, markerAnchor) {
+  // Hold and check every receipt from genesis, including those before a
+  // pinned start. Each receipt is fetched by block hash at most once per
+  // session. A later scan checks the complete selected branch again.
+  // The exact block boundaries come from the same ordered append records
+  // that bind the leaves, notes, salts, amounts and spent markers.
+  async function checkReceipts(chain, trees, markerAnchor) {
     const { hc, tip } = chain;
     progress("checking the coin tree against the block receipts");
     const blocks = await chainRange(hc.startHeight, tip.number, hc);
@@ -1564,10 +1601,6 @@ export function createFlow({
       }
     }
     if (toHex(blocks.at(-1).hash) !== toHex(tip.hash)) throw receiptsRefused("the page's chain does not end at the tip read");
-    const start = placeOf.get(toHex(blocks[0].coinTreeRoot));
-    if (start === undefined) {
-      throw receiptsRefused(`the start of the page's chain, block ${hc.startHeight}, cannot be placed in the endpoint's coin tree`);
-    }
     const prePin = await ensurePrePinHeaders(hc, blocks[0]);
     if (prePin.length > 0) await holdReceipts(hc, prePin, { skipEmpty: true });
     await holdReceipts(hc, blocks);
@@ -1576,104 +1609,80 @@ export function createFlow({
     if (markerBlocks < 1 || markerBlocks > allBlocks.length) {
       throw receiptsRefused(`the markers were read at block ${markerAnchor.number}, outside the verified chain`);
     }
-    const fromGenesis = true;
-    let spent;
+    const appends = new Uint32Array(allBlocks.length);
+    const commitsByAmount = new Map();
+    const markers = [];
+    // The worker checks tree 0. For a rolled-over chain keep the records
+    // for the same comparison over all trees here. In the single-tree
+    // case discard each decoded record immediately.
+    const blockRecords = trees.length > 1 ? [] : null;
+    const topics = blockRecords ? await coinLogTopics() : topicsHere();
     try {
-      const blockRecords = allBlocks.map((block) => hc.coinLogs.get(toHex(block.hash)).map((log) => coinRecord(log, topicsHere())));
-      spent = heldMarkers(blockRecords, markerBlocks);
-    } catch (err) {
-      throw receiptsRefused(err.message);
-    }
-    if (trees.length === 1) {
-      const [tree] = trees;
-      try {
+      for (let i = 0; i < allBlocks.length; i += 1) {
+        const logs = hc.coinLogs.get(toHex(allBlocks[i].hash));
+        appends[i] = logs.length;
+        const records = blockRecords ? [] : null;
+        for (const log of logs) {
+          const record = coinRecord(log, topics);
+          if (record.marker && i < markerBlocks) markers.push(record.marker);
+          if (record.v !== null) commitsByAmount.set(record.v, (commitsByAmount.get(record.v) ?? 0) + 1);
+          records?.push(record);
+        }
+        blockRecords?.push(records);
+      }
+      const spent = concat(markers);
+      if (blockRecords) {
+        checkTreesAgainstReceipts({
+          trees,
+          blockRecords,
+          start: { treeIndex: 0, count: 0 },
+          treeLeaves,
+          markerBlocks,
+          fromGenesis: true,
+          markers: spent,
+        });
+      } else {
         await prover.request("receiptsCheck", {
           hashes: allBlocks.map((block) => block.hash),
-          fromGenesis,
+          fromGenesis: true,
           start: 0,
-          records: tree.records,
-          salts: tree.salts,
+          records: trees[0].records,
+          salts: trees[0].salts,
           markerBlocks,
           markers: spent,
         });
-      } catch (err) {
-        if (isWorkerTimeout(err)) throw err;
-        throw receiptsRefused(err.message);
       }
-      return { commitsByAmount: commitAmounts(hc, allBlocks), spent, blocks: allBlocks };
-    }
-    const topics = await coinLogTopics();
-    try {
-      const blockRecords = allBlocks.map((block) => hc.coinLogs.get(toHex(block.hash)).map((log) => coinRecord(log, topics)));
-      checkTreesAgainstReceipts({
-        trees,
-        blockRecords,
-        start: { treeIndex: 0, count: 0 },
-        treeLeaves,
-        markerBlocks,
-        fromGenesis,
-        markers: spent,
-      });
+      const places = await checkCoinBlockRoots(prover, trees, allBlocks, appends, { treeDepth, treeLeaves });
+      return { commitsByAmount, spent, blocks: allBlocks, places };
     } catch (err) {
+      if (isWorkerTimeout(err)) throw err;
       throw receiptsRefused(err.message);
     }
-    return { commitsByAmount: commitAmounts(hc, allBlocks), spent, blocks: allBlocks };
-  }
-
-  // How many commits of each amount `v` the coin tree logs of `blocks`' receipts
-  // hold, as a Map from `v` to its count. The receipts are those checkReceipts
-  // has just checked against each block's receiptsRoot, so this asks nothing
-  // of the endpoint or the worker: the topics are hashed here (keccak256).
-  function commitAmounts(hc, blocks) {
-    const counts = new Map();
-    try {
-      for (const block of blocks) {
-        for (const log of hc.coinLogs.get(toHex(block.hash))) {
-          const { v } = coinRecord(log, topicsHere());
-          if (v !== null) counts.set(v, (counts.get(v) ?? 0) + 1);
-        }
-      }
-    } catch (err) {
-      throw receiptsRefused(err.message);
-    }
-    return counts;
   }
 
   // Checks the key's highest-numbered coin restore found (every earlier
   // number is spent by construction) against the receipts of its own block
   // (spec 05, section 8, item 5): every block of
   // the page's chain from its start to the tip (`blocks`, checkReceipts) is
-  // placed among the prefix roots (`placeOf`), the coin's block is the first
+  // placed at its verified leaf count. The coin's block is the first
   // whose place is past the coin's position (blockOfPosition), and its
   // receipts are asked for with those of decoys, RECEIPT_BLOCKS blocks of the
   // chain in all, the same ones on every scan of the coin (blockSets), by
   // holdReceipts. The one coin tree record of those receipts at the coin's
   // tree index and position must hold the tree's leaf, note and salt there.
   // A key with no coin asks for its own fixed blocks with no real one among
-  // them; so does a coin older than the chain's start, which no receipt of
-  // the chain covers, under its own id. Blocks already held are not asked
-  // for again, so a scan that has just checked every block's receipts sends
-  // nothing here. A record that is missing, repeated or different is
-  // refused.
-  async function checkHighestCoin(chain, trees, placeOf, blocks, found) {
+  // them. Blocks already held are never asked for again.
+  async function checkHighestCoin(chain, trees, places, blocks, found) {
     const { hc, tip } = chain;
-    const places = blocks.map((block) => {
-      const place = placeOf.get(toHex(block.coinTreeRoot));
-      if (place === undefined) throw receiptsRefused(`block ${block.number} of the page's chain cannot be placed in the endpoint's coin tree`);
-      return place;
-    });
     const coin = found.reduce((best, c) => (best === null || BigInt(c.number) > BigInt(best.number) ? c : best), null);
     let id = `${chain.chainId}:none`;
     let real = null;
     if (coin) {
       const treeIndex = coin.treeIndex ?? 0;
       id = `${chain.chainId}:${treeIndex}:${coin.position}`;
-      const start = places[0];
-      if (treeIndex > start.treeIndex || (treeIndex === start.treeIndex && coin.position >= start.count)) {
-        const at = blockOfPosition(places, treeIndex, coin.position);
-        if (at === null) throw receiptsRefused(`no block of the page's chain holds position ${coin.position} of coin tree ${treeIndex}`);
-        real = { treeIndex, position: coin.position, block: blocks[at] };
-      }
+      const at = blockOfPosition(places, treeIndex, coin.position);
+      if (at === null) throw receiptsRefused(`no block of the page's chain holds position ${coin.position} of coin tree ${treeIndex}`);
+      real = { treeIndex, position: coin.position, block: blocks[at] };
     }
     const firstHeight = blocks[0].number;
     const numbers = blockSets.blocksFor(id, { first: firstHeight, last: tip.number, real: real && real.block.number });
@@ -1711,24 +1720,10 @@ export function createFlow({
   // (CONFIRMATIONS blocks below the tip, the tip's own included), so a key
   // shows claimed as soon as a block holds its coin's spend.
   //
-  // The work in the worker is the same whatever the key finds too: the leaf
-  // count of each header read, from the roots of every prefix of the
-  // fetched leaves, is computed here for every key, not only for one with a
-  // coin to reveal. The headers are always blocks S - 32 to the tip,
-  // verified and linked to the tip, whatever the coin, so the requests say
-  // nothing about where the coin is; leafBlock picks a leaf's block from
-  // those headers.
-  //
-  // Every coin tree index up to the tip's is read and checked against its
-  // root (readTrees), and every tree's leaves, notes and salts against the
-  // receipts. A header's coin root is placed by the roots of every prefix of
-  // every tree: the tree index and leaf count it is of. `tree` is the tip's
-  // tree, and `rootCounts` each header's leaf count in it (0 for a header of
-  // an earlier tree), so a coin of the tip's tree is planned as before; a
-  // coin of a full earlier tree is proven against that tree's final root
-  // (planReveal). The settled leaves are those of the settled block's tree
-  // up to its count. The key is tried on every tree's notes, one restore per
-  // tree, and each coin found carries its `treeIndex`.
+  // Each header's place in the trees follows from the receipts, before
+  // restore is asked about any key. A coin of an earlier tree uses that
+  // tree's checked final root. For the tip's tree, rootCounts gives the
+  // number of its leaves in every header, zero before that tree started.
   async function scanKey(key) {
     const chain = await readChain();
     progress("reading the coin tree");
@@ -1736,26 +1731,9 @@ export function createFlow({
     const tree = trees.at(-1);
     const markerAnchor = chain.at(Math.max(0, chain.tip.number - (CONFIRMATIONS - 1)));
     const fee = (await feeForNextBlock(chain.tip, async (n) => chain.at(n))).fee;
-    let prefixRoots = null;
-    const placeOf = new Map();
-    for (const t of trees) {
-      const roots = await prefixRootsOf(prover, treeDepth, t.leaves, 0, t.count);
-      roots.forEach((root, count) => {
-        // The empty root is tree 0's before its first leaf: no header
-        // carries a later tree with no leaf.
-        if ((count > 0 || t.treeIndex === 0) && !placeOf.has(toHex(root))) placeOf.set(toHex(root), { treeIndex: t.treeIndex, count });
-      });
-      prefixRoots = roots;
-    }
-    const rootHeaders = chain.headers;
-    const places = rootHeaders.map((header) => {
-      const place = placeOf.get(toHex(header.coinTreeRoot));
-      if (place === undefined) throw new Error(`the endpoint's tree does not match the header of block ${header.number}`);
-      return place;
-    });
+    const { commitsByAmount, spent, blocks, places } = await checkReceipts(chain, trees, markerAnchor);
     const rootCounts = places.map((place) => (place.treeIndex === tree.treeIndex ? place.count : 0));
-    const { commitsByAmount, spent, blocks } = await checkReceipts(chain, trees, placeOf, markerAnchor);
-    const settledAt = chain.settled === null ? null : chain.settled - chain.low;
+    const settledAt = chain.settled;
     const settledPlace = settledAt === null ? null : places[settledAt];
     const settledLeaves = settledPlace === null ? tree.leaves : trees[settledPlace.treeIndex].leaves.slice(0, settledPlace.count * 32);
     progress("looking for the key's coins");
@@ -1774,8 +1752,8 @@ export function createFlow({
       });
       found.push(...restored.found);
     }
-    await checkHighestCoin(chain, trees, placeOf, blocks, found);
-    return { chain, trees, tree, rootHeaders, rootCounts, prefixRoots, settledAt, settledLeaves, fee, found, commitsByAmount };
+    await checkHighestCoin(chain, trees, places, blocks, found);
+    return { chain, trees, tree, rootHeaders: blocks, rootCounts, settledAt, settledLeaves, fee, found, commitsByAmount };
   }
 
   // The receipt of `hash`, or null while no block holds it.

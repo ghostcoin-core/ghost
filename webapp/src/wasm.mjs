@@ -433,6 +433,11 @@ export class Ghost {
     return roots;
   }
 
+  // Each boundary holds the cumulative leaf count and its header root.
+  checkCoinPrefixes(leaves, boundaries) {
+    this.call("ghost_check_coin_prefixes", new Input().records(leaves, 32).records(boundaries, 36).build());
+  }
+
   chooseTreeState({ tip, leafHeight, leafRoot, height, root }) {
     const input = new Input().u64(tip).u64(leafHeight).bytes(leafRoot, 32).u64(height).bytes(root, 32).build();
     return this.call("ghost_choose_tree_state", input)[0] === 1;

@@ -17,6 +17,7 @@ import {
   DEFAULT_COMMIT_ENTRY,
   RECEIPTS_FAILED,
   SMALL_TREE_REVEAL,
+  checkCoinBlockRoots,
   checkTreesAgainstReceipts,
   createFlow,
   fetchTrees,
@@ -25,6 +26,7 @@ import {
   treeCheckAt,
   treeRootsAt,
 } from "../src/flow.mjs";
+import { readHeader } from "../src/header.mjs";
 import { buildModuleIfMissing, loadModule, nodeProver, openTestWallet, wasmPath } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
 
@@ -46,6 +48,10 @@ function treeProver() {
         return { ok: true };
       }
       if (op === "prefixRoots") return { roots: ghost.prefixRoots(args.leaves, args.from, args.to) };
+      if (op === "checkCoinPrefixes") {
+        ghost.checkCoinPrefixes(args.leaves, args.boundaries);
+        return { ok: true };
+      }
       throw new Error(`unexpected ${op}`);
     },
   };
@@ -83,6 +89,102 @@ async function withNode(options, fn) {
     await node.close();
   }
 }
+
+test("only the exact count after each block is eligible, including quiet spans and full trees", async () => {
+  for (const treeDepth of [14, 32]) {
+    const options = { treeDepth, treeLeaves: 3 };
+    const trees = [3, 2].map((count, treeIndex) => ({
+      treeIndex,
+      count,
+      leaves: Uint8Array.from({ length: 32 * count }, (_, i) => i + treeIndex),
+    }));
+    const roots = trees.map(({ leaves, count }) => prefixRootsAt(treeDepth, leaves, 0, count));
+    const expected = [[0, 0], [0, 0], [0, 2], [0, 3], [0, 3], [1, 2], [1, 2]];
+    const headers = expected.map(([t, n], number) => ({ number, coinTreeRoot: roots[t][n] }));
+    const added = [0, 0, 2, 1, 0, 2, 0];
+    const prover = treeProver();
+    const check = (blocks, counts = added) => checkCoinBlockRoots(prover, trees, blocks, counts, options);
+    const places = await check(headers);
+    assert.deepEqual(places.map(({ treeIndex, count }) => [treeIndex, count]), expected);
+    assert.deepEqual(prover.ops, treeDepth === 32 ? ["checkCoinPrefixes", "checkCoinPrefixes"] : []);
+    for (let i = 0; i < headers.length; i += 1) {
+      const changed = headers.slice();
+      changed[i] = { number: i, coinTreeRoot: roots[0][1] };
+      await assert.rejects(check(changed), /coin root/);
+    }
+    await assert.rejects(check(headers, [0, 0, 2, 2, 0, 1, 0]), /appended beyond/);
+    await assert.rejects(check(headers, [1, 0, 1, 1, 0, 2, 0]), /genesis/);
+    await assert.rejects(check(headers, [0, 0, 2, 1, 0, 1, 0]), /every leaf/);
+    await assert.rejects(check(headers.toReversed()), /invalid coin tree boundary/);
+    await assert.rejects(check(headers, [0, 0, 2, -1, 0, 2, 0]), /invalid coin tree boundary/);
+  }
+});
+
+test("a real prefix at the wrong block is refused before restore, even before a pin", async () => {
+  await withNode({}, async (node) => {
+    // Give the block with two appends the root after just one. The receipt
+    // root, all header links, and the final tree are internally consistent.
+    const block = node.blocks[node.foreignCommitsInOneBlock(2)];
+    block.coinTreeRoot = ghost.treeRoots(node.leaves[0].commitment).root;
+    block.json.coinTreeRoot = toHex(block.coinTreeRoot);
+    block.hash = ghost.keccak256(readHeader(block.json).rlp);
+    for (const receipt of block.receipts) receipt.blockHash = toHex(block.hash);
+    node.foreignCommits(1);
+    node.mineTo(10);
+    const key = ghost.newKey(new Uint8Array(32).fill(0x24));
+    for (const pinAt of [6, 0]) {
+      const worker = nodeProver();
+      const ops = [];
+      const prover = {
+        request(op, args, onProgress) {
+          ops.push(op);
+          return worker.request(op, args, onProgress);
+        },
+      };
+      try {
+        const flow = createFlow({ prover, endpoint: node.url, networks: node.networks({ pinAt }) });
+        await assert.rejects(flow.summonOpen(key), /coin root after 2 leaves differs/);
+        assert.ok(ops.includes("receiptsCheck"));
+        assert.ok(!ops.includes("restore"));
+        if (pinAt === 0) {
+          node.reorg(node.tip());
+          node.foreignCommitsInOneBlock(3);
+          assert.equal((await flow.summonOpen(key)).status, "not-found");
+          assert.equal(ops.filter((op) => op === "restore").length, 1);
+        }
+      } finally {
+        worker.terminate();
+      }
+    }
+  });
+});
+
+test("a fresh scan finds a full earlier tree whose final block predates the pin", async () => {
+  await withNode({ treeLeaves: TREE_LEAVES }, async (node) => {
+    const setup = nodeProver();
+    const fresh = nodeProver();
+    try {
+      const options = { endpoint: node.url, treeLeaves: TREE_LEAVES, pollMs: 5, sleep: async () => node.mine() };
+      const flow = createFlow({ ...options, prover: setup, networks: node.networks() });
+      await openTestWallet(flow, node);
+      node.foreignCommits(2);
+      const key = await flow.vanishStart("1");
+      assert.equal((await flow.vanishCheck(flow.vanishSaved().map((p) => key.split(" ")[p - 1]))).ok, true);
+      const filled = node.tip();
+      node.foreignCommitsInOneBlock(3);
+      node.foreignCommits(1);
+      node.mineTo(filled + 12);
+      const restored = createFlow({ ...options, prover: fresh, networks: node.networks({ pinAt: filled + 8 }) });
+      const state = await restored.summonOpen(key);
+      assert.equal(state.status, "unclaimed");
+      assert.deepEqual([state.current.treeIndex, state.current.position], [0, 2]);
+      assert.deepEqual(state.cover, { height: filled, covers: 3, total: 3 });
+    } finally {
+      setup.terminate();
+      fresh.terminate();
+    }
+  });
+});
 
 test("fetchTrees reads every coin tree from tree 0 up to the tip's, each against its own root", async () => {
   await withNode({ treeLeaves: TREE_LEAVES }, async (node) => {

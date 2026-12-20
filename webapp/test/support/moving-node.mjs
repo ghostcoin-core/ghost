@@ -352,6 +352,18 @@ export function movingNode({
           return { ok: true };
         case "prefixRoots":
           return { roots: Array.from({ length: args.to + 1 }, (_, c) => rootOf(c)) };
+        case "checkCoinPrefixes": {
+          const view = new DataView(args.boundaries.buffer, args.boundaries.byteOffset, args.boundaries.byteLength);
+          let previous = -1;
+          for (let i = 0; i < view.byteLength; i += 36) {
+            const count = view.getUint32(i);
+            assert.ok(count > previous);
+            assert.deepEqual(args.boundaries.slice(i + 4, i + 36), rootOf(count));
+            previous = count;
+          }
+          assert.equal(previous, args.leaves.length / 32);
+          return { ok: true };
+        }
         case "restore":
           return { found: coins.map((c) => ({ ...c })) };
         // Restore by note buckets, from the built module (the stand-in
