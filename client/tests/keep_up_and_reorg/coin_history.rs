@@ -9,6 +9,9 @@ use ghost_client::{
 use ghost_proofs::merkle_root;
 use std::cell::Cell;
 
+#[path = "coin_spend.rs"]
+mod spend;
+
 type Block = (Vec<u8>, Vec<Vec<u8>>);
 
 #[derive(Clone, Copy)]

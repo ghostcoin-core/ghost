@@ -39,6 +39,8 @@
 //! - [`note_tag`]: the key-derived lookup tag at the start of every note's
 //!   nonce, the bucket rule, and restore from the note buckets of the key's
 //!   own tags (sections 8 and 9; spec 05, section 8).
+//! - [`spend`] checks an ordinary payment or change of bearer against a
+//!   recovered coin, an explicit fee limit and a current checked chain.
 //! - [`reveal`]: a partial reveal, a full reveal and a claim to a new key,
 //!   the ordinary reveal of spec 10, section 4 (type `0x50`, version
 //!   `0x0002`, a 380-byte note version 3 remainder note with the empty
@@ -113,6 +115,7 @@ pub mod coin;
 pub mod commit;
 pub mod data;
 pub mod derive;
+mod fees;
 pub mod funding;
 pub mod guard;
 pub mod hash;
@@ -130,6 +133,7 @@ pub mod restore_requests;
 pub mod reveal;
 pub mod seal;
 pub mod slh_dsa;
+pub mod spend;
 pub mod tree_state;
 mod wipe;
 pub mod wordlist;
@@ -196,5 +200,8 @@ pub use reveal::{
 pub use seal::{
     check_seal, header_fields, seal_hash, seed_height, verify_seal, HeaderError, HeaderFields, SealError,
     SealKey,
+};
+pub use spend::{
+    BuiltCoinReveal, COIN_REVEAL_BYTES, COIN_REVEAL_GAS, CoinSpend, CoinSpendError, CoinSpendTerms,
 };
 pub use tree_state::{choose_tree_state, HeaderRoot, TreeStateChoice, SETTLE_DEPTH};
