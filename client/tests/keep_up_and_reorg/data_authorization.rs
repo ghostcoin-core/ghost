@@ -117,6 +117,7 @@ fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
     let (later, blocks) = history(&mut sampler, entries, empty);
     let fresh = later.restore_data_from_receipts(&key, CHAIN_ID, 1, blocks).unwrap();
     assert_eq!(later.data_reveal_fee(), Ok(previous));
+    let mut outcomes = Vec::new();
     for (purpose, party, fee, code) in
         [(DataPurpose::Reveal, [0x35; 20], current, 1), (DataPurpose::Revoke, [0; 20], previous, 2)]
     {
@@ -138,6 +139,11 @@ fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
         verify_salted_data_reveal(params, tx, built.proof()).unwrap();
 
         let bytes = built.encode_for(&before, found).unwrap();
+        let (submitted, pending) = built.encode_tracked(&before, found).unwrap();
+        assert!(submitted == bytes);
+        let mut payload = vec![code];
+        payload.extend(party);
+        outcomes.push(crate::confirmation::reveal(&mut sampler, pending, &bytes, tx.marker, &payload, &[0, 1, 20]));
         fields::no_key(&bytes, &key);
         assert!(!fields::links_commit(&bytes, &key, c));
         assert!(!fields::contains(&bytes, &signed.sender));
@@ -166,6 +172,7 @@ fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
         assert_eq!(built.encode_for(&later, found).err(), Some(DataError::WrongTip));
         if fee == current {
             assert_eq!(built.encode_for(&later, &fresh[0]).err(), Some(DataError::FeeWindow));
+            assert_eq!(built.encode_tracked(&later, &fresh[0]).err(), Some(DataError::FeeWindow));
         } else {
             assert!(built.encode_for(&later, &fresh[0]).unwrap() == bytes);
         }
@@ -179,6 +186,9 @@ fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
         let other = ghost_proofs::ChainParams { domain: [5; 32], ..*params };
         assert!(verify_salted_data_reveal(&other, tx, built.proof()).is_err());
     }
+    let [(released, payment), (revoked, revocation)] = outcomes.as_slice() else { panic!() };
+    assert!(payment.settled_at(revoked).is_err());
+    assert!(revocation.settled_at(released).is_err());
 }
 
 #[test]

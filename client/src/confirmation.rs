@@ -25,6 +25,9 @@ use crate::{
     SALTED_COMMIT_FORMAT_VERSION, SETTLE_DEPTH, Salt, receipts_root,
 };
 
+mod reveal;
+pub use reveal::PendingReveal;
+
 /// Why the evidence cannot confirm the intended transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]

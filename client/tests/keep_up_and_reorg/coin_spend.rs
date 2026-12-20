@@ -306,6 +306,23 @@ fn check_payment(
     bytes
 }
 
+fn confirmation(
+    sampler: &mut HeaderSampler,
+    built: &ghost_client::BuiltCoinReveal,
+    chain: &ProvenChain,
+    record: &RecoveredCoin,
+) -> (ProvenChain, ghost_client::Inclusion) {
+    let (envelope, pending) = built.encode_tracked(chain, record).unwrap();
+    assert!(envelope == built.encode_for(chain, record).unwrap());
+    let tx = built.statement();
+    let mut data = vec![0; 8];
+    data.extend(tx.remainder);
+    data.extend(tx.remainder_note);
+    data.extend(tx.recipient);
+    data.extend(tx.out);
+    crate::confirmation::reveal(sampler, pending, &envelope, tx.marker, &data, &[8, 40, 420, 471])
+}
+
 #[test]
 fn partial_payment_can_keep_its_proof_only_on_a_checked_unspent_ancestor() {
     let mut sampler = sampler();
@@ -326,6 +343,8 @@ fn partial_payment_can_keep_its_proof_only_on_a_checked_unspent_ancestor() {
         .unwrap();
     assert_eq!(built.remainder().amount.wei(), 1);
     let bytes = check_payment(&built, &current, record, &holder, 1, paid);
+    confirmation(&mut sampler, &built, &current, record);
+    let (_, pending) = built.encode_tracked(&current, record).unwrap();
     assert_eq!(
         built.encode_for(&current, &records.coins()[1]).err(),
         Some(Refusal::RecordMismatch)
@@ -348,6 +367,10 @@ fn partial_payment_can_keep_its_proof_only_on_a_checked_unspent_ancestor() {
     .unwrap();
     let (different, fresh) = checked(&mut different, &holder, &entries);
     assert_eq!(different.tip_hash(), current.tip_hash());
+    assert_eq!(
+        pending.confirm(&different, 1, &[bytes.as_slice()], &[&[] as &[u8]]),
+        Err(ghost_client::ConfirmationError::Network)
+    );
     assert!(matches!(
         session.refresh(&different, Vec::<Block>::new()),
         Err(Error::WrongContext)
@@ -427,6 +450,11 @@ fn full_payout_and_claim_have_distinct_destinations_and_expire_with_their_fees()
         .unwrap();
     check_payment(&moved, &current, record, &next, 0, 0);
     assert_eq!(moved.statement().marker, payout.statement().marker);
+    let (payment_branch, payment) = confirmation(&mut sampler, &payout, &current, record);
+    let (claim_branch, transfer) = confirmation(&mut sampler, &moved, &current, record);
+    assert_ne!(payment.transaction_hash(), transfer.transaction_hash());
+    assert!(payment.settled_at(&claim_branch).is_err());
+    assert!(transfer.settled_at(&payment_branch).is_err());
     assert!(
         ghost_client::decrypt_note(
             &holder.note_key(),
@@ -442,6 +470,10 @@ fn full_payout_and_claim_have_distinct_destinations_and_expire_with_their_fees()
     entries.push(vec![]);
     let (later, fresh) = checked(&mut sampler, &holder, &entries);
     for proof in [&payout, &moved] {
+        assert_eq!(
+            proof.encode_tracked(&later, &fresh.coins()[0]).err(),
+            Some(Refusal::FeeWindow)
+        );
         assert_eq!(
             proof.encode_for(&later, &fresh.coins()[0]).err(),
             Some(Refusal::FeeWindow)

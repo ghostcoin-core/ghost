@@ -53,6 +53,8 @@
 //! - [`data`]: a fresh key and public data commit payload, an optional
 //!   encrypted off-chain copy, repeatable proofs of holding, then a one-time
 //!   reveal or revocation from checked recovery (spec 04, sections 4 to 8).
+//! - [`PendingReveal`] confirms the holder's exact payment, change of
+//!   bearer, data release or revocation after the original input is spent.
 //! - [`restore`]: finding the key's current coin and data commitments from
 //!   the digits and the chain's leaves, notes and spent markers (section 8).
 //!   For complete blocks see [`ProvenChain::restore_coins_from_receipts`]
@@ -151,7 +153,7 @@ pub use commit::{
     ContentFingerprint, DataCommit, Fingerprint, Marker, Rule, Salt, TypeTag, COIN_V2, DATA_RESERVE_WEI, DATA_V2,
     SALTED_COMMIT_DATA_BYTES, SALTED_COMMIT_FORMAT_VERSION, SALT_BYTES, V_MAX,
 };
-pub use confirmation::{ConfirmationError, ConfirmedCommit, Inclusion};
+pub use confirmation::{ConfirmationError, ConfirmedCommit, Inclusion, PendingReveal};
 pub use data::{
     BuiltDataReveal, DATA_COMMIT_ENTRY, DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE,
     DataBackupError, DataCopyError, DataError, DataFunding, DataFundingError, DataFundingTerms, DataHoldTerms,
