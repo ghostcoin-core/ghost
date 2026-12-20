@@ -100,6 +100,11 @@ function vanishErrorText(err, step) {
   if (rejectedInWallet(err)) return REJECTED;
   if (/^the wallet could not sign/.test(said)) return "Your wallet could not sign the Vanish. Nothing was sent.";
   if (/^the wallet was disconnected/.test(said)) return "The wallet was disconnected. Nothing was sent.";
+  if (/^The signed payment /.test(said)) return "The signed payment could not be verified. Nothing was sent.";
+  if (/^The (connected account changed|commit was cancelled or changed)/.test(said)) {
+    return "The payment changed during approval. Nothing was sent.";
+  }
+  if (/^The account nonce is out of range/.test(said)) return "The account could not be checked. Nothing was sent.";
   if (/^the (wallet answered|signed transaction|wallet's transaction hash)/.test(said)) {
     return "Your wallet's answer did not match the transaction. Nothing was sent.";
   }

@@ -234,6 +234,26 @@ const RULE_FIELDS = [
   ["actionSalt", 32],
 ];
 
+// A wallet request and the page's independent check use the same field
+// order. Only the signing call needs the wallet seed and index.
+function writeAccountFields(input, a) {
+  // DataView would silently truncate a field outside the unsigned range.
+  for (const n of [a.chainId, a.nonce, a.gasLimit]) {
+    const value = BigInt(n);
+    if (value < 0n || value >= 1n << 64n) throw new Error("account field exceeds 64 bits");
+  }
+  input
+    .u64(a.chainId)
+    .bytes(a.genesis, 32)
+    .u64(a.nonce)
+    .bytes(word(a.maxPriorityFeePerGas))
+    .bytes(word(a.maxFeePerGas))
+    .u64(a.gasLimit);
+  if (a.to === null) input.u8(0);
+  else input.u8(1).bytes(a.to, 20);
+  return input.bytes(word(a.value)).u32(a.data.length).bytes(a.data);
+}
+
 // The public fields of a Poseidon2 reveal, in the order the module writes
 // and reads them. Amounts are words (Uint8Array), as the proof binds them.
 function writeReveal(input, r) {
@@ -598,20 +618,22 @@ export class Ghost {
   }
 
   signWith(name, a) {
-    const input = new Input()
-      .text(a.words)
-      .u32(a.index)
-      .u64(a.chainId)
-      .bytes(a.genesis, 32)
-      .u64(a.nonce)
-      .bytes(word(a.maxPriorityFeePerGas))
-      .bytes(word(a.maxFeePerGas))
-      .u64(a.gasLimit);
-    if (a.to === null) input.u8(0);
-    else input.u8(1).bytes(a.to, 20);
-    input.bytes(word(a.value)).u32(a.data.length).bytes(a.data).bytes(a.seed, 32);
-    const out = new Output(this.call(name, input.build()));
-    return { txHash: out.take(32), sender: out.take(20), envelope: out.rest() };
+    const input = new Input();
+    try {
+      writeAccountFields(input.text(a.words).u32(a.index), a).bytes(a.seed, 32);
+      const out = new Output(this.call(name, input));
+      return { txHash: out.take(32), sender: out.take(20), envelope: out.rest() };
+    } finally {
+      // Also clear copies if validation failed before the call.
+      input.clear();
+    }
+  }
+
+  // Check the actual signature over the payment and compare every field
+  // with the page's copy. Return the hash of those same signed bytes.
+  verifyCommitPayment({ fields, sender, envelope }) {
+    const input = writeAccountFields(new Input(), fields).bytes(sender, 20).bytes(envelope);
+    return { txHash: this.call("ghost_verify_commit_payment", input.build()) };
   }
 
   // An account transaction decoded and checked as the node's signer does.

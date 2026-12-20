@@ -85,6 +85,10 @@ const OPS = {
     return ghost.walletSign({ ...args, seed: random(32) });
   },
 
+  verifyCommitPayment(ghost, args) {
+    return ghost.verifyCommitPayment(args);
+  },
+
   keccak256(ghost, { bytes }) {
     return { hash: ghost.keccak256(bytes) };
   },

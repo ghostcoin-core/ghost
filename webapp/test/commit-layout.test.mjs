@@ -95,3 +95,27 @@ test("the stand-in reads the same layout", () => {
 test("the default commit entry is the internal network's coin commit entry", () => {
   assert.equal(DEFAULT_COMMIT_ENTRY, "0x67686f7374000000000000000000000000000005");
 });
+
+test("the commit payment verifier checks all signing modes and refuses wrapped account fields", () => {
+  const fields = {
+    chainId: CHAIN_ID,
+    genesis: new Uint8Array(32).fill(17),
+    nonce: 4n,
+    maxPriorityFeePerGas: 2n,
+    maxFeePerGas: 3n,
+    gasLimit: 400_000n,
+    to: fromHex(DEFAULT_COMMIT_ENTRY, 20),
+    value: AMOUNT,
+    data: makeCommit().payload,
+  };
+  const words = ghost.walletNew(new Uint8Array(32).fill(31));
+  for (const sign of ["walletSign", "walletSignRescueKey", "walletSignRescue"]) {
+    const { txHash, sender, envelope } = ghost[sign]({ ...fields, words, index: 2, seed: new Uint8Array(32).fill(32) });
+    assert.deepEqual(ghost.verifyCommitPayment({ fields, sender, envelope }), { txHash });
+    for (const name of ["chainId", "nonce", "gasLimit"]) {
+      const changed = { ...fields, [name]: fields[name] + (1n << 64n) };
+      assert.throws(() => ghost.verifyCommitPayment({ fields: changed, sender, envelope }), /64 bits/);
+    }
+    assert.throws(() => ghost.verifyCommitPayment({ fields, sender, envelope: envelope.subarray(1) }));
+  }
+});
