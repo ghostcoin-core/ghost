@@ -1,5 +1,5 @@
 //! Ghost client library: Phantom Keys, derivation from the digits, building a
-//! commit, the encrypted note, building and proving a coin reveal, restore
+//! commit, the encrypted note, building and proving coin and data reveals, restore
 //! from the digits and the choice of tree state.
 //!
 //! This crate implements specification 01 (`docs/spec/01-commitments-and-keys.md`):
@@ -44,6 +44,8 @@
 //!   `0x0002`, a 380-byte note version 3 remainder note with the empty
 //!   rule's capsule), proved by the proofs crate (section 8; spec 02,
 //!   section 4).
+//! - [`data`]: a fresh key and public data commit payload, then a one-time
+//!   reveal or revocation from checked recovery (spec 04, sections 4 and 6).
 //! - [`restore`]: finding the key's current coin and data commitments from
 //!   the digits and the chain's leaves, notes and spent markers (section 8).
 //!   For data see [`ProvenChain::restore_data`]. The coin keep-up check
@@ -104,6 +106,7 @@
 
 pub mod account;
 pub mod commit;
+pub mod data;
 pub mod derive;
 pub mod guard;
 pub mod hash;
@@ -135,6 +138,7 @@ pub use commit::{
     ContentFingerprint, DataCommit, Fingerprint, Marker, Rule, Salt, TypeTag, COIN_V2, DATA_RESERVE_WEI, DATA_V2,
     SALTED_COMMIT_DATA_BYTES, SALTED_COMMIT_FORMAT_VERSION, SALT_BYTES, V_MAX,
 };
+pub use data::{BuiltDataReveal, DataError, DataRevealTerms, PreparedDataCommit, prepare_data_commit};
 pub use derive::{Blinding, DataKey, KeyBytes, NoteKey, RevealSecret, Secret};
 pub use ghost_proofs::DataPurpose;
 pub use guard::{

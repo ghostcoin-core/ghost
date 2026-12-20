@@ -3,6 +3,9 @@ use super::*;
 use ghost_client::receipts::{DATA_TREE_ACCOUNT, ReceiptError, receipts_root};
 use ghost_client::{DataHistoryError, DataPurpose, FoundData};
 
+#[path = "data_authorization.rs"]
+mod authorization;
+
 type Block = (Vec<u8>, Vec<Vec<u8>>);
 
 fn bytes(value: &[u8]) -> Vec<u8> {
