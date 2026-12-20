@@ -750,6 +750,41 @@ impl<'a> CoinPrefixes<'a> {
         }
         Some(self.frontier.root())
     }
+
+    /// Locate two header roots in a single tree, for example to check which
+    /// leaves a block added after its parent. Each result is the last count
+    /// with that root, or `None` if absent. An oversized tree gives no matches.
+    /// The caller must check the headers, tree and ordering of the counts.
+    ///
+    /// Usually both are recent. Build the older part of the frontier without
+    /// hashing every prefix, then check the last 1,024 appends. If necessary,
+    /// scan the older prefixes too. Neither pass stores a list of roots.
+    pub fn counts_for_roots(leaves: &'a [[u8; 32]], roots: &[[u8; 32]; 2]) -> [Option<usize>; 2] {
+        if leaves.len() as u64 > TREE_POSITIONS {
+            return [None; 2];
+        }
+        let recent = leaves.len().saturating_sub(1024);
+        let mut found = [None; 2];
+        for range in [recent..leaves.len() + 1, 0..recent] {
+            let mut scan = Self::new(leaves);
+            let mut matches = [None; 2];
+            for count in range {
+                let root = scan.root_at(count).expect("increasing counts within one tree");
+                for i in 0..2 {
+                    if root == roots[i] {
+                        matches[i] = Some(count);
+                    }
+                }
+            }
+            for i in 0..2 {
+                found[i] = found[i].or(matches[i]);
+            }
+            if found.iter().all(Option::is_some) {
+                break;
+            }
+        }
+        found
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1440,6 +1475,36 @@ mod tests {
             assert_eq!(scan.root_at(count), Some(expected));
         }
         assert_eq!(CoinPrefixes::new(&[]).root_at(0), Some(coin_zeros()[TREE_DEPTH]));
+    }
+
+    #[test]
+    fn coin_prefix_search_agrees_with_last_occurrence_in_both_passes() {
+        let mut leaves = vec![[7; 32]; 1300];
+        // Appending the empty leaf can leave the root unchanged, including
+        // at the boundary between the two passes.
+        leaves[275..278].fill(empty_leaf());
+        leaves[1299] = empty_leaf();
+        let mut scan = CoinPrefixes::new(&leaves);
+        let all: Vec<_> = (0..=leaves.len()).map(|n| scan.root_at(n).unwrap()).collect();
+        assert_eq!(all[275], all[278]);
+        assert_eq!(all[1299], all[1300]);
+        for pair in [
+            [all[0], all[10]],
+            [all[29], all[276]],
+            [all[275], all[280]],
+            [all[1299], all[1300]],
+            [all[1230], all[800]],
+            [all[1299], [4; 32]],
+            [[4; 32], all[180]],
+            [[4; 32], [5; 32]],
+        ] {
+            let expected = pair.map(|root| all.iter().rposition(|r| *r == root));
+            assert_eq!(CoinPrefixes::counts_for_roots(&leaves, &pair), expected);
+        }
+        assert_eq!(
+            CoinPrefixes::counts_for_roots(&[], &[all[0], all[1]]),
+            [Some(0), None]
+        );
     }
 
     #[test]

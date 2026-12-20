@@ -19,6 +19,7 @@ import {
   SMALL_TREE_REVEAL,
   checkCoinBlockRoots,
   checkTreesAgainstReceipts,
+  coinInterval,
   createFlow,
   fetchTrees,
   keccak256,
@@ -48,6 +49,7 @@ function treeProver() {
         return { ok: true };
       }
       if (op === "prefixRoots") return { roots: ghost.prefixRoots(args.leaves, args.from, args.to) };
+      if (op === "coinPrefixCounts") return ghost.coinPrefixCounts(args);
       if (op === "checkCoinPrefixes") {
         ghost.checkCoinPrefixes(args.leaves, args.boundaries);
         return { ok: true };
@@ -89,6 +91,30 @@ async function withNode(options, fn) {
     await node.close();
   }
 }
+
+test("the parent and block pick an exact interval, including quiet blocks and the first block of a new tree", async () => {
+  for (const depth of [12, 14, 32]) {
+    const prover = treeProver();
+    const trees = [3, 3, 2].map((count, treeIndex) => {
+      const leaves = Uint8Array.from({ length: 32 * count }, (_, i) => i + 7 * treeIndex);
+      const roots = prefixRootsAt(depth, leaves, 0, count);
+      return { treeIndex, count, leaves, roots, root: roots[count] };
+    });
+    const [a, b, c] = trees;
+    const lookup = (parent, block) => coinInterval(prover, trees, parent, block, depth);
+    assert.deepEqual(await lookup(a.roots[0], a.roots[1]), { tree: a, before: 0, after: 1 });
+    assert.deepEqual(await lookup(b.roots[2], b.root), { tree: b, before: 2, after: 3 });
+    assert.deepEqual(await lookup(b.root, b.root), { tree: b, before: 3, after: 3 });
+    assert.deepEqual(await lookup(a.root, b.root), { tree: b, before: 0, after: 3 });
+    assert.deepEqual(await lookup(b.root, c.roots[1]), { tree: c, before: 0, after: 1 });
+    assert.deepEqual(await lookup(c.root, c.roots[1]), { tree: c, before: 2, after: 1 });
+    assert.equal(await lookup(a.root, c.root), null);
+    assert.equal(await lookup(new Uint8Array(32), c.root), null);
+    assert.equal(await lookup(a.root, new Uint8Array(32)), null);
+    if (depth === 32) assert.deepEqual([...new Set(prover.ops)], ["coinPrefixCounts"]);
+    else assert.deepEqual(prover.ops, []);
+  }
+});
 
 test("only the exact count after each block is eligible, including quiet spans and full trees", async () => {
   for (const treeDepth of [14, 32]) {
@@ -214,6 +240,33 @@ test("fetchTrees reads every coin tree from tree 0 up to the tip's, each against
       ["ghost_getTreePage", "0x2", "0x0"],
     ]);
     assert.equal(prover.ops.filter((op) => op === "treeCheck").length, 3, "every tree is checked against its root");
+  });
+});
+
+test("confirmation reads the same pages, checks their format and drops notes and salts", async () => {
+  await withNode({ treeLeaves: TREE_LEAVES }, async (node) => {
+    node.foreignCommits(7);
+    const read = (keepNotes) => fetchTrees(rpcTo(node), treeProver(), tipOf(node), {
+      treeLeaves: TREE_LEAVES, headerWithRoot: inHeaders(node), keepNotes,
+    });
+    const full = await read(true);
+    const requests = node.requests.slice();
+    const checked = await read(false);
+    assert.deepEqual(node.requests.slice(requests.length).map((r) => r.params), requests.map((r) => r.params));
+    assert.deepEqual(checked, full.map(({ records, salts, ...tree }) => tree));
+    for (const [field, value, problem] of [
+      ["note", "0x23", /expected 380 bytes/],
+      ["note", "zz".repeat(380), /expected hex bytes/],
+      ["salt", "0x0d", /a salt is not 16 bytes/],
+      ["leaf", "0x05", /expected 32 bytes/],
+      ["leaf", "b1".repeat(32), /page root/],
+    ]) {
+      node.dishonest.page = (_, page) => {
+        page.entries[0][field] = value;
+        return page;
+      };
+      await assert.rejects(read(false), problem);
+    }
   });
 });
 

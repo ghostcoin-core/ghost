@@ -7,8 +7,8 @@ export function toHex(bytes) {
   return out;
 }
 
-// Hex with or without 0x to bytes; `length`, when given, is enforced.
-export function fromHex(text, length) {
+// Check the same format even when the caller can discard the bytes.
+export function checkedHex(text, length) {
   if (typeof text !== "string" || !/^(0x)?([0-9a-fA-F]{2})*$/.test(text)) {
     throw new Error("expected hex bytes");
   }
@@ -16,6 +16,12 @@ export function fromHex(text, length) {
   if (length !== undefined && hex.length !== length * 2) {
     throw new Error(`expected ${length} bytes of hex, got ${hex.length / 2}`);
   }
+  return hex;
+}
+
+// Hex with or without 0x to bytes; `length`, when given, is enforced.
+export function fromHex(text, length) {
+  const hex = checkedHex(text, length);
   const out = new Uint8Array(hex.length / 2);
   for (let i = 0; i < out.length; i += 1) out[i] = parseInt(hex.slice(2 * i, 2 * i + 2), 16);
   return out;

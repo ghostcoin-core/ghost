@@ -433,6 +433,14 @@ export class Ghost {
     return roots;
   }
 
+  // The wire uses zero for a missing root. A present empty prefix is 1.
+  coinPrefixCounts({ leaves, parent, block }) {
+    const input = new Input().bytes(parent, 32).bytes(block, 32).records(leaves, 32).build();
+    const out = new Output(this.call("ghost_coin_prefix_counts", input));
+    const count = (n) => (n === 0 ? null : n - 1);
+    return { before: count(out.u32()), after: count(out.u32()) };
+  }
+
   // Each boundary holds the cumulative leaf count and its header root.
   checkCoinPrefixes(leaves, boundaries) {
     this.call("ghost_check_coin_prefixes", new Input().records(leaves, 32).records(boundaries, 36).build());

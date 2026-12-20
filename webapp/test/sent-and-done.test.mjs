@@ -165,8 +165,40 @@ for (const [scenario, refusal] of [
   });
 }
 
+test("a named block cannot borrow an identical commitment from either side of it", async () => {
+  const { node, flow, work, done } = await setUp({
+    fetch: async (url, init) => {
+      const response = await globalThis.fetch(url, init);
+      if (JSON.parse(init.body).method !== "eth_getTransactionReceipt") return response;
+      const reply = await response.json();
+      const [tx] = node.accountTxs;
+      node.foreignCommits(1);
+      const middle = node.tip();
+      // A separate sender appends the same public leaf in a later block.
+      await node.wallet(RECIPIENT).request({
+        method: "eth_sendTransaction",
+        params: [{ from: RECIPIENT, to: toHex(tx.to), value: tx.value.toString(), data: toHex(tx.data) }],
+      });
+      reply.result.blockNumber = `0x${middle.toString(16)}`;
+      reply.result.blockHash = toHex(node.blocks[middle].hash);
+      return Response.json(reply);
+    },
+  });
+  try {
+    await assert.rejects(vanish(flow, "1"), /does not hold the transaction's new coin/);
+    const [first, middle, last] = node.leaves.slice(-3);
+    assert.deepEqual(first.commitment, last.commitment);
+    assert.notDeepEqual(first.commitment, middle.commitment);
+    assert.equal(flow.state.vanish.stage, "sent");
+    assert.equal(node.requests.filter((r) => r.method === "eth_sendRawTransaction").length, 1);
+    assert.equal(work.filter((w) => w.op === "coinPrefixCounts").length, 1);
+  } finally {
+    await done();
+  }
+});
+
 test("Vanish, a reveal and a claim show Sent when the node takes them and Done at the first block", async () => {
-  const { node, flow, snapshots, done } = await setUp();
+  const { node, flow, snapshots, work, done } = await setUp();
   try {
     node.pool.on = true;
 
@@ -226,6 +258,8 @@ test("Vanish, a reveal and a claim show Sent when the node takes them and Done a
     assert.equal(node.tip(), claimed.block, "no block on top was waited for");
     assert.equal(flow.state.summon.claim.stage, "done");
     assert.equal(flow.state.summon.status, "claimed", "the old key shows claimed at the claim's own block");
+    assert.equal(work.filter((w) => w.op === "coinPrefixCounts").length, 3);
+    assert.ok(!work.some((w) => w.op === "prefixRoots"));
   } finally {
     await done();
   }

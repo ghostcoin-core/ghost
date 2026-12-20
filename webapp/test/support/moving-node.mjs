@@ -352,6 +352,11 @@ export function movingNode({
           return { ok: true };
         case "prefixRoots":
           return { roots: Array.from({ length: args.to + 1 }, (_, c) => rootOf(c)) };
+        case "coinPrefixCounts": {
+          const counts = new Map();
+          for (let i = 0; i <= args.leaves.length / 32; i += 1) counts.set(toHex(rootOf(i)), i);
+          return { before: counts.get(toHex(args.parent)) ?? null, after: counts.get(toHex(args.block)) ?? null };
+        }
         case "checkCoinPrefixes": {
           const view = new DataView(args.boundaries.buffer, args.boundaries.byteOffset, args.boundaries.byteLength);
           let previous = -1;

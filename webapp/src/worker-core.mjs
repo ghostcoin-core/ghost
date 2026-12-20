@@ -64,6 +64,10 @@ const OPS = {
     return { roots: ghost.prefixRoots(leaves, from, to) };
   },
 
+  coinPrefixCounts(ghost, args) {
+    return ghost.coinPrefixCounts(args);
+  },
+
   checkCoinPrefixes(ghost, { leaves, boundaries }) {
     ghost.checkCoinPrefixes(leaves, boundaries);
     return { ok: true };

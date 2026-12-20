@@ -44,7 +44,7 @@
 // as the step that needs it is done. The connection is not remembered
 // either.
 
-import { concat, equalBytes, fromHex, quantity, toHex, toQuantity } from "./bytes.mjs";
+import { checkedHex, concat, equalBytes, fromHex, quantity, toHex, toQuantity } from "./bytes.mjs";
 import {
   CONFIRMATIONS,
   MIN_VANISH_FEES,
@@ -395,7 +395,8 @@ export async function fetchTree(rpc, prover, anchor, treeIndex = 0, { treeDepth 
 // salt that is not 16 bytes of hex among it, is refused, never guessed at.
 // `salts` holds each leaf's salt or null. The notes and salts are checked
 // against the block receipts by the scan (scanKey), not here.
-async function readTree(rpc, anchor, treeIndex) {
+// Confirmation checks the same formats but needs only the leaves.
+async function readTree(rpc, anchor, treeIndex, keepNotes = true) {
   const anchorHash = toHex(anchor.hash);
   const index = toQuantity(treeIndex);
   const list = await rpc.call("ghost_getPageRoots", ["coin", index, anchorHash]);
@@ -415,14 +416,28 @@ async function readTree(rpc, anchor, treeIndex) {
     if (page.kind !== "coin" || !sameQuantity(page.treeIndex, treeIndex) || !sameQuantity(page.page, p)) {
       throw new Error(`${which} from the endpoint is not the page asked for: a page is missing, repeated or out of order`);
     }
-    for (const entry of page.entries) {
+    const pageLeaves = new Uint8Array(filled * 32);
+    const pageRecords = keepNotes ? new Uint8Array(filled * (32 + NOTE_BYTES)) : null;
+    for (let i = 0; i < filled; i += 1) {
+      const entry = page.entries[i];
       const leaf = fromHex(entry?.leaf, 32);
-      leaves.push(leaf);
-      records.push(leaf, fromHex(entry.note, NOTE_BYTES));
-      salts.push(entry.salt === undefined ? null : saltOf(entry.salt, which));
+      pageLeaves.set(leaf, i * 32);
+      if (keepNotes) {
+        const at = i * (32 + NOTE_BYTES);
+        pageRecords.set(leaf, at);
+        pageRecords.set(fromHex(entry.note, NOTE_BYTES), at + 32);
+      } else {
+        checkedHex(entry.note, NOTE_BYTES);
+      }
+      const salt = entry.salt === undefined ? null : saltOf(entry.salt, which);
+      if (keepNotes) salts.push(salt);
     }
+    leaves.push(pageLeaves);
+    if (keepNotes) records.push(pageRecords);
   }
-  return { pageRoots: concat(pageRoots), count: leaves.length, leaves: concat(leaves), records: concat(records), salts };
+  const flat = concat(leaves);
+  const tree = { pageRoots: concat(pageRoots), count: flat.length / 32, leaves: flat };
+  return keepNotes ? { ...tree, records: concat(records), salts } : tree;
 }
 
 // How an error names a tree past tree 0; tree 0 keeps its old words.
@@ -450,12 +465,14 @@ function ofTree(treeIndex) {
 // whose final root no header carries, a tree served twice, is refused. The
 // roots are of trees of `treeDepth` levels (TREE_DEPTH unless a test node's
 // trees are smaller), each holding at most 2^treeDepth leaves.
-export async function fetchTrees(rpc, prover, anchor, { headerWithRoot, treeDepth = TREE_DEPTH, treeLeaves = 2 ** treeDepth }) {
+// With keepNotes false, records and salts are omitted from the returned trees.
+export async function fetchTrees(rpc, prover, anchor, options) {
+  const { headerWithRoot, treeDepth = TREE_DEPTH, treeLeaves = 2 ** treeDepth, keepNotes = true } = options;
   checkDepth(treeDepth);
   if (!(treeLeaves >= 1 && treeLeaves <= 2 ** treeDepth)) throw new Error(`a tree of ${treeDepth} levels cannot hold ${treeLeaves} leaves`);
   const trees = [];
   for (let k = 0; ; k += 1) {
-    const tree = await readTree(rpc, anchor, k);
+    const tree = await readTree(rpc, anchor, k, keepNotes);
     if (tree.count > treeLeaves) {
       throw new Error(`coin tree ${k} from the endpoint holds ${tree.count} leaves, more than a tree holds (${treeLeaves})`);
     }
@@ -1028,6 +1045,43 @@ async function prefixRootsOf(prover, depth, leaves, from, to) {
   return prefixRootsAt(depth, leaves, from, to);
 }
 
+// The counts on either side of one block in a checked tree. Search newest
+// first. When the parent ends the preceding tree, the first count is zero.
+// A root missing from this tree is distinct from its empty prefix.
+export async function coinInterval(prover, trees, parent, block, treeDepth = TREE_DEPTH) {
+  for (let t = trees.length - 1; t >= 0; t -= 1) {
+    const tree = trees[t];
+    const started = t > 0 && equalBytes(parent, trees[t - 1].root);
+    let before = null;
+    let after = null;
+    if (treeDepth === TREE_DEPTH) {
+      // At rollover only the new root needs locating in this tree.
+      const args = { leaves: tree.leaves, parent: started ? block : parent, block };
+      ({ before, after } = await prover.request("coinPrefixCounts", args));
+    } else {
+      const rootAt = coinPrefixReader(treeDepth, tree.leaves);
+      for (let count = 0; count <= tree.count; count += 1) {
+        const root = rootAt(count);
+        if (equalBytes(parent, root)) before = count;
+        if (equalBytes(block, root)) after = count;
+      }
+    }
+    if (after === null) continue;
+    if (started) before = 0;
+    return before === null ? null : { tree, before, after };
+  }
+  return null;
+}
+
+// Search only the positions covered by the checked block. The same
+// commitment may occur in another block.
+function findLeaf(leaves, commitment, before, after) {
+  for (let position = before; position < after; position += 1) {
+    if (equalBytes(leaves.subarray(position * 32, position * 32 + 32), commitment)) return position;
+  }
+  return -1;
+}
+
 // A block header as the endpoint's JSON gives it (or as the page saved it):
 // its fields, its 23-field RLP (spec 05, section 10), the hash it claims,
 // and its record, the fields of HEADER_FIELDS and the hash only, which is
@@ -1435,7 +1489,7 @@ export function createFlow({
   // pin. Only rollover needs the earlier headers at this step.
   // Each full earlier tree carries `finalHeight`, the first block of that
   // chain whose header carries its final root (null for the tip's tree).
-  async function readTrees(tip) {
+  async function readTrees(tip, { keepNotes = true } = {}) {
     const finalAt = new Map();
     const headerWithRoot = async (root) => {
       const blocks = await chainRange(headerChain.startHeight, tip.number);
@@ -1445,7 +1499,7 @@ export function createFlow({
       if (block) finalAt.set(toHex(root), block.number);
       return Boolean(block);
     };
-    const trees = await fetchTrees(rpc, prover, tip, { headerWithRoot, treeDepth, treeLeaves });
+    const trees = await fetchTrees(rpc, prover, tip, { headerWithRoot, treeDepth, treeLeaves, keepNotes });
     for (const tree of trees) tree.finalHeight = tree === trees.at(-1) ? null : finalAt.get(toHex(tree.root));
     return trees;
   }
@@ -1875,37 +1929,13 @@ export function createFlow({
       }
       return waitSettled(hash, commitment, sentAfter, again, reread + 1);
     }
-    const added = await appendedBy(await readTrees(tip), parent, block);
+    const trees = await readTrees(tip, { keepNotes: false });
+    const added = await coinInterval(prover, trees, parent.coinTreeRoot, block.coinTreeRoot, treeDepth);
     if (!added) throw new Error(`the endpoint's tree does not match the header of block ${block.number}`);
     const { tree, before, after } = added;
-    const leaf = toHex(commitment);
-    for (let position = before; position < after; position += 1) {
-      if (toHex(tree.leaves.slice(position * 32, position * 32 + 32)) === leaf) {
-        return { blockNumber: block.number, blockHash: block.hash, position };
-      }
-    }
+    const position = findLeaf(tree.leaves, commitment, before, after);
+    if (position >= 0) return { blockNumber: block.number, blockHash: block.hash, position };
     throw new Error(`block ${block.number} does not hold the transaction's new coin; it has not settled`);
-  }
-
-  // The tree `block` (whose parent is `parent`) appended to and the leaf
-  // counts of that tree before and after it, `{ tree, before, after }`, read
-  // from the two headers' coin roots among the prefix roots of `trees`
-  // (readTrees): the block's root is a prefix root of one tree, and its
-  // parent's a prefix root of the same tree, or the final root of the tree
-  // before when the block started this one. Null when the trees do not show
-  // it.
-  async function appendedBy(trees, parent, block) {
-    for (let t = trees.length - 1; t >= 0; t -= 1) {
-      const tree = trees[t];
-      const roots = await prefixRootsOf(prover, treeDepth, tree.leaves, 0, tree.count);
-      const countOf = new Map(roots.map((root, count) => [toHex(root), count]));
-      const after = countOf.get(toHex(block.coinTreeRoot));
-      if (after === undefined) continue;
-      const started = t > 0 && toHex(parent.coinTreeRoot) === toHex(trees[t - 1].root);
-      const before = started ? 0 : countOf.get(toHex(parent.coinTreeRoot));
-      return before === undefined ? null : { tree, before, after };
-    }
-    return null;
   }
 
   // Whether the coin trees as of the tip, each checked against its root
@@ -1913,11 +1943,8 @@ export function createFlow({
   // names the leaf.
   async function treeHolds(commitment) {
     const tip = await syncTip();
-    const leaf = toHex(commitment);
-    for (const tree of await readTrees(tip)) {
-      for (let position = 0; position < tree.count; position += 1) {
-        if (toHex(tree.leaves.slice(position * 32, position * 32 + 32)) === leaf) return true;
-      }
+    for (const tree of await readTrees(tip, { keepNotes: false })) {
+      if (findLeaf(tree.leaves, commitment, 0, tree.count) >= 0) return true;
     }
     return false;
   }
