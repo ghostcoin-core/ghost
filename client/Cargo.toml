@@ -19,7 +19,7 @@ description = "Ghost client library: Phantom Keys, derivation from the digits, c
 # signing and `zeroize` wipes its keys on drop. `sha2` is RustCrypto's SHA-256,
 # only for the checksum of the wallet seed's words (BIP-39).
 [dependencies]
-chacha20poly1305 = { version = "0.11.0", default-features = false }
+chacha20poly1305 = { version = "0.11.0", default-features = false, features = ["zeroize"] }
 ghost-proofs = { path = "../proofs" }
 ml-dsa = { version = "=0.1.1", default-features = false, features = ["alloc", "rand_core", "zeroize"] }
 rand_core = { version = "0.10.1", default-features = false }
