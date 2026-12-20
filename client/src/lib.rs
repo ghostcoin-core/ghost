@@ -49,7 +49,8 @@
 //!   reveal or revocation from checked recovery (spec 04, sections 4 to 8).
 //! - [`restore`]: finding the key's current coin and data commitments from
 //!   the digits and the chain's leaves, notes and spent markers (section 8).
-//!   For data see [`ProvenChain::restore_data`]. The coin keep-up check
+//!   For complete blocks see [`ProvenChain::restore_coins_from_receipts`]
+//!   and [`ProvenChain::restore_data_from_receipts`]. The coin keep-up check
 //!   re-derives a found coin's spent status from a later header proof
 //!   without a restore. The coin lookup index, coin marker-set tree and
 //!   coin tree follow the checked chain across reorganisations, so a spend
@@ -176,9 +177,10 @@ pub use receipts::{
 };
 pub use restore::{
     check_keep_up, keep_up_holds, restore_coins, restore_coins_at, CanonicalBlock, CanonicalError, CanonicalTrees,
-    Current, DataHistoryError, DataRestoreError, DiscardReason, DiscardedNote, Followed, FoundCoin, FoundData,
-    HeaderRoots, KeepUp, KeepUpAnswer, KeepUpError, KeepUpStatus, MarkerStatus, RestoreError, Restored, SpentAt,
-    TreeLeaf, TreeRoot, MAX_TREE_LEAVES, REORG_WINDOW,
+    CoinHistory, CoinHistoryError, CoinStatus, Current, DataHistoryError, DataRestoreError, DiscardReason,
+    DiscardedNote, Followed, FoundCoin, FoundData, HeaderRoots, KeepUp, KeepUpAnswer, KeepUpError,
+    KeepUpStatus, MarkerStatus, RecoveredCoin, RestoreError, Restored, SpentAt, TreeLeaf, TreeRoot,
+    MAX_TREE_LEAVES, REORG_WINDOW,
 };
 pub use reveal::{
     claim_to_new_key, full_reveal, partial_reveal, prove_reveal, reveal_params, BuiltReveal, OwnedCoin,

@@ -55,18 +55,6 @@ fn example(name: &str, rng: &mut StdRng) -> TreeLeaf {
     leaf
 }
 
-fn sampler() -> HeaderSampler {
-    HeaderSampler::new(
-        &Branch::genesis().drafts[0].rlp(),
-        CHAIN,
-        SampleSettings {
-            tail_headers: TAIL,
-            check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 },
-        },
-    )
-    .unwrap()
-}
-
 // The two branches agree up to height two. Only one spends the example
 // at height three. Membership comes from the shared block at height one.
 fn checked(sampler: &mut HeaderSampler, root: [u8; 32], spend: bool) -> ProvenChain {

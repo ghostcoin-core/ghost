@@ -5,6 +5,11 @@
 //!
 //! # Coins (spec 01, section 8)
 //!
+//! [`ProvenChain::restore_coins_from_receipts`] checks a complete history,
+//! reports spent and unsettled coins and supplies private paths only for
+//! nonzero coins still unspent at that tip. The lower-level functions below
+//! also accept leaves and markers that the caller collected separately.
+//!
 //! The caller fetches the coin tree's leaves with their notes, and the coin
 //! spent markers, in bulk (spec 05, section 8): every leaf and every marker,
 //! whatever it expects to find, so the fetch names no commitment, position or
@@ -75,8 +80,12 @@
 //! 23-item header. Both read them from the checked tail of [`ProvenChain`]
 //! through the seal decoder. No caller supplies replacement roots.
 
+mod coins;
 mod data;
+mod history;
+mod paths;
 
+pub use coins::{CoinHistory, CoinHistoryError, CoinStatus, RecoveredCoin};
 pub use data::{DataHistoryError, DataRestoreError, FoundData};
 
 use std::collections::{BTreeSet, VecDeque, vec_deque};
@@ -118,7 +127,7 @@ pub struct TreeLeaf {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DiscardReason {
     /// The commitment recomputed from the note is not the leaf it sits with,
-    /// or the note's salt is not the one read beside the leaf.
+    /// or the note's salt or amount differs from the public record.
     LeafMismatch,
     /// The note is for a data commitment, found in the coin tree.
     NotACoin,
@@ -342,42 +351,52 @@ pub fn scan_coin_notes<L: Borrow<TreeLeaf>>(
 ) -> impl Iterator<Item = Result<FoundCoin, DiscardedNote>> {
     let note_key = key.note_key();
     leaves.into_iter().filter_map(move |(position, leaf)| {
-        let leaf = leaf.borrow();
-        let discard = |reason| Some(Err(DiscardedNote { position, reason }));
-        let (contents, capsule) = match read_note(&note_key, chain_id, leaf) {
-            Ok(read) => read,
-            Err(NoteError::Unauthentic) => return None,
-            Err(error) => return discard(DiscardReason::Malformed(error)),
-        };
-        if contents.type_tag != COIN_V2 {
-            return discard(DiscardReason::NotACoin);
-        }
-        let salt = contents.salt;
-        if leaf.salt.is_some_and(|beside| beside != salt) {
-            return discard(DiscardReason::LeafMismatch);
-        }
-        // A note version 3 opened its rule through its capsule, so any rule
-        // is recomputed; a padded version 2 remainder note has no capsule and
-        // holds the empty rule alone, as before.
-        let commit = match capsule {
-            Some(_) => Ok(key.coin_commit_with_rule(contents.number, contents.amount, contents.rule, salt)),
-            None => key.coin_commit_with_salt(contents.number, contents.amount, contents.rule, salt),
-        };
-        match commit {
-            Ok(commit) if commit.commitment == leaf.commitment => Some(Ok(FoundCoin {
-                number: contents.number,
-                amount: contents.amount,
-                rule: contents.rule,
-                capsule: capsule.unwrap_or(Capsule::empty()),
-                salt: commit.salt,
-                tree_index,
-                position,
-                commitment: commit.commitment,
-                marker: commit.marker,
-            })),
-            _ => discard(DiscardReason::LeafMismatch),
-        }
+        open_coin_note(key, &note_key, chain_id, tree_index, position, leaf.borrow())
     })
+}
+
+fn open_coin_note(
+    key: &PhantomKey,
+    note_key: &NoteKey,
+    chain_id: u64,
+    tree_index: u32,
+    position: u32,
+    leaf: &TreeLeaf,
+) -> Option<Result<FoundCoin, DiscardedNote>> {
+    let discard = |reason| Some(Err(DiscardedNote { position, reason }));
+    let (contents, capsule) = match read_note(note_key, chain_id, leaf) {
+        Ok(read) => read,
+        Err(NoteError::Unauthentic) => return None,
+        Err(error) => return discard(DiscardReason::Malformed(error)),
+    };
+    if contents.type_tag != COIN_V2 {
+        return discard(DiscardReason::NotACoin);
+    }
+    let salt = contents.salt;
+    if leaf.salt.is_some_and(|beside| beside != salt) {
+        return discard(DiscardReason::LeafMismatch);
+    }
+    // A note version 3 opened its rule through its capsule, so any rule
+    // is recomputed; a padded version 2 remainder note has no capsule and
+    // holds the empty rule alone, as before.
+    let commit = match capsule {
+        Some(_) => Ok(key.coin_commit_with_rule(contents.number, contents.amount, contents.rule, salt)),
+        None => key.coin_commit_with_salt(contents.number, contents.amount, contents.rule, salt),
+    };
+    match commit {
+        Ok(commit) if commit.commitment == leaf.commitment => Some(Ok(FoundCoin {
+            number: contents.number,
+            amount: contents.amount,
+            rule: contents.rule,
+            capsule: capsule.unwrap_or(Capsule::empty()),
+            salt: commit.salt,
+            tree_index,
+            position,
+            commitment: commit.commitment,
+            marker: commit.marker,
+        })),
+        _ => discard(DiscardReason::LeafMismatch),
+    }
 }
 
 /// Reads a leaf's 380-byte note under the note key: as a note version 3 with
