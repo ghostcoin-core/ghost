@@ -412,3 +412,36 @@ test("on the page: another signing error sends nothing and shows its own line", 
     await done();
   }
 });
+
+test("the page explains an unverified payment and waits for fresh approval of a retry", async () => {
+  const { node, make, done } = await setUp();
+  try {
+    const page = startPage(make);
+    const wallet = heldWallet();
+    const sign = wallet.connector.signTransaction;
+    wallet.connector.signTransaction = (fields) => sign(wallet.asks ? fields : { ...fields, value: fields.value + 1n });
+    await page.flow.walletConnect(wallet.connector);
+    await vanishToWallet(page, wallet);
+    const key = page.flow.state.vanish.key;
+    wallet.approve();
+    await until("the error line", () => page.$("vanish-error").textContent !== "");
+    assert.equal(page.$("vanish-error").textContent, "The signed payment could not be verified. Nothing was sent.");
+    assert.deepEqual(page.visible(), ["check"]);
+    assert.equal(sends(node).length, 0);
+    assert.ok(page.flow.state.vanish.key === key);
+    const words = rightWords(page.flow.state.vanish);
+    page.$("vanish-check-groups").querySelectorAll("input").forEach((input, i) => (input.value = words[i]));
+    const asked = wallet.asked();
+    page.$("vanish-check").fire("submit");
+    assert.equal((await asked).value, GHOST);
+    assert.equal(sends(node).length, 0);
+    wallet.approve();
+    await until("Done", () => page.visible().join() === "done");
+    assert.equal(page.$("vanish-error").textContent, "");
+    assert.equal(wallet.asks, 2);
+    assert.equal(sends(node).length, 1);
+    assert.equal(sends(node)[0].params[0], toHex(wallet.signed[1].envelope));
+  } finally {
+    await done();
+  }
+});

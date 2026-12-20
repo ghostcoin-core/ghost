@@ -1177,10 +1177,9 @@ pub extern "C" fn ghost_wallet_sign_rescue(ptr: *const u8, len: usize) -> u32 {
     })
 }
 
-/// The fields of an account transaction after the words and the index, in
-/// the input layout of [`ghost_wallet_sign`]: the genesis hash, the
-/// transaction and the generator of the 32 random bytes.
-fn account_tx(input: &mut Input) -> Result<([u8; 32], AccountTx, StdRng), String> {
+/// The public payment fields shared by the signing and verification calls.
+/// The wallet was asked for an empty access list.
+fn account_fields(input: &mut Input) -> Result<([u8; 32], AccountTx), String> {
     let chain_id = input.u64()?;
     let genesis = input.array::<32>()?;
     let nonce = input.u64()?;
@@ -1195,7 +1194,6 @@ fn account_tx(input: &mut Input) -> Result<([u8; 32], AccountTx, StdRng), String
     let value = wide(input.array()?)?;
     let n = input.count()?;
     let data = input.take(n)?.to_vec();
-    let rng = rng(input.array()?);
     if max_priority_fee_per_gas > max_fee_per_gas {
         return Err(String::from("the priority fee is above the fee cap"));
     }
@@ -1210,7 +1208,38 @@ fn account_tx(input: &mut Input) -> Result<([u8; 32], AccountTx, StdRng), String
         data,
         access_list: Vec::new(),
     };
-    Ok((genesis, tx, rng))
+    Ok((genesis, tx))
+}
+
+fn account_tx(input: &mut Input) -> Result<([u8; 32], AccountTx, StdRng), String> {
+    let (genesis, tx) = account_fields(input)?;
+    Ok((genesis, tx, rng(input.array()?)))
+}
+
+/// Check the returned signature and the exact payment requested by the
+/// page, including the empty access list. Input is the public fields of
+/// [`ghost_wallet_sign`] without the words, index or seed, followed by the
+/// connected address (20) and signed bytes. Return the verified hash (32).
+/// No account key or bearer key is needed for this check.
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_verify_commit_payment(ptr: *const u8, len: usize) -> u32 {
+    run(ptr, len, |input| {
+        let (genesis, expected) = account_fields(input)?;
+        let sender = input.array::<20>()?;
+        if expected.to.is_none()
+            || expected.value == 0
+            || Amount::new(expected.value).is_err()
+            || expected.data.len() != SALTED_COMMIT_DATA_BYTES
+            || !expected.data.starts_with(&SALTED_COMMIT_FORMAT_VERSION)
+        {
+            return Err(String::from("invalid coin commit request"));
+        }
+        let checked = verify_envelope(input.rest(), expected.chain_id, &genesis).map_err(|e| e.to_string())?;
+        if checked.sender != sender || checked.tx != expected {
+            return Err(String::from("the signed payment differs from the requested commit"));
+        }
+        Ok(checked.hash.to_vec())
+    })
 }
 
 /// The output of the signing calls: the hash (32), the sender (20), then the

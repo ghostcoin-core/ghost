@@ -9,7 +9,7 @@
 // page's Show wallet button focuses it again (show()).
 
 import { fromHex } from "./bytes.mjs";
-import { USER_REJECTED, WalletRejected, snapTransaction } from "./wallet-connect.mjs";
+import { MAX_SIGNED_COMMIT_BYTES, USER_REJECTED, WalletRejected, snapTransaction } from "./wallet-connect.mjs";
 
 // The wallet's origin, where it is hosted.
 export const POPUP_WALLET_ORIGIN = "https://wallet.specter.cash";
@@ -123,6 +123,11 @@ export function popupConnector({ win = globalThis, origin = POPUP_WALLET_ORIGIN,
       if (!address) throw new Error("connect the wallet first");
       const answer = await ask("the transaction", "ghost_signTransaction", snapTransaction(fields));
       try {
+        for (const [hex, limit] of [[answer.sender, 20], [answer.txHash, 32], [answer.envelope, MAX_SIGNED_COMMIT_BYTES]]) {
+          if (typeof hex !== "string" || hex.length > 2 * limit + (hex.startsWith("0x") ? 2 : 0)) {
+            throw new Error("unexpected signed transaction size");
+          }
+        }
         const signed = { sender: fromHex(answer.sender, 20), txHash: fromHex(answer.txHash, 32), envelope: fromHex(answer.envelope) };
         if (signed.envelope.length === 0) throw new Error("an empty envelope");
         return signed;

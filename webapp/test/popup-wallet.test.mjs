@@ -239,3 +239,19 @@ test("a blocked pop-up is a PopupBlocked error, and nothing is asked", async () 
   shut.open = () => ({ closed: true });
   await assert.rejects(connector(shut).connect(), PopupBlocked);
 });
+
+test("oversized signed replies are refused by the popup connector", async () => {
+  const page = fakePage();
+  const c = connector(page);
+  try {
+    await c.connect();
+    const deliver = page.deliver;
+    page.deliver = (event) => {
+      event.data.result.envelope = "0x" + "80".repeat(16 * 1024 + 1);
+      deliver(event);
+    };
+    await assert.rejects(c.signTransaction(FIELDS), /without a signed transaction/);
+  } finally {
+    c.disconnect();
+  }
+});

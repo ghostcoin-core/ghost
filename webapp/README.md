@@ -49,9 +49,12 @@ The design, the node methods it calls and its limits are in
   none typed your own Ghost node on this computer, or when none answers
   there a public test node (see Run it). No
   request names your key, your commitment, its position or its marker. The
-  connected wallet signs; the page then sends the signed transaction to the
-  endpoint, after checking it is from the connected account and that its
-  hash is its envelope's.
+  connected wallet signs the coin commit. Before sending it, the page
+  verifies the signature against the network and checks the sender, nonce,
+  fees, gas limit, destination, amount, empty access list and entire commit
+  payload against its own copy of the request. It checks the returned hash
+  against the same signed bytes. If verification fails, the page sends
+  nothing. A wallet that holds the signing key can still act independently.
 - It takes no confirmation on the endpoint's word. The background worker
   keeps a header chain for the page and checks every header's difficulty
   and RandomX seal from the start this build pins for the network, keeping

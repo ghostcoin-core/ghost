@@ -66,6 +66,7 @@ const FIELDS = {
 
 test("the module offers no wallet but the Specter pop-up wallet: no MetaMask connector", () => {
   assert.deepEqual(Object.keys(walletConnect).sort(), [
+    "MAX_SIGNED_COMMIT_BYTES",
     "USER_REJECTED",
     "WalletRejected",
     "WalletSignFailed",
@@ -73,6 +74,7 @@ test("the module offers no wallet but the Specter pop-up wallet: no MetaMask con
     "isWalletRejection",
     "snapTransaction",
   ]);
+  assert.equal(walletConnect.MAX_SIGNED_COMMIT_BYTES, 16 * 1024);
   assert.equal(USER_REJECTED, 4001);
   assert.equal(isWalletRejection({ code: USER_REJECTED }), true);
   assert.equal(isWalletRejection(new WalletRejected("the connection")), true);
@@ -99,17 +101,17 @@ test("the transaction fields go to the wallet as 0x hex and read back the same",
 
 // --- The flow with a connected wallet, against the node stand-in ---
 
-async function setUp() {
+async function setUp(fetch) {
   const ghost = await loadModule();
   const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY });
   const prover = nodeProver();
-  const flow = createFlow({ prover, endpoint: node.url, networks: node.networks(), pollMs: 5, sleep: async () => node.mine() });
+  const flow = createFlow({ fetch, prover, endpoint: node.url, networks: node.networks(), pollMs: 5, sleep: async () => node.mine() });
   node.fund(TEST_WALLET_ADDRESS, 100n * GHOST);
   const done = async () => {
     prover.terminate();
     await node.close();
   };
-  return { node, flow, done };
+  return { node, flow, prover, done };
 }
 
 // Vanish up to the save check, the right words ready.
@@ -254,6 +256,169 @@ test("disconnect lets the wallet go; Vanish then needs a wallet again", async ()
     release();
     assert.equal((await check).ok, true, "the approved wallet's commit goes out");
     assert.equal(node.accountTxs.length, 1);
+  } finally {
+    await done();
+  }
+});
+
+test("a valid signature must cover the exact original payment, even if a wallet edits its own copy", async () => {
+  const { node, flow, done } = await setUp();
+  try {
+    let edit;
+    const wallet = testConnector({ approve: (fields) => edit(fields) });
+    await flow.walletConnect(wallet);
+    const answers = await toCheck(flow);
+    const pending = flow.state.vanish;
+    const original = pending.key;
+    const changes = {
+      chain: (f) => f.chainId++,
+      genesis: (f) => f.genesis[0] ^= 1,
+      nonce: (f) => f.nonce++,
+      priority: (f) => f.maxPriorityFeePerGas++,
+      cap: (f) => f.maxFeePerGas++,
+      gas: (f) => f.gasLimit++,
+      destination: (f) => f.to[0] ^= 1,
+      creation: (f) => f.to = null,
+      value: (f) => f.value--,
+      fingerprint: (f) => f.data[2] ^= 1,
+      salt: (f) => f.data[34] ^= 1,
+      note: (f) => f.data[50] ^= 1,
+      tag: (f) => f.data[f.data.length - 1] ^= 1,
+      extra: (f) => f.data = Uint8Array.from([...f.data, 0]),
+    };
+    for (const [name, change] of Object.entries(changes)) {
+      edit = change;
+      await assert.rejects(flow.vanishCheck(answers), /could not be verified against this commit/, name);
+      assert.equal(sentRaw(node), 0, name);
+      assert.equal(flow.state.vanish, pending);
+      assert.equal(pending.stage, "check");
+      assert.ok(pending.key === original);
+      assert.equal(flow.state.walletAsking, false);
+    }
+    edit = () => {};
+    assert.equal((await flow.vanishCheck(answers)).ok, true);
+    assert.equal(sentRaw(node), 1);
+    assert.equal(node.accountTxs.length, 1);
+    assert.equal(node.accountTxs[0].value, GHOST);
+  } finally {
+    await done();
+  }
+});
+
+test("reported metadata cannot replace a verified signer and signature", async () => {
+  const { node, flow, prover, done } = await setUp();
+  try {
+    const ghost = await loadModule();
+    let reply;
+    await flow.walletConnect({ ...testConnector(), signTransaction: (fields) => reply(fields) });
+    const answers = await toCheck(flow);
+    const connected = fromHex(TEST_WALLET_ADDRESS, 20);
+    reply = (fields) => {
+      const words = ghost.walletNew(new Uint8Array(32).fill(73));
+      const signed = ghost.walletSign({ ...fields, words, index: 1, seed: new Uint8Array(32).fill(93) });
+      assert.notDeepEqual(signed.sender, connected);
+      return { ...signed, sender: connected };
+    };
+    await assert.rejects(flow.vanishCheck(answers), /could not be verified/);
+    reply = async (fields) => {
+      const { sender, envelope } = await testSign(fields);
+      envelope[envelope.length - 1] ^= 1;
+      return { sender, envelope, txHash: ghost.keccak256(envelope) };
+    };
+    await assert.rejects(flow.vanishCheck(answers), /could not be verified/);
+
+    const request = prover.request;
+    let checks = 0;
+    prover.request = (op, ...args) => {
+      if (op !== "verifyCommitPayment") return request(op, ...args);
+      checks++;
+      return Promise.reject(new Error("test worker unavailable"));
+    };
+    for (const size of [0, 64 * 1024]) {
+      reply = () => ({ sender: connected, envelope: new Uint8Array(size), txHash: new Uint8Array(32) });
+      await assert.rejects(flow.vanishCheck(answers), /unexpected size/);
+    }
+    assert.equal(checks, 0);
+    reply = testSign;
+    await assert.rejects(flow.vanishCheck(answers), /could not be verified/);
+    assert.equal(checks, 1);
+    assert.equal(sentRaw(node), 0);
+  } finally {
+    await done();
+  }
+});
+
+test("the worker checks the same bytes the page sends, even if wallet buffers are reused", async () => {
+  const { node, flow, prover, done } = await setUp();
+  try {
+    let signed;
+    let original;
+    await flow.walletConnect({
+      ...testConnector(),
+      async signTransaction(fields) {
+        signed = await testSign(fields);
+        original = toHex(signed.envelope);
+        return signed;
+      },
+    });
+    const request = prover.request;
+    let checked = 0;
+    prover.request = async (op, ...args) => {
+      if (op === "verifyCommitPayment") {
+        checked++;
+        const { fields, envelope } = args[0];
+        assert.equal(toHex(envelope), original);
+        assert.deepEqual(Object.keys(fields).sort(), Object.keys(FIELDS).sort());
+        signed.envelope.fill(0);
+        signed.txHash.fill(0);
+        signed.sender.fill(0);
+      }
+      return request(op, ...args);
+    };
+    assert.equal((await flow.vanishCheck(await toCheck(flow))).ok, true);
+    assert.equal(checked, 1);
+    assert.equal(sentRaw(node), 1);
+    assert.equal(node.requests.find((r) => r.method === "eth_sendRawTransaction").params[0], original);
+  } finally {
+    await done();
+  }
+});
+
+test("a cancelled payment cannot be sent when an outstanding verification succeeds", async () => {
+  const { node, flow, prover, done } = await setUp();
+  try {
+    await flow.walletConnect(testConnector());
+    const answers = await toCheck(flow);
+    const request = prover.request;
+    prover.request = async (op, ...args) => {
+      const result = await request(op, ...args);
+      if (op === "verifyCommitPayment") flow.vanishCancel();
+      return result;
+    };
+    await assert.rejects(flow.vanishCheck(answers), /cancelled or changed/);
+    assert.equal(flow.state.vanish, null);
+    assert.equal(sentRaw(node), 0);
+  } finally {
+    await done();
+  }
+});
+
+test("an exhausted or out-of-range nonce is refused before asking for approval", async () => {
+  let nonce;
+  const { node, flow, done } = await setUp(async (url, init) => {
+    const { method, id } = JSON.parse(init.body);
+    if (method !== "eth_getTransactionCount") return fetch(url, init);
+    return Response.json({ jsonrpc: "2.0", id, result: nonce });
+  });
+  try {
+    const log = [];
+    await flow.walletConnect(testConnector({ log }));
+    const answers = await toCheck(flow);
+    for (nonce of ["0xffffffffffffffff", "0x10000000000000000", "0x10000000000000002"]) {
+      await assert.rejects(flow.vanishCheck(answers), /nonce is out of range/);
+    }
+    assert.deepEqual(log, ["connect"]);
+    assert.equal(sentRaw(node), 0);
   } finally {
     await done();
   }

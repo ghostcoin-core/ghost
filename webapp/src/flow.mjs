@@ -62,7 +62,7 @@ import { HEADER_FIELDS, NETWORKS, loadNetworks, networkOf, readHeader, rlpList, 
 import { isWorkerTimeout } from "./prover.mjs";
 import { blockOfPosition, checkRecord, createBlockSets, findRecord } from "./receipts-at.mjs";
 import { DEFAULT_ENDPOINT, HEADER_BATCH, PUBLIC_ENDPOINTS, SERVER_ERROR, answersChain, createRpc, validateEndpoint } from "./rpc.mjs";
-import { WalletRejected, WalletSignFailed, isWalletRejection } from "./wallet-connect.mjs";
+import { MAX_SIGNED_COMMIT_BYTES, WalletRejected, WalletSignFailed, isWalletRejection } from "./wallet-connect.mjs";
 
 // The coin commit entry address of the internal network ("ghost" in ASCII,
 // then 5; ghost-node params/ghost/privaccounts.go). It stays a setting next
@@ -2267,16 +2267,26 @@ export function createFlow({
   // only cost at most what the caps below allow or leave the commit
   // unmined, and whether a block holds the commit is checked afterwards
   // through the verified header chain. The wallet asks the user to approve
-  // it. Its answer is sent only if it is from the connected account and its
-  // hash is the envelope's. Returns the transaction hash.
-  async function sendFromWallet({ chainId, to, value, data, at }) {
+  // it. Check the signed bytes against the page's own copy before sending.
+  async function sendFromWallet({ chainId, to, value, data, at }, requireCurrent) {
     if (!connector || !state.wallet) throw new Error("connect a wallet first");
     const signer = connector;
-    const from = state.wallet.address;
+    const wallet = state.wallet;
+    const from = wallet.address;
+    const checkConnection = () => {
+      requireCurrent();
+      if (connector !== signer || state.wallet !== wallet || wallet.address !== from) {
+        throw new Error("The connected account changed. The page did not send the payment.");
+      }
+    };
+    checkConnection();
     const network = networkOf(await networks, chainId);
     if (!network) throw new ChainRefused(noPinMessage(chainId));
     const genesis = fromHex(network.genesisHash, 32);
     const nonce = quantity(await rpc.call("eth_getTransactionCount", [from, "pending"]));
+    if (nonce >= (1n << 64n) - 1n) {
+      throw new Error("The account nonce is out of range. The page did not request a signature.");
+    }
     const { header: tip } = await fetchHeader(at);
     // The endpoint's priority fee, at most PRIORITY_FEE_CAP.
     const asked = quantity(await rpc.call("eth_maxPriorityFeePerGas"));
@@ -2297,21 +2307,31 @@ export function createFlow({
     if (balance < value + gasLimit * maxFee) {
       throw new Error(`the wallet holds ${formatGhost(balance)} SPECTER, less than the amount and the most the gas can cost`);
     }
+    const fields = {
+      chainId,
+      genesis,
+      nonce,
+      maxPriorityFeePerGas: priority,
+      maxFeePerGas: maxFee,
+      gasLimit,
+      to: fromHex(to, 20),
+      value,
+      data,
+    };
+    checkConnection();
     asking = signer;
     state.walletAsking = true;
     progress(WALLET_APPROVAL);
     let signed;
     try {
+      // A connector may hold on to its arguments or reuse their buffers.
+      // Keep the request for verification separate from those buffers.
+      checkConnection();
       signed = await signer.signTransaction({
-        chainId,
-        genesis,
-        nonce,
-        maxPriorityFeePerGas: priority,
-        maxFeePerGas: maxFee,
-        gasLimit,
-        to: fromHex(to, 20),
-        value,
-        data,
+        ...fields,
+        genesis: new Uint8Array(genesis),
+        to: new Uint8Array(fields.to),
+        data: new Uint8Array(data),
       });
     } catch (err) {
       // Turned down in the wallet, or the wallet failed to sign: either way
@@ -2321,21 +2341,38 @@ export function createFlow({
     } finally {
       stopAsking(signer);
     }
-    if (connector !== signer || !state.wallet || state.wallet.address !== from) {
-      throw new Error("the wallet was disconnected before the transaction was sent; nothing was sent");
-    }
-    if (!signed || !(signed.sender instanceof Uint8Array) || !(signed.txHash instanceof Uint8Array) || !(signed.envelope instanceof Uint8Array)) {
+    checkConnection();
+    const { sender, txHash: reported, envelope: reply } = signed ?? {};
+    if (!(sender instanceof Uint8Array) || !(reported instanceof Uint8Array) || !(reply instanceof Uint8Array)) {
       throw new Error("the wallet answered without a signed transaction; nothing was sent");
     }
-    if (toHex(signed.sender) !== from) throw new Error("the signed transaction is not from the wallet's account; nothing was sent");
-    const txHash = toHex(signed.txHash);
-    if (toHex(keccak256(signed.envelope)) !== txHash) {
+    if (sender.length !== 20 || toHex(sender) !== from) {
+      throw new Error("the signed transaction is not from the wallet's account; nothing was sent");
+    }
+    if (reported.length !== 32 || !reply.length || reply.length > MAX_SIGNED_COMMIT_BYTES) {
+      throw new Error("The signed payment has an unexpected size. The page did not send it.");
+    }
+    // Take one snapshot. The signer still owns the original array while
+    // the worker is checking it and while the page updates its progress.
+    const envelope = new Uint8Array(reply);
+    const raw = toHex(envelope);
+    const txHash = toHex(reported);
+    progress("checking the signed commit");
+    let checked;
+    try {
+      checked = await prover.request("verifyCommitPayment", { fields, sender: fromHex(from, 20), envelope });
+    } catch {
+      throw new Error("The signed payment could not be verified against this commit. The page did not send it.");
+    }
+    if (!(checked?.txHash instanceof Uint8Array) || checked.txHash.length !== 32 || toHex(checked.txHash) !== txHash) {
       throw new Error("the wallet's transaction hash is not the hash of its envelope; nothing was sent");
     }
+    checkConnection();
     progress("sending the commit");
+    checkConnection();
     let answered;
     try {
-      answered = await rpc.call("eth_sendRawTransaction", [toHex(signed.envelope)]);
+      answered = await rpc.call("eth_sendRawTransaction", [raw]);
     } catch (err) {
       // A node can take the transaction and still answer with an error:
       // ghost-node's eth_sendRawTransaction does for type 0x52 once its pool
@@ -2666,6 +2703,14 @@ export function createFlow({
         const wrong = requireCheck(v, answers);
         if (wrong.length > 0) return { ok: false, wrong };
         if (!connector) throw new Error("connect a wallet first");
+        const source = rpc;
+        const to = state.commitEntry;
+        const value = v.amount;
+        const requireCurrent = () => {
+          if (state.vanish !== v || rpc !== source || state.commitEntry !== to || v.amount !== value) {
+            throw new Error("The commit was cancelled or changed. The page did not send the payment.");
+          }
+        };
         const chainId = quantity(await rpc.call("eth_chainId"));
         progress("building the commit");
         // The endpoint's tip as it says, unchecked: no header is checked
@@ -2688,7 +2733,7 @@ export function createFlow({
           throw new Error(`the commit is not ${COMMIT_DATA_BYTES} bytes of version 3; nothing was sent`);
         }
         const from = state.wallet && state.wallet.address;
-        const txHash = await sendFromWallet({ chainId, to: state.commitEntry, value: v.amount, data: commit.payload, at: sentAfter });
+        const txHash = await sendFromWallet({ chainId, to, value, data: commit.payload, at: sentAfter }, requireCurrent);
         // sendFromWallet sends only what the account `from` signed.
         if (!state.vanishedFrom.includes(from)) state.vanishedFrom.push(from);
         // The user has the key; the app no longer needs it. The node took

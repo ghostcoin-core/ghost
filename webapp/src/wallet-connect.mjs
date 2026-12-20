@@ -14,8 +14,8 @@
 // maxFeePerGas, gasLimit, to, value, data }: bigints, and byte arrays for
 // the genesis hash (32), `to` (20, or null for a contract creation) and the
 // data. The answer's sender (20), txHash (32) and envelope are byte arrays.
-// The flow (flow.mjs, walletConnect) checks the sender against the connected
-// address and the hash against the envelope before it sends anything.
+// The flow checks the actual signature, sender, hash and every requested
+// payment field against its own copy before submitting the envelope.
 //
 // A connector may also have `newReceiveAddress() -> { address } | null`: a
 // fresh address of the same wallet, one it never used before, for a Summon
@@ -32,6 +32,11 @@ import { fromHex, quantity, toHex, toQuantity } from "./bytes.mjs";
 
 // The EIP-1193 code of a request the user turned down in the wallet.
 export const USER_REJECTED = 4001;
+
+// The largest supported account key and signature, a 446-byte commit
+// and all fixed transaction fields fit within this bound. Reject a
+// larger wallet reply before copying or asking the worker to decode it.
+export const MAX_SIGNED_COMMIT_BYTES = 16 * 1024;
 
 // A request the user turned down in the wallet; nothing was signed or sent.
 export class WalletRejected extends Error {
