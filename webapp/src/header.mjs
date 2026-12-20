@@ -49,6 +49,8 @@ export const NETWORKS = Object.freeze({
   // the page checks the chain from genesis unless the deploy's pin.json
   // (scripts/make-pin.mjs) gives a newer start.
   "6777972": Object.freeze({
+    // Both public nodes serve EIP-1186 evidence for the reserved tree.
+    coinProofs: true,
     params: Object.freeze({ blockTime: 30, halfLife: 3600, startDifficulty: 16384, minDifficulty: 4096, futureDrift: 30 }),
     genesisTimestamp: 1797256800,
     genesisHash: "0x7c89bbc7eaa62e1924c31cad47fa0d00228bd1c88af64a720ce7882e2783605f",
@@ -57,15 +59,22 @@ export const NETWORKS = Object.freeze({
 });
 
 // A RandomX key block is at 0 or a multiple of this (client/src/seal.rs,
-// EPOCH_BLOCKS). A pin names every key block below it.
+// EPOCH_BLOCKS). The seed lags by just 256 blocks, less than one
+// epoch. To extend a pin we need at most the last two earlier key
+// blocks. Keep genesis as a network check even when it is no longer a seed.
 export const EPOCH_BLOCKS = 8192;
+
+export function checkpointKeys(height) {
+  const last = Math.floor((height - 1) / EPOCH_BLOCKS) * EPOCH_BLOCKS;
+  return [0, ...[last - EPOCH_BLOCKS, last].filter((n) => n > 0)];
+}
 
 const HASH = /^0x[0-9a-f]{64}$/;
 
 // `served` (the deploy's pin.json, `{ chainId, hash, height, totalWork,
 // keyBlocks }`) checked for shape: a network of `networks`, a 32-byte hash,
 // a height above the pin `networks` already holds for it, a positive decimal
-// total work and every key block below the height, in order. Returns the
+// total work and either the needed key blocks or the old full list. Returns the
 // table with that pin in place, or `networks` unchanged when `served` is
 // missing, malformed, for another network or not newer. Nothing here is
 // trusted beyond the page's own origin, which serves the page's code too:
@@ -81,10 +90,13 @@ export function withServedPin(networks, served) {
     if (!HASH.test(hash) || !Number.isSafeInteger(height) || height <= 0) return networks;
     if (entry.pin && height <= entry.pin.height) return networks;
     if (typeof served.totalWork !== "string" || !/^[1-9][0-9]*$/.test(served.totalWork)) return networks;
-    if (!Array.isArray(keyBlocks) || keyBlocks.length !== Math.ceil(height / EPOCH_BLOCKS)) return networks;
+    const needed = checkpointKeys(height);
+    const compact = entry.coinProofs && keyBlocks?.length === needed.length;
+    if (!Array.isArray(keyBlocks) || (!compact && keyBlocks.length !== Math.ceil(height / EPOCH_BLOCKS))) return networks;
     const keys = [];
     for (const [i, pair] of keyBlocks.entries()) {
-      if (!Array.isArray(pair) || pair.length !== 2 || pair[0] !== i * EPOCH_BLOCKS) return networks;
+      const expected = compact ? needed[i] : i * EPOCH_BLOCKS;
+      if (!Array.isArray(pair) || pair.length !== 2 || pair[0] !== expected) return networks;
       const keyHash = String(pair[1]).toLowerCase();
       if (!HASH.test(keyHash)) return networks;
       keys.push(Object.freeze([pair[0], keyHash]));

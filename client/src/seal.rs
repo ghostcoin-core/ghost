@@ -233,6 +233,11 @@ fn seal_hash_of(bytes: &[u8], decoded: &Decoded) -> [u8; 32] {
     keccak256(&copy)
 }
 
+/// Execution state root from the very same encoding as the seal.
+pub(crate) fn state_root(header: &[u8]) -> Result<[u8; 32], HeaderError> {
+    decode(header)?.value(header, 3).try_into().map_err(|_| HeaderError::FieldSize)
+}
+
 /// Read the recovery fields using the same layout and validation as the
 /// seal. The caller obtains the bytes from the checked chain's tail.
 pub(crate) fn recovery_roots(header: &[u8]) -> Result<crate::restore::HeaderRoots, HeaderError> {

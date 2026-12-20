@@ -30,7 +30,7 @@ import { pathToFileURL } from "node:url";
 
 import { quantity, toHex, toQuantity } from "../src/bytes.mjs";
 import { keccak256 } from "../src/flow.mjs";
-import { EPOCH_BLOCKS, NETWORKS, networkOf, readHeader } from "../src/header.mjs";
+import { EPOCH_BLOCKS, NETWORKS, checkpointKeys, networkOf, readHeader } from "../src/header.mjs";
 import { PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
 
 export const DEFAULT_DEPTH = 32;
@@ -225,6 +225,8 @@ export async function makePin({
   height = null,
   minAgreed = endpoints.length >= 2 ? 2 : 1,
   priorPin = null,
+  // Preserve verification of historic releases carrying every epoch key.
+  legacyKeys = false,
   fetch = globalThis.fetch,
   log = () => {},
 } = {}) {
@@ -272,6 +274,11 @@ export async function makePin({
       );
     }
     log(`pin at block ${at}: ${pin.hash}, agreed by ${agreed} of ${endpoints.length} endpoints`);
+    if (network.coinProofs && !legacyKeys) {
+      // Both nodes agreed on the complete chain of keys. Serve only
+      // genesis and the two that a header after the pin can still use.
+      pin.keyBlocks = checkpointKeys(pin.height).map((n) => pin.keyBlocks[n / EPOCH_BLOCKS]);
+    }
     return { chainId: chainId.toString(), ...pin };
   }
   throw new Error(`no endpoint gave a pin: ${failures.join("; ")}`);
@@ -279,7 +286,7 @@ export async function makePin({
 
 // Fails unless the endpoints give `pin` (of network `chainId`) at its height.
 export async function checkPin({ pin, chainId, ...options }) {
-  const made = await makePin({ ...options, height: pin.height });
+  const made = await makePin({ ...options, height: pin.height, legacyKeys: pin.keyBlocks.length > 3 });
   if (made.chainId !== String(chainId)) throw new Error(`the endpoints serve network ${made.chainId}, not ${chainId}`);
   const want = JSON.stringify({ hash: pin.hash.toLowerCase(), height: pin.height, totalWork: String(pin.totalWork), keyBlocks: pin.keyBlocks.map(([h, hash]) => [h, hash.toLowerCase()]) });
   const got = JSON.stringify({ hash: made.hash, height: made.height, totalWork: made.totalWork, keyBlocks: made.keyBlocks });

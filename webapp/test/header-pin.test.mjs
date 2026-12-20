@@ -13,7 +13,7 @@ import test from "node:test";
 
 import { toHex } from "../src/bytes.mjs";
 import { DEFAULT_COMMIT_ENTRY, createFlow, headersStage, keccak256, readingStage } from "../src/flow.mjs";
-import { EPOCH_BLOCKS, NETWORKS, SERVED_PIN_URL, loadNetworks, readHeader, withServedPin } from "../src/header.mjs";
+import { EPOCH_BLOCKS, NETWORKS, SERVED_PIN_URL, checkpointKeys, loadNetworks, readHeader, withServedPin } from "../src/header.mjs";
 import { HEADER_BATCH, PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
 import { checkPin, makePin } from "../scripts/make-pin.mjs";
 import { loadModule, nodeProver, openTestWallet } from "./support/env.mjs";
@@ -497,5 +497,26 @@ test("make-pin enforces ASERT difficulty, prior-pin continuity, and multi-endpoi
     node.dishonest.header = null;
   } finally {
     await node.close();
+  }
+});
+
+test("a compact pin covers every possible earlier seal key across the epoch lag", () => {
+  const genesis = NETWORKS["6777972"].genesisHash;
+  for (const height of [1, 8192, 8193, 8448, 8449, 49152, 49153, 49408, 5_256_000, 525_600_000]) {
+    const needed = checkpointKeys(height);
+    assert.ok(needed.length <= 3);
+    const keyBlocks = needed.map((n) => [n, n ? "0x" + "ab".repeat(32) : genesis]);
+    const pin = { height, chainId: "6777972", hash: "0x" + "ee".repeat(32), totalWork: "12345", keyBlocks };
+    assert.deepEqual(withServedPin(NETWORKS, pin)["6777972"].pin.keyBlocks, keyBlocks);
+    for (let next = height + 1; next <= height + 2 * EPOCH_BLOCKS; ++next) {
+      const seed = Math.max(0, Math.floor((next - 257) / EPOCH_BLOCKS)) * EPOCH_BLOCKS;
+      if (seed < height) assert.ok(needed.includes(seed));
+    }
+    for (const [index] of keyBlocks.entries()) {
+      assert.equal(withServedPin(NETWORKS, { ...pin, keyBlocks: keyBlocks.filter((_, i) => i !== index) }), NETWORKS);
+    }
+    if (needed.length === 3) {
+      assert.equal(withServedPin(NETWORKS, { ...pin, keyBlocks: [keyBlocks[0], keyBlocks[2], keyBlocks[2]] }), NETWORKS);
+    }
   }
 });

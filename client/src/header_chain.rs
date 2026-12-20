@@ -576,17 +576,95 @@ impl HeaderChain {
         self.add(header, now, false)
     }
 
-    fn add(&mut self, parsed: &ParsedHeader<'_>, now: u64, seal: bool) -> Result<Added, ChainError> {
-        let header = parsed.bytes;
-        let fields = parsed.fields();
-        if self.headers.contains_key(&fields.hash) {
-            return Ok(Added::AlreadyHeld);
+    /// Check a sequence exactly as successive calls to [`add_parsed_header`](Self::add_parsed_header).
+    /// Returns the accepted prefix (including already held headers) and the
+    /// first error, if any. Nothing at or after that error is admitted.
+    ///
+    /// With `parallel-headers`, independent seal checks share one immutable
+    /// cache. Holding a header and selecting the best branch are always serial.
+    #[must_use]
+    pub fn add_parsed_headers(&mut self, headers: &[ParsedHeader<'_>], now: u64) -> (Vec<Added>, Option<ChainError>) {
+        let mut added = Vec::new();
+        while added.len() < headers.len() {
+            #[cfg(feature = "parallel-headers")]
+            match self.add_run(&headers[added.len()..], now, &mut added) {
+                Ok(true) => continue,
+                Ok(false) => {}
+                Err(e) => return (added, Some(e)),
+            }
+            match self.add_parsed_header(&headers[added.len()], now) {
+                Ok(outcome) => added.push(outcome),
+                Err(e) => return (added, Some(e)),
+            }
         }
-        let parent = self.headers.get(&fields.parent_hash).ok_or(ChainError::UnknownParent)?;
-        if parent.number.checked_add(1) != Some(fields.number) {
+        (added, None)
+    }
+
+    // Only run together new, consecutive children on ONE branch with the
+    // same seed height. The seed is strictly below the first child, so every
+    // child uses the same ancestor of the held parent, even on a side fork.
+    // Return false for a single header or a boundary the serial path handles.
+    #[cfg(feature = "parallel-headers")]
+    fn add_run(&mut self, headers: &[ParsedHeader<'_>], now: u64, added: &mut Vec<Added>) -> Result<bool, ChainError> {
+        use rayon::prelude::*;
+
+        if headers.len() < 2 || rayon::current_num_threads() < 2 {
+            return Ok(false);
+        }
+        let first = headers[0].fields();
+        let Some(parent) = self.headers.get(&first.parent_hash) else {
+            return Ok(false);
+        };
+        let seed = seed_height(first.number);
+        let mut previous = first.parent_hash;
+        let mut height = parent.number;
+        let mut time = parent.timestamp;
+        let mut work = parent.total_work;
+        // Bound speculative work on a bad prefix and the number of active
+        // scratchpads, regardless of the input length or host pool size.
+        let mut run = Vec::with_capacity(8);
+        for h in headers.iter().take(8) {
+            let fields = h.fields();
+            if fields.parent_hash != previous || seed_height(fields.number) != seed
+                || self.contains(&fields.hash)
+                || headers[..run.len()].iter().any(|other| other.fields().hash == fields.hash)
+            {
+                break;
+            }
+            let Ok((required, total)) = self.extension(fields, height, time, work) else {
+                break;
+            };
+            run.push((h, required, total));
+            previous = fields.hash;
+            height = fields.number;
+            time = fields.timestamp;
+            work = total;
+            if time > now.saturating_add(self.params.future_drift) {
+                break;
+            }
+        }
+        if run.len() < 2 {
+            return Ok(false);
+        }
+        let key = self.key_block(&first.parent_hash, first.number).ok_or(ChainError::MissingKeyBlock)?;
+        let cache = self.seal_key(key);
+        // An indexed collect preserves positions. A later result cannot
+        // displace an earlier seal or clock failure, or change the chain.
+        let checked: Vec<_> = run.par_iter()
+            .map(|(h, required, _)| verify_seal(h.bytes, &required.to_be_bytes(), cache))
+            .collect();
+        for ((header, _, total), result) in run.into_iter().zip(checked) {
+            result.map_err(ChainError::Seal)?;
+            added.push(self.admit(header, total, now)?);
+        }
+        Ok(true)
+    }
+
+    fn extension(&self, fields: &HeaderFields, parent_number: u64, parent_time: u64, work: U256) -> Result<(U256, U256), ChainError> {
+        if parent_number.checked_add(1) != Some(fields.number) {
             return Err(ChainError::Number);
         }
-        if fields.timestamp <= parent.timestamp {
+        if fields.timestamp <= parent_time {
             return Err(ChainError::TimestampNotAfterParent);
         }
         if fields.timestamp >= TIMESTAMP_LIMIT {
@@ -596,11 +674,27 @@ impl HeaderChain {
         if U256::from_be_bytes(&fields.difficulty) != Some(required) {
             return Err(ChainError::Difficulty);
         }
-        let total_work = parent.total_work.checked_add(required).ok_or(ChainError::WorkOverflow)?;
+        let total_work = work.checked_add(required).ok_or(ChainError::WorkOverflow)?;
+        Ok((required, total_work))
+    }
+
+    fn add(&mut self, parsed: &ParsedHeader<'_>, now: u64, seal: bool) -> Result<Added, ChainError> {
+        let fields = parsed.fields();
+        if self.headers.contains_key(&fields.hash) {
+            return Ok(Added::AlreadyHeld);
+        }
+        let parent = self.headers.get(&fields.parent_hash).ok_or(ChainError::UnknownParent)?;
+        let (required, total_work) = self.extension(fields, parent.number, parent.timestamp, parent.total_work)?;
         if seal {
             let key = self.key_block(&fields.parent_hash, fields.number).ok_or(ChainError::MissingKeyBlock)?;
-            verify_seal(header, &required.to_be_bytes(), self.seal_key(key)).map_err(ChainError::Seal)?;
+            verify_seal(parsed.bytes, &required.to_be_bytes(), self.seal_key(key)).map_err(ChainError::Seal)?;
         }
+        self.admit(parsed, total_work, now)
+    }
+
+    fn admit(&mut self, parsed: &ParsedHeader<'_>, total_work: U256, now: u64) -> Result<Added, ChainError> {
+        let header = parsed.bytes;
+        let fields = parsed.fields();
         if fields.timestamp > now.saturating_add(self.params.future_drift) {
             return Err(ChainError::TooFarAhead);
         }

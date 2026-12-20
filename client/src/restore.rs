@@ -82,11 +82,13 @@
 
 mod coins;
 mod data;
+mod edge;
 mod history;
 mod paths;
 
 pub use coins::{CoinHistory, CoinHistoryError, CoinRecovery, CoinStatus, RecoveredCoin};
 pub use data::{DataHistoryError, DataRecovery, DataRestoreError, FoundData};
+pub use edge::CoinStateProof;
 
 use std::collections::{BTreeSet, VecDeque, vec_deque};
 use std::sync::OnceLock;

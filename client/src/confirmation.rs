@@ -50,6 +50,8 @@ pub enum ConfirmationError {
     Receipt(ReceiptError),
     /// Wrong transaction type, missing success, or a different log.
     Effect,
+    /// The parent state or the block's ordered coin appends do not verify.
+    CoinTree,
 }
 
 impl fmt::Display for ConfirmationError {
@@ -64,6 +66,7 @@ impl fmt::Display for ConfirmationError {
             Self::Funding(error) => return write!(f, "the payment differs from the request: {error}"),
             Self::Receipt(error) => return fmt::Display::fmt(error, f),
             Self::Effect => "the receipt does not confirm the intended action",
+            Self::CoinTree => "the coin tree update does not match the checked headers",
         };
         f.write_str(message)
     }

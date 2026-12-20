@@ -665,3 +665,126 @@ fn shorter_heavier_branch_replaces_exactly_the_indexed_suffix() {
     assert_eq!(chain.start_hash(), pin.hash());
     assert_eq!(chain.best_hash_at(1010), None);
 }
+
+fn checked_group(chain: &mut HeaderChain, bytes: &[Vec<u8>], now: u64) -> (Vec<Added>, Option<ChainError>) {
+    use ghost_client::header_chain::ParsedHeader;
+    let headers: Vec<_> = bytes.iter().map(|raw| ParsedHeader::parse(raw).unwrap()).collect();
+    #[cfg(feature = "parallel-headers")]
+    {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
+        pool.install(|| chain.add_parsed_headers(&headers, now))
+    }
+    #[cfg(not(feature = "parallel-headers"))]
+    chain.add_parsed_headers(&headers, now)
+}
+
+#[test]
+fn checked_group_agrees_with_serial_on_branch_changes_repeats_and_failures() {
+    let _one = one_chain();
+    let a = branch(&genesis(), 1, 3);
+    let b = branch(&a[0], 2, 5);
+    let mut serial = genesis_chain();
+    let mut grouped = genesis_chain();
+    let mut compare = |raw: Vec<Vec<u8>>, now, expected| {
+        let mut prefix = Vec::new();
+        let mut failure = None;
+        for bytes in &raw {
+            match serial.add_header(bytes, now) {
+                Ok(outcome) => prefix.push(outcome),
+                Err(error) => {
+                    failure = Some(error);
+                    break;
+                }
+            }
+        }
+        assert_eq!(failure, expected);
+        let result = checked_group(&mut grouped, &raw, now);
+        assert_eq!(result, (prefix, failure));
+        assert_eq!(grouped.best_hash(), serial.best_hash());
+        assert_eq!(grouped.best_total_work(), serial.best_total_work());
+        assert_eq!(grouped.cached_keys(), serial.cached_keys());
+        for bytes in &raw {
+            let id = keccak(bytes);
+            assert_eq!(grouped.header(&id), serial.header(&id));
+            assert_eq!(grouped.total_work(&id), serial.total_work(&id));
+            assert_eq!(grouped.confirmations(&id), serial.confirmations(&id));
+        }
+        for n in 0..=serial.best_height() {
+            assert_eq!(grouped.best_hash_at(n), serial.best_hash_at(n));
+        }
+        result.0
+    };
+    assert!(compare(vec![], LATER, None).is_empty());
+    let mut first: Vec<_> = a.iter().chain(&b[..3]).map(Draft::rlp).collect();
+    first.push(a[1].rlp());
+    assert_eq!(compare(first, LATER, None), vec![
+        Added::Extended, Added::Extended, Added::Extended, Added::SideBranch, Added::SideBranch,
+        Added::Reorganised { removed: 2, added: 3 }, Added::AlreadyHeld,
+    ]);
+
+    // The clock failure at b[4] precedes an unknown parent. Only b[3]
+    // enters, so on retry the chain reports it as held and admits b[4].
+    let unknown = Draft { parent: [0x78; 32], ..b[4].child(30) };
+    let last = vec![b[3].rlp(), b[4].rlp(), unknown.rlp()];
+    let early = b[4].timestamp - TEST_CHAIN.future_drift - 1;
+    assert_eq!(compare(last.clone(), early, Some(ChainError::TooFarAhead)), vec![Added::Extended]);
+    assert_eq!(compare(last, LATER, Some(ChainError::UnknownParent)), vec![Added::AlreadyHeld, Added::Extended]);
+
+    let c = branch(&b[4], 3, 4);
+    let mut bad = c[1].fields();
+    bad[13][0] = 1;
+    let bad = rlp_list(&bad);
+    let next = Draft { parent: keccak(&bad), ..c[2].clone() };
+    let err = ChainError::Seal(SealError::MixDigestNotZero);
+    let group = vec![c[0].rlp(), bad, next.rlp(), next.child(30).rlp()];
+    assert_eq!(compare(group, c[0].timestamp - TEST_CHAIN.future_drift, Some(err)), vec![Added::Extended]);
+    let difficulty = Draft { difficulty: 2, ..c[2].clone() };
+    let group = vec![c[1].rlp(), difficulty.rlp(), difficulty.child(30).rlp()];
+    assert_eq!(compare(group, LATER, Some(ChainError::Difficulty)), vec![Added::Extended]);
+    let early = Draft { timestamp: c[2].timestamp, ..c[3].clone() };
+    assert_eq!(compare(vec![c[2].rlp(), early.rlp()], LATER, Some(ChainError::TimestampNotAfterParent)),
+        vec![Added::Extended]);
+    let wrong = Draft { number: c[3].number + 2, ..c[3].clone() };
+    assert!(compare(vec![wrong.rlp(), wrong.child(30).rlp()], LATER, Some(ChainError::Number)).is_empty());
+}
+
+#[test]
+fn checked_group_changes_seed_on_the_competing_branch_before_it_wins() {
+    let _one = one_chain();
+    let (pin, start) = pinned(EPOCH_BLOCKS - 1, 0);
+    let mut chain = HeaderChain::from_pinned(start, TEST_CHAIN).unwrap();
+    let count = EPOCH_LAG as usize + 4;
+    let a = branch(&pin, 1, count - 1);
+    let b = branch(&pin, 2, count);
+    // Re-link the stored prefixes. The other branch is still heavier
+    // through the first two uses of b's new key.
+    for held in a.iter().chain(&b[..count - 5]) {
+        chain.add_saved_header(&held.rlp(), LATER).unwrap();
+    }
+    assert_eq!(chain.best_hash_at(EPOCH_BLOCKS), Some(a[0].hash()));
+    let fresh: Vec<_> = b[count - 5..].iter().map(Draft::rlp).collect();
+    let (changes, failure) = checked_group(&mut chain, &fresh, LATER);
+    assert_eq!(failure, None);
+    assert_eq!(changes[..4], [Added::SideBranch; 4]);
+    assert_eq!(changes[4], Added::Reorganised { removed: count as u64 - 1, added: count as u64 });
+    assert_eq!(chain.cached_keys(), vec![b[0].hash(), PINNED_GENESIS_HASH]);
+    assert_eq!(chain.best_hash(), b.last().unwrap().hash());
+    assert_eq!(chain.best_hash_at(EPOCH_BLOCKS), Some(b[0].hash()));
+}
+
+#[test]
+fn checked_group_never_admits_children_without_a_key_or_enough_work_space() {
+    let _one = one_chain();
+    let (pin, mut start) = pinned(1200, 0);
+    let fresh: Vec<_> = branch(&pin, 1, 2).iter().map(Draft::rlp).collect();
+    let genesis_work = start.total_work;
+    start.total_work = U256::MAX;
+    for error in [ChainError::WorkOverflow, ChainError::MissingKeyBlock] {
+        let mut chain = HeaderChain::from_pinned(start.clone(), TEST_CHAIN).unwrap();
+        assert_eq!(checked_group(&mut chain, &fresh, LATER), (vec![], Some(error)));
+        assert_eq!(chain.cache_count(), 0);
+        assert_eq!(chain.best_hash(), pin.hash());
+        start.total_work = genesis_work;
+        start.key_blocks.clear();
+    }
+}

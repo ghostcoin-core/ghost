@@ -76,9 +76,10 @@
 //! data only, never a key or a seed, and live as long as the module (the
 //! records until the chain is started again).
 //!
-//! The page's worker makes every call, so the `static mut` state below is
-//! never touched concurrently: the prover threads of the threaded build
-//! (`threads` below) run only the proofs crate's parallel work.
+//! Only the page's worker calls the exports that access `static mut`.
+//! Other pool threads work on proofs or on read-only header bytes and
+//! the immutable seal cache. They never call these exports and their
+//! work joins before the main worker mutates the chain or input buffer.
 
 #![allow(static_mut_refs)]
 
@@ -93,7 +94,7 @@ use ghost_client::restore::{CoinPrefixes, scan_coin_notes};
 use ghost_client::seal::receipt_header;
 use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, TREE_DEPTH};
 use ghost_client::{
-    Amount, Capsule, CheckedBlock, CoinAction, Commitment, HeaderRoot, Marker, NOTE_BYTES, NoteContents, OwnedCoin, PhantomKey,
+    Amount, Capsule, CheckedBlock, CoinAction, CoinStateProof, Commitment, HeaderRoot, Marker, NOTE_BYTES, NoteContents, OwnedCoin, PhantomKey,
     REVEAL_TX_TYPE, REVEAL_VERSION, ReceiptError, RevealTerms, Rule, SALT_BYTES, SALTED_COMMIT_DATA_BYTES,
     SALTED_COMMIT_FORMAT_VERSION, Salt, TreeLeaf, TreeStateChoice, check_block_receipts,
     choose_tree_state, claim_to_new_key, encrypt_note, partial_reveal, receipts_root,
@@ -1361,7 +1362,7 @@ pub extern "C" fn ghost_chain_start(ptr: *const u8, len: usize) -> u32 {
 /// reorganisations (8).
 #[unsafe(no_mangle)]
 pub extern "C" fn ghost_chain_add(ptr: *const u8, len: usize) -> u32 {
-    add_headers(ptr, len, HeaderChain::add_parsed_header)
+    add_headers(ptr, len, HeaderChain::add_parsed_headers)
 }
 
 /// Adds headers the page checked in full in an earlier session and read back
@@ -1370,13 +1371,28 @@ pub extern "C" fn ghost_chain_add(ptr: *const u8, len: usize) -> u32 {
 /// [`ghost_chain_add`]'s.
 #[unsafe(no_mangle)]
 pub extern "C" fn ghost_chain_add_saved(ptr: *const u8, len: usize) -> u32 {
-    add_headers(ptr, len, HeaderChain::add_saved_parsed_header)
+    add_headers(ptr, len, |chain, headers, now| {
+        let mut added = Vec::new();
+        for header in headers {
+            match chain.add_saved_parsed_header(header, now) {
+                Ok(outcome) => added.push(outcome),
+                Err(error) => return (added, Some(error)),
+            }
+        }
+        (added, None)
+    })
+}
+
+fn claimed_header<'a>(input: &mut Input<'a>) -> Result<([u8; 32], &'a [u8]), String> {
+    let claimed = input.array()?;
+    let n = input.count()?;
+    Ok((claimed, input.take(n)?))
 }
 
 fn add_headers(
     ptr: *const u8,
     len: usize,
-    add: fn(&mut HeaderChain, &ParsedHeader<'_>, u64) -> Result<Added, ChainError>,
+    add: fn(&mut HeaderChain, &[ParsedHeader<'_>], u64) -> (Vec<Added>, Option<ChainError>),
 ) -> u32 {
     run(ptr, len, |input| {
         let now = input.u64()?;
@@ -1385,42 +1401,52 @@ fn add_headers(
         let mut adopted = 0u32;
         let mut refused = None;
         let mut removed = 0u64;
-        for _ in 0..count {
-            let claimed = input.array::<32>()?;
-            let n = input.count()?;
-            let header = input.take(n)?;
-            let parsed = match ParsedHeader::parse(header) {
-                Ok(parsed) => parsed,
-                Err(e) => {
-                    refused = Some((0, REFUSED_CHECK, ChainError::Header(e).to_string()));
+        let mut headers = Vec::with_capacity(8);
+        while (adopted as usize) < count {
+            headers.clear();
+            // Look ahead only in this small group. A decoding or framing
+            // error must not mask an earlier failure of a seal or chain rule.
+            let mut truncated = None;
+            for _ in 0..(count - adopted as usize).min(8) {
+                let (claimed, header) = match claimed_header(input) {
+                    Ok(pair) => pair,
+                    Err(e) => {
+                        truncated = Some(e);
+                        break;
+                    }
+                };
+                let parsed = match ParsedHeader::parse(header) {
+                    Ok(parsed) => parsed,
+                    Err(e) => {
+                        refused = Some((0, REFUSED_CHECK, ChainError::Header(e).to_string()));
+                        break;
+                    }
+                };
+                let fields = parsed.fields();
+                if fields.hash != claimed {
+                    refused = Some((fields.number, REFUSED_HASH, String::from("the header does not hash to the block hash returned")));
                     break;
                 }
-            };
-            let fields = parsed.fields();
-            if fields.hash != claimed {
-                refused = Some((fields.number, REFUSED_HASH, String::from("the header does not hash to the block hash returned")));
+                headers.push(parsed);
+            }
+            let (accepted, failure) = add(chain, &headers, now);
+            if let Some(e) = failure {
+                let why = if e == ChainError::TooFarAhead { REFUSED_AHEAD } else { REFUSED_CHECK };
+                refused = Some((headers[accepted.len()].fields().number, why, e.to_string()));
+            }
+            for outcome in accepted {
+                if let Added::Reorganised { removed: gone, .. } = outcome {
+                    removed += gone;
+                }
+                adopted += 1;
+            }
+            if refused.is_some() {
+                input.rest();
                 break;
             }
-            match add(chain, &parsed, now) {
-                Ok(added) => {
-                    if let Added::Reorganised { removed: gone, .. } = added {
-                        removed += gone;
-                    }
-                    adopted += 1;
-                }
-                Err(ChainError::TooFarAhead) => {
-                    refused = Some((fields.number, REFUSED_AHEAD, ChainError::TooFarAhead.to_string()));
-                    break;
-                }
-                Err(e) => {
-                    refused = Some((fields.number, REFUSED_CHECK, e.to_string()));
-                    break;
-                }
+            if let Some(e) = truncated {
+                return Err(e);
             }
-        }
-        if refused.is_some() {
-            // The headers after the refused one are not read.
-            input.rest();
         }
         let mut out = adopted.to_be_bytes().to_vec();
         match refused {
@@ -1491,11 +1517,45 @@ fn byte_strings_up_to<'a>(input: &mut Input<'a>, limit: usize) -> Result<Vec<&'a
     Ok(out)
 }
 
+// A counted account proof followed by all 36 counted slot proofs, each
+// with at most one hashed node per nibble and a terminal leaf.
+fn coin_paths<'a>(input: &mut Input<'a>) -> Result<(Vec<&'a [u8]>, Vec<Vec<&'a [u8]>>), String> {
+    let account = byte_strings_up_to(input, 65)?;
+    let slots = (0..36).map(|_| byte_strings_up_to(input, 65)).collect::<Result<_, _>>()?;
+    Ok((account, slots))
+}
+
+/// Compare all cumulative coin roots with their initial values at an
+/// exact selected header. Input is height (8) and block hash (32).
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_pristine_coins(ptr: *const u8, len: usize) -> u32 {
+    run(ptr, len, |input| {
+        let empty = chain()?.pristine_coins(input.u64()?, input.array()?).map_err(|e| e.to_string())?;
+        Ok(vec![u8::from(empty)])
+    })
+}
+
+/// Authenticate the public coin frontier against the indicated selected
+/// header. Input is height (8), block hash (32) and coin account and slot
+/// paths. Output is the checked tree index and count (8 each).
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_coin_state(ptr: *const u8, len: usize) -> u32 {
+    run(ptr, len, |input| {
+        let height = input.u64()?;
+        let hash = input.array()?;
+        let (account, slots) = coin_paths(input)?;
+        let proof = CoinStateProof { account: &account, slots: &slots };
+        let (tree, count) = proof.check(chain()?, height, hash).map_err(|e| e.to_string())?;
+        Ok([tree.to_be_bytes(), count.to_be_bytes()].concat())
+    })
+}
+
 /// Confirm a locally approved coin action on the page's selected chain.
 /// Input is the network id (8), genesis, expected transaction hash and
 /// commitment (32 each), height (8), block hash (32), then two counted
-/// lists of length-prefixed bytes in block order. Return the tree and
-/// position from the authenticated receipt (4 each).
+/// lists of length-prefixed bytes in block order. With the parent paths
+/// appended, also check the complete coin tree transition and report that
+/// check in the output. Both formats start with tree and position (4 each).
 #[unsafe(no_mangle)]
 pub extern "C" fn ghost_confirm_coin(ptr: *const u8, len: usize) -> u32 {
     run(ptr, len, |input| {
@@ -1509,9 +1569,20 @@ pub extern "C" fn ghost_confirm_coin(ptr: *const u8, len: usize) -> u32 {
         let hash = input.array()?;
         let transactions = byte_strings_up_to(input, 4096)?;
         let receipts = byte_strings_up_to(input, 4096)?;
-        let append = action.confirm(chain()?, height, hash, &transactions, &receipts)
-            .map_err(|err| format!("the transaction is not confirmed in block {height}: {err}"))?;
-        Ok([append.tree_index.to_be_bytes(), append.position.to_be_bytes()].concat())
+        let with_state = input.at < input.bytes.len();
+        let checked = if with_state {
+            let (account, slots) = coin_paths(input)?;
+            let proof = CoinStateProof { account: &account, slots: &slots };
+            action.confirm_with_state(chain()?, height, hash, &transactions, &receipts, &proof)
+        } else {
+            action.confirm(chain()?, height, hash, &transactions, &receipts)
+        };
+        let append = checked.map_err(|err| format!("the transaction is not confirmed in block {height}: {err}"))?;
+        let mut out = [append.tree_index.to_be_bytes(), append.position.to_be_bytes()].concat();
+        if with_state {
+            out.push(1);
+        }
+        Ok(out)
     })
 }
 
@@ -2351,8 +2422,8 @@ mod poseidon2_reveal {
 
 /// The threaded build (feature `threads`, built by `../build.sh` with the
 /// nightly toolchain, `+atomics,+bulk-memory,+mutable-globals` and a shared,
-/// imported memory): the proofs crate's `parallel` feature over a rayon pool
-/// whose threads are Web Workers the page starts (`../src/threads.mjs`).
+/// imported memory) uses a rayon pool for proving and seal verification.
+/// Its threads are Web Workers the page starts (`../src/threads.mjs`).
 ///
 /// The worker that calls the exports joins the pool as thread 0. For every
 /// other thread the page has already started a Web Worker on the same module
