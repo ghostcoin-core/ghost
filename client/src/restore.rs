@@ -67,10 +67,8 @@
 //!
 //! The roots both read are header fields 16, 19, 21 and 22 (`coinTreeRoot`,
 //! `coinLookupRoot`, `coinMarkerRoot`, `lookupDigest`) of decision 0004's
-//! 23-item header, which the client's header decoder ([`crate::seal`])
-//! takes; the caller's [`ReadHeaderRoots`] reads them. They are always read
-//! from the bytes of a header the proof checked, never taken from a server
-//! beside it.
+//! 23-item header. Both read them from the checked tail of [`ProvenChain`]
+//! through the seal decoder. No caller supplies replacement roots.
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -405,25 +403,12 @@ pub struct HeaderRoots {
     pub lookup_digest: [u8; 32],
 }
 
-/// Reads [`HeaderRoots`] from a header's own bytes; `None` when the header
-/// does not carry them. See "Header roots" in the module documentation.
-pub trait ReadHeaderRoots {
-    /// The roots `header` carries.
-    fn header_roots(&self, header: &[u8]) -> Option<HeaderRoots>;
-}
-
-impl<F> ReadHeaderRoots for F
-where
-    F: Fn(&[u8]) -> Option<HeaderRoots>,
-{
-    fn header_roots(&self, header: &[u8]) -> Option<HeaderRoots> {
-        self(header)
+impl ProvenChain {
+    /// Recovery roots of a checked tail header. The parent just before
+    /// the tail has a linked hash but no authenticated header bytes here.
+    pub fn recovery_roots_at(&self, height: u64) -> Option<HeaderRoots> {
+        crate::seal::recovery_roots(self.header_at(height)?).ok()
     }
-}
-
-/// The roots of the tail header at `height`, read from its bytes.
-fn roots_at(proof: &ProvenChain, height: u64, reader: &(impl ReadHeaderRoots + ?Sized)) -> Option<HeaderRoots> {
-    proof.header_at(height).and_then(|header| reader.header_roots(header))
 }
 
 // ---------------------------------------------------------------------------
@@ -494,7 +479,7 @@ pub enum KeepUpError {
         /// The height the answer gave.
         height: u64,
     },
-    /// The header at `height` carries no roots the reader can read.
+    /// The header at `height` carries no readable roots.
     Roots {
         /// The header's height.
         height: u64,
@@ -535,7 +520,7 @@ impl std::error::Error for KeepUpError {}
 /// later header proof, without a restore.
 ///
 /// The answer's snapshot header must be a tail header of `proof`; its roots
-/// are read from its bytes by `reader`. The marker witness must be a
+/// are read directly from its checked bytes. The marker witness must be a
 /// membership witness (spent, with the leaf the spend appended) or an
 /// absence witness (unspent) of `marker` under the snapshot's
 /// `coinMarkerRoot`. An unspent marker is then looked for in the list of
@@ -547,13 +532,12 @@ pub fn check_keep_up(
     marker: &Marker,
     proof: &ProvenChain,
     answer: &KeepUpAnswer,
-    reader: &(impl ReadHeaderRoots + ?Sized),
 ) -> Result<KeepUp, KeepUpError> {
     let snapshot = answer.snapshot_height;
     if proof.header_at(snapshot).is_none() {
         return Err(KeepUpError::SnapshotNotInTail { height: snapshot });
     }
-    let roots = roots_at(proof, snapshot, reader).ok_or(KeepUpError::Roots { height: snapshot })?;
+    let roots = proof.recovery_roots_at(snapshot).ok_or(KeepUpError::Roots { height: snapshot })?;
     let expected = proof.tip_height() - snapshot;
     if answer.later_blocks.len() as u64 != expected {
         return Err(KeepUpError::LaterBlocks {
@@ -563,7 +547,7 @@ pub fn check_keep_up(
     }
     // Every later list is checked before any is read.
     for (height, list) in (snapshot + 1..).zip(&answer.later_blocks) {
-        let later = roots_at(proof, height, reader).ok_or(KeepUpError::Roots { height })?;
+        let later = proof.recovery_roots_at(height).ok_or(KeepUpError::Roots { height })?;
         if !crate::lookup::check_lookup_digest(list, &later.lookup_digest) {
             return Err(KeepUpError::LookupDigest { height });
         }
@@ -909,7 +893,7 @@ impl Trees {
 
 /// Append provisionally without copying both complete indexes on every
 /// extension. The fixed-size coin frontier and two lengths suffice to undo
-/// even a partially applied block. A reader that unwinds also rolls back.
+/// even a partially applied block. Unwinding also rolls back.
 struct Extension<'a> {
     trees: &'a mut Trees,
     index_len: u64,
@@ -1055,13 +1039,12 @@ impl CanonicalTrees {
     /// Each block must be the proof's header at its height, its list the one
     /// its header's `lookupDigest` commits to, and the trees rebuilt with it
     /// must reach its header's coin tree root, `coinLookupRoot` and
-    /// `coinMarkerRoot`, all read by `reader` from the header's bytes. On
+    /// `coinMarkerRoot`, all read from the checked header. On
     /// any refusal nothing changes.
     pub fn follow(
         &mut self,
         proof: &ProvenChain,
         blocks: &[CanonicalBlock],
-        reader: &(impl ReadHeaderRoots + ?Sized),
     ) -> Result<Followed, CanonicalError> {
         let tip = self.tip_height();
         let low = self.checkpoint_height.max(proof.linked_from());
@@ -1128,7 +1111,7 @@ impl CanonicalTrees {
             if proof.hash_at(height) != Some(block.hash) {
                 return Err(CanonicalError::BlockHash { height });
             }
-            let roots = roots_at(proof, height, reader).ok_or(CanonicalError::Roots { height })?;
+            let roots = proof.recovery_roots_at(height).ok_or(CanonicalError::Roots { height })?;
             if !crate::lookup::check_lookup_digest(&block.list, &roots.lookup_digest) {
                 return Err(CanonicalError::LookupDigest { height });
             }

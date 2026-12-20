@@ -174,24 +174,28 @@ fn decode(bytes: &[u8]) -> Result<Decoded, HeaderError> {
         return Err(HeaderError::NonCanonicalRlp);
     }
     let end = header.checked_add(len).filter(|&end| end <= bytes.len()).ok_or(HeaderError::NonCanonicalRlp)?;
-    let mut items = Vec::new();
+    // Keep only the fixed layout, even when a list carries extra items.
+    // Finish validating the RLP before reporting a count error, as before.
+    let mut fields = [(0, 0); HEADER_FIELDS];
+    let mut count = 0;
     let mut at = header;
     let mut nested = false;
     while at < end {
         let (is_list, item_header, item_len) = prefix(bytes, at)?;
         let (start, next) = item_span(at, item_header, item_len, end).ok_or(HeaderError::NonCanonicalRlp)?;
         nested |= is_list;
-        items.push((start, item_len));
+        if let Some(field) = fields.get_mut(count) {
+            *field = (start, item_len);
+        }
+        count += 1;
         at = next;
     }
     if end != bytes.len() {
         return Err(HeaderError::TrailingBytes);
     }
-    if nested || items.len() != HEADER_FIELDS {
+    if nested || count != HEADER_FIELDS {
         return Err(HeaderError::ItemCount);
     }
-    let mut fields = [(0, 0); HEADER_FIELDS];
-    fields.copy_from_slice(&items);
     for (&(_, len), rule) in fields.iter().zip(FIELDS) {
         match rule {
             Field::Fixed(size) if len != size => return Err(HeaderError::FieldSize),
@@ -227,6 +231,19 @@ fn seal_hash_of(bytes: &[u8], decoded: &Decoded) -> [u8; 32] {
         copy[start..start + len].fill(0);
     }
     keccak256(&copy)
+}
+
+/// Read the recovery fields using the same layout and validation as the
+/// seal. The caller obtains the bytes from the checked chain's tail.
+pub(crate) fn recovery_roots(header: &[u8]) -> Result<crate::restore::HeaderRoots, HeaderError> {
+    let decoded = decode(header)?;
+    let field = |i| decoded.value(header, i).try_into().map_err(|_| HeaderError::FieldSize);
+    Ok(crate::restore::HeaderRoots {
+        coin_tree_root: field(16)?,
+        coin_lookup_root: field(19)?,
+        coin_marker_root: field(21)?,
+        lookup_digest: field(22)?,
+    })
 }
 
 /// The fields of a decoded header that link it into a chain.
@@ -397,6 +414,25 @@ mod tests {
     fn crafted_length_is_refused() {
         assert_eq!(header_fields(&crafted_header()).err(), Some(HeaderError::NonCanonicalRlp));
         assert!(matches!(seal_hash(&crafted_header()), Err(SealError::Header(HeaderError::NonCanonicalRlp))));
+    }
+
+    #[test]
+    fn recovery_and_seal_reject_extra_fields_with_the_same_error() {
+        // A canonical list of 4096 empty strings. Even the entries beyond
+        // the fixed layout must still be checked for encoding errors.
+        let mut header = vec![0xf9, 0x10, 0x00];
+        header.resize(3 + 4096, 0x80);
+        let check = |bytes: &[u8], error| {
+            assert_eq!(recovery_roots(bytes), Err(error));
+            assert_eq!(header_fields(bytes), Err(error));
+            assert_eq!(seal_hash(bytes), Err(SealError::Header(error)));
+        };
+        check(&header, HeaderError::ItemCount);
+        header.push(0);
+        check(&header, HeaderError::TrailingBytes);
+        header.pop();
+        *header.last_mut().unwrap() = 0x82;
+        check(&header, HeaderError::NonCanonicalRlp);
     }
 
     /// The same sums with 32-bit lengths: the claimed length plus the

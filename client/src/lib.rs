@@ -167,7 +167,7 @@ pub use receipts::{
 pub use restore::{
     check_keep_up, keep_up_holds, restore_coins, restore_coins_at, CanonicalBlock, CanonicalError, CanonicalTrees,
     Current, DiscardReason, DiscardedNote, Followed, FoundCoin, HeaderRoots, KeepUp, KeepUpAnswer, KeepUpError,
-    KeepUpStatus, MarkerStatus, ReadHeaderRoots, RestoreError, Restored, SpentAt, TreeLeaf, TreeRoot, MAX_TREE_LEAVES,
+    KeepUpStatus, MarkerStatus, RestoreError, Restored, SpentAt, TreeLeaf, TreeRoot, MAX_TREE_LEAVES,
     REORG_WINDOW,
 };
 pub use reveal::{
