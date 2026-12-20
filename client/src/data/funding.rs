@@ -16,6 +16,7 @@ pub const DATA_COMMIT_ENTRY: [u8; 20] = [
 impl PreparedDataCommit {
     /// Prepare the exact account transaction for this commitment, using
     /// the pinned node's intrinsic gas pricing and an empty access list.
+    /// For the holder's backup checks before payment, use [`Self::checked_funding`].
     /// This is a local check. The payer still needs a current nonce, funds,
     /// a scheme accepted at inclusion and a fee cap that covers the base fee.
     /// A signing service can submit the transaction as soon as it signs.

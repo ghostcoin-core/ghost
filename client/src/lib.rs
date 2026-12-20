@@ -151,8 +151,8 @@ pub use commit::{
 };
 pub use data::{
     BuiltDataReveal, DATA_COMMIT_ENTRY, DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE,
-    DataCopyError, DataError, DataFunding, DataFundingError, DataFundingTerms, DataHoldTerms, DataRevealTerms,
-    EncryptedDataCopy, IssuedDataHold, PreparedDataCommit, prepare_data_commit, prepare_data_with_copy,
+    DataBackupError, DataCopyError, DataError, DataFunding, DataFundingError, DataFundingTerms, DataHoldTerms,
+    DataRevealTerms, EncryptedDataCopy, IssuedDataHold, PreparedDataCommit, prepare_data_commit, prepare_data_with_copy,
 };
 pub use derive::{Blinding, DataKey, KeyBytes, NoteKey, RevealSecret, Secret};
 pub use funding::{CommitFunding, CommitFundingError, CommitFundingTerms};
