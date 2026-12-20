@@ -60,6 +60,9 @@ use crate::schedule::{Assignment, CarriedOutput, Execution, Ordering, PermSpec, 
 
 pub(crate) type F = BabyBear;
 
+#[cfg(test)]
+mod amount_check;
+
 // The ordering witness in the `BITS` of the marker row, as bit offsets. The
 // marker's 32 digest bytes come first, in the byte layout of a block, so
 // limb `j` of the digest is bytes `2j` (low) and `2j + 1` (high) of them.

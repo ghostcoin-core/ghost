@@ -39,6 +39,12 @@ All changes to `main` go through a pull request, and the CI jobs must pass.
 
 ## Security
 
+The [ordinary v2 reveal arithmetic check](proofs/verification/README.md)
+connects the evaluator's amount equations to a machine-checked proof.
+For a trace satisfying those rules, the input equals the payout plus the
+remaining balance and fee. The proof has a narrower scope than the node
+or the proof system as a whole.
+
 Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
 
 ## Licence
