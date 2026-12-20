@@ -7,6 +7,7 @@ import test from "node:test";
 import { concat, fromHex, toHex, word } from "../src/bytes.mjs";
 import { receiptBytes } from "../src/flow.mjs";
 import { HEADER_FIELDS, readHeader, rlpList, rlpString } from "../src/header.mjs";
+import { Ghost } from "../src/wasm.mjs";
 import { loadModule } from "./support/env.mjs";
 import { TEST_CHAIN_PARAMS } from "./support/fake-node.mjs";
 
@@ -347,6 +348,85 @@ test("restore reports the coin tree it was asked about and refuses nothing it co
   assert.equal(out.length, 4 + 8 + 32 + 4 + 4 + 32 + 32 + 1 + 17);
 });
 
+test("both scans keep the caller's bytes and return matches in input order with their spent status", () => {
+  const chainId = 7n;
+  const key = VECTOR_KEY;
+  const coins = [1, 2, 3].map((n) => ghost.commit({ chainId, key, amount: BigInt(n), seed: new Uint8Array(32).fill(n) }));
+  const entries = coins.map(({ commitment, payload }, i) => ({
+    position: [0xffffffff, 9, 0][i],
+    leaf: commitment,
+    note: payload.subarray(50, 430),
+    salt: payload.subarray(34, 50),
+  }));
+  const args = {
+    chainId, key, treeIndex: 3,
+    records: concat(entries.flatMap(({ leaf, note }) => [leaf, note])),
+    salts: entries.map(({ salt }) => salt),
+    markers: concat([coins[2].marker, coins[0].marker, coins[2].marker]),
+  };
+  const saved = structuredClone({ args, entries });
+  const found = ghost.restore(args);
+  assert.deepEqual(found.map((coin) => [coin.position, coin.amount, coin.spent]), [[0, 1n, true], [1, 2n, false], [2, 3n, true]]);
+  const expected = found.map((coin, i) => ({ ...coin, position: entries[i].position }));
+  assert.deepEqual(ghost.restoreAt({ ...args, entries: entries.values() }), expected);
+  assert.throws(() => ghost.restore({ ...args, key: OLD_KEY }), /not a valid Phantom Key/);
+  assert.throws(() => ghost.restoreAt({ ...args, entries, markers: args.markers.subarray(1) }), /records of 32/);
+  assert.deepEqual({ args, entries }, saved);
+  assert.deepEqual(ghost.restoreAt({ ...args, entries }), expected);
+});
+
+test("a bad final salt, overflowing count, truncation or trailing byte refuses the entire scan", () => {
+  const prefix = [u64(7n), u32(0), text(VECTOR_KEY)];
+  const coin = ghost.commit({ chainId: 7n, key: VECTOR_KEY, amount: 1n, seed: new Uint8Array(32) });
+  const leaf = concat([coin.commitment, coin.payload.subarray(50, 430)]);
+  const salt = concat([Uint8Array.of(1), coin.payload.subarray(34, 50)]);
+  const badSalt = Uint8Array.of(2, ...new Uint8Array(16));
+  for (const name of ["ghost_restore", "ghost_restore_at"]) {
+    const scan = (last) => concat([
+      ...prefix, u32(2),
+      ...(name === "ghost_restore" ? [leaf, leaf, u32(2), salt, last] : [u32(0), leaf, salt, u32(1), leaf, last]),
+      u32(0),
+    ]);
+    const ok = scan(salt);
+    for (const [bytes, reason] of [
+      [concat([...prefix, u32(0xffffffff)]), /input is too long/],
+      [scan(badSalt), /unknown salt kind/],
+      [ok.slice(0, -1), /input is too short/],
+      [concat([ok, Uint8Array.of(0)]), /bytes left over/],
+    ]) {
+      assert.throws(() => ghost.call(name, bytes), reason);
+      assert.ok(bytes.every((byte) => byte === 0));
+    }
+    assert.deepEqual(ghost.call(name, ok).slice(0, 4), u32(2));
+  }
+});
+
+test("temporary key bytes are cleared on allocation or module failure", () => {
+  const memory = new WebAssembly.Memory({ initial: 1 });
+  const raw = text(VECTOR_KEY);
+  const fail = new Ghost({ ghost_alloc() { throw new Error("allocation failed"); } });
+  assert.throws(() => fail.call("ghost_restore", raw), /allocation failed/);
+  assert.ok(raw.every((byte) => byte === 0));
+  let freed = false;
+  const broken = new Ghost({
+    memory,
+    ghost_alloc: () => 8,
+    ghost_restore(ptr, len) {
+      assert.ok(new Uint8Array(memory.buffer, ptr, len).some((b) => b !== 0));
+      memory.grow(1);
+      throw new Error("scan stopped");
+    },
+    ghost_free(ptr, len) {
+      assert.ok(new Uint8Array(memory.buffer, ptr, len).every((b) => b === 0));
+      freed = true;
+    },
+  });
+  const records = new Uint8Array(412).fill(7);
+  assert.throws(() => broken.restore({ chainId: 7n, key: VECTOR_KEY, records, markers: new Uint8Array(0) }), /scan stopped/);
+  assert.ok(freed);
+  assert.ok(records.every((byte) => byte === 7));
+});
+
 test("keys: new keys are 24 words, typed keys are checked, errors hold no word or digit", () => {
   const key = ghost.newKey(crypto.getRandomValues(new Uint8Array(32)));
   assert.match(key, /^[a-z]+( [a-z]+){23}$/);
@@ -497,6 +577,7 @@ test("block receipts check against their header's receiptsRoot, and the leaves, 
     { header: c.block, receipts: c.receipts },
   ]);
   const scan = { hashes: c.hashes, fromGenesis: true, start: 0, records: c.records, salts: c.salts, markerBlocks: 2, markers: c.marker };
+  const saved = structuredClone(scan);
   ghost.receiptsCheck(scan);
 
   // A receipt dropped, reordered or changed gives another root.
@@ -506,6 +587,10 @@ test("block receipts check against their header's receiptsRoot, and the leaves, 
 
   const changed = (bytes, at) => Uint8Array.from(bytes, (b, i) => (i === at ? b ^ 1 : b));
   const refusals = [
+    [{ hashes: [c.hashes[0].slice(0, 31), concat([c.hashes[0].slice(31), c.hashes[1]])] }, /block hash is 32 bytes/],
+    [{ markerBlocks: 2 ** 32 + 2 }, /32-bit/],
+    [{ start: 2 ** 32 }, /32-bit/],
+    [{ salts: null }, /one salt/],
     [{ records: changed(c.records, 100) }, /the note at position 0 differs from its receipt/],
     [{ records: changed(c.records, 400) }, /the note at position 0 differs from its receipt/],
     [{ records: changed(c.records, RECORD + 5) }, /the leaf at position 1 differs from its receipt/],
@@ -527,6 +612,8 @@ test("block receipts check against their header's receiptsRoot, and the leaves, 
     [{ hashes: [] }, /do not cover the scan/],
   ];
   for (const [change, refusal] of refusals) assert.throws(() => ghost.receiptsCheck({ ...scan, ...change }), refusal, String(refusal));
+  assert.deepEqual(scan, saved);
+  ghost.receiptsCheck(scan);
 
   // From a pinned block 1 with one leaf before it: the run starts at
   // position 1, and the markers before the start are not the receipts' to
@@ -535,4 +622,14 @@ test("block receipts check against their header's receiptsRoot, and the leaves, 
   ghost.receiptsCheck({ ...pinned, markers: concat([new Uint8Array(32).fill(9), c.marker]) });
   assert.throws(() => ghost.receiptsCheck({ ...pinned, markers: new Uint8Array(0) }), /spent marker 0 is missing/);
   assert.throws(() => ghost.receiptsCheck({ ...pinned, markers: concat([c.marker, new Uint8Array(32)]) }), /differs from its receipt/);
+});
+
+test("receipt block numbers cannot wrap from the last possible height to zero", () => {
+  const make = (number, parentHash) => readHeader({ ...BLOCK_ONE, number, parentHash, receiptsRoot: EMPTY_TRIE }).rlp;
+  const last = make("0xffffffffffffffff", toHex(new Uint8Array(32)));
+  const first = make("0x0", toHex(ghost.keccak256(last)));
+  ghost.receiptsAdd([last, first].map((header) => ({ header, receipts: [] })));
+  const hashes = [last, first].map((header) => ghost.keccak256(header));
+  const scan = { hashes, fromGenesis: false, start: 0, records: new Uint8Array(0), salts: [], markerBlocks: 2, markers: new Uint8Array(0) };
+  assert.throws(() => ghost.receiptsCheck(scan), /does not follow/);
 });
