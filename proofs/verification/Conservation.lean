@@ -130,6 +130,12 @@ private theorem decode (h : Satisfies p t) {r b : Nat}
       rw [h.stable i (by omega) _ (by omega) (by omega), ih (by omega)]
   exact ((stable r (Nat.le_refl r)).symm.trans eq.symm)
 
+-- The same bytes enter the two commitment messages in the statement.
+theorem amountBytes (h : Satisfies p t) :
+    (∀ i < 32, hidden t 120 i < 256) ∧ (∀ i < 32, hidden t 984 i < 256) :=
+  ⟨(decode h (by decide) (by decide) (by decide) h.input).1.2,
+   (decode h (by decide) (by decide) (by decide) h.rest).1.2⟩
+
 def carry (v : Word) (j : Nat) : Nat :=
   if j = 0 ∨ j = 6 then 0
   else v (3814 + 2 * (j - 1)) + (v (3815 + 2 * (j - 1)) + v (3815 + 2 * (j - 1)))
@@ -235,6 +241,7 @@ theorem emptyCannotPay {paid fees left : Nat} (h : Sequence 0 paid fees left) :
   have eq := sequenceConservation h
   omega
 
+#print axioms amountBytes
 #print axioms conservation
 #print axioms sequenceConservation
 #print axioms emptyCannotPay

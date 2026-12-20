@@ -89,6 +89,15 @@ private theorem recordedBound {p s events wins final}
       rw [if_neg eq] at update
       omega
 
+theorem recordedOccupied {p s events wins final} (trace : Recorded p s events wins final)
+    (seen : p ∈ wins.map Spend.slot) : final p ≠ 0 := by
+  have bound := recordedBound trace
+  have pos := List.count_pos_iff.mpr seen
+  intro empty
+  unfold used at bound
+  rw [if_pos empty] at bound
+  omega
+
 theorem recordedOnce {p s events wins final} (trace : Recorded p s events wins final) :
     used s p + (wins.map Spend.slot).count p ≤ 1 := by
   apply Nat.le_trans (recordedBound trace)
@@ -189,6 +198,7 @@ theorem separateAccounts (m : Word) (valid : m ≠ 0) :
 
 end Ghost.Spend
 
+#print axioms Ghost.Spend.recordedOccupied
 #print axioms Ghost.Spend.recordedOnce
 #print axioms Ghost.Spend.accounting
 #print axioms Ghost.Spend.spendOnce

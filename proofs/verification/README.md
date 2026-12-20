@@ -2,7 +2,9 @@
 
 [Amount conservation](#what-an-ordinary-coin-reveal-can-pay) and
 [one use per marker](#one-successful-use-per-marker-on-a-branch) address
-different properties of the same spend.
+different properties of the same spend. The [opening check](openings.md)
+connects those results to the original bearer input, its successor and
+the different effects of release and revocation.
 
 ## What an ordinary coin reveal can pay
 
@@ -121,12 +123,13 @@ scripts/check-spend-once.sh
 The script fetches the public node revision in
 [NODE_COMMIT](../../webapp/test/e2e/NODE_COMMIT). To work offline, pass
 the root of that node source tree as the only argument. In both modes the script checks
-the project’s revision pin and the four source file digests. It parses node
+the project’s revision pin and the selected source file digests. It parses node
 source as data and does not build or start a node. It also compares the current envelope and gas constants byte for byte with
 the pinned node's RP-24 fixture. The historical worksheet is checked with
 its original inputs. Run `scripts/ci-gate.sh required-files` to repeat
 the specification, reference-vector, consensus and genesis checks.
-The `reveal-conservation` job checks both proofs.
+The `reveal-conservation` job checks these results and the extended
+[opening proof](openings.md).
 
 ### Exercise the verifier interfaces
 
@@ -174,7 +177,7 @@ other writes and intervening operations cannot clear a nonzero value
 at the slot being tracked. This includes later writes by the indexed set.
 That storage property and transaction atomicity are assumptions.
 
-The result is about the same marker. It does not establish that every
+This base result is about the same marker. It does not establish that every
 possible proof about a particular input has that marker. It does not
 verify the proof system, the full node, the policy or bundle paths, or
 the choice of branch. A reorganization can replace a winning history
