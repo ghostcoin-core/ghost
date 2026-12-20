@@ -1871,6 +1871,14 @@ export function createFlow({
       throw new Error(`the receipt names block ${receipt.blockNumber}, which was in the chain before the transaction was sent`);
     }
     if (receipt.blockNumber > top) {
+      // A node can serve the receipt of a new block before it serves the
+      // updated tip. Give that one-block gap one poll, within the existing
+      // reread budget. Recheck both replies and the actual leaf as usual.
+      if (reread === 0 && receipt.blockNumber === top + 1) {
+        await sleep(pollMs);
+        const again = await receiptOf(hash);
+        if (again) return waitSettled(hash, commitment, sentAfter, again, reread + 1);
+      }
       throw new Error(`the receipt names block ${receipt.blockNumber}, not a block of the chain`);
     }
     const needed = receipt.blockNumber + CONFIRMATIONS - 1;

@@ -95,6 +95,76 @@ test("the done depth is the transaction's own block", () => {
   assert.equal(CONFIRMATIONS, 1);
 });
 
+// The receipt and the chain height come from separate reads. Return the
+// preceding height just once, or keep the two replies inconsistent.
+for (const [scenario, refusal] of [
+  ["caught up", null],
+  ["still behind", /not a block of the chain/],
+  ["receipt disappeared", /not a block of the chain/],
+  ["another transaction", /receipt of another transaction/],
+  ["failed transaction", /failed in its block/],
+  ["old block", /before the transaction was sent/],
+  ["block without this commitment", /has not settled/],
+  ["two blocks ahead", /not a block of the chain/],
+]) {
+  test(`a receipt ahead of the checked tip gets at most one read-only retry: ${scenario}`, async () => {
+    let height = null;
+    let stale = 0;
+    const reads = [];
+    const { node, flow, chain, snapshots, done } = await setUp({
+      fetch: async (url, init) => {
+        const call = JSON.parse(init.body);
+        const response = await globalThis.fetch(url, init);
+        if (call.method === "eth_getTransactionReceipt") {
+          const reply = await response.json();
+          reads.push(call.params[0]);
+          if (reads.length === 1) {
+            height = Number(BigInt(reply.result.blockNumber));
+            if (scenario === "two blocks ahead") reply.result.blockNumber = `0x${(height + 1).toString(16)}`;
+          } else {
+            if (scenario === "receipt disappeared") reply.result = null;
+            if (scenario === "another transaction") reply.result.transactionHash = "0x" + "00".repeat(32);
+            if (scenario === "failed transaction") reply.result.status = "0x0";
+            if (scenario === "old block") reply.result.blockNumber = "0x1";
+            if (scenario === "block without this commitment") {
+              reply.result.blockNumber = `0x${node.mine().toString(16)}`;
+              delete reply.result.blockHash;
+            }
+          }
+          return Response.json(reply);
+        }
+        if (height !== null && call.method === "eth_blockNumber" && (!stale || scenario === "still behind")) {
+          stale++;
+          const reply = await response.json();
+          reply.result = `0x${(height - 1).toString(16)}`;
+          return Response.json(reply);
+        }
+        return response;
+      },
+    });
+    try {
+      chain.mining = false;
+      if (refusal) {
+        await assert.rejects(vanish(flow, "1"), refusal);
+        assert.equal(flow.state.vanish.stage, "sent");
+        assert.equal(firstAt(snapshots, "vanish", "done"), undefined);
+      } else {
+        await vanish(flow, "1");
+        assert.equal(flow.state.vanish.stage, "done");
+        assert.equal(flow.state.vanish.block, height);
+        assert.equal(node.tip(), height, "no extra block needed");
+      }
+      assert.equal(stale, scenario === "still behind" ? 2 : 1);
+      const hash = flow.state.vanish.txHash;
+      assert.deepEqual(reads, scenario === "two blocks ahead" ? [hash] : [hash, hash]);
+      assert.equal(node.requests.filter((r) => r.method === "eth_sendRawTransaction").length, 1);
+      assert.equal(node.accountTxs.length, 1);
+    } finally {
+      await done();
+    }
+  });
+}
+
 test("Vanish, a reveal and a claim show Sent when the node takes them and Done at the first block", async () => {
   const { node, flow, snapshots, done } = await setUp();
   try {
