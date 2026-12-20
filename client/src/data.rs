@@ -1,4 +1,4 @@
-//! Preparing a data commitment and authorizing its one-time use (spec 04).
+//! Preparing, holding and using a data commitment (spec 04).
 //!
 //! Keep the key from [`prepare_data_commit`] private. Send only the public
 //! payload and reserve to the data commit entry. After settlement, recover
@@ -11,17 +11,25 @@
 //! checks both the copy and its correspondence to the commitment before
 //! returning any content. The chain stores neither the file nor its location.
 //!
-//! Both actions publish the content fingerprint. Anyone with a candidate
+//! A verifier calls [`ProvenChain::issue_data_hold`], keeps the issued
+//! challenge and shares its public parameters and context. The holder uses
+//! [`FoundData::prove_data_hold`] and returns just the proof. The verifier
+//! calls [`IssuedDataHold::verify`] on its own challenge. This is off chain
+//! and can be repeated with fresh challenges without spending.
+//!
+//! A reveal or revocation publishes the content fingerprint. Anyone with a candidate
 //! file can compare it. Neither action sends the file or its decryption key.
 //! Revocation consumes the commitment and cannot erase existing copies.
 //!
-//! For a new proof use [`ProvenChain::data_reveal_fee`]. Before sending,
+//! For a new spend use [`ProvenChain::data_reveal_fee`]. Before sending,
 //! call [`BuiltDataReveal::encode_for`] with the latest checked record.
 //! The result is a complete native transaction. This library never sends it.
 
 mod copy;
+mod hold;
 mod wire;
 pub use copy::{DataCopyError, EncryptedDataCopy, prepare_data_with_copy};
+pub use hold::{DataHoldTerms, IssuedDataHold};
 pub use wire::{DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE};
 
 use core::fmt;
@@ -40,7 +48,7 @@ use crate::{
     salted_commit_data,
 };
 
-/// Why a data commit or authorization could not be built.
+/// Why a data commit, holding proof or authorization failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DataError {
@@ -64,6 +72,10 @@ pub enum DataError {
     FeeCover,
     /// This authorization belongs to a different data record or root.
     RecordMismatch,
+    /// The requested data tree is missing or has not settled.
+    NoSettledRoot,
+    /// The selected network or roots no longer match the issued challenge.
+    StaleChallenge,
     /// The proof does not fit the node's fixed proof field.
     ProofSize,
     /// The proof system refused this opening or request.
@@ -83,6 +95,8 @@ impl fmt::Display for DataError {
             Self::FeeWindow => f.write_str("the data fee does not match an accepted window"),
             Self::FeeCover => f.write_str("the data fee cannot cover the next block"),
             Self::RecordMismatch => f.write_str("the proof and the recovered data record do not match"),
+            Self::NoSettledRoot => f.write_str("a checked settled data root is required"),
+            Self::StaleChallenge => f.write_str("the checked chain no longer matches this challenge"),
             Self::ProofSize => f.write_str("the data proof exceeds the transaction field"),
             Self::Proof(error) => error.fmt(f),
         }
@@ -214,6 +228,16 @@ impl Drop for Inputs {
     }
 }
 
+impl ProvenChain {
+    fn data_params(&self, chain_id: u64) -> ChainParams {
+        ChainParams {
+            chain_id: chain_id.to_be_bytes(),
+            version: PROTOCOL_VERSION_1,
+            domain: self.expected_genesis_hash(),
+        }
+    }
+}
+
 impl FoundData {
     fn matches_key(&self, key: &PhantomKey) -> bool {
         let commit = self.commit();
@@ -221,8 +245,12 @@ impl FoundData {
     }
 
     fn require_unspent(&self, current: &ProvenChain) -> Result<(), DataError> {
+        self.absence_at(current).map(|_| ())
+    }
+
+    fn absence_at(&self, current: &ProvenChain) -> Result<&ghost_proofs::AbsenceWitness, DataError> {
         match self.status_at(current).map_err(|_| DataError::WrongTip)? {
-            DataMarkerStatus::Unspent { .. } => Ok(()),
+            DataMarkerStatus::Unspent { witness } => Ok(witness),
             DataMarkerStatus::Spent { .. } => Err(DataError::Spent),
         }
     }
@@ -252,11 +280,7 @@ impl FoundData {
         }
         let commit = self.commit();
         current.check_data_reveal_fee(terms.fee)?;
-        let params = ChainParams {
-            chain_id: self.chain_id().to_be_bytes(),
-            version: PROTOCOL_VERSION_1,
-            domain: current.expected_genesis_hash(),
-        };
+        let params = current.data_params(self.chain_id());
         let mut party = [0; 32];
         party[12..].copy_from_slice(&terms.party);
         let request = DataRevealRequest {

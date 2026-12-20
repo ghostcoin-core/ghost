@@ -9,7 +9,7 @@
 //! low leaf and takes the context's `marker_set_root` from that witness's own
 //! `root()`, so the membership half holds and only the ordering is wrong.
 //!
-//! The S3 prover exists only under the `unsettled-points-test` feature, so
+//! The S3 test helpers require the `unsettled-points-test` feature, so
 //! the file is built with it. Proving runs one test at a time to bound
 //! memory.
 

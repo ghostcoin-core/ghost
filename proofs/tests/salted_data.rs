@@ -7,7 +7,7 @@
 //! fields, the binding digest nor the proof bytes hold the salt. A version 1
 //! data commitment, made without a salt, neither opens nor can be held.
 //!
-//! The S3 prover exists only under the `unsettled-points-test` feature, so
+//! The S3 test helpers require the `unsettled-points-test` feature, so
 //! the file is built with it. Every negative test starts from the honest proof, asserted to
 //! verify, and changes one thing. Proving runs one test at a time to bound
 //! memory.

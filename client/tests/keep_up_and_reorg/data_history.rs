@@ -5,6 +5,8 @@ use ghost_client::{DataHistoryError, DataPurpose, FoundData};
 
 #[path = "data_authorization.rs"]
 mod authorization;
+#[path = "data_hold.rs"]
+mod hold;
 
 type Block = (Vec<u8>, Vec<Vec<u8>>);
 

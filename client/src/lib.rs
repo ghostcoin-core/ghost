@@ -45,8 +45,8 @@
 //!   rule's capsule), proved by the proofs crate (section 8; spec 02,
 //!   section 4).
 //! - [`data`]: a fresh key and public data commit payload, an optional
-//!   encrypted off-chain copy, then a one-time reveal or revocation from
-//!   checked recovery (spec 04, sections 4, 6 and 8).
+//!   encrypted off-chain copy, repeatable proofs of holding, then a one-time
+//!   reveal or revocation from checked recovery (spec 04, sections 4 to 8).
 //! - [`restore`]: finding the key's current coin and data commitments from
 //!   the digits and the chain's leaves, notes and spent markers (section 8).
 //!   For data see [`ProvenChain::restore_data`]. The coin keep-up check
@@ -83,19 +83,18 @@
 //!
 //! # Secrets
 //!
-//! The library never stores a key or a secret: it writes nothing to a file,
-//! to browser storage or to any other store. Every type that holds a key or a
-//! secret value has no `Debug`, `Display`, `Clone` or serialisation, and
-//! overwrites its bytes with zeros when it is dropped. The hash state of
-//! `tiny-keccak` and the cipher state of `chacha20poly1305` are not wiped
-//! after use; those crates offer no way to do so here.
+//! The library writes no keys or secrets to storage. [`PhantomKey`],
+//! its derived keys and [`Content`] wipe their bytes on drop. The data
+//! proof helpers also wipe their local openings and randomness. The
+//! cipher uses `chacha20poly1305` with key zeroization enabled. This
+//! cannot guarantee erasure of every temporary copy, internal hash state,
+//! proof workspace or caller-owned buffer.
 //!
 //! # Randomness
 //!
-//! Key generation, the salt of every new commitment, note encryption and the
-//! header samples take the caller's cryptographically secure generator (any
-//! [`rand_core::CryptoRng`]), and proving takes 32
-//! random bytes from the caller. The crate never reads the operating system's
+//! Key generation, salts, encryption, header samples and holding challenges
+//! take the caller's cryptographically secure generator ([`rand_core::CryptoRng`]).
+//! Each data proof draws a fresh 32 bytes. The crate never reads the operating system's
 //! random source itself, so it builds for `wasm32-unknown-unknown` without one;
 //! the web app passes the browser's source.
 //!
@@ -141,7 +140,8 @@ pub use commit::{
 };
 pub use data::{
     BuiltDataReveal, DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE, DataCopyError, DataError,
-    DataRevealTerms, EncryptedDataCopy, PreparedDataCommit, prepare_data_commit, prepare_data_with_copy,
+    DataHoldTerms, DataRevealTerms, EncryptedDataCopy, IssuedDataHold, PreparedDataCommit, prepare_data_commit,
+    prepare_data_with_copy,
 };
 pub use derive::{Blinding, DataKey, KeyBytes, NoteKey, RevealSecret, Secret};
 pub use ghost_proofs::DataPurpose;

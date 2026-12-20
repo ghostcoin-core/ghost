@@ -25,12 +25,13 @@
 //!
 //! **Not settled: holding of coins** (item 3). A context with `COIN_V2` is
 //! rejected by [`HoldContext::check`], by [`hold_binding`], by [`verify_hold`]
-//! and by the test-only prover and verifier.
+//! and by both the checked and test-only provers.
 //!
 //! The statement opens a salted (version 2) data commitment
 //! ([`SaltedHoldOpening`]), whose salt is a private witness; the context's
-//! type must be `DATA_V2`. The prover is compiled only under the
-//! `unsettled-points-test` feature, for tests.
+//! type must be `DATA_V2`. [`prove_data_hold`] checks a version 1 empty-rule
+//! opening and its absence witness. The unchecked test entry points remain
+//! behind `unsettled-points-test`.
 //!
 //! The hashes, in trace order (79 permutations, 1,896 rows padded to 2,048).
 //! `DATA` is the type tag `0x02 0x02`, with the `v2` fingerprint and marker
@@ -169,7 +170,6 @@ impl AbsenceWitness {
 }
 
 impl SaltedHoldOpening {
-    #[cfg_attr(not(feature = "unsettled-points-test"), allow(dead_code))]
     fn secrets(&self) -> DataSecrets<'_> {
         DataSecrets {
             s: &self.s,
@@ -286,6 +286,71 @@ pub fn verify_hold_framed(params: &ChainParams, ctx: &HoldContext, proof: &[u8])
     crate::stark::verify_decoded(crate::stark::Statement::SaltedHold, &public, &decoded)
 }
 
+fn assignment(
+    params: &ChainParams,
+    w: &DataSecrets<'_>,
+    absence: &AbsenceWitness,
+    ctx: &HoldContext,
+) -> Result<crate::schedule::Assignment, ProofError> {
+    let public = public_values(params, ctx)?;
+    let (_, free, dirs) = schedule_with(Some(w), Some(absence));
+    Ok(crate::schedule::Assignment {
+        public,
+        carried: w.carried_values(),
+        free,
+        dirs,
+    })
+}
+
+fn check_opening(opening: &SaltedHoldOpening, ctx: &HoldContext) -> Result<(), ProofError> {
+    use crate::hash::{Tree, merkle_root};
+
+    ctx.check()?;
+    if opening.cf != ctx.cf {
+        return Err(ProofError::WrongContentFingerprint);
+    }
+    let leaf = opening.secrets().commitment(&opening.rule);
+    if merkle_root(Tree::Data, &leaf, opening.position, &opening.path) != ctx.root {
+        return Err(ProofError::NotInTree);
+    }
+    if opening.absence.root() != Some(ctx.marker_set_root) {
+        return Err(ProofError::NotInMarkerSet);
+    }
+    Ok(())
+}
+
+/// Answer a verifier's challenge with an S3 proof for a salted data
+/// commitment. Supply fresh, private, cryptographically random bytes for
+/// each proof. Never disclose the opening, including the absence path.
+///
+/// Checks the version, data type, empty rule, requested content, membership
+/// and marker absence before proving. These local checks complement the
+/// proof's own checks. The verifier must independently select the roots,
+/// identity, challenge and fingerprint and use [`verify_hold_with_book`].
+pub fn prove_data_hold(
+    params: &ChainParams,
+    opening: &SaltedHoldOpening,
+    ctx: &HoldContext,
+    zk_randomness: [u8; 32],
+) -> Result<Proof, ProofError> {
+    if params.version != crate::PROTOCOL_VERSION_1 {
+        return Err(ProofError::Rejected);
+    }
+    if opening.rule != crate::EMPTY_RULE {
+        return Err(ProofError::RuleNotEmpty);
+    }
+    check_opening(opening, ctx)?;
+    let w = opening.secrets();
+    let marker = w.marker();
+    let low = &opening.absence;
+    // Strict bounds, as in the statement. A zero successor means the end.
+    if low.low_value >= marker || (low.low_next_value != [0; 32] && marker >= low.low_next_value) {
+        return Err(ProofError::NotInMarkerSet);
+    }
+    let a = assignment(params, &w, low, ctx)?;
+    crate::stark::prove(crate::stark::Statement::SaltedHold, &a, zk_randomness).map(Proof)
+}
+
 /// The proof for whatever the witness and the context give, without the
 /// tree check, the ordering test's `zero_next` flag forced when given.
 /// Refuses only a context [`HoldContext::check`] rejects.
@@ -298,16 +363,7 @@ fn prove_unchecked(
     zero_next: Option<bool>,
     zk_randomness: [u8; 32],
 ) -> Result<Proof, ProofError> {
-    use crate::schedule::Assignment;
-
-    let public = public_values(params, ctx)?;
-    let (_, free, dirs) = schedule_with(Some(w), Some(absence));
-    let assignment = Assignment {
-        public,
-        carried: w.carried_values(),
-        free,
-        dirs,
-    };
+    let assignment = assignment(params, w, absence, ctx)?;
     crate::stark::prove_with(crate::stark::Statement::SaltedHold, &assignment, zk_randomness, zero_next).map(Proof)
 }
 
@@ -326,21 +382,8 @@ pub fn prove_salted_hold(
     ctx: &HoldContext,
     zk_randomness: [u8; 32],
 ) -> Result<Proof, ProofError> {
-    use crate::hash::{Tree, merkle_root};
-
-    let w = opening.secrets();
-    ctx.check()?;
-    if *w.cf != ctx.cf {
-        return Err(ProofError::WrongContentFingerprint);
-    }
-    let rule = w.rule.expect("a private rule");
-    if merkle_root(Tree::Data, &w.commitment(rule), w.position, w.path) != ctx.root {
-        return Err(ProofError::NotInTree);
-    }
-    if opening.absence.root() != Some(ctx.marker_set_root) {
-        return Err(ProofError::NotInMarkerSet);
-    }
-    prove_unchecked(params, &w, &opening.absence, ctx, None, zk_randomness)
+    check_opening(opening, ctx)?;
+    prove_unchecked(params, &opening.secrets(), &opening.absence, ctx, None, zk_randomness)
 }
 
 /// A salted proof of holding for `ctx`, whatever the opening says, without

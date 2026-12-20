@@ -10,7 +10,7 @@
 //! does not. With the ordering test of part 2 (`marker_ordering.rs`), the
 //! shipped verifier accepts the honest proof.
 //!
-//! The S3 prover exists only under the `unsettled-points-test` feature, so
+//! The S3 test helpers require the `unsettled-points-test` feature, so
 //! the file is built with it. Every negative test starts from the honest
 //! proof, asserted to verify, and changes one thing. Proving runs one test at
 //! a time to bound memory.

@@ -354,7 +354,7 @@ commitment of those bytes shares, not that they concern one commitment.
 5. The spent-marker-set root is taken from a block header on the chain the
    verifier trusts, at a height the verifier accepts as current. The data-tree
    root is taken from a header of the same chain at or below that height: the
-   wallet's epoch root, or the final root of a full tree once the next tree has
+   wallet's settled root, or the final root of a full tree once the next tree has
    started (spec 02, section 8). The two need not come from one header, so a
    commitment in a full tree can still be checked against current revocation
    status (review 01, N2). A root seen only on a discarded branch is rejected
@@ -369,11 +369,30 @@ into every header, as `dataMarkerRoot`
 ([spec 05](05-trees-and-headers.md), sections 6 and 10), so a header-only
 verifier can check "not revealed" without asking an endpoint (threat model,
 section 6 item 2). A verifier rejects any proof of holding whose
-spent-marker-set root it cannot take from a header it trusts; a bare answer
-from a node or endpoint is never enough (question 2). Until the proof circuit
-checks the marker's absence under that root
-([spec 02](02-proof-statements.md), S3, constraint 4), every proof of holding
-is rejected.
+spent-marker-set root it cannot take from a header it trusts. A bare answer
+from a node or endpoint is never enough (question 2). The S3 circuit checks
+the private marker's absence under that root
+([spec 02](02-proof-statements.md), section 6, constraint 4).
+
+**Using the client off chain.** Both sides select the chain independently.
+The normal build supports data commitments with the empty rule. No test
+features or changes to the chain are needed.
+
+1. The verifier calls `ProvenChain::issue_data_hold` with its own identity,
+   chain identifier, settled tree height and expected content fingerprint.
+   It keeps the returned `IssuedDataHold` and shares its public `params()`
+   and `context()` with the holder.
+2. The holder checks who is asking, recovers the record at that settled
+   root and calls `FoundData::prove_data_hold`. It returns only the proof
+   bytes. It never sends the digits, leaf position, marker or private paths.
+3. The verifier calls `IssuedDataHold::verify` with its own current chain
+   and the same challenge book and monotonic clock it used at issuance.
+   It accepts once. A changed root or an expired challenge needs a fresh
+   request. Independent copies of a book cannot enforce single use.
+
+Both sides must use secure randomness. The fingerprint is public to the
+participants, so anyone with a candidate file can compare it. The
+blockchain does not record the question or the answer.
 
 **What it claims.** A proof of holding says "the prover held an unrevealed
 `DATA` commitment to the content of fingerprint `cf`, unrevealed as of the
@@ -645,9 +664,11 @@ constants (chain identifier, version, type and purpose tags), the content
 fingerprint `cf` the reveal and the proofs of holding carry by design, and the
 values each verifier chose (its identity and challenge). The commit
 publishes `C`, `F_d` and the note, and never `cf`; a reveal publishes the
-marker, `cf` and the binding digest; a proof of holding publishes no marker. A wallet proves against a
-recent, widely shared tree state, never the one its own commit created
-(outline, "Core protocol" 10). The test must fail against a deliberately linked
+marker, `cf` and the binding digest. A proof of holding publishes no marker.
+By default a wallet proves against the latest settled root under
+[spec 02](02-proof-statements.md), section 8. A commitment's own block
+qualifies once settled. Timing can still suggest which leaf was used.
+The test must fail against a deliberately linked
 design, for example one whose reveal publishes `C`.
 
 ## 10. Claims limits
@@ -671,7 +692,7 @@ storage"; threat model, C7 and C32) and are the only claims made for data.
 
 ## 11. Conformance requirements
 
-There is no code yet. These are the tests the node, the wallet and a reference
+These are the tests the node, the wallet and a reference
 verifier must pass, written as inputs and the expected result. Each case
 assumes every other check passes.
 
