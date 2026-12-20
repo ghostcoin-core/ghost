@@ -6,7 +6,9 @@ pub use history::DataHistoryError;
 use core::fmt;
 use std::collections::BTreeMap;
 
-use ghost_proofs::{DataPurpose, Tree, empty_leaf, tree_node};
+use ghost_proofs::{DataPurpose, Tree};
+
+use super::paths::{Opening, Paths};
 
 use super::{MAX_TREE_LEAVES, TREE_DEPTH, TreeLeaf};
 use crate::header_sample::CheckedTip;
@@ -169,47 +171,17 @@ impl ProvenChain {
 
 // A note opening is provisional until both membership and status are
 // checked. Keep only the matches and the right edge of the current tree.
-struct Opening {
+struct DataOpening {
     commit: DataCommit,
     content_length: u64,
     position: u32,
-    path: Box<[[u8; 32]; TREE_DEPTH]>,
-}
-
-#[derive(Clone, Copy, Default)]
-struct Subtree {
-    hash: [u8; 32],
-    // Index of the first opening in this subtree, or the end if empty.
-    first: usize,
-}
-
-impl Subtree {
-    // The two subtrees are adjacent and together end at the latest leaf.
-    // At the level where they meet, each is the other's missing sibling.
-    fn join(self, right: Self, level: usize, openings: &mut [Opening]) -> Self {
-        for item in &mut openings[self.first..right.first] {
-            item.path[level] = right.hash;
-        }
-        for item in &mut openings[right.first..] {
-            item.path[level] = self.hash;
-        }
-        Self {
-            hash: tree_node(Tree::Data, level as u8, &self.hash, &right.hash),
-            first: self.first,
-        }
-    }
 }
 
 struct DataScan<'a> {
     key: &'a PhantomKey,
     chain_id: u64,
     note_key: NoteKey,
-    empty: [u8; 32],
-    count: u64,
-    // One completed subtree for each set bit in count. The last slot
-    // holds the full root when all 2^32 positions have been filled.
-    left: [Subtree; TREE_DEPTH + 1],
-    openings: Vec<Opening>,
+    paths: Paths<DataOpening>,
     seen: BTreeMap<[u8; 32], (Commitment, u64)>,
 }
 
@@ -219,38 +191,24 @@ impl<'a> DataScan<'a> {
             key,
             chain_id,
             note_key: key.note_key(),
-            empty: empty_leaf(),
-            count: 0,
-            left: [Subtree::default(); TREE_DEPTH + 1],
-            openings: Vec::new(),
+            paths: Paths::new(Tree::Data),
             seen: BTreeMap::new(),
         }
     }
 
     fn push(&mut self, leaf: &TreeLeaf) -> Result<(), DataRestoreError> {
         let hash = *leaf.commitment.as_bytes();
-        if self.count == MAX_TREE_LEAVES || hash == self.empty {
-            return Err(DataRestoreError::InvalidTree);
-        }
-        let mut node = Subtree {
-            hash,
-            first: self.openings.len(),
-        };
-        self.try_note(leaf)?;
-        let height = self.count.trailing_ones() as usize;
-        for level in 0..height {
-            node = self.left[level].join(node, level, &mut self.openings);
-        }
-        self.left[height] = node;
-        self.count += 1;
+        let position = self.paths.next_position(&hash).ok_or(DataRestoreError::InvalidTree)?;
+        let opened = self.try_note(leaf, position)?;
+        self.paths.push(hash, opened);
         Ok(())
     }
 
-    fn try_note(&mut self, leaf: &TreeLeaf) -> Result<(), DataRestoreError> {
+    fn try_note(&mut self, leaf: &TreeLeaf, position: u32) -> Result<Option<DataOpening>, DataRestoreError> {
         let salt = leaf.salt.ok_or(DataRestoreError::MissingSalt)?;
         let note = match decrypt_note(&self.note_key, self.chain_id, &leaf.commitment, &leaf.note) {
             Ok(note) => note,
-            Err(NoteError::Unauthentic) => return Ok(()),
+            Err(NoteError::Unauthentic) => return Ok(None),
             Err(error) => return Err(DataRestoreError::Malformed(error)),
         };
         if note.type_tag != DATA_V2 || note.number != 0 || note.amount.wei() != 0 || !note.rule.is_empty() {
@@ -265,35 +223,9 @@ impl<'a> DataScan<'a> {
             if prior != record {
                 return Err(DataRestoreError::ConflictingMarker);
             }
-            return Ok(());
+            return Ok(None);
         }
-        self.openings.push(Opening {
-            commit,
-            content_length: note.content_length,
-            position: self.count as u32,
-            path: Box::new([[0; 32]; TREE_DEPTH]),
-        });
-        Ok(())
-    }
-
-    fn complete_paths(&mut self) -> [u8; 32] {
-        if self.count == MAX_TREE_LEAVES {
-            return self.left[TREE_DEPTH].hash;
-        }
-        let mut zero = Subtree {
-            hash: self.empty,
-            first: self.openings.len(),
-        };
-        let mut node = zero;
-        for level in 0..TREE_DEPTH {
-            node = if self.count >> level & 1 == 1 {
-                self.left[level].join(node, level, &mut self.openings)
-            } else {
-                node.join(zero, level, &mut self.openings)
-            };
-            zero.hash = tree_node(Tree::Data, level as u8, &zero.hash, &zero.hash);
-        }
-        node.hash
+        Ok(Some(DataOpening { commit, content_length: note.content_length, position }))
     }
 
     fn finish(
@@ -303,14 +235,15 @@ impl<'a> DataScan<'a> {
         markers: &CheckedDataMarkers<'_>,
         purposes: Option<&[DataPurpose]>,
     ) -> Result<Vec<FoundData>, DataRestoreError> {
-        if self.complete_paths() != root {
+        let (computed, openings) = self.paths.take_paths();
+        if computed != root {
             return Err(DataRestoreError::InvalidTree);
         }
-        if self.openings.is_empty() {
+        if openings.is_empty() {
             return Err(DataRestoreError::NoMatch);
         }
-        let mut found = Vec::with_capacity(self.openings.len());
-        for item in self.openings {
+        let mut found = Vec::with_capacity(openings.len());
+        for Opening { item, path } in openings {
             let status = markers
                 .status_at(chain, &item.commit.marker)
                 .map_err(DataRestoreError::Markers)?;
@@ -324,7 +257,7 @@ impl<'a> DataScan<'a> {
                 chain_id: self.chain_id,
                 content_length: item.content_length,
                 position: item.position,
-                path: item.path,
+                path,
                 root,
                 tip: chain.checked_tip(),
                 status,

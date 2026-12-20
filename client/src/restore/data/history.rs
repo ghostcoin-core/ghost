@@ -2,6 +2,7 @@
 
 use core::fmt;
 
+use super::super::history::{Sequence, visit_blocks};
 use super::{DataRestoreError, DataScan, FoundData};
 use crate::receipts::{ReceiptError, read_data_block};
 use crate::{PhantomKey, ProvenChain, TreeLeaf};
@@ -40,27 +41,6 @@ impl std::error::Error for DataHistoryError {
 impl From<DataRestoreError> for DataHistoryError {
     fn from(error: DataRestoreError) -> Self {
         Self::Restore(error)
-    }
-}
-
-// Positions start at zero at genesis. The block that fills the last
-// position of a tree must publish its final root before rollover.
-struct Sequence {
-    next: Option<(u32, u32)>,
-    last_height: u64,
-}
-
-impl Sequence {
-    fn check(&mut self, height: u64, tree_index: u32, position: u32) -> Result<(), ReceiptError> {
-        if self.next != Some((tree_index, position)) || (position == 0 && height == self.last_height) {
-            return Err(ReceiptError::RecordSequence { tree_index, position });
-        }
-        self.next = match position.checked_add(1) {
-            Some(next) => Some((tree_index, next)),
-            None => tree_index.checked_add(1).map(|tree| (tree, 0)),
-        };
-        self.last_height = height;
-        Ok(())
     }
 }
 
@@ -103,84 +83,50 @@ impl ProvenChain {
         let mut note_error = None;
         let mut markers = Vec::new();
         let mut purposes = Vec::new();
-        let mut sequence = Sequence {
-            next: Some((0, 0)),
-            last_height: 0,
-        };
-        let mut parent = self.expected_genesis_hash();
-        let mut height = 0u64;
-        for (header, receipts) in blocks {
-            height = height.checked_add(1).ok_or(DataHistoryError::Chain { height })?;
-            let bad = |source| DataHistoryError::Block { height, source };
-            let (link, receipts_root) =
-                crate::seal::receipt_header(header.as_ref()).map_err(|error| bad(ReceiptError::Header(error)))?;
-            if height > self.tip_height()
-                || height != link.number
-                || link.parent_hash != parent
-                || self.hash_at(height).is_some_and(|hash| hash != link.hash)
-            {
-                return Err(DataHistoryError::Chain { height });
-            }
-            parent = link.hash;
-            read_data_block(
-                receipts.as_ref(),
-                &receipts_root,
-                |record| {
-                    sequence.check(height, record.tree_index, record.position)?;
-                    if height <= tree_height {
-                        if record.position == 0 && record.tree_index != 0 {
-                            // The selected root belongs to the later tree.
-                            scan = DataScan::new(key, chain_id);
-                            note_error = None;
+        let mut sequence = Sequence::new();
+        visit_blocks(
+            self,
+            blocks,
+            |height| DataHistoryError::Chain { height },
+            |height, source| DataHistoryError::Block { height, source },
+            |height, _, receipts_root, receipts| {
+                read_data_block(
+                    receipts,
+                    receipts_root,
+                    |record| {
+                        sequence.check(height, record.tree_index, record.position)?;
+                        if height <= tree_height {
+                            if record.position == 0 && record.tree_index != 0 {
+                                // The selected root belongs to the later tree.
+                                scan = DataScan::new(key, chain_id);
+                                note_error = None;
+                            }
+                            // Do not stop consuming a bulk stream because of
+                            // anything learned from the private note key.
+                            if note_error.is_none() {
+                                note_error = scan
+                                    .push(&TreeLeaf {
+                                        commitment: record.leaf,
+                                        note: record.note,
+                                        salt: record.salt,
+                                    })
+                                    .err();
+                            }
                         }
-                        // Do not stop consuming a bulk stream because of
-                        // anything learned from the private note key.
-                        if note_error.is_none() {
-                            note_error = scan
-                                .push(&TreeLeaf {
-                                    commitment: record.leaf,
-                                    note: record.note,
-                                    salt: record.salt,
-                                })
-                                .err();
-                        }
-                    }
-                    Ok(())
-                },
-                |marker, purpose| {
-                    markers.push(marker);
-                    purposes.push(purpose);
-                },
-            )
-            .map_err(bad)?;
-        }
-        if height != self.tip_height() || parent != self.tip_hash() {
-            return Err(DataHistoryError::Chain {
-                height: height.saturating_add(1),
-            });
-        }
+                        Ok(())
+                    },
+                    |marker, purpose| {
+                        markers.push(marker);
+                        purposes.push(purpose);
+                    },
+                )
+                .map_err(|source| DataHistoryError::Block { height, source })
+            },
+        )?;
         let checked = self.check_data_markers(&markers).map_err(DataRestoreError::Markers)?;
         if let Some(error) = note_error {
             return Err(error.into());
         }
         Ok(scan.finish(self, root, &checked, Some(&purposes))?)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_final_position_requires_a_later_block_for_the_next_tree() {
-        let mut sequence = Sequence {
-            next: Some((2, u32::MAX)),
-            last_height: 9,
-        };
-        sequence.check(10, 2, u32::MAX).unwrap();
-        assert!(sequence.check(10, 3, 0).is_err());
-        assert!(sequence.check(11, 3, 1).is_err());
-        sequence.check(11, 3, 0).unwrap();
-        sequence.check(11, 3, 1).unwrap();
     }
 }

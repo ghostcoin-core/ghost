@@ -58,6 +58,8 @@ use rand::rngs::StdRng;
 use rand::SeedableRng;
 use tiny_keccak::{Hasher, Keccak};
 
+#[path = "keep_up_and_reorg/coin_history.rs"]
+mod coin_history;
 #[path = "keep_up_and_reorg/data_restore.rs"]
 mod data_restore;
 
@@ -114,6 +116,27 @@ fn rlp_list(fields: &[Vec<u8>]) -> Vec<u8> {
     let mut out = rlp_length(payload.len(), 0xc0);
     out.extend(payload);
     out
+}
+
+fn bytes(value: &[u8]) -> Vec<u8> {
+    if value.len() == 1 && value[0] < 128 {
+        return value.to_vec();
+    }
+    [rlp_length(value.len(), 0x80), value.to_vec()].concat()
+}
+
+fn list(items: &[Vec<u8>]) -> Vec<u8> {
+    let body = items.concat();
+    [rlp_length(body.len(), 0xc0), body].concat()
+}
+
+fn log(address: [u8; 20], topics: &[[u8; 32]], data: &[u8]) -> Vec<u8> {
+    let topics: Vec<_> = topics.iter().map(|t| t.to_vec()).collect();
+    list(&[bytes(&address), rlp_list(&topics), bytes(data)])
+}
+
+fn receipt(status: u64, logs: &[Vec<u8>]) -> Vec<u8> {
+    list(&[bytes(&int(status)), bytes(&int(21_000)), bytes(&[0; 256]), list(logs)])
 }
 
 #[derive(Clone)]
@@ -434,6 +457,18 @@ impl Mmr {
         }
         panic!("the point is past the chain's work");
     }
+}
+
+fn sampler() -> HeaderSampler {
+    HeaderSampler::new(
+        &Branch::genesis().drafts[0].rlp(),
+        CHAIN,
+        SampleSettings {
+            tail_headers: TAIL,
+            check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 },
+        },
+    )
+    .unwrap()
 }
 
 /// The header proof of a branch, checked by samples as a wallet checks it.

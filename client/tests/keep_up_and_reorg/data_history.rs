@@ -12,27 +12,6 @@ mod hold;
 
 type Block = (Vec<u8>, Vec<Vec<u8>>);
 
-fn bytes(value: &[u8]) -> Vec<u8> {
-    if value.len() == 1 && value[0] < 128 {
-        return value.to_vec();
-    }
-    [rlp_length(value.len(), 0x80), value.to_vec()].concat()
-}
-
-fn list(items: &[Vec<u8>]) -> Vec<u8> {
-    let body = items.concat();
-    [rlp_length(body.len(), 0xc0), body].concat()
-}
-
-fn log(address: [u8; 20], topics: &[[u8; 32]], data: &[u8]) -> Vec<u8> {
-    let topics: Vec<_> = topics.iter().map(|t| t.to_vec()).collect();
-    list(&[bytes(&address), rlp_list(&topics), bytes(data)])
-}
-
-fn receipt(status: u64, logs: &[Vec<u8>]) -> Vec<u8> {
-    list(&[bytes(&int(status)), bytes(&int(21_000)), bytes(&[0; 256]), list(logs)])
-}
-
 fn commit(position: u32, leaf: &TreeLeaf) -> Vec<u8> {
     let data = [
         &0u32.to_be_bytes()[..],
