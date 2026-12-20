@@ -145,8 +145,8 @@ impl Draft {
             0u64.to_be_bytes().to_vec(),
             int(1_000_000_000),
             self.roots.coin_tree_root.to_vec(),
-            vec![0x55; 32],
-            vec![0x66; 32],
+            vec![self.number as u8; 32],
+            vec![(self.branch << 4) | self.number as u8; 32],
             self.roots.coin_lookup_root.to_vec(),
             vec![0x77; 32],
             self.roots.coin_marker_root.to_vec(),
@@ -1045,4 +1045,22 @@ fn failed_extension_restores_cached_paths_and_can_be_retried() {
     follow_ok(&mut trees, &w.a_proof, &w.a.blocks(FORK + 1, 7));
     assert_eq!(tree_roots(&trees), header_roots(w.a.roots(7)));
     assert!(matches!(trees.marker_status(&w.marker), MarkerStatus::Spent { .. }));
+}
+
+#[test]
+fn holding_uses_the_settled_data_root_and_current_branch_marker_root() {
+    let w = world();
+    let context = |proof: &ProvenChain, height| proof.data_hold_context(height, [1; 32], [2; 32], [3; 32]);
+    let a = context(&w.a_proof, FORK).unwrap();
+    let b = context(&w.b_proof, FORK).unwrap();
+    assert_eq!(a.type_tag, ghost_proofs::DATA_V2);
+    assert_eq!((a.verifier, a.challenge, a.cf), ([1; 32], [2; 32], [3; 32]));
+    assert_eq!(a.root, [FORK as u8; 32]);
+    assert_eq!(b.root, a.root);
+    assert_eq!(a.marker_set_root, [0xa7; 32]);
+    assert_eq!(b.marker_set_root, [0xb8; 32]);
+    assert_eq!(context(&w.a_proof, 5).unwrap().root, [5; 32]);
+    for height in [1, 6, 7, 8, u64::MAX] {
+        assert_eq!(context(&w.a_proof, height), None);
+    }
 }

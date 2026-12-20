@@ -246,6 +246,14 @@ pub(crate) fn recovery_roots(header: &[u8]) -> Result<crate::restore::HeaderRoot
     })
 }
 
+/// Data membership is checked against a settled tree (field 17), while
+/// the spent-marker set must come from the current tip (field 18).
+pub(crate) fn data_hold_roots(settled: &[u8], tip: &[u8]) -> Option<([u8; 32], [u8; 32])> {
+    let root = decode(settled).ok()?.value(settled, 17).try_into().ok()?;
+    let markers = decode(tip).ok()?.value(tip, 18).try_into().ok()?;
+    Some((root, markers))
+}
+
 /// The fields of a decoded header that link it into a chain.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HeaderFields {

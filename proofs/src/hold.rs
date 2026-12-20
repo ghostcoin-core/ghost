@@ -50,9 +50,10 @@
 //! S2 (the opening is the same, [`push_data_opening`]): a leaf made with
 //! another reserve does not open.
 
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BinaryHeap};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cmp::Reverse;
 
 use crate::binding::{Binding, ChainParams, FieldWriter, PURPOSE_HOLD, STATEMENT_HOLD, STATEMENT_VERSION_1, digest};
 use crate::data::{CARRIED, DataSecrets, RuleSource, data_marker_hash, push_data_opening};
@@ -239,6 +240,9 @@ pub(crate) fn schedule() -> Schedule {
     schedule_with(None, None).0
 }
 
+/// Checks the statement alone. For one-time challenge acceptance use
+/// [`verify_hold_with_book`].
+///
 /// The shipped verifier of a proof of holding: the statement S3 in full, the
 /// commitment under `root`, its marker's low leaf under `marker_set_root`
 /// and the marker strictly between the low leaf's `value` and its
@@ -248,6 +252,30 @@ pub(crate) fn schedule() -> Schedule {
 pub fn verify_hold(params: &ChainParams, ctx: &HoldContext, proof: &Proof) -> Result<(), ProofError> {
     let public = public_values(params, ctx)?;
     crate::stark::verify(crate::stark::Statement::SaltedHold, &public, proof.as_bytes())
+}
+
+/// Verify a data holding proof and redeem its challenge only on success.
+///
+/// The verifier supplies its own chain parameters, identity, requested
+/// fingerprint, trusted tree root and current marker root in `params` and
+/// `ctx`. Never accept a context supplied by the prover. Use one authoritative
+/// book per verifier and fresh random challenges. Independently cloned books
+/// cannot enforce single use across processes.
+///
+/// Read the same monotonic clock used at issuance both before verification
+/// and at acceptance. A failed proof leaves a live challenge available for
+/// retry. The commitment itself is never consumed.
+pub fn verify_hold_with_book(
+    params: &ChainParams,
+    book: &mut ChallengeBook,
+    ctx: &HoldContext,
+    proof: &Proof,
+    mut now: impl FnMut() -> u64,
+) -> Result<(), ProofError> {
+    ctx.check()?;
+    book.check(&ctx.challenge, now())?;
+    verify_hold(params, ctx, proof)?;
+    book.accept(&ctx.challenge, now())
 }
 
 /// Single-pass framed variant of [`verify_hold`] accepting a serialized proof
@@ -446,6 +474,9 @@ pub fn verify_hold_unsettled_with_book(
 pub struct ChallengeBook {
     lifetime: u64,
     entries: BTreeMap<[u8; 32], Entry>,
+    // One deadline per entry, including used challenges until they expire.
+    deadlines: BinaryHeap<Reverse<(u64, [u8; 32])>>,
+    latest_expiry: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -461,6 +492,8 @@ impl ChallengeBook {
         Self {
             lifetime,
             entries: BTreeMap::new(),
+            deadlines: BinaryHeap::new(),
+            latest_expiry: 0,
         }
     }
 
@@ -468,16 +501,13 @@ impl ChallengeBook {
     /// is refused, so no challenge is ever live twice.
     pub fn issue(&mut self, random: [u8; 32], now: u64) -> Result<[u8; 32], ProofError> {
         self.prune(now);
-        if self.entries.contains_key(&random) {
+        let alloc::collections::btree_map::Entry::Vacant(slot) = self.entries.entry(random) else {
             return Err(ProofError::ChallengeAlreadyIssued);
-        }
-        self.entries.insert(
-            random,
-            Entry {
-                expires: now.saturating_add(self.lifetime),
-                used: false,
-            },
-        );
+        };
+        let expires = now.saturating_add(self.lifetime);
+        slot.insert(Entry { expires, used: false });
+        self.latest_expiry = self.latest_expiry.max(expires);
+        self.deadlines.push(Reverse((expires, random)));
         Ok(random)
     }
 
@@ -500,10 +530,23 @@ impl ChallengeBook {
         Ok(())
     }
 
-    /// Forget the challenges that expired before `now`; an expired value is
-    /// rejected either way.
+    /// Forget challenges expiring at or before `now` without scanning
+    /// the ones still live. Each deadline is removed at most once.
     pub fn prune(&mut self, now: u64) {
-        self.entries.retain(|_, entry| now < entry.expires);
+        // After an idle period the entire book may be expired.
+        if self.latest_expiry <= now {
+            self.entries.clear();
+            self.deadlines.clear();
+            self.latest_expiry = 0;
+            return;
+        }
+        while let Some(&Reverse((expires, challenge))) = self.deadlines.peek() {
+            if expires > now {
+                break;
+            }
+            self.deadlines.pop();
+            self.entries.remove(&challenge);
+        }
     }
 }
 
