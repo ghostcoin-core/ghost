@@ -80,6 +80,7 @@ impl ProvenChain {
             .settled_data_roots(tree_height)
             .ok_or(DataRestoreError::NoSettledRoot)?;
         let mut scan = DataScan::new(key, chain_id);
+        let note_key = key.note_key();
         let mut note_error = None;
         let mut markers = Vec::new();
         let mut purposes = Vec::new();
@@ -107,11 +108,10 @@ impl ProvenChain {
                             // anything learned from the private note key.
                             if note_error.is_none() {
                                 note_error = scan
-                                    .push(&TreeLeaf {
-                                        commitment: record.leaf,
-                                        note: record.note,
-                                        salt: record.salt,
-                                    })
+                                    .push(
+                                        &TreeLeaf { commitment: record.leaf, note: record.note, salt: record.salt },
+                                        &note_key,
+                                    )
                                     .err();
                             }
                         }

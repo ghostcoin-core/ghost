@@ -86,7 +86,7 @@ mod history;
 mod paths;
 
 pub use coins::{CoinHistory, CoinHistoryError, CoinRecovery, CoinStatus, RecoveredCoin};
-pub use data::{DataHistoryError, DataRestoreError, FoundData};
+pub use data::{DataHistoryError, DataRecovery, DataRestoreError, FoundData};
 
 use std::collections::{BTreeSet, VecDeque, vec_deque};
 use std::sync::OnceLock;

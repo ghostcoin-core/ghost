@@ -44,6 +44,7 @@
 //! every new root.
 
 mod data_markers;
+pub(crate) use data_markers::DataSpends;
 
 pub use data_markers::{CheckedDataMarkers, DataMarkerError, DataMarkerStatus};
 

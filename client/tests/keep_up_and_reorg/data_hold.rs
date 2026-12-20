@@ -73,15 +73,18 @@ fn a_fresh_challenge_can_be_repeated_but_an_answer_can_be_accepted_only_once() {
     assert!(matches!(found.status_at(&before), Ok(DataMarkerStatus::Unspent { .. })));
     // One more block changed neither of the selected roots.
     entries.push((vec![], root));
-    let (later, _) = history(&mut sampler, entries, empty);
+    let (later, recent) = history(&mut sampler, entries, empty);
     next.verify(&later, &mut book, &another, || 9).unwrap();
 
     // An answer valid at the start can expire during verification.
-    let last = before.issue_data_hold(terms(), &mut book, 10, &mut rng).unwrap();
-    let late = answer(found, &before, &last, &mut rng).unwrap();
+    let k = holder();
+    let (mut session, _) = before.begin_data_recovery(&k, CHAIN_ID, 1, blocks).unwrap();
+    let refreshed = session.refresh(&later, 1, recent.into_iter().skip(1)).unwrap();
+    let last = later.issue_data_hold(terms(), &mut book, 10, &mut rng).unwrap();
+    let late = answer(&refreshed[0], &later, &last, &mut rng).unwrap();
     let mut clock = [19, 20].into_iter();
     assert_eq!(
-        last.verify(&before, &mut book, &late, || clock.next().unwrap()),
+        last.verify(&later, &mut book, &late, || clock.next().unwrap()),
         Err(DataError::Proof(ProofError::ChallengeExpired))
     );
     assert!(clock.next().is_none());
@@ -117,6 +120,9 @@ fn stale_membership_and_either_kind_of_spend_end_the_old_answer() {
     let (wrong, _) = history(&mut other_network, entries.clone(), empty);
     assert_eq!(before.tip_hash(), wrong.tip_hash());
     assert_eq!(issued.verify(&wrong, &mut book, &old, || 2), Err(DataError::StaleChallenge));
+    let k = holder();
+    let (mut session, _) = before.begin_data_recovery(&k, CHAIN_ID, 1, blocks.iter().cloned()).unwrap();
+    assert!(matches!(session.refresh(&wrong, 1, blocks.into_iter().skip(1)), Err(DataHistoryError::Chain { .. })));
     for purpose in [1, 2] {
         let mut changed = entries.clone();
         changed[2].0.push(spend(purpose));
@@ -124,7 +130,11 @@ fn stale_membership_and_either_kind_of_spend_end_the_old_answer() {
         assert_eq!(issued.verify(&after, &mut book, &old, || 3), Err(DataError::StaleChallenge));
         assert_eq!(answer(&records[0], &after, &issued, &mut rng), Err(DataError::WrongTip));
         let fresh = after.issue_data_hold(terms(), &mut book, 4, &mut rng).unwrap();
-        let spent = restore(&after, &history, 1).unwrap();
+        let spent = session.refresh(&after, 1, history.into_iter().skip(1)).unwrap();
+        assert_eq!(
+            spent[0].spent_purpose_at(&after).unwrap(),
+            Some(if purpose == 1 { DataPurpose::Reveal } else { DataPurpose::Revoke })
+        );
         assert_eq!(answer(&spent[0], &after, &fresh, &mut rng), Err(DataError::Spent));
         // A second commitment to the same file is still usable. Its
         // private witness must now be for the nonempty marker set.

@@ -1,7 +1,9 @@
 //! Local recovery of data commitments (spec 04, section 8).
 
 mod history;
+mod refresh;
 pub use history::DataHistoryError;
+pub use refresh::DataRecovery;
 
 use core::fmt;
 use std::collections::BTreeMap;
@@ -13,7 +15,7 @@ use super::paths::{Opening, Paths};
 use super::{MAX_TREE_LEAVES, TREE_DEPTH, TreeLeaf};
 use crate::header_sample::CheckedTip;
 use crate::{
-    CheckedDataMarkers, Commitment, Content, DATA_V2, DataCommit, DataMarkerError, DataMarkerStatus, NoteError,
+    CheckedDataMarkers, Commitment, Content, DATA_V2, DataCommit, DataMarkerError, DataMarkerStatus, Marker, NoteError,
     NoteKey, PhantomKey, ProvenChain, decrypt_note,
 };
 
@@ -162,8 +164,9 @@ impl ProvenChain {
         }
 
         let mut scan = DataScan::new(key, chain_id);
+        let note_key = key.note_key();
         for leaf in leaves {
-            scan.push(leaf)?;
+            scan.push(leaf, &note_key)?;
         }
         scan.finish(self, root, markers, None)
     }
@@ -171,42 +174,42 @@ impl ProvenChain {
 
 // A note opening is provisional until both membership and status are
 // checked. Keep only the matches and the right edge of the current tree.
+#[derive(Clone)]
 struct DataOpening {
     commit: DataCommit,
     content_length: u64,
     position: u32,
 }
 
+#[derive(Clone)]
 struct DataScan<'a> {
     key: &'a PhantomKey,
     chain_id: u64,
-    note_key: NoteKey,
     paths: Paths<DataOpening>,
     seen: BTreeMap<[u8; 32], (Commitment, u64)>,
 }
 
 impl<'a> DataScan<'a> {
     fn new(key: &'a PhantomKey, chain_id: u64) -> Self {
-        Self {
-            key,
-            chain_id,
-            note_key: key.note_key(),
-            paths: Paths::new(Tree::Data),
-            seen: BTreeMap::new(),
-        }
+        Self { key, chain_id, paths: Paths::new(Tree::Data), seen: BTreeMap::new() }
     }
 
-    fn push(&mut self, leaf: &TreeLeaf) -> Result<(), DataRestoreError> {
+    fn push(&mut self, leaf: &TreeLeaf, note_key: &NoteKey) -> Result<(), DataRestoreError> {
         let hash = *leaf.commitment.as_bytes();
         let position = self.paths.next_position(&hash).ok_or(DataRestoreError::InvalidTree)?;
-        let opened = self.try_note(leaf, position)?;
+        let opened = self.try_note(leaf, position, note_key)?;
         self.paths.push(hash, opened);
         Ok(())
     }
 
-    fn try_note(&mut self, leaf: &TreeLeaf, position: u32) -> Result<Option<DataOpening>, DataRestoreError> {
+    fn try_note(
+        &mut self,
+        leaf: &TreeLeaf,
+        position: u32,
+        note_key: &NoteKey,
+    ) -> Result<Option<DataOpening>, DataRestoreError> {
         let salt = leaf.salt.ok_or(DataRestoreError::MissingSalt)?;
-        let note = match decrypt_note(&self.note_key, self.chain_id, &leaf.commitment, &leaf.note) {
+        let note = match decrypt_note(note_key, self.chain_id, &leaf.commitment, &leaf.note) {
             Ok(note) => note,
             Err(NoteError::Unauthentic) => return Ok(None),
             Err(error) => return Err(DataRestoreError::Malformed(error)),
@@ -242,11 +245,20 @@ impl<'a> DataScan<'a> {
         if openings.is_empty() {
             return Err(DataRestoreError::NoMatch);
         }
+        self.records(chain, root, openings, |marker| markers.status_at(chain, marker), purposes)
+    }
+
+    fn records(
+        &self,
+        chain: &ProvenChain,
+        root: [u8; 32],
+        openings: Vec<Opening<DataOpening>>,
+        status_at: impl Fn(&Marker) -> Result<DataMarkerStatus, DataMarkerError>,
+        purposes: Option<&[DataPurpose]>,
+    ) -> Result<Vec<FoundData>, DataRestoreError> {
         let mut found = Vec::with_capacity(openings.len());
         for Opening { item, path } in openings {
-            let status = markers
-                .status_at(chain, &item.commit.marker)
-                .map_err(DataRestoreError::Markers)?;
+            let status = status_at(&item.commit.marker).map_err(DataRestoreError::Markers)?;
             let purpose = match (&status, purposes) {
                 // Positions in the checked set start at one, after the sentinel.
                 (DataMarkerStatus::Spent { position }, Some(list)) => Some(list[*position as usize - 1]),

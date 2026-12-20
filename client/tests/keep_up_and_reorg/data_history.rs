@@ -9,6 +9,8 @@ mod authorization;
 mod fields;
 #[path = "data_hold.rs"]
 mod hold;
+#[path = "data_refresh.rs"]
+mod refresh;
 
 type Block = (Vec<u8>, Vec<Vec<u8>>);
 

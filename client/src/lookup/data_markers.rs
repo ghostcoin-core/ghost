@@ -2,9 +2,9 @@
 //! order. Their links are in value order. Data leaves have no appended coin
 //! position and use their own leaf and node tags.
 
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
 
-use ghost_proofs::{AbsenceWitness, marker_set_leaf};
+use ghost_proofs::{AbsenceWitness, DataPurpose, marker_set_leaf};
 
 use super::{InsertError, MerkleCache, NO_POSITION, TREE_DEPTH, be5};
 use crate::hash::TAG_DATA_MARKER_SET_NODE;
@@ -111,19 +111,14 @@ impl<'a> CheckedDataMarkers<'a> {
             next,
             cache,
         };
-        if set.cache.subtree(TREE_DEPTH, 0, &|i| set.leaf(i)) != root {
+        if set.links().root() != root {
             return Err(DataMarkerError::Root);
         }
         Ok(set)
     }
 
-    fn value(&self, i: usize) -> &[u8; 32] {
-        if i == 0 { &[0; 32] } else { &self.markers[i - 1] }
-    }
-
-    fn leaf(&self, i: usize) -> Option<[u8; 32]> {
-        let next = *self.next.get(i)?;
-        Some(marker_set_leaf(self.value(i), self.value(next), &be5(next as u64)))
+    fn links(&self) -> Links<'_> {
+        Links { markers: self.markers, next: &self.next, cache: &self.cache }
     }
 
     pub(crate) fn ensure_tip(&self, current: &ProvenChain) -> Result<(), DataMarkerError> {
@@ -141,24 +136,200 @@ impl<'a> CheckedDataMarkers<'a> {
         if value == &[0; 32] {
             return Err(DataMarkerError::Invalid(InsertError::ZeroKey));
         }
-        match self.order.binary_search_by(|&i| self.value(i).cmp(value)) {
-            Ok(at) => Ok(DataMarkerStatus::Spent {
-                position: self.order[at] as u64,
+        let links = self.links();
+        match self.order.binary_search_by(|&i| links.value(i).cmp(value)) {
+            Ok(at) => Ok(DataMarkerStatus::Spent { position: self.order[at] as u64 }),
+            // The zero sentinel sorts before every valid marker.
+            Err(at) => Ok(links.absent(self.order[at - 1])),
+        }
+    }
+}
+
+// Both the borrowed list and the incremental index have the same leaf
+// positions and successor links. Only the search for the low leaf differs.
+struct Links<'a> {
+    markers: &'a [[u8; 32]],
+    next: &'a [usize],
+    cache: &'a MerkleCache,
+}
+
+impl Links<'_> {
+    fn value(&self, i: usize) -> &[u8; 32] {
+        if i == 0 { &[0; 32] } else { &self.markers[i - 1] }
+    }
+
+    fn leaf(&self, i: usize) -> Option<[u8; 32]> {
+        let next = *self.next.get(i)?;
+        Some(marker_set_leaf(self.value(i), self.value(next), &be5(next as u64)))
+    }
+
+    fn root(&self) -> [u8; 32] {
+        self.cache.subtree(TREE_DEPTH, 0, &|i| self.leaf(i))
+    }
+
+    fn absent(&self, low: usize) -> DataMarkerStatus {
+        let next = self.next[low];
+        DataMarkerStatus::Unspent {
+            witness: Box::new(AbsenceWitness {
+                low_value: *self.value(low),
+                low_next_value: *self.value(next),
+                low_next_index: be5(next as u64),
+                position: low as u64,
+                siblings: self.cache.siblings(low, |i| self.leaf(i)),
             }),
-            Err(at) => {
-                // The zero sentinel sorts before every valid marker.
-                let low = self.order[at - 1];
-                let next = self.next[low];
-                Ok(DataMarkerStatus::Unspent {
-                    witness: Box::new(AbsenceWitness {
-                        low_value: *self.value(low),
-                        low_next_value: *self.value(next),
-                        low_next_index: be5(next as u64),
-                        position: low as u64,
-                        siblings: self.cache.siblings(low, |i| self.leaf(i)),
-                    }),
-                })
+        }
+    }
+}
+
+// Mutable only inside a receipt replay. This set has no checked tip of
+// its own. The caller must finish verifying the suffix before returning
+// any result. Positions and links start at one, with zero for the sentinel.
+pub(crate) struct DataSpends {
+    markers: Vec<[u8; 32]>,
+    purposes: Vec<DataPurpose>,
+    positions: BTreeMap<[u8; 32], usize>,
+    next: Vec<usize>,
+    cache: MerkleCache,
+}
+
+impl DataSpends {
+    pub(crate) fn new() -> Self {
+        Self {
+            markers: Vec::new(),
+            purposes: Vec::new(),
+            positions: BTreeMap::from([([0; 32], 0)]),
+            next: vec![0],
+            cache: MerkleCache::new(TAG_DATA_MARKER_SET_NODE),
+        }
+    }
+
+    fn links(&self) -> Links<'_> {
+        Links { markers: &self.markers, next: &self.next, cache: &self.cache }
+    }
+
+    pub(crate) fn purposes(&self) -> &[DataPurpose] {
+        &self.purposes
+    }
+
+    pub(crate) fn root(&self) -> [u8; 32] {
+        self.links().root()
+    }
+
+    fn low(&self, marker: &[u8; 32]) -> usize {
+        *self.positions.range(..*marker).next_back().expect("the sentinel sorts first").1
+    }
+
+    pub(crate) fn insert(&mut self, marker: [u8; 32], purpose: DataPurpose) -> Result<(), DataMarkerError> {
+        if marker == [0; 32] {
+            return Err(DataMarkerError::Invalid(InsertError::ZeroKey));
+        }
+        if self.positions.contains_key(&marker) {
+            return Err(DataMarkerError::Invalid(InsertError::Duplicate));
+        }
+        let last = self.next.len();
+        if last as u64 > NO_POSITION {
+            return Err(DataMarkerError::Invalid(InsertError::Full));
+        }
+        let low = self.low(&marker);
+        self.markers.push(marker);
+        self.purposes.push(purpose);
+        self.positions.insert(marker, last);
+        self.next.push(self.next[low]);
+        self.next[low] = last;
+        self.cache.changed(low, last);
+        Ok(())
+    }
+
+    pub(crate) fn rewind(&mut self, keep: usize) {
+        while self.markers.len() > keep {
+            let marker = self.markers.pop().unwrap();
+            self.purposes.pop();
+            self.positions.remove(&marker);
+            let low = self.low(&marker);
+            self.next[low] = self.next.pop().unwrap();
+            self.cache.changed(low, self.markers.len());
+        }
+    }
+
+    pub(crate) fn status(&self, marker: &Marker) -> Result<DataMarkerStatus, DataMarkerError> {
+        let value = marker.as_bytes();
+        if value == &[0; 32] {
+            return Err(DataMarkerError::Invalid(InsertError::ZeroKey));
+        }
+        Ok(match self.positions.get(value) {
+            Some(&at) => DataMarkerStatus::Spent { position: at as u64 },
+            None => self.links().absent(self.low(value)),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::root_and_path;
+    use super::*;
+
+    fn check(set: &DataSpends, entries: &[([u8; 32], DataPurpose)]) {
+        assert_eq!(set.purposes(), entries.iter().map(|pair| pair.1).collect::<Vec<_>>());
+        let mut sorted = vec![([0; 32], 0usize)];
+        for (i, &(m, _)) in entries.iter().enumerate() {
+            sorted.push((m, i + 1));
+            assert!(matches!(
+                set.status(&Marker::from_bytes(m)),
+                Ok(DataMarkerStatus::Spent { position }) if position == i as u64 + 1
+            ));
+        }
+        sorted.sort_unstable();
+        let mut leaves = vec![[0; 32]; sorted.len()];
+        for (i, &(value, position)) in sorted.iter().enumerate() {
+            let (next, index) = sorted[(i + 1) % sorted.len()];
+            leaves[position] = marker_set_leaf(&value, &next, &be5(index as u64));
+        }
+        for query in [[1; 32], [127; 32], [255; 32]] {
+            let i = sorted.partition_point(|&(value, _)| value < query) - 1;
+            let (value, low) = sorted[i];
+            let (next, index) = sorted[(i + 1) % sorted.len()];
+            let (root, path) = root_and_path(TAG_DATA_MARKER_SET_NODE, leaves.clone(), Some(low));
+            assert_eq!(set.root(), root);
+            let DataMarkerStatus::Unspent { witness } = set.status(&Marker::from_bytes(query)).unwrap() else {
+                panic!("query was not inserted")
+            };
+            assert_eq!(witness.position, low as u64);
+            assert_eq!(witness.low_value, value);
+            assert_eq!(witness.low_next_value, next);
+            assert_eq!(witness.low_next_index, be5(index as u64));
+            assert_eq!(witness.siblings, path);
+        }
+    }
+
+    #[test]
+    fn insertion_and_rewind_keep_positions_links_paths_and_purposes_together() {
+        let mut set = DataSpends::new();
+        let mut entries = Vec::new();
+        assert_eq!(set.insert([0; 32], DataPurpose::Revoke), Err(DataMarkerError::Invalid(InsertError::ZeroKey)));
+        check(&set, &entries);
+        for branch in [1, 2] {
+            for i in entries.len()..257 {
+                let mut value = [branch; 32];
+                value[0] = (i * 113) as u8;
+                value[1..3].copy_from_slice(&(i as u16).to_be_bytes());
+                let purpose = if i % 3 == 0 { DataPurpose::Reveal } else { DataPurpose::Revoke };
+                set.insert(value, purpose).unwrap();
+                entries.push((value, purpose));
+                if i.is_power_of_two() || (i + 1).is_power_of_two() {
+                    check(&set, &entries);
+                }
+            }
+            assert_eq!(
+                set.insert(entries[4].0, DataPurpose::Reveal),
+                Err(DataMarkerError::Invalid(InsertError::Duplicate))
+            );
+            for keep in [256, 255, 129, 64, 7] {
+                set.rewind(keep);
+                entries.truncate(keep);
+                check(&set, &entries);
             }
         }
+        set.rewind(0);
+        check(&set, &[]);
     }
 }
