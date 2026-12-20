@@ -88,7 +88,7 @@ use ghost_proofs::{empty_leaf, tree_node, Tree};
 
 use crate::commit::{Amount, Commitment, Marker, Rule, Salt, COIN_V2};
 use crate::derive::NoteKey;
-use crate::header_sample::{ProvenChain, TAIL_HEADERS};
+use crate::header_sample::{Network, ProvenChain, TAIL_HEADERS};
 use crate::key::PhantomKey;
 use crate::lookup::{
     verify_marker_absence, verify_marker_membership, BlockLookupList, CoinMarkerSet, CoinMarkerWitness, InsertError,
@@ -465,11 +465,25 @@ pub enum KeepUpStatus {
     Spent(SpentAt),
 }
 
-/// The result of a keep-up check, with the chain it holds for: a later proof
-/// that does not run through `tip_hash` ([`ProvenChain::compare`]) calls for
-/// a new check.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A result from [`check_keep_up`], bound to its marker, network and tip.
+/// Fields can be read as before. Only a new check can replace them.
+///
+/// ```compile_fail
+/// fn change_tip(mut result: ghost_client::KeepUp, hash: [u8; 32]) {
+///     result.tip_hash = hash;
+/// }
+/// ```
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct KeepUp {
+    fields: KeepUpFields,
+    network: Network,
+    marker: Marker,
+}
+
+/// The read-only view of a [`KeepUp`]. A copy of the fields alone does
+/// not carry the checked result.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeepUpFields {
     /// The coin's status.
     pub status: KeepUpStatus,
     /// The snapshot header's height.
@@ -478,6 +492,29 @@ pub struct KeepUp {
     pub tip_height: u64,
     /// That tip's hash.
     pub tip_hash: [u8; 32],
+}
+
+impl core::ops::Deref for KeepUp {
+    type Target = KeepUpFields;
+
+    fn deref(&self) -> &Self::Target {
+        &self.fields
+    }
+}
+
+impl fmt::Debug for KeepUp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // A holder's marker stays private until they spend the coin.
+        self.fields.fmt(f)
+    }
+}
+
+impl KeepUp {
+    /// Read a cached status only for the exact marker and checked tip.
+    /// On a miss, run [`check_keep_up`] again before using the coin.
+    pub fn status_for(&self, marker: &Marker, current: &ProvenChain) -> Option<KeepUpStatus> {
+        (self.marker == *marker && keep_up_holds(self, current)).then_some(self.status)
+    }
 }
 
 /// Why a keep-up answer is refused.
@@ -561,28 +598,32 @@ pub fn check_keep_up(
             return Err(KeepUpError::LookupDigest { height });
         }
     }
-    let marker = marker.as_bytes();
-    let status = match verify_marker_membership(&roots.coin_marker_root, &answer.marker_witness, marker) {
+    let bytes = marker.as_bytes();
+    let status = match verify_marker_membership(&roots.coin_marker_root, &answer.marker_witness, bytes) {
         Ok(spent) => KeepUpStatus::Spent(SpentAt::Snapshot {
             set_position: spent.position,
             appended: spent.appended,
         }),
         Err(_) => {
-            verify_marker_absence(&roots.coin_marker_root, &answer.marker_witness, marker)
+            verify_marker_absence(&roots.coin_marker_root, &answer.marker_witness, bytes)
                 .map_err(KeepUpError::Witness)?;
             (snapshot + 1..)
                 .zip(&answer.later_blocks)
-                .find(|(_, list)| list.coin_markers.contains(marker))
+                .find(|(_, list)| list.coin_markers.contains(bytes))
                 .map_or(KeepUpStatus::Unspent, |(height, _)| {
                     KeepUpStatus::Spent(SpentAt::LaterBlock { height })
                 })
         }
     };
     Ok(KeepUp {
-        status,
-        snapshot_height: snapshot,
-        tip_height: proof.tip_height(),
-        tip_hash: proof.tip_hash(),
+        fields: KeepUpFields {
+            status,
+            snapshot_height: snapshot,
+            tip_height: proof.tip_height(),
+            tip_hash: proof.tip_hash(),
+        },
+        network: proof.network(),
+        marker: *marker,
     })
 }
 
@@ -714,6 +755,8 @@ pub enum TreeRoot {
 /// refusal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CanonicalError {
+    /// The proof is for another genesis or used different chain rules.
+    Network,
     /// The proof and the trees' chain share no header the proof links: the
     /// proof's tail starts above the trees' tip, or the fork is below both.
     /// The wallet restores again.
@@ -777,6 +820,7 @@ pub enum CanonicalError {
 impl fmt::Display for CanonicalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Network => f.write_str("the proof is for a different network or chain rules"),
             Self::NoCommonHeader => f.write_str("the proof links no header of the followed chain"),
             Self::TooDeep { checkpoint_height } => {
                 write!(f, "the fork is below the checkpoint at height {checkpoint_height}")
@@ -978,6 +1022,8 @@ struct Connected {
 /// ([`CanonicalError::TooDeep`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CanonicalTrees {
+    // Until the first extension, checkpoint_hash is the expected genesis.
+    network: Option<Network>,
     checkpoint_height: u64,
     checkpoint_hash: [u8; 32],
     blocks: VecDeque<Connected>,
@@ -996,6 +1042,7 @@ impl CanonicalTrees {
     /// least one.
     pub fn with_window(genesis_hash: [u8; 32], window: u64) -> Self {
         Self {
+            network: None,
             checkpoint_height: 0,
             checkpoint_hash: genesis_hash,
             blocks: VecDeque::new(),
@@ -1068,6 +1115,8 @@ impl CanonicalTrees {
     /// proof's tip in order, when the proof extends the tip or is on a
     /// heavier branch, disconnecting the blocks above the ancestor first.
     ///
+    /// The proof must use the configured genesis. The first extension also
+    /// fixes the chain rules for every later extension or replacement.
     /// Each block must be the proof's header at its height, its list the one
     /// its header's `lookupDigest` commits to, and the trees rebuilt with it
     /// must reach its header's coin tree root, `coinLookupRoot` and
@@ -1078,6 +1127,13 @@ impl CanonicalTrees {
         proof: &ProvenChain,
         blocks: &[CanonicalBlock],
     ) -> Result<Followed, CanonicalError> {
+        let same_network = match self.network {
+            Some(network) => proof.network() == network,
+            None => proof.expected_genesis_hash() == self.checkpoint_hash,
+        };
+        if !same_network {
+            return Err(CanonicalError::Network);
+        }
         let tip = self.tip_height();
         let low = self.checkpoint_height.max(proof.linked_from());
         let high = tip.min(proof.tip_height());
@@ -1164,6 +1220,7 @@ impl CanonicalTrees {
         self.blocks.drain(..(checkpoint.min(ancestor) - self.checkpoint_height) as usize);
         self.checkpoint_height = checkpoint;
         self.checkpoint_hash = checkpoint_hash;
+        self.network = Some(proof.network());
         self.blocks.extend(connected);
         Ok(if gone.is_empty() {
             Followed::Extended {
@@ -1181,8 +1238,9 @@ impl CanonicalTrees {
 
 /// Whether `checked`, a keep-up result, is the coin's current status at the
 /// tip of `later`, a proof checked after it: only when `later` ends at the
-/// very tip the status was checked to
-/// ([`crate::header_sample::ChainChange::Same`]).
+/// very tip the status was checked to, under the same network rules
+/// ([`crate::header_sample::ChainChange::Same`]). To also check which
+/// coin the result belongs to, use [`KeepUp::status_for`].
 ///
 /// Chain ancestry alone never carries a status forward. A chain that
 /// extends the checked tip ([`crate::header_sample::ChainChange::Extended`])
@@ -1192,7 +1250,9 @@ impl CanonicalTrees {
 /// no common header are no better. In every such case the wallet calls
 /// [`check_keep_up`] against `later` before it reports the coin spendable.
 pub fn keep_up_holds(checked: &KeepUp, later: &ProvenChain) -> bool {
-    later.tip_hash() == checked.tip_hash && later.tip_height() == checked.tip_height
+    later.network() == checked.network
+        && later.tip_hash() == checked.tip_hash
+        && later.tip_height() == checked.tip_height
 }
 
 #[cfg(test)]

@@ -8,6 +8,7 @@ use ghost_proofs::{AbsenceWitness, marker_set_leaf};
 
 use super::{InsertError, MerkleCache, NO_POSITION, TREE_DEPTH, be5};
 use crate::hash::TAG_DATA_MARKER_SET_NODE;
+use crate::header_sample::CheckedTip;
 use crate::{Marker, ProvenChain};
 
 /// Why the client could not establish data marker status.
@@ -55,7 +56,7 @@ pub enum DataMarkerStatus {
 /// A holder can check many commitments against it without revealing a marker
 /// or a position to a node. Recheck the history when the selected tip changes.
 pub struct CheckedDataMarkers<'a> {
-    tip: [u8; 32],
+    tip: CheckedTip,
     markers: &'a [[u8; 32]],
     // Both use one-based spend positions. Zero is the sentinel.
     order: Vec<usize>,
@@ -75,12 +76,12 @@ impl ProvenChain {
             .header_at(self.tip_height())
             .and_then(crate::seal::data_marker_root)
             .ok_or(DataMarkerError::Header)?;
-        CheckedDataMarkers::check(self.tip_hash(), markers, root)
+        CheckedDataMarkers::check(self.checked_tip(), markers, root)
     }
 }
 
 impl<'a> CheckedDataMarkers<'a> {
-    fn check(tip: [u8; 32], markers: &'a [[u8; 32]], root: [u8; 32]) -> Result<Self, DataMarkerError> {
+    fn check(tip: CheckedTip, markers: &'a [[u8; 32]], root: [u8; 32]) -> Result<Self, DataMarkerError> {
         if markers.len() as u64 > NO_POSITION {
             return Err(DataMarkerError::Invalid(InsertError::Full));
         }
@@ -126,7 +127,7 @@ impl<'a> CheckedDataMarkers<'a> {
     }
 
     pub(crate) fn ensure_tip(&self, current: &ProvenChain) -> Result<(), DataMarkerError> {
-        if self.tip != current.tip_hash() {
+        if self.tip != current.checked_tip() {
             return Err(DataMarkerError::WrongTip);
         }
         Ok(())

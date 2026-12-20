@@ -45,7 +45,7 @@ use ghost_client::lookup::{
     LookupAnswer, LookupIndex, LookupTag, LookupTree, SpentMarker, WitnessError,
 };
 use ghost_client::restore::{
-    check_keep_up, keep_up_holds, CanonicalBlock, CanonicalError, CanonicalTrees, Followed, HeaderRoots, KeepUp,
+    check_keep_up, keep_up_holds, CanonicalBlock, CanonicalError, CanonicalTrees, Followed, HeaderRoots,
     KeepUpAnswer, KeepUpError, KeepUpStatus, MarkerStatus, SpentAt, TreeRoot,
 };
 use ghost_client::seal::seed_height;
@@ -677,15 +677,13 @@ fn keep_up_reads_the_spent_status_from_a_later_proof() {
     let w = world();
     // Before the spend: absent from the prefix tip's set.
     let before = w.prefix.answer(FORK, &w.marker);
-    assert_eq!(
-        check_keep_up(&w.marker, &w.prefix_proof, &before),
-        Ok(KeepUp {
-            status: KeepUpStatus::Unspent,
-            snapshot_height: FORK,
-            tip_height: FORK,
-            tip_hash: w.prefix.hash(FORK),
-        })
-    );
+    let result = check_keep_up(&w.marker, &w.prefix_proof, &before).unwrap();
+    assert_eq!(result.status, KeepUpStatus::Unspent);
+    assert_eq!((result.snapshot_height, result.tip_height, result.tip_hash), (FORK, FORK, w.prefix.hash(FORK)));
+    assert_eq!(result.status_for(&w.marker, &w.prefix_proof), Some(KeepUpStatus::Unspent));
+    assert_eq!(result.status_for(&w.unrelated, &w.prefix_proof), None);
+    assert_eq!(result.status_for(&w.marker, &w.a_proof), None);
+    assert!(!format!("{result:?}").contains("Marker("));
 
     // On A, a snapshot at the spend's block: spent, with the leaf the
     // reveal appended, from the membership witness.
@@ -825,9 +823,46 @@ fn a_keep_up_result_holds_only_at_the_tip_it_was_checked_to() {
     // A result is bound to its tip, not to its height: B's tip at height 8
     // does not hold for D's, at the same height.
     assert_eq!(w.b_proof.tip_height(), w.d_proof.tip_height());
-    let forged = KeepUp { tip_hash: w.d_proof.tip_hash(), ..on_b };
-    assert!(keep_up_holds(&forged, &w.d_proof));
-    assert!(!keep_up_holds(&forged, &w.b_proof));
+    let on_d = check(&w.d_proof, &w.d, 8);
+    assert!(keep_up_holds(&on_d, &w.d_proof));
+    assert!(!keep_up_holds(&on_d, &w.b_proof));
+    assert_eq!(on_b.status_for(&w.marker, &w.d_proof), None);
+}
+
+#[test]
+fn identical_tips_under_different_rules_do_not_share_recovery_state() {
+    let w = world();
+    let mut sampler = HeaderSampler::new(
+        &w.prefix.drafts[0].rlp(),
+        ChainParams { future_drift: CHAIN.future_drift + 1, ..CHAIN },
+        SampleSettings { tail_headers: TAIL, check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 } },
+    ).unwrap();
+    let mut rng = StdRng::seed_from_u64(74);
+    let prefix = prove(&mut sampler, &w.prefix, &mut rng);
+    let later = prove(&mut sampler, &w.a, &mut rng);
+    assert_eq!(later.expected_genesis_hash(), w.genesis_hash());
+    assert_eq!(later.hash_at(0), None);
+    assert_eq!(later.tip_hash(), w.a_proof.tip_hash());
+    assert_eq!(later.compare(&w.a_proof), ChainChange::Unknown);
+    assert_eq!(prefix.compare(&w.a_proof), ChainChange::Unknown);
+    let result = check_keep_up(&w.marker, &w.a_proof, &w.a.answer(5, &w.marker)).unwrap();
+    assert!(!keep_up_holds(&result, &later));
+    assert_eq!(result.status_for(&w.marker, &later), None);
+
+    let blocks = w.prefix.blocks(1, FORK);
+    let mut wrong = CanonicalTrees::genesis([0; 32]);
+    assert_eq!(wrong.follow(&prefix, &blocks), Err(CanonicalError::Network));
+
+    let mut trees = CanonicalTrees::with_window(w.genesis_hash(), 2);
+    // A refused first extension must not pin its rules.
+    assert!(trees.follow(&prefix, &[]).is_err());
+    follow_ok(&mut trees, &w.prefix_proof, &blocks);
+    assert!(trees.checkpoint_height() > 0);
+    let before = trees.clone();
+    assert_eq!(trees.follow(&prefix, &[]), Err(CanonicalError::Network));
+    assert_eq!(trees.follow(&later, &w.a.blocks(5, 7)), Err(CanonicalError::Network));
+    assert_eq!(trees, before);
+    follow_ok(&mut trees, &w.a_proof, &w.a.blocks(5, 7));
 }
 
 #[test]
