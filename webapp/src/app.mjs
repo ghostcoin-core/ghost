@@ -92,6 +92,9 @@ function vanishErrorText(err, step) {
   if (err instanceof VanishTooSmall) {
     return `Vanish at least ${ghostUp(err.min)} SPECTER: a smaller coin could not pay the Summon fee later.`;
   }
+  const v = flow.state.vanish;
+  if ((step === "send" || step === "recheck") && v?.stage === "sent") return MAYBE_IN_CHAIN;
+  if (step === "send" && v?.stage === "done") return "The commit was confirmed. The wallet balance could not be updated.";
   const said = String((err && err.message) || "");
   if (/^enter an amount|largest amount a coin can hold/.test(said)) return "Enter an amount of SPECTER, for example 1.5.";
   if (/less than the amount/.test(said)) return "Your balance is too low for this amount and the network fee.";
@@ -109,11 +112,9 @@ function vanishErrorText(err, step) {
     return "Your wallet's answer did not match the transaction. Nothing was sent.";
   }
   if (/^wait until/.test(said)) return "Wait until the current step is done.";
-  const v = flow.state.vanish;
   if (step === "send" && v && v.stage === "dropped") {
     return "The chain dropped the commit. The key you saved still holds the coin if it comes back.";
   }
-  if ((step === "send" || step === "recheck") && v && v.stage === "sent") return MAYBE_IN_CHAIN;
   const fixed = {
     start: "The key could not be made. Try again.",
     send: "The network refused the commit. Try again.",
@@ -335,7 +336,10 @@ async function fillPayout(w) {
 // goes out, and Done.
 function renderSummon(state) {
   const s = state.summon;
-  const screen = summonSending ? "waiting" : summonDone ? "done" : summonConfirm ? "confirm" : "form";
+  // A replacement block can retire the last success while the page
+  // is still checking the new evidence. Never show a stale Done card.
+  const d = s?.lastReveal?.stage === "done" ? summonDone : null;
+  const screen = summonSending ? "waiting" : d ? "done" : summonConfirm ? "confirm" : "form";
   $("summon-form").hidden = screen !== "form";
   $("summon-confirm").hidden = screen !== "confirm";
   $("summon-waiting").hidden = screen !== "waiting";
@@ -379,7 +383,6 @@ function renderSummon(state) {
   });
   $("summon-waiting-step").textContent = step ? `${STEP_NAMES[step - 1]}…` : "";
 
-  const d = summonDone;
   $("summon-done-amount").textContent = d ? d.amount : "";
   $("summon-done-address").textContent = d ? shortAddress(d.address) : "";
   $("summon-done-address").title = d ? d.address : "";
@@ -932,7 +935,7 @@ $("vanish-check").addEventListener(
     try {
       await flow.vanishCheck(given);
     } catch (err) {
-      if (rejectedInWallet(err)) forgetVanish();
+      if (v?.stage === "check" && rejectedInWallet(err)) forgetVanish();
       throw err;
     } finally {
       vanishSending = false;
@@ -1030,6 +1033,15 @@ $("summon-key").addEventListener("blur", () => openKey(true));
 // The Done screen's figures for a reveal the flow shows Done.
 function summonDoneOf(r) {
   return { amount: formatGhost(r.out), address: r.recipient, rest: restOf(flow.state.summon) };
+}
+
+// A checked payment and a fresh remaining balance are separate results.
+// If the scan fails, keep the receipt and leave the previous balance off.
+function confirmedWithoutBalance(r) {
+  summonDone = { ...summonDoneOf(r), rest: null };
+  summonRecheck = "The payment was confirmed. The remaining balance could not be updated. Check again.";
+  summonPending = null;
+  summonError = null;
 }
 
 // Summon pays the payout field's address, by default a fresh address of the
@@ -1130,6 +1142,7 @@ $("summon-confirm-button").addEventListener("click", async () => {
     summonError = summonErrorText(err, "send");
     const r = flow.state.summon && flow.state.summon.lastReveal;
     summonPending = r && r !== summonBefore && r.stage === "sent" ? r : null;
+    if (r && r !== summonBefore && r.stage === "done") confirmedWithoutBalance(r);
   } finally {
     summonSending = false;
     summonBefore = null;
@@ -1150,7 +1163,9 @@ $("summon-refresh").addEventListener("click", async () => {
     if (r && r === summonPending && r.stage === "dropped") summonError = DROPPED;
     if (!r || r.stage !== "sent") summonPending = null;
   } catch (err) {
-    summonError = summonErrorText(err, "recheck");
+    const r = flow.state.summon?.lastReveal;
+    if (r && r === summonPending && r.stage === "done") confirmedWithoutBalance(r);
+    else summonError = summonErrorText(err, "recheck");
   }
   render(flow.state);
 });
@@ -1169,13 +1184,24 @@ $("summon-recheck").addEventListener("click", async () => {
     if (r && r.stage === "dropped") {
       summonDone = null;
       summonError = DROPPED;
+    } else if (r && r.stage === "sent") {
+      summonError = "The previous block changed. The payment is unconfirmed. Check again before sending anything else.";
     } else if (r && r.stage === "done" && summonDone) {
       summonRecheck = `Still in the chain at block ${r.block}.`;
       const rest = restOf(s);
       if (rest !== null) summonDone.rest = rest;
     }
   } catch (err) {
-    summonError = summonErrorText(err, "recheck");
+    const r = flow.state.summon?.lastReveal;
+    if (r?.stage === "done" && summonDone) {
+      summonDone.rest = null;
+      summonRecheck = "The payment was previously confirmed. The latest status could not be checked.";
+    } else summonError = summonErrorText(err, "recheck");
+  }
+  const latest = flow.state.summon?.lastReveal;
+  if (latest?.stage === "sent") {
+    summonDone = null;
+    summonPending = latest;
   }
   render(flow.state);
 });

@@ -344,6 +344,21 @@ export function movingNode({
           return {};
         // The block receipts, checked by the built module as the worker
         // checks them.
+        case "receiptsRoot":
+          return { root: ghost.receiptsRoot(args.receipts) };
+        // The timing stand-in uses its own short proofs and stub chain.
+        // Match a confirmed action to the exact proof it took at that height.
+        case "confirmCoin": {
+          const block = blocks[args.height];
+          assert.equal(bestAt(args.height), toHex(args.blockHash));
+          const paid = reveals.find((p) => p.block === args.height && p.hash === toHex(args.txHash));
+          assert.ok(paid);
+          assert.equal(args.transactions.length, 1);
+          assert.equal(toHex(args.transactions[0]), proofs[paid.proof].envelope);
+          assert.deepEqual(ghost.receiptsRoot(args.receipts), fromHexBytes(block.json.receiptsRoot));
+          assert.deepEqual(proofs[paid.proof].remainder.commitment, args.commitment);
+          return { treeIndex: 0, position: block.leafCount - 1 };
+        }
         case "receiptsAdd":
           ghost.receiptsAdd(args.blocks);
           return { ok: true };

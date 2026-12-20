@@ -351,3 +351,66 @@ impl CommitFunding {
         })
     }
 }
+
+/// The coin action a signer or prover already checked locally. Retain the
+/// hash of the approved bytes, never an unverified submission response.
+/// This is the full-header counterpart to the sampled-chain checks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CoinAction {
+    pub chain_id: u64,
+    pub genesis: [u8; 32],
+    pub transaction_hash: [u8; 32],
+    /// The commitment created by a payment or the remainder of a reveal.
+    pub commitment: [u8; 32],
+}
+
+impl CoinAction {
+    /// Check the approved bytes and the corresponding successful coin log
+    /// in this exact block of the selected chain. Supply both complete
+    /// ordered lists with the limits of [`CommitFunding::confirm`]. Use
+    /// the returned tree and position to check the leaf against the block.
+    ///
+    /// The caller chooses the network and a trusted start on it. A pinned
+    /// chain need not hold genesis. This verifies inclusion of an already
+    /// approved action, without redoing a private proof or establishing
+    /// that the output is still unspent. Recheck if the block changes.
+    pub fn confirm<T: AsRef<[u8]>, R: AsRef<[u8]>>(
+        &self,
+        current: &crate::HeaderChain,
+        height: u64,
+        block_hash: [u8; 32],
+        transactions: &[T],
+        receipts: &[R],
+    ) -> Result<AppendedLeaf, ConfirmationError> {
+        if height == 0 || current.best_hash_at(height) != Some(block_hash) {
+            return Err(ConfirmationError::Block);
+        }
+        if current.best_hash_at(0).is_some_and(|hash| hash != self.genesis) {
+            return Err(ConfirmationError::Network);
+        }
+        let header = current.header(&block_hash).ok_or(ConfirmationError::Block)?;
+        let pair = check_pair(header, self.transaction_hash, transactions, receipts)?;
+        let appended = match pair.tx.first() {
+            Some(&ACCOUNT_TX_TYPE) => {
+                let signed = crate::account::verify_envelope(pair.tx, self.chain_id, &self.genesis)
+                    .map_err(|_| ConfirmationError::Transaction)?;
+                if signed.tx.to != Some(COIN_COMMIT_ENTRY) {
+                    return Err(ConfirmationError::Effect);
+                }
+                pair.commit(&signed.tx)?
+            }
+            Some(&crate::REVEAL_TX_TYPE) => {
+                let coin = pair.coin_reveal()?;
+                if pair.tx[3..11] != self.chain_id.to_be_bytes() {
+                    return Err(ConfirmationError::Network);
+                }
+                coin
+            }
+            _ => return Err(ConfirmationError::Effect),
+        };
+        if appended.leaf.as_bytes() != &self.commitment {
+            return Err(ConfirmationError::Effect);
+        }
+        Ok(appended)
+    }
+}

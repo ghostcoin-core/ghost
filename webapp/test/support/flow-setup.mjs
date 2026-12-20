@@ -21,6 +21,7 @@ export const ENDPOINT_METHODS = new Set([
   "eth_getBlockByNumber",
   "eth_getTransactionReceipt",
   "eth_getBlockReceipts",
+  "eth_getRawTransactionByBlockHashAndIndex",
   "eth_sendRawTransaction",
   "eth_getTransactionCount",
   "eth_getBalance",

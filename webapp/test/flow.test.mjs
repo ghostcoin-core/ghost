@@ -193,16 +193,20 @@ test("Vanish, a partial Summon and a Claim against the node stand-in", async () 
       assert.equal(r.params[2], "0x0", "the internal network's tree fits one page");
       assert.match(r.params[3], /^0x[0-9a-f]{64}$/);
     }
-    // Block receipts only by the hash of a block of the chain, each block
-    // once, from genesis to the last tip read, in chain order.
+    // Each payment reads its own block once for exact confirmation.
+    // Restore still reads each block once in order, by public hash only.
     const blockHashes = node.blocks.map((b) => toHex(b.hash));
     const asked = node.requests.filter((x) => x.method === "eth_getBlockReceipts").map((r) => r.params);
     assert.ok(asked.every((params) => params.length === 1), "one block hash per request");
-    assert.deepEqual(
-      asked.map(([hash]) => hash),
-      blockHashes.slice(0, asked.length),
-      "every block from genesis on, once each, in order",
-    );
+    const scanned = asked.map(([hash]) => hash);
+    for (const height of [sent.block, ...node.reveals.map((r) => r.block)]) {
+      const at = scanned.indexOf(blockHashes[height]);
+      assert.ok(at >= 0, "checked the sent transaction's own block");
+      scanned.splice(at, 1);
+    }
+    assert.deepEqual(scanned, blockHashes, "every block from genesis on, once each, in order");
+    assert.equal(node.requests.some((r) => r.method === "eth_getRawTransactionByBlockHashAndIndex"), false,
+      "the page reuses its bytes rather than downloading its own proofs");
   } finally {
     prover.terminate();
     await node.close();

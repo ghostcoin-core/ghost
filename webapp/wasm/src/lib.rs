@@ -93,7 +93,7 @@ use ghost_client::restore::{CoinPrefixes, scan_coin_notes};
 use ghost_client::seal::receipt_header;
 use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, TREE_DEPTH};
 use ghost_client::{
-    Amount, Capsule, CheckedBlock, Commitment, HeaderRoot, Marker, NOTE_BYTES, NoteContents, OwnedCoin, PhantomKey,
+    Amount, Capsule, CheckedBlock, CoinAction, Commitment, HeaderRoot, Marker, NOTE_BYTES, NoteContents, OwnedCoin, PhantomKey,
     REVEAL_TX_TYPE, REVEAL_VERSION, ReceiptError, RevealTerms, Rule, SALT_BYTES, SALTED_COMMIT_DATA_BYTES,
     SALTED_COMMIT_FORMAT_VERSION, Salt, TreeLeaf, TreeStateChoice, check_block_receipts,
     choose_tree_state, claim_to_new_key, encrypt_note, partial_reveal, receipts_root,
@@ -1475,13 +1475,44 @@ pub extern "C" fn ghost_chain_view(ptr: *const u8, len: usize) -> u32 {
 /// Reads a list of byte strings: a count (4), then each as a 4-byte length
 /// and its bytes.
 fn byte_strings<'a>(input: &mut Input<'a>) -> Result<Vec<&'a [u8]>, String> {
+    byte_strings_up_to(input, usize::MAX)
+}
+
+fn byte_strings_up_to<'a>(input: &mut Input<'a>, limit: usize) -> Result<Vec<&'a [u8]>, String> {
     let count = input.count()?;
+    if count > limit {
+        return Err(String::from("too many entries in the block evidence"));
+    }
     let mut out = Vec::new();
     for _ in 0..count {
         let n = input.count()?;
         out.push(input.take(n)?);
     }
     Ok(out)
+}
+
+/// Confirm a locally approved coin action on the page's selected chain.
+/// Input is the network id (8), genesis, expected transaction hash and
+/// commitment (32 each), height (8), block hash (32), then two counted
+/// lists of length-prefixed bytes in block order. Return the tree and
+/// position from the authenticated receipt (4 each).
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_confirm_coin(ptr: *const u8, len: usize) -> u32 {
+    run(ptr, len, |input| {
+        let action = CoinAction {
+            chain_id: input.u64()?,
+            genesis: input.array()?,
+            transaction_hash: input.array()?,
+            commitment: input.array()?,
+        };
+        let height = input.u64()?;
+        let hash = input.array()?;
+        let transactions = byte_strings_up_to(input, 4096)?;
+        let receipts = byte_strings_up_to(input, 4096)?;
+        let append = action.confirm(chain()?, height, hash, &transactions, &receipts)
+            .map_err(|err| format!("the transaction is not confirmed in block {height}: {err}"))?;
+        Ok([append.tree_index.to_be_bytes(), append.position.to_be_bytes()].concat())
+    })
 }
 
 /// The receipts root of a block's receipts, each its consensus encoding (the

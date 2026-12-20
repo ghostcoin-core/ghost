@@ -153,7 +153,7 @@ pub use commit::{
     ContentFingerprint, DataCommit, Fingerprint, Marker, Rule, Salt, TypeTag, COIN_V2, DATA_RESERVE_WEI, DATA_V2,
     SALTED_COMMIT_DATA_BYTES, SALTED_COMMIT_FORMAT_VERSION, SALT_BYTES, V_MAX,
 };
-pub use confirmation::{ConfirmationError, ConfirmedCommit, Inclusion, PendingReveal};
+pub use confirmation::{CoinAction, ConfirmationError, ConfirmedCommit, Inclusion, PendingReveal};
 pub use data::{
     BuiltDataReveal, DATA_COMMIT_ENTRY, DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE,
     DataBackupError, DataCopyError, DataError, DataFunding, DataFundingError, DataFundingTerms, DataHoldTerms,

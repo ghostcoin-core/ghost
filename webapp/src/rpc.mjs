@@ -141,7 +141,32 @@ export function createRpc(
     return moving ?? Promise.resolve();
   }
 
-  async function post(payload) {
+  // Bound decoded transport bytes before parsing a block supplied as
+  // evidence. Content-Length alone would miss compressed or chunked data.
+  async function limitedJson(response, limit) {
+    const reader = response.body?.getReader();
+    if (!reader) throw new Error("the endpoint supplied no block evidence");
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const parts = [];
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value.length > limit) throw new Error("the block evidence exceeds the download limit");
+        limit -= value.length;
+        parts.push(decoder.decode(value, { stream: true }));
+      }
+      parts.push(decoder.decode());
+      return JSON.parse(parts.join(""));
+    } catch (err) {
+      reader.cancel().catch(() => {});
+      throw err;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  async function post(payload, limit) {
     const at = url;
     try {
       const response = await fetch(at, {
@@ -153,7 +178,7 @@ export function createRpc(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) throw new RpcError(`the endpoint answered HTTP ${response.status}`, response.status);
-      return await response.json();
+      return limit === undefined ? await response.json() : await limitedJson(response, limit);
     } catch (err) {
       await moveOn(at);
       throw err;
@@ -172,8 +197,8 @@ export function createRpc(
     return { jsonrpc: "2.0", id: ++id, method, params };
   }
 
-  async function call(method, params = []) {
-    return result(await post(request(method, params)));
+  async function call(method, params = [], limit) {
+    return result(await post(request(method, params), limit));
   }
 
   // This operation can only read a consecutive range of numbered blocks.

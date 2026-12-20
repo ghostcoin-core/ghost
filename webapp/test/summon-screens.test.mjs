@@ -157,7 +157,7 @@ const settle = async (n = 4) => {
 // `popup` stands for popupConnector (popup-wallet.mjs). The wallet's fresh
 // addresses are handed out from `fresh` in turn (null: a wallet without the
 // request).
-function startPage({ amount = 2n * GHOST, wallet = true, refuse = null, popup = () => assert.fail("no pop-up wallet"), fresh = [FRESH] } = {}) {
+function startPage({ amount = 2n * GHOST, wallet = true, refuse = null, recheck = null, popup = () => assert.fail("no pop-up wallet"), fresh = [FRESH] } = {}) {
   const elements = new Map();
   const document = {
     getElementById(id) {
@@ -251,6 +251,7 @@ function startPage({ amount = 2n * GHOST, wallet = true, refuse = null, popup = 
         return state.summon;
       },
       async summonRefresh() {
+        if (recheck) recheck(state.summon.lastReveal, emit);
         coinState(state.summon);
         emit();
         return state.summon;
@@ -717,4 +718,35 @@ test("leaving the Summon tab, or the page, drops the key", async () => {
 
   assert.match(fn("forgetSummon"), /flow\.summonClose\(\)/);
   assert.match(fn("selectTab"), /forgetSummon\(\)/);
+});
+
+test("a replaced payment with missing evidence leaves Done and checks again without another send", async () => {
+  let restored = false;
+  const page = startPage({
+    recheck(r, emit) {
+      r.stage = "sent";
+      emit();
+      assert.deepEqual(page.screens(), ["form"]);
+      if (!restored) throw new Error("a block transaction is unavailable");
+      r.block = 12;
+      r.stage = "done";
+      throw new Error("the balance read failed after the payment was confirmed");
+    },
+  });
+  await paste(page, KEY);
+  await summon(page, "0.5");
+  assert.deepEqual(page.screens(), ["done"]);
+  page.$("summon-recheck").fire("click");
+  await settle();
+  assert.deepEqual(page.screens(), ["form"]);
+  assert.equal(page.$("summon-refresh").hidden, false);
+  assert.equal(page.$("summon-submit").disabled, true);
+  assert.match(page.$("summon-error").textContent, /Check again/);
+  restored = true;
+  page.$("summon-refresh").fire("click");
+  await settle();
+  assert.deepEqual(page.screens(), ["done"]);
+  assert.equal(page.$("summon-done-rest").textContent, "");
+  assert.match(page.$("summon-recheck-status").textContent, /payment was confirmed/);
+  assert.equal(page.log.reveals.length, 1);
 });
