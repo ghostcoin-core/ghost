@@ -628,13 +628,19 @@ jobs:
           persist-credentials: false
       - run: scripts/check-production-root-keys-job.sh
 
-  rust-client:
-    name: rust-client
+  # Keep the header checks separate from the coin and data lifecycle tests.
+  # Each part has its own target cache and both must pass for rust-client.
+  rust-client-tests:
+    name: rust-client-${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [headers, commitments]
     env:
       RUST_TOOLCHAIN: 1.99.1
-      CRATE: client
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -651,11 +657,23 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             client/target
-          key: cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-client-${{ hashFiles('client/Cargo.lock') }}
-      - name: Test (release) and check wasm32-unknown-unknown
+          key: cargo-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-client-${{ matrix.part }}-${{ hashFiles('client/Cargo.lock') }}
+      - name: Run client checks
         env:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
-        run: scripts/ci-gate.sh "rust-$CRATE"
+        run: scripts/ci-gate.sh "rust-client-$PART"
+
+  rust-client:
+    name: rust-client
+    if: always()
+    needs: rust-client-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Both client checks passed
+        env:
+          RESULT: ${{ needs.rust-client-tests.result }}
+        run: test "$RESULT" = success
 
   # The web app's unit tests, webapp/test/*.test.mjs (the real-node test in
   # webapp/test/e2e is the webapp-real-node job). webapp-wasm builds the two

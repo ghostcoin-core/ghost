@@ -7,7 +7,8 @@
 #         or all. With no step, every step runs. rust-proofs runs the proofs
 #         crate's fast tests only; its heavy proving tests run after merge
 #         in CI. list-proofs-tests prints the integration tests rust-proofs
-#         runs.
+#         runs. CI runs the client in two parallel parts, rust-client-headers
+#         and rust-client-commitments. rust-client still runs it all locally.
 #
 # The commit-messages check is not here: it runs in CI from the base branch
 # and needs the pull request's commit range.
@@ -48,6 +49,45 @@ rust_crate() {
   need_tool cargo "rust-$crate"
   cargo test --release --locked --manifest-path "$crate/Cargo.toml"
   cargo check --locked --manifest-path "$crate/Cargo.toml" --lib --target wasm32-unknown-unknown
+}
+
+# The sampled header and seal tests alone can take several minutes. Split
+# by Cargo target so named and nested integration tests are covered too.
+# Stop if the library ever gains other target types that need test commands.
+rust_client_part() {
+  local part="$1" names name group
+  local tests=()
+  local manifest=(--locked --manifest-path client/Cargo.toml)
+  need_tool cargo rust-client
+  need_tool jq rust-client
+  names="$(cargo metadata "${manifest[@]}" --no-deps --format-version 1 | jq -er '
+    if (.packages | length) != 1 then error("expected the client package alone") else . end
+    | .packages[0].targets[]
+    | if .kind == ["test"] then .name
+      elif .kind == ["lib"] or .kind == ["custom-build"] then empty
+      else error("unassigned client target: " + .name) end
+  ')"
+  while IFS= read -r name; do
+    case "$name" in
+      header_chain | header_sample | seal_check) group=headers ;;
+      *) group=commitments ;;
+    esac
+    if [ "$group" = "$part" ]; then
+      tests+=(--test "$name")
+    fi
+  done <<< "$names"
+  if [ "${#tests[@]}" -eq 0 ]; then
+    echo "ci-gate: no client integration tests selected for $part" >&2
+    exit 1
+  fi
+  echo "client integration tests: ${tests[*]}"
+  if [ "$part" = headers ]; then
+    cargo test --release "${manifest[@]}" "${tests[@]}"
+  else
+    cargo test --release "${manifest[@]}" --lib "${tests[@]}"
+    cargo test --release "${manifest[@]}" --doc
+    cargo check "${manifest[@]}" --lib --target wasm32-unknown-unknown
+  fi
 }
 
 # The proofs crate's heavy test files: the recursion layers (layers.rs and
@@ -101,12 +141,13 @@ run_step() {
     shell-lint) step_shell_lint ;;
     rust-proofs) rust_proofs_fast ;;
     rust-client) rust_crate client ;;
+    rust-client-headers | rust-client-commitments) rust_client_part "${1#rust-client-}" ;;
     # Prints the integration tests the rust-proofs step runs, for
     # scripts/check-ci-gate-fast.sh. Not part of "all".
     list-proofs-tests) proofs_fast_tests ;;
     *)
       echo "ci-gate: unknown step: $1" >&2
-      echo "steps: required-files markdown-lint shell-lint rust-proofs rust-client all" >&2
+      echo "steps: required-files markdown-lint shell-lint rust-proofs rust-client rust-client-headers rust-client-commitments all" >&2
       exit 2
       ;;
   esac
