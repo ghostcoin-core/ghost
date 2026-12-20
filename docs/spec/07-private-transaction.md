@@ -17,6 +17,13 @@ the [data commitments](04-data-commitments.md), the
 Where a point is not settled, the check rejects (fails closed), and the point is
 listed in section 9.
 
+> **Implementation note for data reveals.** This draft predates the
+> current proof field. The [data encoder](../../client/src/data/wire.rs)
+> targets the [node revision used for integration](../../webapp/test/e2e/NODE_COMMIT).
+> A data reveal or revocation uses type `0x51`, version `0x0001`,
+> 1,638,747 bytes including the type and 26,333,252 gas. Use the data
+> class gas when applying the window and cover rules.
+
 A reveal is a native transaction with no account: the proof is the
 authorization (outline, "Transactions and fees"; spec 03, section 7). This
 document fixes that transaction: its type, its one fixed-length payload and its

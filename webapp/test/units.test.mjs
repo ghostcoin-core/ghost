@@ -22,14 +22,12 @@ import {
 } from "../src/chain.mjs";
 import { keyStatus, normalKey, pickGroups, wrongWords } from "../src/flow.mjs";
 
-// The app sends version 2 ordinary reveals, so its fee is spec 10's: the
-// window rule of spec 07, section 4, with G_PRIV = 21,371,912, the node's
-// GhostRevealGas. Spec 07's own worked examples are version 1's (G_PRIV
-// 21,090,372), which spec 10, section 10, compares against.
+// The app uses spec 07's window rule with the node's current ordinary
+// reveal gas, 26,614,792. Data reveals have their own gas constant.
 const GENESIS_FEE = 32_937_268_942_836_272n;
 const NEXT_FEE = 36_230_995_834_192_272n;
 
-test("window fees match spec 10, section 10 (spec 07's window rule at the version 2 gas)", () => {
+test("ordinary window fees use the node's version 2 gas and the spec 07 window rule", () => {
   assert.equal(G_PRIV, 26_614_792n, "G_PRIV, ghost-node's GhostRevealGas");
   assert.equal(G_PRIV, 16n * 1_638_987n + 21_000n + 370_000n);
   // [window-genesis-ordinary]
