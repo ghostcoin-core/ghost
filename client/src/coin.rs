@@ -24,11 +24,11 @@ use core::fmt;
 
 use rand_core::CryptoRng;
 
+use crate::commit::salted_commit_note;
 use crate::lookup::{ZERO_TAG, lookup_tag};
 use crate::{
-    Amount, Capsule, CommitFunding, CommitFundingError, CommitFundingTerms, Commitment, NOTE_BYTES,
-    NoteContents, PhantomKey, Rule, SALT_BYTES, SALTED_COMMIT_DATA_BYTES, SALTED_COMMIT_FORMAT_VERSION, Salt,
-    decrypt_note_with_capsule, encrypt_note, salted_commit_data,
+    Amount, Capsule, CommitFunding, CommitFundingError, CommitFundingTerms, Commitment, NoteContents,
+    PhantomKey, Rule, SALTED_COMMIT_DATA_BYTES, Salt, decrypt_note_with_capsule, encrypt_note, salted_commit_data,
 };
 
 /// Top-level ordinary coin entry of the node pinned in webapp/test/e2e/NODE_COMMIT.
@@ -136,10 +136,7 @@ impl CoinDraft {
         let note_key = key.note_key();
         // Read the note from the actual bytes to be funded. The clear
         // fields are checked by comparing the entire reconstructed payload.
-        const START: usize = SALTED_COMMIT_FORMAT_VERSION.len() + 32 + SALT_BYTES;
-        let note: &[u8; NOTE_BYTES] = coin.payload[START..START + NOTE_BYTES]
-            .try_into()
-            .expect("fixed note width");
+        let note = salted_commit_note(&coin.payload);
         let (contents, capsule) = decrypt_note_with_capsule(&note_key, chain_id, &coin.leaf, note)
             .map_err(|_| CoinCommitError::Backup)?;
         if contents != NoteContents::salted_coin(0, amount, Rule::EMPTY, contents.salt)

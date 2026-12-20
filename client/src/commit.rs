@@ -380,6 +380,13 @@ pub const SALTED_COMMIT_DATA_BYTES: usize =
 
 const _: () = assert!(SALTED_COMMIT_DATA_BYTES == 446);
 
+// Read only the encrypted note. Check the clear fields against the
+// complete reconstructed payload before approving either kind of payment.
+pub(crate) fn salted_commit_note(payload: &[u8; SALTED_COMMIT_DATA_BYTES]) -> &[u8; NOTE_BYTES] {
+    const START: usize = SALTED_COMMIT_FORMAT_VERSION.len() + 32 + SALT_BYTES;
+    payload[START..START + NOTE_BYTES].try_into().expect("fixed note width")
+}
+
 /// The data of a salted commit, coin or data alike:
 /// `SALTED_COMMIT_FORMAT_VERSION || F || salt || note || lookup tag`, the
 /// note 380 bytes whatever the rule. The salt travels in the clear beside

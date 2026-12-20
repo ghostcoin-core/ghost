@@ -217,3 +217,137 @@ fn refuse_invalid_envelopes_before_submission() {
         Err(Error::Envelope(AccountTxError::Length))
     );
 }
+
+#[test]
+fn backup_check_authorizes_only_the_original_request() {
+    use ghost_client::{DataBackupError as Check, DataCopyError, prepare_data_with_copy};
+
+    let mut rng = StdRng::seed_from_u64(672);
+    let payer = WalletSeed::generate(&mut rng).account(8);
+    let chosen = terms(*payer.address(), SCHEME_ML_DSA_44);
+    for size in [0, 1, 65_537] {
+        let original = || Content::new((0..=255).cycle().take(size).collect());
+        let file = original();
+        let (key, prepared, sealed) =
+            prepare_data_with_copy(chosen.chain_id, &file, &mut rng).unwrap();
+        let digits = key.format_groups();
+        let words = key.format_words().unwrap();
+        let (other, second, different) =
+            prepare_data_with_copy(chosen.chain_id, &file, &mut rng).unwrap();
+        drop((key, file));
+        let file = original();
+        let mut saved = sealed.into_bytes();
+        let authorize =
+            |copy: &[u8]| prepared.checked_funding(digits.as_str(), &file, Some(copy), chosen);
+        let ordinary = prepared.funding(chosen).unwrap();
+        let expected = ordinary.transaction();
+        for text in [digits.as_str(), words.as_str()] {
+            for copy in [None, Some(saved.as_slice())] {
+                let checked = prepared.checked_funding(text, &file, copy, chosen).unwrap();
+                assert_eq!(checked.transaction(), expected);
+                assert_eq!(checked.max_debit(), ordinary.max_debit());
+                assert_eq!(checked.genesis_hash(), ordinary.genesis_hash());
+            }
+        }
+        let invalid = Some(Check::Copy(DataCopyError::InvalidCopy));
+        assert_eq!(authorize(different.as_bytes()).err(), invalid);
+        for length in [0, 23, 24, 39, saved.len() - 1] {
+            assert_eq!(authorize(&saved[..length]).err(), invalid);
+        }
+        saved.push(0);
+        assert_eq!(authorize(&saved).err(), invalid);
+        saved.pop();
+        for index in [
+            0,
+            23,
+            24,
+            saved.len() / 2,
+            saved.len() - 17,
+            saved.len() - 1,
+        ] {
+            saved[index] ^= 1;
+            assert_eq!(authorize(&saved).err(), invalid);
+            saved[index] ^= 1;
+        }
+        for text in ["", other.format_groups().as_str()] {
+            assert_eq!(
+                prepared.checked_funding(text, &file, None, chosen).err(),
+                Some(Check::Backup)
+            );
+        }
+        assert_eq!(
+            second
+                .checked_funding(digits.as_str(), &file, Some(&saved), chosen)
+                .err(),
+            Some(Check::Backup)
+        );
+        for len in [size + 1, size] {
+            if len == 0 {
+                continue;
+            }
+            let different = Content::new(vec![99; len]);
+            assert_eq!(
+                prepared
+                    .checked_funding(digits.as_str(), &different, None, chosen)
+                    .err(),
+                Some(Check::Content)
+            );
+        }
+        for (bad, reason) in [
+            (
+                DataFundingTerms {
+                    chain_id: chosen.chain_id + 1,
+                    ..chosen
+                },
+                Error::Network,
+            ),
+            (
+                DataFundingTerms {
+                    genesis_hash: [0; 32],
+                    ..chosen
+                },
+                Error::Network,
+            ),
+            (
+                DataFundingTerms {
+                    debit_limit: ordinary.max_debit() - 1,
+                    ..chosen
+                },
+                Error::DebitLimit,
+            ),
+        ] {
+            assert_eq!(
+                prepared
+                    .checked_funding(digits.as_str(), &file, Some(&saved), bad)
+                    .err(),
+                Some(Check::Funding(reason))
+            );
+        }
+        let payment = authorize(&saved).unwrap();
+        let signed = payer.sign(payment.transaction(), payment.genesis_hash(), &mut rng);
+        assert_eq!(payment.verify(&signed.envelope), Ok(signed.hash));
+        assert_eq!(ordinary.verify(&signed.envelope), Ok(signed.hash));
+    }
+}
+
+#[test]
+fn original_bytes_are_checked_even_without_an_encrypted_copy() {
+    let mut rng = StdRng::seed_from_u64(9812);
+    let file = Content::new(vec![7, 0, 5]);
+    let (key, prepared) = prepare_data_commit(1234, &file, &mut rng).unwrap();
+    let words = key.format_words().unwrap();
+    let chosen = terms([5; 20], SCHEME_RESCUE_KEY);
+    let request = prepared
+        .checked_funding(words.as_str(), &file, None, chosen)
+        .unwrap();
+    assert_eq!(request.transaction().data, prepared.payload());
+    for wrong in [vec![7, 5], vec![7, 0, 4], vec![7, 0, 5, 0]] {
+        let contents = Content::new(wrong);
+        assert_eq!(
+            prepared
+                .checked_funding(words.as_str(), &contents, None, chosen)
+                .err(),
+            Some(ghost_client::DataBackupError::Content)
+        );
+    }
+}

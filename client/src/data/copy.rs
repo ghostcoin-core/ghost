@@ -135,6 +135,48 @@ pub fn prepare_data_with_copy<R: CryptoRng + ?Sized>(
     Ok((key, prepared, EncryptedDataCopy(out)))
 }
 
+// Both the prepayment check and later recovery must authenticate the
+// actual saved bytes. Validate the length before allocating plaintext.
+pub(super) struct SavedCopy<'a> {
+    nonce: &'a [u8],
+    body: &'a [u8],
+    tag: &'a [u8],
+}
+
+impl<'a> SavedCopy<'a> {
+    pub(super) fn read(copy: &'a [u8], length: u64) -> Result<Self, DataCopyError> {
+        let len = usize::try_from(length).map_err(|_| DataCopyError::TooLarge)?;
+        if copy.len() != copy_size(len)? {
+            return Err(DataCopyError::InvalidCopy);
+        }
+        let (nonce, tail) = copy.split_at(NONCE);
+        let (body, tag) = tail.split_at(len);
+        Ok(Self { nonce, body, tag })
+    }
+
+    // Authentication alone does not tie a file to a commitment. Check
+    // the caller's expected bytes or committed fingerprint as well.
+    pub(super) fn open(
+        self,
+        key: &PhantomKey,
+        chain_id: u64,
+        matches: impl FnOnce(&Content) -> bool,
+    ) -> Result<Content, DataCopyError> {
+        let cipher = XChaCha20Poly1305::new(key.data_key().as_bytes().into());
+        let nonce = XNonce::try_from(self.nonce).expect("checked nonce size");
+        let tag = Tag::try_from(self.tag).expect("checked tag size");
+        let mut bytes = buffer(self.body.len())?;
+        let io = InOutBuf::new(self.body, &mut bytes).expect("equal lengths");
+        let result = cipher.decrypt_inout_detached(&nonce, &associated_data(chain_id), io, &tag);
+        // Content wipes the allocation on drop, including both error paths.
+        let content = Content::new(bytes);
+        if result.is_err() || !matches(&content) {
+            return Err(DataCopyError::InvalidCopy);
+        }
+        Ok(content)
+    }
+}
+
 impl FoundData {
     /// Open a surviving copy locally. Only return content that authenticates
     /// for this key and chain and matches the committed fingerprint and
@@ -143,26 +185,44 @@ impl FoundData {
     /// This checks file identity only. A reveal or revocation cannot erase
     /// a copy. For current spend status use [`Self::status_at`] separately.
     pub fn open_data_copy(&self, key: &PhantomKey, copy: &[u8]) -> Result<Content, DataCopyError> {
-        let len = usize::try_from(self.content_length()).map_err(|_| DataCopyError::TooLarge)?;
-        if copy.len() != copy_size(len)? {
-            return Err(DataCopyError::InvalidCopy);
-        }
+        let saved = SavedCopy::read(copy, self.content_length())?;
         if !self.matches_key(key) {
             return Err(DataCopyError::WrongKey);
         }
-        let (nonce, tail) = copy.split_at(NONCE);
-        let (body, tag) = tail.split_at(len);
-        let cipher = XChaCha20Poly1305::new(key.data_key().as_bytes().into());
-        let nonce = XNonce::try_from(nonce).expect("checked nonce size");
-        let tag = Tag::try_from(tag).expect("checked tag size");
-        let mut bytes = buffer(len)?;
-        let io = InOutBuf::new(body, &mut bytes).expect("equal lengths");
-        let result = cipher.decrypt_inout_detached(&nonce, &associated_data(self.chain_id()), io, &tag);
-        // Content wipes the allocation on drop, including both error paths.
-        let content = Content::new(bytes);
-        if result.is_err() || !self.matches_content(&content) {
-            return Err(DataCopyError::InvalidCopy);
-        }
-        Ok(content)
+        saved.open(key, self.chain_id(), |file| self.matches_content(file))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_authentic_copy_of_a_different_file_cannot_release_payment() {
+    use super::{DataBackupError, DataFundingTerms};
+    use rand::{SeedableRng, rngs::StdRng};
+
+    let mut rng = StdRng::seed_from_u64(621);
+    let file = Content::new(vec![1, 2, 3]);
+    let (key, prepared) = prepare_data_commit(9, &file, &mut rng).unwrap();
+    let cipher = XChaCha20Poly1305::new(key.data_key().as_bytes().into());
+    let mut bad = [0u8; NONCE + 3 + TAG];
+    let (nonce, tail) = bad.split_at_mut(NONCE);
+    rand_core::Rng::fill_bytes(&mut rng, nonce);
+    let (body, tag) = tail.split_at_mut(3);
+    let io = InOutBuf::new(&[1, 2, 4], body).unwrap();
+    let sealed = cipher
+        .encrypt_inout_detached(&XNonce::try_from(&*nonce).unwrap(), &associated_data(9), io)
+        .unwrap();
+    tag.copy_from_slice(&sealed);
+    let terms = DataFundingTerms {
+        chain_id: 9,
+        genesis_hash: [11; 32],
+        sender: [3; 20],
+        scheme: crate::account::SCHEME_ML_DSA_44,
+        nonce: 0,
+        max_priority_fee_per_gas: 1,
+        max_fee_per_gas: 2,
+        debit_limit: u128::MAX,
+    };
+    let digits = key.format_groups();
+    let check = prepared.checked_funding(digits.as_str(), &file, Some(&bad), terms);
+    assert_eq!(check.err(), Some(DataBackupError::Copy(DataCopyError::InvalidCopy)));
 }
