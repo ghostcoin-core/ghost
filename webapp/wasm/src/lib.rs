@@ -767,6 +767,23 @@ pub extern "C" fn ghost_prefix_roots(ptr: *const u8, len: usize) -> u32 {
     })
 }
 
+/// Find the last leaf counts for two headers in the same tree. Input: the
+/// two roots (32 each) and the leaves (count, 32 each). Output: two u32s,
+/// each zero for absent or one plus the count (including an empty prefix).
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_coin_prefix_counts(ptr: *const u8, len: usize) -> u32 {
+    run(ptr, len, |input| {
+        let roots = [input.array()?, input.array()?];
+        let leaves = input.record_slice::<32>()?;
+        let mut out = Vec::with_capacity(8);
+        for count in CoinPrefixes::counts_for_roots(leaves, &roots) {
+            let encoded = u32::try_from(count.map_or(0, |n| n + 1)).map_err(|_| "coin count too large")?;
+            out.extend_from_slice(&encoded.to_be_bytes());
+        }
+        Ok(out)
+    })
+}
+
 /// Check the coin roots at the counts from checked block receipts. Input:
 /// the leaves (count, 32 each), then the distinct block boundaries (count,
 /// then a 4-byte leaf count and 32-byte header root each). Quiet blocks

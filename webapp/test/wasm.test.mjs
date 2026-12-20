@@ -33,6 +33,26 @@ test("tree roots match spec 05, section 11", () => {
   assert.equal(prefixes[1], toHex(ghost.treeRoots(fromHex(LEAF_A)).root));
 });
 
+test("two roots give the last matching counts, including older, empty and missing prefixes", () => {
+  const leaves = Uint8Array.from({ length: 32 * 2050 }, (_, i) => i ^ (i >>> 8));
+  const copy = leaves.slice();
+  const all = ghost.prefixRoots(leaves, 0, 2050);
+  const absent = new Uint8Array(32).fill(0x31);
+  for (const [before, after] of [
+    [0, 1], [1025, 1026], [1026, 2049], [2000, 2050], [2048, 2048],
+    [1899, 9], [null, 42], [2050, null], [null, null],
+  ]) {
+    const args = { leaves, parent: all[before] ?? absent, block: all[after] ?? absent };
+    assert.deepEqual(ghost.coinPrefixCounts(args), { before, after });
+  }
+  const args = { leaves: new Uint8Array(), parent: all[0], block: absent };
+  assert.deepEqual(ghost.coinPrefixCounts(args), { before: 0, after: null });
+  assert.throws(() => ghost.coinPrefixCounts({ ...args, block: absent.slice(1) }), /expected 32 bytes/);
+  assert.throws(() => ghost.coinPrefixCounts({ ...args, leaves: leaves.slice(1) }), /records of 32/);
+  assert.throws(() => ghost.call("ghost_coin_prefix_counts", new Uint8Array(67)));
+  assert.deepEqual(leaves, copy);
+});
+
 test("coin boundaries check the requested counts in order through the final leaf", () => {
   const leaves = Uint8Array.from({ length: 32 * 259 }, (_, i) => (i * 7 + Math.floor(i / 32)) % 256);
   const all = ghost.prefixRoots(leaves, 0, 259);
