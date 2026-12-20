@@ -1,4 +1,9 @@
-//! Restoring a key's current coin from the digits alone (spec 01, section 8).
+//! Restoring a key's coins and data commitments from the digits.
+//!
+//! For data (spec 04, section 8), use [`ProvenChain::restore_data`] with
+//! the data tree at a settled height and the marker history through the tip.
+//!
+//! # Coins (spec 01, section 8)
 //!
 //! The caller fetches the coin tree's leaves with their notes, and the coin
 //! spent markers, in bulk (spec 05, section 8): every leaf and every marker,
@@ -70,6 +75,10 @@
 //! 23-item header. Both read them from the checked tail of [`ProvenChain`]
 //! through the seal decoder. No caller supplies replacement roots.
 
+mod data;
+
+pub use data::{DataRestoreError, FoundData};
+
 use std::collections::{BTreeSet, VecDeque, vec_deque};
 use std::sync::OnceLock;
 
@@ -90,7 +99,7 @@ use crate::note::{
 };
 use crate::reveal::{OwnedCoin, TREE_DEPTH};
 
-/// One filled position of the coin tree: its leaf, the note stored with it
+/// One filled position of a coin or data tree: its leaf, the note stored with it
 /// and the salt served beside it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct TreeLeaf {

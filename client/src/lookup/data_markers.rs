@@ -125,12 +125,17 @@ impl<'a> CheckedDataMarkers<'a> {
         Some(marker_set_leaf(self.value(i), self.value(next), &be5(next as u64)))
     }
 
-    /// Check a marker at `current`. Even a branch at the same height or a
-    /// new tip with the same marker root requires a fresh check.
-    pub fn status_at(&self, current: &ProvenChain, marker: &Marker) -> Result<DataMarkerStatus, DataMarkerError> {
+    pub(crate) fn ensure_tip(&self, current: &ProvenChain) -> Result<(), DataMarkerError> {
         if self.tip != current.tip_hash() {
             return Err(DataMarkerError::WrongTip);
         }
+        Ok(())
+    }
+
+    /// Check a marker at `current`. Even a branch at the same height or a
+    /// new tip with the same marker root requires a fresh check.
+    pub fn status_at(&self, current: &ProvenChain, marker: &Marker) -> Result<DataMarkerStatus, DataMarkerError> {
+        self.ensure_tip(current)?;
         let value = marker.as_bytes();
         if value == &[0; 32] {
             return Err(DataMarkerError::Invalid(InsertError::ZeroKey));
