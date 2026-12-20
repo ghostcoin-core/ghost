@@ -1,7 +1,9 @@
 //! Preparing, holding and using a data commitment (spec 04).
 //!
-//! Keep the key from [`prepare_data_commit`] private. Send only the public
-//! payload and reserve to the data commit entry. After settlement, recover
+//! Keep the key from [`prepare_data_commit`] private. A separate payer can
+//! use [`PreparedDataCommit::funding`] to set the maximum debit and prepare
+//! the exact transaction. Check the signed bytes with [`DataFunding::verify`]
+//! before submission. The funding account is public. After settlement, recover
 //! the record with [`ProvenChain::restore_data_from_receipts`] and the same
 //! chain identifier. [`FoundData::prove_data_reveal`] takes the holder's key
 //! and the checked record without asking the caller to handle an opening.
@@ -26,9 +28,11 @@
 //! The result is a complete native transaction. This library never sends it.
 
 mod copy;
+mod funding;
 mod hold;
 mod wire;
 pub use copy::{DataCopyError, EncryptedDataCopy, prepare_data_with_copy};
+pub use funding::{DATA_COMMIT_ENTRY, DataFunding, DataFundingError, DataFundingTerms};
 pub use hold::{DataHoldTerms, IssuedDataHold};
 pub use wire::{DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE};
 
