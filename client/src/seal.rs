@@ -278,13 +278,24 @@ fn integer(be: &[u8]) -> u64 {
 /// difficulty, number and timestamp.
 pub fn header_fields(header: &[u8]) -> Result<HeaderFields, HeaderError> {
     let decoded = decode(header)?;
-    Ok(HeaderFields {
+    Ok(link_fields(header, &decoded))
+}
+
+/// The link and receipt commitment read from one canonical header.
+pub(crate) fn receipt_header(header: &[u8]) -> Result<(HeaderFields, [u8; 32]), HeaderError> {
+    let decoded = decode(header)?;
+    let root = decoded.value(header, 5).try_into().map_err(|_| HeaderError::FieldSize)?;
+    Ok((link_fields(header, &decoded), root))
+}
+
+fn link_fields(header: &[u8], decoded: &Decoded) -> HeaderFields {
+    HeaderFields {
         hash: keccak256(header),
         parent_hash: decoded.value(header, PARENT_HASH).try_into().expect("a fixed 32-byte field"),
         difficulty: decoded.value(header, DIFFICULTY).to_vec(),
         number: integer(decoded.value(header, NUMBER)),
         timestamp: integer(decoded.value(header, TIMESTAMP)),
-    })
+    }
 }
 
 /// The header's seal hash: Keccak-256 of its RLP with `mixDigest` and

@@ -1,5 +1,5 @@
 //! Checking block receipts against a header's `receiptsRoot`, and the coin
-//! tree's leaves, notes and spent markers against those receipts (spec 05,
+//! and data trees' leaves, notes and spent markers against those receipts (spec 05,
 //! section 8, item 5 and "Marker status").
 //!
 //! Every function here is pure, over bytes the caller fetched in bulk:
@@ -16,8 +16,11 @@
 //! 3. [`check_markers`] compares a downloaded spent-marker list with the
 //!    markers of the reveal records: the same markers in the same order.
 //!
-//! The log layout is the node's (ghost-node `docs/private-transactions.md`,
-//! "Receipts"). Every log has the coin tree account as address:
+//! For the data tree, [`crate::ProvenChain::restore_data_from_receipts`]
+//! takes the records directly from those receipts.
+//!
+//! The coin log layout is the node's (ghost-node `docs/private-transactions.md`,
+//! "Receipts"). Each of these logs has the coin tree account as address:
 //!
 //! | Log | Topics | Data |
 //! |---|---|---|
@@ -40,7 +43,7 @@
 //! version 2, and any other length is refused. No reveal log carries a salt:
 //! a remainder's salt is only in its note.
 //!
-//! Integers are big-endian. Logs of any other address are not read here.
+//! Integers are big-endian. Each reader considers logs of its own account.
 //!
 //! Uncertain means rejected: a receipt that does not decode, a root that
 //! differs, a coin tree log whose topics or data length are not exactly the
@@ -54,12 +57,20 @@ use crate::commit::{Commitment, Marker, Salt, SALT_BYTES};
 use crate::hash::{k, keccak256};
 use crate::note::{pad_reveal_note, NOTE_BYTES, REVEAL_NOTE_BYTES};
 use crate::restore::TreeLeaf;
-use crate::seal::{header_fields, HeaderError};
+use crate::seal::{receipt_header, HeaderError};
 
 /// The coin tree account, the address of every commit and reveal log.
 pub const COIN_TREE_ACCOUNT: [u8; 20] = [
     0x67, 0x68, 0x6f, 0x73, 0x74, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01,
 ];
+/// The data tree account, shared by data commits, reveals and revocations.
+pub const DATA_TREE_ACCOUNT: [u8; 20] = [
+    0x67, 0x68, 0x6f, 0x73, 0x74, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02,
+];
+/// Topic of a data commitment.
+pub const TAG_DATA_COMMIT_RECEIPT: &str = "ghost/data-commit-receipt/v1";
+/// First topic of a data reveal or revocation. The second is its marker.
+pub const TAG_DATA_REVEAL_RECEIPT: &str = "ghost/data-reveal-receipt/v1";
 /// Tag of the first topic of a commit log.
 pub const TAG_COMMIT_RECEIPT: &str = "ghost/commit-receipt/v1";
 /// Tag of the first topic of a reveal log, of either version: the data
@@ -166,6 +177,8 @@ pub enum ReceiptError {
     Receipt { receipt: usize, reason: &'static str },
     /// A log of the coin tree account is not exactly a commit or reveal log.
     CoinLog { receipt: usize, log: usize, reason: &'static str },
+    /// A log of the data tree account is not a salted commit, reveal or revocation.
+    DataLog { receipt: usize, log: usize, reason: &'static str },
     /// The records of the checked blocks do not append one position after
     /// another: a block is missing, repeated or out of order.
     RecordSequence { tree_index: u32, position: u32 },
@@ -199,6 +212,9 @@ impl fmt::Display for ReceiptError {
             Self::CoinLog { receipt, log, reason } => {
                 write!(f, "log {log} of receipt {receipt} is not a coin tree log: {reason}")
             }
+            Self::DataLog { receipt, log, reason } => {
+                write!(f, "invalid data tree log {log} of receipt {receipt}: {reason}")
+            }
             Self::RecordSequence { tree_index, position } => {
                 write!(f, "the record of tree {tree_index}, position {position} is out of sequence")
             }
@@ -216,6 +232,8 @@ impl fmt::Display for ReceiptError {
         }
     }
 }
+
+impl std::error::Error for ReceiptError {}
 
 /// The receipts root of a block's receipts, each its consensus encoding: the
 /// Merkle Patricia trie keyed by the RLP of each receipt's index, valued by
@@ -240,14 +258,77 @@ pub fn check_block_receipts<R: AsRef<[u8]>>(
     receipts: &[R],
     receipts_root: &[u8; 32],
 ) -> Result<CheckedBlock, ReceiptError> {
-    if &self::receipts_root(receipts) != receipts_root {
-        return Err(ReceiptError::RootMismatch);
-    }
     let mut records = Vec::new();
-    for (index, receipt) in receipts.iter().enumerate() {
-        read_receipt(index, receipt.as_ref(), &mut records)?;
+    for (receipt, bytes) in checked_bytes(receipts, receipts_root)?.into_iter().enumerate() {
+        read_receipt(receipt, bytes, &COIN_TREE_ACCOUNT, |log, succeeded, topics, data| {
+            let bad = |reason| ReceiptError::CoinLog { receipt, log, reason };
+            if !succeeded {
+                return Err(bad("a failed receipt has a coin tree log"));
+            }
+            records.push(coin_record(topics, data).map_err(bad)?);
+            Ok(())
+        })?;
     }
     Ok(CheckedBlock { records })
+}
+
+// Borrow the exact bytes being checked. Even an adapter with interior
+// state is asked for each receipt only once.
+fn checked_bytes<'a, R: AsRef<[u8]>>(
+    receipts: &'a [R],
+    expected: &[u8; 32],
+) -> Result<Vec<&'a [u8]>, ReceiptError> {
+    let bytes: Vec<_> = receipts.iter().map(AsRef::as_ref).collect();
+    if &receipts_root(&bytes) != expected {
+        return Err(ReceiptError::RootMismatch);
+    }
+    Ok(bytes)
+}
+
+/// Emit only the data records of this block, in order. Each receipt root
+/// must match before opening any note from the block.
+pub(crate) fn read_data_block<R: AsRef<[u8]>>(
+    receipts: &[R],
+    root: &[u8; 32],
+    mut append: impl FnMut(AppendedLeaf) -> Result<(), ReceiptError>,
+    mut spend: impl FnMut([u8; 32], ghost_proofs::DataPurpose),
+) -> Result<(), ReceiptError> {
+    use ghost_proofs::DataPurpose;
+    const COMMIT_BYTES: usize = 4 + 4 + 32 + NOTE_BYTES + SALT_BYTES;
+    let checked = checked_bytes(receipts, root)?;
+    if checked.is_empty() {
+        return Ok(());
+    }
+    let commit = k(TAG_DATA_COMMIT_RECEIPT, &[]);
+    let reveal = k(TAG_DATA_REVEAL_RECEIPT, &[]);
+    for (receipt, bytes) in checked.into_iter().enumerate() {
+        read_receipt(receipt, bytes, &DATA_TREE_ACCOUNT, |log, succeeded, topics, bytes| {
+            let bad = |reason| ReceiptError::DataLog { receipt, log, reason };
+            if !succeeded {
+                return Err(bad("a failed receipt has a data log"));
+            }
+            match topics {
+                [tag] if tag == &commit && bytes.len() == COMMIT_BYTES => {
+                    let mut data = Fields(bytes);
+                    let head = data.appended_head();
+                    append(AppendedLeaf { note: data.take(), salt: Some(Salt::from_bytes(data.take())), ..head })
+                }
+                [tag, marker] if tag == &reveal && bytes.len() == 1 + 20 => {
+                    // The node log uses 1 and 2 before the party address.
+                    // The proof statement has its own codes for these purposes.
+                    let purpose = match bytes[0] {
+                        1 => DataPurpose::Reveal,
+                        2 => DataPurpose::Revoke,
+                        _ => return Err(bad("unknown data spend purpose")),
+                    };
+                    spend(*marker, purpose);
+                    Ok(())
+                }
+                _ => Err(bad("wrong topics or data length")),
+            }
+        })?;
+    }
+    Ok(())
 }
 
 /// [`check_block_receipts`] against the `receiptsRoot` of a header given as
@@ -262,15 +343,8 @@ pub fn check_block_receipts_against_header<R: AsRef<[u8]>>(
 
 /// The `receiptsRoot` field of a header given as its RLP.
 pub fn header_receipts_root(header: &[u8]) -> Result<[u8; 32], ReceiptError> {
-    header_fields(header).map_err(ReceiptError::Header)?;
-    let undecodable = ReceiptError::Header(HeaderError::NonCanonicalRlp);
-    let mut outer = rlp::Reader::new(header);
-    let mut fields = rlp::Reader::new(outer.list().map_err(|_| undecodable)?);
-    for _ in 0..5 {
-        fields.bytes().map_err(|_| undecodable)?;
-    }
-    let root = fields.bytes().map_err(|_| undecodable)?;
-    root.try_into().map_err(|_| ReceiptError::Header(HeaderError::FieldSize))
+    let (_, root) = receipt_header(header).map_err(ReceiptError::Header)?;
+    Ok(root)
 }
 
 /// Checks a downloaded run of leaves and notes of coin tree `tree_index`,
@@ -351,8 +425,13 @@ fn check_sequence(blocks: &[CheckedBlock]) -> Result<(), ReceiptError> {
 }
 
 /// Decodes one receipt, `[status, cumulativeGasUsed, logsBloom, logs]`
-/// optionally after a type byte, and appends its coin tree records.
-fn read_receipt(index: usize, bytes: &[u8], records: &mut Vec<CoinRecord>) -> Result<(), ReceiptError> {
+/// optionally after a type byte, and visits the selected account's logs.
+fn read_receipt(
+    index: usize,
+    bytes: &[u8],
+    account: &[u8; 20],
+    mut visit: impl FnMut(usize, bool, &[[u8; 32]], &[u8]) -> Result<(), ReceiptError>,
+) -> Result<(), ReceiptError> {
     let bad = |reason| ReceiptError::Receipt { receipt: index, reason };
     let body = match bytes.first() {
         None => return Err(bad("the receipt is empty")),
@@ -390,13 +469,8 @@ fn read_receipt(index: usize, bytes: &[u8], records: &mut Vec<CoinRecord>) -> Re
         if address.len() != 20 {
             return Err(bad("an address is not 20 bytes"));
         }
-        if address == COIN_TREE_ACCOUNT {
-            if !succeeded {
-                return Err(ReceiptError::CoinLog { receipt: index, log: log_index, reason: "a failed receipt has a coin tree log" });
-            }
-            let record = coin_record(&topics, data)
-                .map_err(|reason| ReceiptError::CoinLog { receipt: index, log: log_index, reason })?;
-            records.push(record);
+        if address == account {
+            visit(log_index, succeeded, &topics, data)?;
         }
         log_index += 1;
     }
