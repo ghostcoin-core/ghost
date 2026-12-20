@@ -15,7 +15,8 @@
 //!   `DATA_RESERVE` (spec 04, section 6) and then the proof.
 //! - S3, the proof of holding: [`verify_hold`], for `DATA_V2` commitments,
 //!   which checks the opening, the marker and its absence from the
-//!   spent-marker set, and the verifier's [`ChallengeBook`]. Holding of coins
+//!   spent-marker set. [`verify_hold_with_book`] also redeems a fresh
+//!   challenge from the verifier's [`ChallengeBook`]. Holding of coins
 //!   is not settled and `COIN_V2` is refused.
 //! - S4, the policy reveal of the policy class (spec 10, section 5):
 //!   [`prove_policy_reveal`] and [`verify_policy_reveal`]. The rule is opened
@@ -139,6 +140,7 @@ pub use native::{
 };
 pub use hold::{
     AbsenceWitness, ChallengeBook, HoldContext, SaltedHoldOpening, hold_binding, verify_hold, verify_hold_framed,
+    verify_hold_with_book,
 };
 #[cfg(feature = "unsettled-points-test")]
 pub use hold::{prove_salted_hold, test_absence_witness, verify_hold_unsettled, verify_hold_unsettled_with_book};

@@ -600,6 +600,37 @@ impl ProvenChain {
         self.tail.headers.get(index).map(Vec::as_slice)
     }
 
+    /// Build the verifier's data holding context from a chain it accepts
+    /// as current. Use the requested settled data tree and the tip's spent
+    /// markers, even if the two roots come from different blocks (spec 04,
+    /// section 5). A missing or unsettled tree gives no context.
+    ///
+    /// Supply your own identity, freshly issued challenge and expected
+    /// content fingerprint. Rebuild from the current chain at acceptance
+    /// before calling [`ghost_proofs::verify_hold_with_book`]. This checks
+    /// neither the freshness of the chain nor the availability of a file.
+    pub fn data_hold_context(
+        &self,
+        tree_height: u64,
+        verifier: [u8; 32],
+        challenge: [u8; 32],
+        cf: [u8; 32],
+    ) -> Option<ghost_proofs::HoldContext> {
+        let tip = self.tip_height();
+        if tip.checked_sub(tree_height)? < crate::tree_state::SETTLE_DEPTH {
+            return None;
+        }
+        let (root, marker_set_root) = crate::seal::data_hold_roots(self.header_at(tree_height)?, self.header_at(tip)?)?;
+        Some(ghost_proofs::HoldContext {
+            type_tag: ghost_proofs::DATA_V2,
+            root,
+            marker_set_root,
+            verifier,
+            challenge,
+            cf,
+        })
+    }
+
     /// The hash the proof links at `height`: a tail header's, or the header
     /// before the tail's.
     pub fn hash_at(&self, height: u64) -> Option<[u8; 32]> {

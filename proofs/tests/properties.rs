@@ -1308,6 +1308,45 @@ fn hold_stale_challenge_fails() {
     assert_eq!(book.check(&challenge, 1000), Err(ProofError::ChallengeUnknown));
 }
 
+#[test]
+fn hold_challenge_checked_before_proof_and_preserved_on_refusal() {
+    let ctx = hold_context(&example_data(), 1, [0x47; 32]);
+    let mut book = ChallengeBook::new(5);
+    let empty = Proof::from_bytes(Vec::new());
+    let check = |book: &mut ChallengeBook, now| verify_hold_with_book(&params(), book, &ctx, &empty, || now);
+    assert_eq!(check(&mut book, 0), Err(ProofError::ChallengeUnknown));
+    book.issue(ctx.challenge, 0).unwrap();
+    assert!(check(&mut book, 1).is_err());
+    assert_eq!(book.check(&ctx.challenge, 1), Ok(()));
+    let mut used = book.clone();
+    used.accept(&ctx.challenge, 2).unwrap();
+    assert_eq!(check(&mut used, 3), Err(ProofError::ChallengeUsed));
+    assert_eq!(check(&mut book, 5), Err(ProofError::ChallengeExpired));
+}
+
+#[test]
+fn hold_challenge_expiry_keeps_live_and_used_entries_until_their_deadlines() {
+    let mut book = ChallengeBook::new(10);
+    for (i, now) in [(3, 2), (1, 2), (2, 3), (4, 4)] {
+        book.issue([i; 32], now).unwrap();
+    }
+    book.accept(&[2; 32], 5).unwrap();
+    book.prune(12);
+    for i in [1, 3] {
+        assert_eq!(book.check(&[i; 32], 12), Err(ProofError::ChallengeUnknown));
+    }
+    assert_eq!(book.check(&[2; 32], 12), Err(ProofError::ChallengeUsed));
+    assert_eq!(book.issue([2; 32], 12), Err(ProofError::ChallengeAlreadyIssued));
+    assert_eq!(book.check(&[4; 32], 12), Ok(()));
+    book.prune(13);
+    assert_eq!(book.check(&[2; 32], 13), Err(ProofError::ChallengeUnknown));
+    assert_eq!(book.check(&[4; 32], 13), Ok(()));
+    book.issue([5; 32], u64::MAX - 1).unwrap();
+    assert_eq!(book.check(&[5; 32], u64::MAX), Err(ProofError::ChallengeExpired));
+    book.prune(u64::MAX);
+    assert_eq!(book.check(&[5; 32], u64::MAX), Err(ProofError::ChallengeUnknown));
+}
+
 /// PS-16, AV-10: a verifier accepts each challenge it issued once, and
 /// rejects a proof that answers a challenge it never issued.
 #[cfg(feature = "unsettled-points-test")]
@@ -1320,6 +1359,24 @@ fn hold_challenge_accepted_once() {
     assert_eq!(book.issue([0xc3; 32], 1), Err(ProofError::ChallengeAlreadyIssued));
     let ctx = hold_context(&d, 1, challenge);
     let proof = prove_salted_hold(&params(), &hold_opening(&d), &ctx, zk(54)).expect("honest proof");
+    // The shipped verifier must check expiry at acceptance, even if
+    // verification started in time. Refusals never redeem the challenge.
+    let mut late = book.clone();
+    let mut ticks = [299, 300].into_iter();
+    assert_eq!(
+        verify_hold_with_book(&params(), &mut late, &ctx, &proof, || ticks.next().unwrap()),
+        Err(ProofError::ChallengeExpired)
+    );
+    assert_eq!(late.check(&challenge, 300), Err(ProofError::ChallengeExpired));
+    let mut live = book.clone();
+    let mut wrong = ctx.clone();
+    wrong.marker_set_root[0] ^= 1;
+    assert!(verify_hold_with_book(&params(), &mut live, &wrong, &proof, || 7).is_err());
+    assert_eq!(verify_hold_with_book(&params(), &mut live, &ctx, &proof, || 8), Ok(()));
+    assert_eq!(
+        verify_hold_with_book(&params(), &mut live, &ctx, &proof, || 9),
+        Err(ProofError::ChallengeUsed)
+    );
     assert_eq!(verify_hold_unsettled_with_book(&params(), &mut book, &ctx, &proof, 10), Ok(()));
     assert_eq!(
         verify_hold_unsettled_with_book(&params(), &mut book, &ctx, &proof, 11),
