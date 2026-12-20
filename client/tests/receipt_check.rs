@@ -6,7 +6,7 @@
 
 use ghost_client::hash::{k, keccak256};
 use ghost_client::receipts::{
-    check_block_receipts, check_block_receipts_against_header, check_leaves, check_markers,
+    check_block_receipts, check_block_receipts_against_header, check_leaves, check_leaves_iter, check_markers, check_markers_iter,
     header_receipts_root, receipts_root, CheckedBlock, CoinRecord, ReceiptError, COIN_TREE_ACCOUNT,
 };
 use ghost_client::{pad_reveal_note, Commitment, Marker, Salt, TreeLeaf, NOTE_BYTES, REVEAL_NOTE_BYTES, SALT_BYTES};
@@ -410,6 +410,31 @@ fn honest_blocks_check_in_sequence() {
     assert_eq!(check_markers(&blocks, &markers), Ok(()));
     // Records of another tree index are not this run's.
     assert_eq!(check_leaves(&blocks, 1, 0, &[]), Ok(()));
+}
+
+#[test]
+fn borrowed_blocks_and_single_pass_records_give_the_same_first_mismatch() {
+    let first = block(0, 40);
+    let second = block(first.leaves.len() as u32, 40);
+    let blocks = [checked(&first), checked(&second)];
+    let refs = [&blocks[0], &blocks[1]];
+    let mut leaves = [first.leaves, second.leaves].concat();
+    let markers = [first.markers, second.markers].concat();
+    for count in 0..=leaves.len() {
+        let run = &leaves[..count];
+        assert_eq!(check_leaves_iter(&refs, 0, 0, run.iter().cloned()), check_leaves(&blocks, 0, 0, run));
+    }
+    for count in 0..=markers.len() {
+        let run = &markers[..count];
+        assert_eq!(check_markers_iter(refs, run.iter().copied()), check_markers(&blocks, run));
+    }
+    leaves.last_mut().unwrap().note[NOTE_BYTES - 1] ^= 1;
+    let late = check_leaves(&blocks, 0, 1, &leaves[1..]);
+    assert!(matches!(late, Err(ReceiptError::NoteMismatch { .. })));
+    assert_eq!(check_leaves_iter(&refs, 0, 1, leaves.into_iter().skip(1)), late);
+    // A discontinuity is refused before even asking for a candidate leaf.
+    let never = std::iter::from_fn(|| panic!("read before checking the sequence"));
+    assert!(matches!(check_leaves_iter(&[refs[1], refs[0]], 0, 0, never), Err(ReceiptError::RecordSequence { .. })));
 }
 
 // ---------------------------------------------------------------- refused

@@ -51,7 +51,7 @@
 //! is missing, repeated, reordered or invented, are each an error. Nothing is
 //! skipped.
 
-use core::fmt;
+use core::{borrow::Borrow, fmt};
 
 use crate::commit::{Commitment, Marker, Salt, SALT_BYTES};
 use crate::hash::{k, keccak256};
@@ -358,10 +358,30 @@ pub fn check_leaves(
     start: u32,
     run: &[TreeLeaf],
 ) -> Result<(), ReceiptError> {
-    check_sequence(blocks)?;
+    check_leaf_run(blocks.iter(), tree_index, start, run.iter())
+}
+
+/// As [`check_leaves`], borrowing checked blocks and reading one leaf at
+/// a time. The input records must be well formed before comparison. A
+/// missing or extra leaf is a mismatch, including at the end of the run.
+pub fn check_leaves_iter(
+    blocks: &[&CheckedBlock],
+    tree_index: u32,
+    start: u32,
+    leaves: impl IntoIterator<Item = TreeLeaf>,
+) -> Result<(), ReceiptError> {
+    check_leaf_run(blocks.iter().copied(), tree_index, start, leaves.into_iter())
+}
+
+fn check_leaf_run<'a, L: Borrow<TreeLeaf>>(
+    blocks: impl Iterator<Item = &'a CheckedBlock> + Clone,
+    tree_index: u32,
+    start: u32,
+    mut leaves: impl Iterator<Item = L>,
+) -> Result<(), ReceiptError> {
+    check_sequence(blocks.clone())?;
     let mut expected = start;
-    let mut leaves = run.iter();
-    let records = blocks.iter().flat_map(|block| &block.records).map(CoinRecord::appended);
+    let records = blocks.flat_map(|block| &block.records).map(CoinRecord::appended);
     for record in records.filter(|r| r.tree_index == tree_index && r.position >= start) {
         if record.position != expected {
             return Err(ReceiptError::LeafPosition { expected, found: record.position });
@@ -369,6 +389,7 @@ pub fn check_leaves(
         let Some(leaf) = leaves.next() else {
             return Err(ReceiptError::LeafMissing { position: record.position });
         };
+        let leaf = leaf.borrow();
         if leaf.commitment != record.leaf {
             return Err(ReceiptError::LeafMismatch { position: record.position });
         }
@@ -390,25 +411,36 @@ pub fn check_leaves(
 /// records of checked blocks given in chain order. The list is compared
 /// whole, so the blocks must cover the same range as the list.
 pub fn check_markers(blocks: &[CheckedBlock], markers: &[Marker]) -> Result<(), ReceiptError> {
-    let mut expected = blocks.iter().flat_map(|block| &block.records).filter_map(CoinRecord::marker);
-    for (index, marker) in markers.iter().enumerate() {
+    check_markers_iter(blocks, markers)
+}
+
+/// As [`check_markers`], reading the ordered blocks and markers without
+/// copying either list. Both lists must cover exactly the same range.
+pub fn check_markers_iter<'a, M: Borrow<Marker>>(
+    blocks: impl IntoIterator<Item = &'a CheckedBlock>,
+    markers: impl IntoIterator<Item = M>,
+) -> Result<(), ReceiptError> {
+    let mut expected = blocks.into_iter().flat_map(|block| &block.records).filter_map(CoinRecord::marker);
+    let mut count = 0;
+    for (index, marker) in markers.into_iter().enumerate() {
         match expected.next() {
             None => return Err(ReceiptError::MarkerInvented { index }),
-            Some(record) if record != marker => return Err(ReceiptError::MarkerMismatch { index }),
+            Some(record) if record != marker.borrow() => return Err(ReceiptError::MarkerMismatch { index }),
             Some(_) => {}
         }
+        count += 1;
     }
     if expected.next().is_some() {
-        return Err(ReceiptError::MarkerMissing { index: markers.len() });
+        return Err(ReceiptError::MarkerMissing { index: count });
     }
     Ok(())
 }
 
 /// Every record must append right after the one before it: the next position
 /// in the same tree, or position 0 of the next tree once a tree is full.
-fn check_sequence(blocks: &[CheckedBlock]) -> Result<(), ReceiptError> {
+fn check_sequence<'a>(blocks: impl Iterator<Item = &'a CheckedBlock>) -> Result<(), ReceiptError> {
     let mut last: Option<(u32, u32)> = None;
-    for record in blocks.iter().flat_map(|block| &block.records).map(CoinRecord::appended) {
+    for record in blocks.flat_map(|block| &block.records).map(CoinRecord::appended) {
         let here = (record.tree_index, record.position);
         if let Some((tree, position)) = last {
             let next = match position.checked_add(1) {

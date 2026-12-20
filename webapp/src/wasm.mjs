@@ -14,12 +14,18 @@ const decoder = new TextDecoder();
 class Input {
   constructor() {
     this.parts = [];
+    this.copies = [];
+  }
+
+  own(part) {
+    this.parts.push(part);
+    this.copies.push(part);
+    return this;
   }
 
   bytes(b, length) {
     if (length !== undefined && b.length !== length) throw new Error(`expected ${length} bytes`);
-    this.parts.push(Uint8Array.from(b));
-    return this;
+    return this.own(Uint8Array.from(b));
   }
 
   u8(n) {
@@ -29,20 +35,19 @@ class Input {
   u32(n) {
     const out = new Uint8Array(4);
     new DataView(out.buffer).setUint32(0, n);
-    return this.bytes(out);
+    return this.own(out);
   }
 
   u64(n) {
     const out = new Uint8Array(8);
     new DataView(out.buffer).setBigUint64(0, BigInt(n));
-    return this.bytes(out);
+    return this.own(out);
   }
 
   text(t) {
     const b = encoder.encode(t);
     this.u32(b.length);
-    this.parts.push(b);
-    return this;
+    return this.own(b);
   }
 
   // A text given as a string or as its UTF-8 bytes (the wallet holds its
@@ -54,17 +59,26 @@ class Input {
     return this.bytes(t);
   }
 
-  // `flat` holds `size`-byte records back to back.
+  // Borrow public records (leaves, encrypted notes, salts or markers)
+  // only until the synchronous copy into the module. Never erase the
+  // caller's records when clearing the input's own copies.
   records(flat, size) {
     if (flat.length % size !== 0) throw new Error(`records of ${size} bytes expected`);
     this.u32(flat.length / size);
-    return this.bytes(flat);
+    this.parts.push(flat);
+    return this;
+  }
+
+  clear() {
+    for (const part of this.copies) part.fill(0);
   }
 
   build() {
-    const out = concat(this.parts);
-    for (const p of this.parts) p.fill(0);
-    return out;
+    try {
+      return concat(this.parts);
+    } finally {
+      this.clear();
+    }
   }
 }
 
@@ -130,11 +144,27 @@ export const COMMIT_VERSION = 2;
 // The salt record of `salt`, a 16-byte salt or null.
 export function saltRecord(salt) {
   const record = new Uint8Array(SALT_RECORD_BYTES);
-  if (salt == null) return record;
-  if (salt.length !== SALT_BYTES) throw new Error(`a salt is ${SALT_BYTES} bytes`);
-  record[0] = 1;
-  record.set(salt, 1);
+  writeSalt(record, 0, salt);
   return record;
+}
+
+// The destination starts zeroed, the encoding for an absent salt.
+function writeSalt(out, offset, salt) {
+  if (salt == null) return;
+  if (salt.length !== SALT_BYTES) throw new Error(`a salt is ${SALT_BYTES} bytes`);
+  out[offset] = 1;
+  out.set(salt, offset + 1);
+}
+
+function packSalts(records, salts, allowAbsent = false) {
+  const count = records.length / LEAF_RECORD_BYTES;
+  if (!Number.isInteger(count)) throw new Error(`records of ${LEAF_RECORD_BYTES} bytes expected`);
+  if (!(allowAbsent && salts === null) && salts?.length !== count) throw new Error("one salt (or null) is expected per leaf");
+  const out = new Uint8Array(count * SALT_RECORD_BYTES);
+  if (salts !== null) {
+    for (let i = 0; i < count; i++) writeSalt(out, i * SALT_RECORD_BYTES, salts[i]);
+  }
+  return out;
 }
 
 // Ghost Guard (lib.rs, mod guard). A Guard policy is { address, codehash }
@@ -165,9 +195,7 @@ function treeRoom(input, room) {
 // The leaves with their notes (412 bytes each, from position 0) and the salt
 // beside each (16 bytes or null), as the Guard calls read a tree.
 function treeData(input, records, salts) {
-  const count = records.length / LEAF_RECORD_BYTES;
-  if (salts.length !== count) throw new Error("one salt (or null) is expected per leaf");
-  return input.records(records, LEAF_RECORD_BYTES).records(concat(salts.map((salt) => saltRecord(salt ?? null))), SALT_RECORD_BYTES);
+  return input.records(records, LEAF_RECORD_BYTES).records(packSalts(records, salts), SALT_RECORD_BYTES);
 }
 
 // The fifteen words of slot(marker): a 480-byte array or a list of 32-byte words.
@@ -245,27 +273,44 @@ export class Ghost {
 
   call(name, input) {
     const w = this.w;
-    const len = input.length;
+    // Large scans can go directly from their parts to the final buffer.
+    const parts = input instanceof Input ? input.parts : [input];
+    const len = parts.reduce((n, p) => n + p.length, 0);
     // Addresses as unsigned (above 2 GiB they come back negative), and
     // every read copied out first: TextDecoder refuses a view of the
     // threaded module's shared memory.
-    const ptr = w.ghost_alloc(Math.max(len, 1)) >>> 0;
-    new Uint8Array(w.memory.buffer, ptr, len).set(input);
-    input.fill(0);
+    let ptr;
     let rc;
     try {
+      try {
+        if (len > 0x7fffffff) throw new Error("the input is too long");
+        ptr = w.ghost_alloc(Math.max(len, 1)) >>> 0;
+        const dest = new Uint8Array(w.memory.buffer, ptr, len);
+        let offset = 0;
+        for (const part of parts) {
+          dest.set(part, offset);
+          offset += part.length;
+        }
+      } finally {
+        if (input instanceof Input) input.clear();
+        else input.fill(0);
+      }
       rc = w[name](ptr, len);
     } finally {
-      new Uint8Array(w.memory.buffer, ptr, len).fill(0);
-      w.ghost_free(ptr, Math.max(len, 1));
+      if (ptr !== undefined) {
+        new Uint8Array(w.memory.buffer, ptr, len).fill(0);
+        w.ghost_free(ptr, Math.max(len, 1));
+      }
     }
     if (rc !== 0) {
       const message = decoder.decode(new Uint8Array(w.memory.buffer, w.ghost_error_ptr() >>> 0, w.ghost_error_len() >>> 0).slice());
       throw new Error(message);
     }
-    const out = new Uint8Array(w.memory.buffer, w.ghost_out_ptr() >>> 0, w.ghost_out_len() >>> 0).slice();
-    w.ghost_clear();
-    return out;
+    try {
+      return new Uint8Array(w.memory.buffer, w.ghost_out_ptr() >>> 0, w.ghost_out_len() >>> 0).slice();
+    } finally {
+      w.ghost_clear();
+    }
   }
 
   constants() {
@@ -312,18 +357,16 @@ export class Ghost {
   // that tree index and its salt; one found without a salt (null) is refused
   // by `prove`. More leaves than one tree holds is refused by the module.
   restore({ chainId, key, records, salts = null, markers, treeIndex = 0 }) {
-    const count = records.length / LEAF_RECORD_BYTES;
-    if (salts !== null && salts.length !== count) throw new Error("one salt (or null) is expected per leaf");
     if (!Number.isInteger(treeIndex) || treeIndex < 0 || treeIndex > 0xffffffff) throw new Error("a tree index is a 32-bit unsigned integer");
-    const saltRecords = concat(Array.from({ length: count }, (_, i) => saltRecord(salts?.[i] ?? null)));
+    if (markers.length % 32 !== 0) throw new Error("records of 32 bytes expected");
+    const saltRecords = packSalts(records, salts, true);
     const input = new Input()
       .u64(chainId)
       .u32(treeIndex)
       .text(key)
       .records(records, LEAF_RECORD_BYTES)
       .records(saltRecords, SALT_RECORD_BYTES)
-      .records(markers, 32)
-      .build();
+      .records(markers, 32);
     return readFound(new Output(this.call("ghost_restore", input)));
   }
 
@@ -347,21 +390,27 @@ export class Ghost {
   // salt or null). The coins found come in the order of `entries`.
   restoreAt({ chainId, key, treeIndex, entries, markers }) {
     if (!Number.isInteger(treeIndex) || treeIndex < 0 || treeIndex > 0xffffffff) throw new Error("a tree index is a 32-bit unsigned integer");
-    const records = [];
-    for (const { position, leaf, note, salt } of entries) {
+    if (markers.length % 32 !== 0) throw new Error("records of 32 bytes expected");
+    const size = 4 + LEAF_RECORD_BYTES + SALT_RECORD_BYTES;
+    const list = Array.isArray(entries) ? entries : Array.from(entries);
+    const records = new Uint8Array(size * list.length);
+    const view = new DataView(records.buffer);
+    let offset = 0;
+    for (const { position, leaf, note, salt } of list) {
       if (!Number.isInteger(position) || position < 0 || position > 0xffffffff) throw new Error("a position is a 32-bit unsigned integer");
-      const at = new Uint8Array(4);
-      new DataView(at.buffer).setUint32(0, position);
       if (leaf.length !== 32 || note.length !== NOTE_BYTES) throw new Error(`a leaf is 32 bytes and its note ${NOTE_BYTES}`);
-      records.push(at, leaf, note, saltRecord(salt ?? null));
+      view.setUint32(offset, position);
+      records.set(leaf, offset + 4);
+      records.set(note, offset + 4 + 32);
+      writeSalt(records, offset + 4 + LEAF_RECORD_BYTES, salt);
+      offset += size;
     }
     const input = new Input()
       .u64(chainId)
       .u32(treeIndex)
       .text(key)
-      .records(concat(records), 4 + LEAF_RECORD_BYTES + SALT_RECORD_BYTES)
-      .records(markers, 32)
-      .build();
+      .records(records, size)
+      .records(markers, 32);
     return readFound(new Output(this.call("ghost_restore_at", input)));
   }
 
@@ -652,9 +701,13 @@ export class Ghost {
   // blocks reach the block the markers were read at; `markers`, those
   // markers (32 bytes each).
   receiptsCheck({ hashes, fromGenesis, start, records, salts, markerBlocks, markers }) {
-    const count = records.length / LEAF_RECORD_BYTES;
-    if (salts.length !== count) throw new Error("one salt (or null) is expected per leaf");
-    const saltRecords = concat(salts.map((salt) => saltRecord(salt)));
+    for (const n of [start, markerBlocks]) {
+      if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw new Error("expected a 32-bit unsigned integer");
+    }
+    for (const hash of hashes) {
+      if (hash.length !== 32) throw new Error("a block hash is 32 bytes");
+    }
+    const saltRecords = packSalts(records, salts);
     const input = new Input()
       .records(concat(hashes), 32)
       .u8(fromGenesis ? 1 : 0)
@@ -662,8 +715,7 @@ export class Ghost {
       .records(records, LEAF_RECORD_BYTES)
       .records(saltRecords, SALT_RECORD_BYTES)
       .u32(markerBlocks)
-      .records(markers, 32)
-      .build();
+      .records(markers, 32);
     this.call("ghost_receipts_check", input);
   }
 

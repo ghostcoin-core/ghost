@@ -10,6 +10,7 @@ use ghost_client::note::{
     chacha20poly1305_seal, note_associated_data, NOTE_PLAINTEXT_BYTES, NOTE_V2_PLAINTEXT_BYTES,
 };
 use ghost_client::reveal::{ChainParams, CoinRevealV2, ProofError, TREE_DEPTH};
+use ghost_client::restore::scan_coin_notes;
 use ghost_client::{
     decrypt_note, decrypt_note_with_capsule, encrypt_note, encrypt_note_v2, full_reveal, pad_reveal_note,
     partial_reveal, restore_coins, reveal_params, Amount, Capsule, Commitment, Content, Current, DiscardReason,
@@ -395,6 +396,32 @@ fn a_salt_beside_the_leaf_that_disagrees_is_discarded() {
     let restored = restore_coins(&key(), CHAIN_ID, 0, &leaves, &[]).unwrap();
     assert!(restored.found.is_empty());
     assert_eq!(restored.discarded[0].reason, DiscardReason::NotACoin);
+}
+
+#[test]
+fn scanning_owned_notes_reports_discards_and_coins_in_bucket_order() {
+    let mut rng = StdRng::seed_from_u64(0x1274);
+    let key = key();
+    let mut chain = Chain::new();
+    let (position, salt) = chain.salted_commit(&key, COMMITTED, &mut rng);
+    let coin = chain.leaves[position as usize].clone();
+    let mut bad = coin.clone();
+    let mut other = *salt.as_bytes();
+    other[0] ^= 1;
+    bad.salt = Some(Salt::from_bytes(other));
+    let mut unreadable = coin.clone();
+    unreadable.note[0] ^= 1;
+    let leaves = [(9, bad), (3, unreadable), (u32::MAX, coin.clone()), (2, coin)];
+    let mut scan = scan_coin_notes(&key, CHAIN_ID, 8, leaves);
+    let Some(Err(discarded)) = scan.next() else { panic!("expected a discard") };
+    assert_eq!(discarded.position, 9);
+    assert_eq!(discarded.reason, DiscardReason::LeafMismatch);
+    for position in [u32::MAX, 2] {
+        let Some(Ok(found)) = scan.next() else { panic!("expected a match") };
+        assert_eq!((found.tree_index, found.position), (8, position));
+        assert_eq!(found.salt, salt);
+    }
+    assert!(scan.next().is_none());
 }
 
 #[test]

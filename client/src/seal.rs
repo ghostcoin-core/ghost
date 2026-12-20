@@ -293,8 +293,9 @@ pub fn header_fields(header: &[u8]) -> Result<HeaderFields, HeaderError> {
     Ok(link_fields(header, &decoded))
 }
 
-/// The link and receipt commitment read from one canonical header.
-pub(crate) fn receipt_header(header: &[u8]) -> Result<(HeaderFields, [u8; 32]), HeaderError> {
+/// The link fields and receipt commitment from one canonical header
+/// decoding. As with [`header_fields`], the caller verifies the chain.
+pub fn receipt_header(header: &[u8]) -> Result<(HeaderFields, [u8; 32]), HeaderError> {
     let decoded = decode(header)?;
     let root = decoded.value(header, 5).try_into().map_err(|_| HeaderError::FieldSize)?;
     Ok((link_fields(header, &decoded), root))

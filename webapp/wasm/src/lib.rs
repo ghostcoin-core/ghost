@@ -82,19 +82,21 @@
 
 #![allow(static_mut_refs)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ghost_client::account::{AccountTx, WalletSeed, verify_envelope};
 use ghost_client::header_chain::{
     Added, ChainError, ChainParams as ChainConstants, HeaderChain, ParsedHeader, PinnedStart, U256,
 };
-use ghost_client::seal::header_fields;
+use ghost_client::receipts::{check_leaves_iter, check_markers_iter};
+use ghost_client::restore::scan_coin_notes;
+use ghost_client::seal::receipt_header;
 use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, TREE_DEPTH};
 use ghost_client::{
     Amount, Capsule, CheckedBlock, Commitment, HeaderRoot, Marker, NOTE_BYTES, NoteContents, OwnedCoin, PhantomKey,
     REVEAL_TX_TYPE, REVEAL_VERSION, ReceiptError, RevealTerms, Rule, SALT_BYTES, SALTED_COMMIT_DATA_BYTES,
-    SALTED_COMMIT_FORMAT_VERSION, Salt, TreeLeaf, TreeStateChoice, check_block_receipts_against_header, check_leaves,
-    check_markers, choose_tree_state, claim_to_new_key, encrypt_note, partial_reveal, receipts_root, restore_coins,
+    SALTED_COMMIT_FORMAT_VERSION, Salt, TreeLeaf, TreeStateChoice, check_block_receipts,
+    choose_tree_state, claim_to_new_key, encrypt_note, partial_reveal, receipts_root,
     restore_coins_at, reveal_params, salted_commit_data,
 };
 use ghost_client::note_tag::{LOOKUP_TAG_BYTES, bucket_bits, lookup_tag};
@@ -211,14 +213,23 @@ impl<'a> Input<'a> {
         part
     }
 
-    fn records<const N: usize>(&mut self) -> Result<Vec<[u8; N]>, String> {
+    fn record_slice<const N: usize>(&mut self) -> Result<&'a [[u8; N]], String> {
         let n = self.count()?;
         let n_bytes = n.checked_mul(N).ok_or_else(|| String::from("the input is too long"))?;
-        Ok(self
-            .take(n_bytes)?
-            .chunks_exact(N)
-            .map(|chunk| chunk.try_into().expect("N bytes"))
-            .collect())
+        Ok(self.take(n_bytes)?.as_chunks::<N>().0)
+    }
+
+    fn records<const N: usize>(&mut self) -> Result<Vec<[u8; N]>, String> {
+        Ok(self.record_slice::<N>()?.to_vec())
+    }
+
+    fn leaf_records(&mut self) -> Result<LeafRecords<'a>, String> {
+        let records = self.record_slice()?;
+        let salts = self.record_slice()?;
+        if salts.len() != records.len() {
+            return Err(String::from("the salts do not match the leaves one for one"));
+        }
+        Ok(LeafRecords { records, salts })
     }
 
     fn end(&self) -> Result<(), String> {
@@ -282,6 +293,30 @@ fn salt_of(record: &[u8; SALT_RECORD_BYTES]) -> Result<Option<Salt>, String> {
         0 => Ok(None),
         1 => Ok(Some(Salt::from_bytes(record[1..].try_into().expect("16 bytes")))),
         _ => Err(String::from("unknown salt kind")),
+    }
+}
+
+/// Two parallel views of the same input. Validate the entire salt list
+/// before opening a note, even when only the first note is ours.
+struct LeafRecords<'a> {
+    records: &'a [[u8; LEAF_RECORD_BYTES]],
+    salts: &'a [[u8; SALT_RECORD_BYTES]],
+}
+
+impl<'a> LeafRecords<'a> {
+    fn leaves(self) -> Result<impl Iterator<Item = TreeLeaf> + 'a, String> {
+        for salt in self.salts {
+            salt_of(salt)?;
+        }
+        Ok(self.records.iter().zip(self.salts).map(|(record, salt)| leaf_record(record, salt)))
+    }
+}
+
+fn leaf_record(leaf: &[u8], salt: &[u8; SALT_RECORD_BYTES]) -> TreeLeaf {
+    TreeLeaf {
+        commitment: Commitment::from_bytes(leaf[..32].try_into().expect("32 bytes")),
+        note: leaf[32..].try_into().expect("note bytes"),
+        salt: salt_of(salt).expect("salt kind already checked"),
     }
 }
 
@@ -603,45 +638,43 @@ pub extern "C" fn ghost_restore(ptr: *const u8, len: usize) -> u32 {
         let chain_id = input.u64()?;
         let tree_index = input.u32()?;
         let key = key(input.text()?)?;
-        let records = input.records::<LEAF_RECORD_BYTES>()?;
-        let salts = input.records::<SALT_RECORD_BYTES>()?;
-        if salts.len() != records.len() {
-            return Err(String::from("the salts do not match the leaves one for one"));
-        }
-        let mut leaves = Vec::with_capacity(records.len());
-        for (record, salt) in records.iter().zip(&salts) {
-            leaves.push(TreeLeaf {
-                commitment: Commitment::from_bytes(record[..32].try_into().expect("32 bytes")),
-                note: record[32..].try_into().expect("note bytes"),
-                salt: salt_of(salt)?,
-            });
-        }
-        let spent: Vec<Marker> = input.records::<32>()?.into_iter().map(Marker::from_bytes).collect();
-        let restored = restore_coins(&key, chain_id, tree_index, &leaves, &spent).map_err(|e| e.to_string())?;
-        Ok(found_out(&restored.found, &spent))
+        // The count is a u32, so every position fits.
+        let leaves = (0..=u32::MAX).zip(input.leaf_records()?.leaves()?);
+        let spent = input.record_slice::<32>()?;
+        input.end()?;
+        Ok(found_out(&key, chain_id, tree_index, leaves, spent))
     })
 }
 
-/// The coins restore found, as [`ghost_restore`] and [`ghost_restore_at`]
-/// write them.
-fn found_out(found: &[ghost_client::FoundCoin], spent: &[Marker]) -> Vec<u8> {
-    let mut out = Vec::new();
-    out.extend_from_slice(&(found.len() as u32).to_be_bytes());
-    for coin in found {
-        coin_out(&mut out, coin, spent);
+/// Write matches in input order without retaining a second list of coins.
+fn found_out(
+    key: &PhantomKey,
+    chain_id: u64,
+    tree_index: u32,
+    leaves: impl Iterator<Item = (u32, TreeLeaf)>,
+    spent: &[[u8; 32]],
+) -> Vec<u8> {
+    let spent: BTreeSet<_> = spent.iter().collect();
+    let mut out = vec![0; 4];
+    let mut count = 0u32;
+    // The wire response contains only matches, just like Restored::found.
+    for coin in scan_coin_notes(key, chain_id, tree_index, leaves).filter_map(Result::ok) {
+        coin_out(&mut out, &coin, spent.contains(coin.marker.as_bytes()));
+        count += 1;
     }
+    out[..4].copy_from_slice(&count.to_be_bytes());
     out
 }
 
 /// One coin restore found, as [`found_out`] writes it.
-fn coin_out(out: &mut Vec<u8>, coin: &ghost_client::FoundCoin, spent: &[Marker]) {
+fn coin_out(out: &mut Vec<u8>, coin: &ghost_client::FoundCoin, spent: bool) {
     out.extend_from_slice(&coin.number.to_be_bytes());
     out.extend_from_slice(&coin.amount.to_bytes());
     out.extend_from_slice(&coin.tree_index.to_be_bytes());
     out.extend_from_slice(&coin.position.to_be_bytes());
     out.extend_from_slice(coin.commitment.as_bytes());
     out.extend_from_slice(coin.marker.as_bytes());
-    out.push(u8::from(spent.contains(&coin.marker)));
+    out.push(u8::from(spent));
     push_salt(out, Some(&coin.salt));
 }
 
@@ -658,24 +691,18 @@ pub extern "C" fn ghost_restore_at(ptr: *const u8, len: usize) -> u32 {
         let chain_id = input.u64()?;
         let tree_index = input.u32()?;
         let key = key(input.text()?)?;
-        let records = input.records::<BUCKET_RECORD_BYTES>()?;
-        let mut leaves = Vec::with_capacity(records.len());
-        for record in &records {
+        let records = input.record_slice::<BUCKET_RECORD_BYTES>()?;
+        for record in records {
+            salt_of(record.last_chunk().expect("salt record"))?;
+        }
+        let spent = input.record_slice::<32>()?;
+        input.end()?;
+        let leaves = records.iter().map(|record| {
             let position = u32::from_be_bytes(record[..4].try_into().expect("4 bytes"));
             let leaf = &record[4..4 + LEAF_RECORD_BYTES];
-            let salt: &[u8; SALT_RECORD_BYTES] = record[4 + LEAF_RECORD_BYTES..].try_into().expect("salt record");
-            leaves.push((
-                position,
-                TreeLeaf {
-                    commitment: Commitment::from_bytes(leaf[..32].try_into().expect("32 bytes")),
-                    note: leaf[32..].try_into().expect("note bytes"),
-                    salt: salt_of(salt)?,
-                },
-            ));
-        }
-        let spent: Vec<Marker> = input.records::<32>()?.into_iter().map(Marker::from_bytes).collect();
-        let restored = restore_coins_at(&key, chain_id, tree_index, &leaves, &spent).map_err(|e| e.to_string())?;
-        Ok(found_out(&restored.found, &spent))
+            (position, leaf_record(leaf, record.last_chunk().expect("salt record")))
+        });
+        Ok(found_out(&key, chain_id, tree_index, leaves, spent))
     })
 }
 
@@ -1438,8 +1465,8 @@ pub extern "C" fn ghost_receipts_add(ptr: *const u8, len: usize) -> u32 {
             let n = input.count()?;
             let header = input.take(n)?;
             let receipts = byte_strings(input)?;
-            let fields = header_fields(header).map_err(|e| format!("a block header does not decode: {e:?}"))?;
-            let checked = check_block_receipts_against_header(header, &receipts)
+            let (fields, root) = receipt_header(header).map_err(|e| format!("a block header does not decode: {e:?}"))?;
+            let checked = check_block_receipts(&receipts, &root)
                 .map_err(|e| format!("the receipts of block {}: {e}", fields.number))?;
             let block = ReceiptBlock { number: fields.number, parent: fields.parent_hash, checked };
             // SAFETY: one thread; see the module documentation.
@@ -1473,49 +1500,39 @@ pub extern "C" fn ghost_receipts_add(ptr: *const u8, len: usize) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn ghost_receipts_check(ptr: *const u8, len: usize) -> u32 {
     run(ptr, len, |input| {
-        let hashes = input.records::<32>()?;
+        let hashes = input.record_slice::<32>()?;
         let from_genesis = match input.u8()? {
             0 => false,
             1 => true,
             _ => return Err(String::from("unknown kind of start")),
         };
         let start = input.u32()?;
-        let records = input.records::<LEAF_RECORD_BYTES>()?;
-        let salts = input.records::<SALT_RECORD_BYTES>()?;
-        if salts.len() != records.len() {
-            return Err(String::from("the salts do not match the leaves one for one"));
-        }
+        let run = input.leaf_records()?;
         let marker_blocks = input.count()?;
-        let markers: Vec<Marker> = input.records::<32>()?.into_iter().map(Marker::from_bytes).collect();
+        let markers = input.record_slice::<32>()?;
         if hashes.is_empty() || marker_blocks == 0 || marker_blocks > hashes.len() {
             return Err(String::from("the blocks do not cover the scan"));
         }
-        let mut blocks: Vec<CheckedBlock> = Vec::with_capacity(hashes.len());
+        let mut blocks = Vec::with_capacity(hashes.len());
         let mut last: Option<(u64, [u8; 32])> = None;
-        for hash in &hashes {
-            // SAFETY: one thread; see the module documentation.
-            let block = unsafe { RECEIPTS.get(hash) }
+        // SAFETY: one caller, no mutation or reentry during this scan.
+        // The references never leave the call.
+        let receipts = unsafe { &RECEIPTS };
+        for hash in hashes {
+            let block = receipts.get(hash)
                 .ok_or_else(|| String::from("the receipts of a block of the scan have not been checked"))?;
             if let Some((number, parent)) = last {
-                if block.parent != parent || block.number != number + 1 {
+                if block.parent != parent || number.checked_add(1) != Some(block.number) {
                     return Err(format!("block {} does not follow block {number}", block.number));
                 }
             }
             last = Some((block.number, *hash));
-            blocks.push(block.checked.clone());
+            blocks.push(&block.checked);
         }
-        let mut run = Vec::with_capacity(records.len());
-        for (record, salt) in records.iter().zip(&salts) {
-            run.push(TreeLeaf {
-                commitment: Commitment::from_bytes(record[..32].try_into().expect("32 bytes")),
-                note: record[32..].try_into().expect("note bytes"),
-                salt: salt_of(salt)?,
-            });
-        }
-        check_leaves(&blocks, 0, start, &run).map_err(|e| e.to_string())?;
+        check_leaves_iter(&blocks, 0, start, run.leaves()?).map_err(|e| e.to_string())?;
         let up_to = &blocks[..marker_blocks];
         let listed = if from_genesis {
-            &markers[..]
+            markers
         } else {
             let held = up_to.iter().flat_map(|b| b.records()).filter(|r| r.marker().is_some()).count();
             if markers.len() < held {
@@ -1523,7 +1540,8 @@ pub extern "C" fn ghost_receipts_check(ptr: *const u8, len: usize) -> u32 {
             }
             &markers[markers.len() - held..]
         };
-        check_markers(up_to, listed).map_err(|e| e.to_string())?;
+        check_markers_iter(up_to.iter().copied(), listed.iter().copied().map(Marker::from_bytes))
+            .map_err(|e| e.to_string())?;
         Ok(Vec::new())
     })
 }
@@ -1631,20 +1649,7 @@ mod guard {
     /// The leaves with their notes (count, 412 each, from position 0) and the
     /// salt beside each (count, 17 each).
     fn tree_leaves(input: &mut Input) -> Result<Vec<TreeLeaf>, String> {
-        let records = input.records::<LEAF_RECORD_BYTES>()?;
-        let salts = input.records::<SALT_RECORD_BYTES>()?;
-        if salts.len() != records.len() {
-            return Err(String::from("the salts do not match the leaves one for one"));
-        }
-        let mut leaves = Vec::with_capacity(records.len());
-        for (record, salt) in records.iter().zip(&salts) {
-            leaves.push(TreeLeaf {
-                commitment: Commitment::from_bytes(record[..32].try_into().expect("32 bytes")),
-                note: record[32..].try_into().expect("note bytes"),
-                salt: salt_of(salt)?,
-            });
-        }
-        Ok(leaves)
+        Ok(input.leaf_records()?.leaves()?.collect())
     }
 
     /// The Guard coin of `key` at `position` of the tree of `leaves`, as
@@ -1815,7 +1820,7 @@ mod guard {
             let found: &[FoundCoin] = &restored.restored.found;
             let mut out = (found.len() as u32).to_be_bytes().to_vec();
             for coin in found {
-                coin_out(&mut out, coin, &spent);
+                coin_out(&mut out, coin, spent.contains(&coin.marker));
                 out.push(if hand_over_warning(coin).is_some() { WARN_HANDED_OVER } else { 0 });
                 let guard = restored.guard.iter().find(|g| g.coin.commitment == coin.commitment && g.coin.position == coin.position);
                 match guard {
