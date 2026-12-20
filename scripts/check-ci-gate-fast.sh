@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# Checks that the merge gate (scripts/ci-gate.sh) runs only the proofs
-# crate's fast tests. The heavy proving tests (the recursion layers,
-# proofs/tests/layers.rs and layers_*.rs, and the ML-DSA chunk proofs,
-# proofs/tests/mldsa_chunk.rs) take minutes each and run after merge in CI;
-# this check fails if one of them is added back to the gate's list, if a fast
-# test file is left out of it, or if the rust-proofs step runs the whole
-# crate again.
+# Check the fast list against the on-disk integration tests. The witness
+# suites with a test-only feature, recursion layers and ML-DSA chunks run
+# separately. The gate must still pick up every other test by default.
 #
 # It then checks itself: a copy of the gate with the layers files let back in
 # must fail the same check.
@@ -15,11 +11,12 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
-# The heavy test files, named here apart from the gate's own list so that a
+# The separately run test files, named here apart from the gate's own list so that a
 # change to that list is caught.
-is_heavy() {
+runs_separately() {
   case "$1" in
     layers | layers_* | mldsa_chunk) return 0 ;;
+    marker_absence | marker_ordering | content_fingerprint | salted_data) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -42,28 +39,28 @@ check_gate() {
     failed=1
   fi
 
-  # No heavy test in the gate's list.
+  # No separate suite in the fast list.
   while IFS= read -r name; do
     [ -n "$name" ] || continue
-    if is_heavy "$name"; then
-      echo "check-ci-gate-fast: heavy test file proofs/tests/$name.rs is in the gate's list" >&2
+    if runs_separately "$name"; then
+      echo "check-ci-gate-fast: separately run test file proofs/tests/$name.rs is in the gate's list" >&2
       failed=1
     fi
   done <<<"$listed"
 
-  # Every fast test file in it, and every heavy one present on disk out of it.
-  local heavy_seen=0
+  # Every fast test file in it, and every separate one present on disk out of it.
+  local separate_seen=0
   for f in "$gate_root"/proofs/tests/*.rs; do
     name="$(basename "$f" .rs)"
-    if is_heavy "$name"; then
-      heavy_seen=1
+    if runs_separately "$name"; then
+      separate_seen=1
     elif ! grep -qxF "$name" <<<"$listed"; then
       echo "check-ci-gate-fast: fast test file proofs/tests/$name.rs is not in the gate's list" >&2
       failed=1
     fi
   done
-  if [ "$heavy_seen" -ne 1 ]; then
-    echo "check-ci-gate-fast: no heavy test file found in $gate_root/proofs/tests" >&2
+  if [ "$separate_seen" -ne 1 ]; then
+    echo "check-ci-gate-fast: no separately run test file found in $gate_root/proofs/tests" >&2
     failed=1
   fi
 

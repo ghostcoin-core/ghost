@@ -20,8 +20,7 @@ pinned inputs below, and compares with what the document states:
   6. every trace: the permutation table of section 4.4 and the hash lists of
      sections 5.4, 8.2 and 9.2, the rows, the carried columns and the widths,
      and `MAX_TRACE_WIDTH`;
-  7. the proof-length bounds of section 4.4 with `proof_length_bound` of
-     `proofs/src/stark.rs`, ported here, and `ACTION_PROOF_BYTES`;
+  7. the historical proof-length estimates of section 4.4 and `ACTION_PROOF_BYTES`;
   8. the verification charge of section 10.2: the recorded slowest
      verification, its scaling to the ordinary width, the gas it gives, the
      rounding up to `VERIFY_GAS`, the 11.0 ms threshold, and that the slowest
@@ -36,17 +35,15 @@ pinned inputs below, and compares with what the document states:
  11. the properties RP-1 to RP-31, and every RP-n cited;
  12. every formula of section 19.
 
-When the repository's benchmark record (`docs/benchmarks/reveal-parameters.md`)
-and `proofs/src/stark.rs` sit next to the document, it also checks that the
-recorded slowest verification is the record's, and that the proof parameters
-the bound is ported with are the prover's.
+The draft tables use historical field sizes and benchmark inputs. Check
+the implementation note against the current Rust constants separately.
+Printing the current node constants requires all adjacent source files.
 
 Usage:
     python3 scripts/check_private_reveal_policies.py [SPEC_MD]
     python3 scripts/check_private_reveal_policies.py --constants [SPEC_MD]
 
-With `--constants` it prints the recomputed constants as JSON (the RP-24 gas
-constants among them) after a clean check, for a node test to compare with.
+With `--constants` it prints the current RP-24 JSON for the node test.
 
 Exit status is non-zero on any gap.
 """
@@ -64,6 +61,7 @@ DEFAULT_SPEC = ROOT / "docs" / "spec" / "10-private-reveal-policies.md"
 # Relative to the specification's directory.
 BENCHMARK_RECORD = Path("..") / "benchmarks" / "reveal-parameters.md"
 STARK_SOURCE = Path("..") / ".." / "proofs" / "src" / "stark.rs"
+NATIVE_SOURCE = STARK_SOURCE.with_name("native.rs")
 
 SECTION_COUNT = 19
 REQUIRED_SECTIONS = ("Decisions at a glance", "What this document corrects",
@@ -80,7 +78,7 @@ REQUIRED_SUBSECTIONS = ("3.1", "3.2", "4.1", "4.2", "4.3", "4.4", "5.1", "5.4", 
 # Inputs fixed elsewhere: spec 07 (proof field, gas prices, fee window), spec
 # 01 (the 128-byte note version 2 plaintext, nonce and tag) and the proofs
 # crate (the trace columns of version 1).
-PROOF_FIELD_BYTES = 1_310_720
+DRAFT_PROOF_FIELD_BYTES = 1_310_720
 BYTE_GAS = 16
 BASE_TX_GAS = 21_000
 GAS_PER_MS = 10_000
@@ -123,8 +121,16 @@ VERIFY = {k: max(VERIFY_GAS, -(-ms * GAS_PER_MS // VERIFY_ROUNDING) * VERIFY_ROU
           for k, ms in MEASURED_SLOWEST_MS.items()}
 VERIFY["preimage"] = VERIFY["action"]
 
-# The proof parameters of proofs/src/stark.rs that the bound depends on.
-STARK = {"EXTENSION_DEGREE": 5, "LOG_BLOWUP": 3, "NUM_QUERIES": 43, "MAX_TRACE_HEIGHT": 2048}
+# Frozen inputs for the original size worksheet.
+DRAFT_STARK = {"EXTENSION_DEGREE": 5, "LOG_BLOWUP": 3, "NUM_QUERIES": 43, "MAX_TRACE_HEIGHT": 2048}
+
+# The current encoder widths and prover parameters are checked independently
+# against source. Never use the draft proof-length estimates as field sizes.
+CURRENT_STARK = {
+    "EXTENSION_DEGREE": 8, "LOG_BLOWUP": 4, "NUM_QUERIES": 62,
+    "MAX_TRACE_HEIGHT": 2048, "MAX_TRACE_WIDTH": 3890, "PROOF_FIELD_BYTES": 1_638_400,
+}
+CURRENT_ACTION_BYTES = 1_411_072
 
 # Tags (spec 01, section 2: one length byte, then the ASCII bytes).
 RULE_TAG = "ghost/reveal-policy/v2"
@@ -266,8 +272,8 @@ def _multiproof_digests(depth, queries):
 
 
 def proof_length_bound(trace_height, trace_width, stark=None):
-    """`proof_length_bound` of proofs/src/stark.rs, term for term."""
-    s = dict(STARK, **(stark or {}))
+    """Proof length calculation for the original draft tables only."""
+    s = dict(DRAFT_STARK, **(stark or {}))
     ext, log_blowup, queries = s["EXTENSION_DEGREE"], s["LOG_BLOWUP"], s["NUM_QUERIES"]
     field, varint, option = 4, 10, 1
     challenge = ext * field
@@ -455,12 +461,13 @@ def vector_blocks(lines):
     return blocks
 
 
-def stark_constants(source):
+def source_constants(source, names):
+    """Read only unambiguous decimal Rust constants. Fail closed on drift."""
     found = {}
-    for name in list(STARK) + ["MAX_TRACE_WIDTH"]:
-        m = re.search(rf"^pub const {name}: usize = (\d+);", source, re.M)
-        if m:
-            found[name] = int(m.group(1))
+    for name in names:
+        hits = re.findall(rf"^pub const {name}: usize = ([0-9][0-9_]*);", source, re.M)
+        if len(hits) == 1:
+            found[name] = int(hits[0].replace("_", ""))
     return found
 
 
@@ -483,8 +490,43 @@ def recorded_slowest(record):
 # The recomputed values
 
 
+def payloads(proof_bytes, action_proof):
+    """Compute the four payloads from their field lists for either format."""
+    def payload(fields, proof):
+        widths = {"proof": proof, "note": NOTE_BYTES}
+        return sum(widths[n] if w is None else w for n, w in fields)
+
+    ord_payload = payload(ORD_PAYLOAD, proof_bytes)
+    policy_payload = payload(POLICY_PAYLOAD, proof_bytes)
+    action_payload = payload(ACTION_PAYLOAD, action_proof)
+    data_payload = payload(ORD_PAYLOAD[:-2], proof_bytes) + DATA_PAYLOAD_NOTE
+    return ord_payload, policy_payload, action_payload, data_payload
+
+
+def transaction_sizes(proof_bytes, action_proof):
+    """One set of field layouts and charges for both sets of proof widths."""
+    ord_payload, policy_payload, action_payload, data_payload = payloads(proof_bytes, action_proof)
+    slot_words = 8
+    e = {
+        "NOTE_BYTES": NOTE_BYTES, "ACTION_PROOF_BYTES": action_proof,
+        "ORD_PAYLOAD": ord_payload, "ORD_ENVELOPE_BYTES": ord_payload + 1,
+        "POLICY_PAYLOAD": policy_payload, "POLICY_ENVELOPE_BYTES": policy_payload + 1,
+        "ACTION_PAYLOAD": action_payload, "ACTION_ENVELOPE_BYTES": action_payload + 1,
+        "DATA_PAYLOAD": data_payload, "DATA_ENVELOPE_BYTES": data_payload + 1,
+        "SLOT_WORDS": slot_words, "SLOT_OPEN_GAS": slot_words * NEW_STORAGE_WORD_GAS,
+        "ACTION_STATE_GAS": 3 * STORAGE_UPDATE_GAS, "REGISTRY_GAS": 2 * NEW_STORAGE_WORD_GAS,
+        "ACTION_CALL_GAS": 250_000,
+    }
+    e["G_PRIV"] = gas_of(e["ORD_ENVELOPE_BYTES"], VERIFY["ordinary"])
+    e["G_POLICY"] = gas_of(e["POLICY_ENVELOPE_BYTES"], VERIFY["policy"], e["SLOT_OPEN_GAS"])
+    e["G_ACTION"] = gas_of(e["ACTION_ENVELOPE_BYTES"], VERIFY["action"],
+                           e["ACTION_STATE_GAS"] + e["ACTION_CALL_GAS"])
+    e["G_DATA"] = gas_of(e["DATA_ENVELOPE_BYTES"], V1_VERIFY_GAS)
+    return e
+
+
 def expected():
-    """Every figure of the document, recomputed from the inputs above."""
+    """The historical worksheet, recomputed from the original inputs."""
     small = BASE_WIDTH
     ord_width = BASE_WIDTH + ORD_CARRIED
     policy_width = BASE_WIDTH + sum(w for _, w in POLICY_CARRIED)
@@ -512,55 +554,42 @@ def expected():
     small_bound = max(bounds["action"], bounds["preimage"])
     action_proof = round_up(small_bound, 1024)
 
-    def payload(fields, proof):
-        widths = {"proof": proof, "note": NOTE_BYTES}
-        return sum(widths[n] if w is None else w for n, w in fields)
-
-    ord_payload = payload(ORD_PAYLOAD, PROOF_FIELD_BYTES)
-    policy_payload = payload(POLICY_PAYLOAD, PROOF_FIELD_BYTES)
-    action_payload = payload(ACTION_PAYLOAD, action_proof)
-    data_payload = payload(ORD_PAYLOAD[:-2], PROOF_FIELD_BYTES) + DATA_PAYLOAD_NOTE
-    slot_words = 8
     e = {
         "CAPSULE_BYTES": CAPSULE_BYTES, "NOTE_PLAINTEXT": NOTE_PLAINTEXT,
-        "NOTE_BYTES": NOTE_BYTES, "MAX_PARAMS_BYTES": MAX_PARAMS_BYTES,
+        "MAX_PARAMS_BYTES": MAX_PARAMS_BYTES,
         "RULE_TAG_BYTES": tag_bytes(RULE_TAG), "RULE_INPUT": rule_input, "RIN_PERMS": rin,
         "OV_INPUT": ov_input, "A1_INPUT": a1_input, "Y_INPUT": y_input,
-        "ORD_PAYLOAD": ord_payload, "ORD_ENVELOPE_BYTES": ord_payload + 1,
-        "POLICY_PAYLOAD": policy_payload, "POLICY_ENVELOPE_BYTES": policy_payload + 1,
-        "ACTION_PAYLOAD": action_payload, "ACTION_ENVELOPE_BYTES": action_payload + 1,
-        "DATA_PAYLOAD": data_payload, "DATA_ENVELOPE_BYTES": data_payload + 1,
         "binding": binding, "binding_with_tag": with_tag, "binding_perms": perms_b,
         "V1_BINDING_PERMS": permutations(V1_BINDING_BYTES + tag_bytes(V1_BINDING_TAG)),
         "ord_hashes": ord_hashes, "policy_hashes": policy_hashes,
         "ORD_PERMS": ord_perms, "POLICY_PERMS": policy_perms,
         "ACTION_PERMS": action_perms, "PREIMAGE_PERMS": preimage_perms,
         "ORD_CARRIED": ORD_CARRIED, "POLICY_CARRIED": policy_width - BASE_WIDTH,
-        "dims": dims, "bounds": bounds, "ACTION_PROOF_BYTES": action_proof,
+        "dims": dims, "bounds": bounds,
         "MAX_TRACE_WIDTH": max(w for _, w in dims.values()),
         "ACTION_CALLDATA_MAX": ACTION_CALLDATA_MAX,
         "VERIFY_GAS": VERIFY_GAS, "VERIFY_GAS_DATA": V1_VERIFY_GAS,
         "VERIFY_GAS_ORD": VERIFY["ordinary"], "VERIFY_GAS_POLICY": VERIFY["policy"],
         "VERIFY_GAS_ACTION": VERIFY["action"], "PREIMAGE_VERIFY_GAS": VERIFY["preimage"],
-        "SLOT_WORDS": slot_words, "SLOT_OPEN_GAS": slot_words * NEW_STORAGE_WORD_GAS,
-        "ACTION_STATE_GAS": 3 * STORAGE_UPDATE_GAS, "REGISTRY_GAS": 2 * NEW_STORAGE_WORD_GAS,
-        "ACTION_CALL_GAS": 250_000,
         "HOLD_SECONDS": HOLD_HOURS * 3600, "HOLD_BLOCKS": HOLD_HOURS * 3600 // BLOCK_SECONDS,
         "OVERRIDE_SUM_MAX": 32 * 255,
         "RECOMMIT_BYTE_GAS": BYTE_GAS * (32 + 16 + NOTE_BYTES),
     }
-    e["G_PRIV"] = gas_of(e["ORD_ENVELOPE_BYTES"], VERIFY["ordinary"])
-    e["G_POLICY"] = gas_of(e["POLICY_ENVELOPE_BYTES"], VERIFY["policy"], e["SLOT_OPEN_GAS"])
-    e["G_ACTION"] = gas_of(e["ACTION_ENVELOPE_BYTES"], VERIFY["action"],
-                           e["ACTION_STATE_GAS"] + e["ACTION_CALL_GAS"])
-    e["G_DATA"] = gas_of(e["DATA_ENVELOPE_BYTES"], V1_VERIFY_GAS)
+    e.update(transaction_sizes(DRAFT_PROOF_FIELD_BYTES, action_proof))
     e["V1_G_PRIV"] = e["G_DATA"]
     return e
 
 
+def current_sizes():
+    """The implemented proof fields in the same envelopes and gas formulas."""
+    e = transaction_sizes(CURRENT_STARK["PROOF_FIELD_BYTES"], CURRENT_ACTION_BYTES)
+    e["MAX_TRACE_WIDTH"] = CURRENT_STARK["MAX_TRACE_WIDTH"]
+    return e
+
+
 def constants():
-    """The recomputed constants a node pins, RP-24's gas among them."""
-    e = expected()
+    """Current constants for the node's RP-24 comparison."""
+    e = current_sizes()
     names = ("NOTE_BYTES", "ORD_ENVELOPE_BYTES", "POLICY_ENVELOPE_BYTES", "ACTION_ENVELOPE_BYTES",
              "ACTION_PROOF_BYTES", "MAX_TRACE_WIDTH", "SLOT_OPEN_GAS", "ACTION_STATE_GAS",
              "ACTION_CALL_GAS", "REGISTRY_GAS") + RP24
@@ -572,10 +601,11 @@ def constants():
 
 
 class Checker:
-    def __init__(self, text, record=None, stark_source=None):
+    def __init__(self, text, record=None, stark_source=None, native_source=None):
         self.text = text
         self.record = record
         self.stark_source = stark_source
+        self.native_source = native_source
         self.lines = text.splitlines()
         self.errors = []
         self.e = expected()
@@ -823,7 +853,7 @@ class Checker:
                       fenced(lines), "section 4.1 payload formula")
         if m:
             terms = [num(t) for t in m.group(1).split("+")]
-            want = [PROOF_FIELD_BYTES if n == "proof" else e["NOTE_BYTES"] if n == "note" else w
+            want = [DRAFT_PROOF_FIELD_BYTES if n == "proof" else e["NOTE_BYTES"] if n == "note" else w
                     for n, w in ORD_PAYLOAD]
             self.same("section 4.1: payload terms", terms, want)
             self.same("section 4.1: PAYLOAD_BYTES", num(m.group(2)), e["ORD_PAYLOAD"])
@@ -857,7 +887,7 @@ class Checker:
             self.fail("section 5.1: needs the payload table and the binding table")
             return
         got = self.payload_table("section 5.1 payload", tables[0], POLICY_PAYLOAD,
-                                 PROOF_FIELD_BYTES)
+                                 DRAFT_PROOF_FIELD_BYTES)
         self.same("section 5.1: payload table bytes", got, e["POLICY_PAYLOAD"])
         m = self.find(r"Payload " + N + r" bytes, envelope " + N + r" bytes", lines,
                       "section 5.1 payload")
@@ -1054,11 +1084,11 @@ class Checker:
         if m:
             self.same("section 4.4: old MAX_TRACE_WIDTH", num(m.group(1)), V1_WIDTH)
             self.same("section 4.4: MAX_TRACE_WIDTH", num(m.group(2)), e["MAX_TRACE_WIDTH"])
-            self.same("section 4.4: MAX_TRACE_HEIGHT", num(m.group(3)), STARK["MAX_TRACE_HEIGHT"])
+            self.same("section 4.4: MAX_TRACE_HEIGHT", num(m.group(3)), DRAFT_STARK["MAX_TRACE_HEIGHT"])
         m = self.find(r"Both large bounds are below the " + N + r"-byte proof field", lines,
                       "section 4.4 proof field")
         if m:
-            self.same("section 4.4: proof field", num(m.group(1)), PROOF_FIELD_BYTES)
+            self.same("section 4.4: proof field", num(m.group(1)), DRAFT_PROOF_FIELD_BYTES)
         m = self.find(N + r" over " + N + r" moves it by about ([\d.]+) bit", lines,
                       "section 4.4 estimator shift")
         if m:
@@ -1106,7 +1136,7 @@ class Checker:
         if e["dims"]["preimage"] != e["dims"]["action"]:
             self.fail("the two small statements no longer share one trace size")
         for kind in ("ordinary", "policy"):
-            if e["bounds"][kind] > PROOF_FIELD_BYTES:
+            if e["bounds"][kind] > DRAFT_PROOF_FIELD_BYTES:
                 self.fail(f"the {kind} bound is above the proof field")
 
     # 6. Constants
@@ -1310,7 +1340,7 @@ class Checker:
             rows, width = e["dims"][kind]
             slowest = RECORDED_SLOWEST_MS * Fraction(max(width, V1_WIDTH), V1_WIDTH)
             gas = self.params.get(name, VERIFY[kind])
-            if rows > STARK["MAX_TRACE_HEIGHT"] or not verification_within_charge(slowest, gas):
+            if rows > DRAFT_STARK["MAX_TRACE_HEIGHT"] or not verification_within_charge(slowest, gas):
                 self.fail(f"the slowest {kind} verification, {float(slowest):.2f} ms, is above "
                           f"{name} / GAS_PER_MS = {Fraction(gas, GAS_PER_MS)} ms")
         m = self.find(r"measured a slowest native verification of " + MS + r" ms in (\w+) runs",
@@ -1605,18 +1635,37 @@ class Checker:
             if slowest != RECORDED_SLOWEST_MS:
                 self.fail(f"the benchmark record's slowest verification is {slowest} ms, "
                           f"recorded here {RECORDED_SLOWEST_MS}")
-        if self.stark_source is not None:
-            found = stark_constants(self.stark_source)
-            want = dict(STARK, MAX_TRACE_WIDTH=self.e["MAX_TRACE_WIDTH"])
-            for name, value in want.items():
+        for file, source, expected_values in (
+                ("stark.rs", self.stark_source, CURRENT_STARK),
+                ("native.rs", self.native_source, {"ACTION_PROOF_BYTES": CURRENT_ACTION_BYTES})):
+            if source is None:
+                continue
+            found = source_constants(source, expected_values)
+            for name, value in expected_values.items():
                 if found.get(name) != value:
-                    self.fail(f"proofs/src/stark.rs sets {name} to {found.get(name)}, the bound "
-                              f"here uses {value}")
+                    self.fail(f"proofs/src/{file} sets {name} to {found.get(name)}, "
+                              f"expected {value} for the current implementation")
+        sizes = current_sizes()
+        columns = "| Transaction | Proof field in bytes | Payload in bytes | Envelope in bytes | Gas |"
+        top = self.lines[:next((i for i, line in enumerate(self.lines) if line.startswith("## ")),
+                               len(self.lines))]
+        rows = [line for line in top if line.startswith("|")]
+        if len(rows) != 6 or rows[0] != columns:
+            self.fail("expected one current size and gas table before section 1")
+        for name, size, gas in (
+                ("Ordinary", "ORD_ENVELOPE_BYTES", "G_PRIV"),
+                ("Policy", "POLICY_ENVELOPE_BYTES", "G_POLICY"),
+                ("Action", "ACTION_ENVELOPE_BYTES", "G_ACTION"),
+                ("Data", "DATA_ENVELOPE_BYTES", "G_DATA")):
+            field = CURRENT_ACTION_BYTES if name == "Action" else CURRENT_STARK["PROOF_FIELD_BYTES"]
+            row = f"| {name} | {field:,} | {sizes[size] - 1:,} | {sizes[size]:,} | {sizes[gas]:,} |"
+            if rows.count(row) != 1:
+                self.fail(f"current {name} row must match {row}")
 
 
-def check_text(text, record=None, stark_source=None):
+def check_text(text, record=None, stark_source=None, native_source=None):
     """All gaps found in the text of the specification (empty when complete)."""
-    return Checker(text, record, stark_source).run()
+    return Checker(text, record, stark_source, native_source).run()
 
 
 def read_beside(path, relative):
@@ -1632,8 +1681,13 @@ def main(argv):
     if not path.exists():
         print(f"MISSING: {path}")
         return 1
-    errors = check_text(path.read_text(encoding="utf-8"), read_beside(path, BENCHMARK_RECORD),
-                        read_beside(path, STARK_SOURCE))
+    sources = (BENCHMARK_RECORD, STARK_SOURCE, NATIVE_SOURCE)
+    inputs = [read_beside(path, name) for name in sources]
+    errors = check_text(path.read_text(encoding="utf-8"), *inputs)
+    if print_constants or path.resolve() == DEFAULT_SPEC:
+        for name, data in zip(sources, inputs):
+            if data is None:
+                errors.append(f"missing required input {name.name}")
     for e in errors:
         print("GAP: " + e)
     if errors:
@@ -1642,7 +1696,7 @@ def main(argv):
     if print_constants:
         print(json.dumps(constants(), indent=2, sort_keys=True))
     else:
-        print(f"Private reveal policies complete: {path.name}")
+        print(f"Checked draft figures and implementation table in {path.name}")
     return 0
 
 
