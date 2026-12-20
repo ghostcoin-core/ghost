@@ -61,7 +61,7 @@ import {
 import { HEADER_FIELDS, NETWORKS, loadNetworks, networkOf, readHeader, rlpList, rlpString } from "./header.mjs";
 import { isWorkerTimeout } from "./prover.mjs";
 import { blockOfPosition, checkRecord, createBlockSets, findRecord } from "./receipts-at.mjs";
-import { DEFAULT_ENDPOINT, PUBLIC_ENDPOINTS, SERVER_ERROR, answersChain, createRpc, validateEndpoint } from "./rpc.mjs";
+import { DEFAULT_ENDPOINT, HEADER_BATCH, PUBLIC_ENDPOINTS, SERVER_ERROR, answersChain, createRpc, validateEndpoint } from "./rpc.mjs";
 import { WalletRejected, WalletSignFailed, isWalletRejection } from "./wallet-connect.mjs";
 
 // The coin commit entry address of the internal network ("ghost" in ASCII,
@@ -965,7 +965,7 @@ async function prefixRootsOf(prover, depth, leaves, from, to) {
 }
 
 // A block header as the endpoint's JSON gives it (or as the page saved it):
-// its fields, its 19-field RLP (spec 05, section 10), the hash it claims,
+// its fields, its 23-field RLP (spec 05, section 10), the hash it claims,
 // and its record, the fields of HEADER_FIELDS and the hash only, which is
 // all the page saves of a header. Throws on a missing or malformed field.
 function parseHeader(raw) {
@@ -1096,16 +1096,19 @@ export function createFlow({
 
   // --- The chain, from the endpoint ---
 
-  // Block `number` as the endpoint returns it: its fields, its 19-field RLP
+  // Block `number` as the endpoint returns it: its fields, its 23-field RLP
   // (spec 05, section 10) and the hash it claims. Nothing here is trusted
   // yet: the worker's chain checks the hash, the difficulty and the seal.
   // `number` "latest" is the endpoint's tip, whatever its number.
   async function fetchHeader(number) {
-    const latest = number === "latest";
-    const raw = await rpc.call("eth_getBlockByNumber", [latest ? "latest" : toQuantity(number), false]);
+    const raw = await rpc.call("eth_getBlockByNumber", [number === "latest" ? "latest" : toQuantity(number), false]);
+    return parseRequestedHeader(raw, number);
+  }
+
+  function parseRequestedHeader(raw, number) {
     if (!raw) throw new Error(`the endpoint has no block ${number}`);
     const { header, rlp, record } = parseHeader(raw);
-    if (!latest && header.number !== number) throw new Error(`the endpoint returned block ${header.number} for ${number}`);
+    if (number !== "latest" && header.number !== number) throw new Error(`the endpoint returned block ${header.number} for ${number}`);
     return { header, rlp, record };
   }
 
@@ -1429,14 +1432,6 @@ export function createFlow({
     return { hc, chainId, settled, low, headers, at, tip, genesis };
   }
 
-  // Holds the receipts of `blocks` (headers of the page's chain `hc`, in
-  // block order): those of each block the worker does not hold yet are asked
-  // for by the block's hash, one after another in block order, checked by the
-  // worker against the receiptsRoot of the header the chain holds for that
-  // hash (receiptsAdd) and kept for the page session, the hash in
-  // `hc.receipts` and the block's coin tree logs in `hc.coinLogs`. A block
-  // already held is not asked for again. Anything the endpoint does not
-  // return, returns malformed or returns against the header is refused.
   // Fetches and hash-chain-verifies headers 0 .. hc.startHeight - 1 anchored to
   // startBlock.parentHash (and genesisHash) when running from a pinned start,
   // without running RandomX PoW on pre-pin headers. Cached on hc for the session.
@@ -1447,10 +1442,10 @@ export function createFlow({
       return hc.prePinHeaders;
     }
     const prePin = [];
-    for (let base = 0; base < hc.startHeight; base += CHAIN_BATCH) {
-      const end = Math.min(hc.startHeight, base + CHAIN_BATCH);
-      const batch = await Promise.all(Array.from({ length: end - base }, (_, i) => fetchHeader(base + i)));
-      for (const { header, rlp } of batch) {
+    for (let base = 0; base < hc.startHeight; base += HEADER_BATCH) {
+      const batch = await rpc.historicalHeaders(base, Math.min(HEADER_BATCH, hc.startHeight - base));
+      for (let i = 0; i < batch.length; i++) {
+        const { header, rlp } = parseRequestedHeader(batch[i], base + i);
         const computed = toHex(keccak256(rlp));
         if (computed !== toHex(header.hash)) {
           throw receiptsRefused(`pre-pin block ${header.number} does not hash to the hash returned`);
@@ -1474,6 +1469,14 @@ export function createFlow({
     return prePin;
   }
 
+  // Holds the receipts of `blocks` (headers of the page's chain `hc`, in
+  // block order): those of each block the worker does not hold yet are asked
+  // for by the block's hash, one after another in block order, checked by the
+  // worker against the receiptsRoot of the header the chain holds for that
+  // hash (receiptsAdd) and kept for the page session, the hash in
+  // `hc.receipts` and the block's coin tree logs in `hc.coinLogs`. A block
+  // already held is not asked for again. Anything the endpoint does not
+  // return, returns malformed or returns against the header is refused.
   async function holdReceipts(hc, blocks, { skipEmpty = false } = {}) {
     const missing = blocks.filter((block) => !hc.receipts.has(toHex(block.hash)));
     for (let i = 0; i < missing.length; i += CHAIN_BATCH) {

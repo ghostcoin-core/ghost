@@ -23,6 +23,7 @@ import { INSTALL_LINES, INSTALL_SITE, probeLocalNode, systemOf } from "../src/lo
 import {
   CHAIN_ID_BODY,
   DEFAULT_ENDPOINT,
+  HEADER_BATCH,
   NODE_CHECK_MS,
   PUBLIC_CHAIN_ID,
   PUBLIC_ENDPOINTS,
@@ -172,6 +173,79 @@ test("pickNode asks the nodes in order and stops at the first that answers", asy
 });
 
 // --- The client: every request bounded, and the move to the next node ---
+
+test("a range of numbered public headers takes one request and is ordered by id", async () => {
+  for (const endpoint of PUBLIC_ENDPOINTS) {
+    const posts = [];
+    const fetch = async (url, init) => {
+      assert.equal(url, endpoint);
+      assert.equal(init.credentials, "omit");
+      assert.equal(init.cache, "no-store");
+      assert.ok(init.signal instanceof AbortSignal);
+      const body = JSON.parse(init.body);
+      posts.push(body);
+      if (!Array.isArray(body)) return reply({ result: CHAIN });
+      return reply(body.map(({ id, params }) => ({ jsonrpc: "2.0", id, result: params[0] })).reverse());
+    };
+    const rpc = createRpc(endpoint, { fetch });
+    for (const count of [1, 2, HEADER_BATCH - 1, HEADER_BATCH]) {
+      const numbers = Array.from({ length: count }, (_, i) => "0x" + (255 + i).toString(16));
+      const [headers, chain] = await Promise.all([rpc.historicalHeaders(255, count), rpc.call("eth_chainId")]);
+      assert.deepEqual(headers, numbers);
+      assert.equal(chain, CHAIN);
+      assert.deepEqual(posts.at(-2).map(({ method, params }) => [method, params]),
+        numbers.map((n) => ["eth_getBlockByNumber", [n, false]]));
+    }
+    assert.equal(posts.length, 8);
+    const ids = posts.flat().map((r) => r.id);
+    assert.equal(new Set(ids).size, ids.length);
+  }
+});
+
+test("a custom node keeps individual header calls, and impossible ranges never reach the node", async () => {
+  const calls = [];
+  const rpc = createRpc(TYPED, { fetch: async (url, init) => {
+    assert.equal(url, TYPED);
+    const { method, params } = JSON.parse(init.body);
+    assert.equal(method, "eth_getBlockByNumber");
+    calls.push(params);
+    return reply({ result: params[0] });
+  } });
+  for (const [first, count] of [[0, 0], [0, -1], [0, 1.5], [-1, 1], [0.5, 1], [0, HEADER_BATCH + 1], [Number.MAX_SAFE_INTEGER, 2]]) {
+    await assert.rejects(rpc.historicalHeaders(first, count), /range/);
+  }
+  assert.deepEqual(await rpc.historicalHeaders(0, 2), ["0x0", "0x1"]);
+  assert.deepEqual(calls, [["0x0", false], ["0x1", false]]);
+});
+
+test("public header batches require one well-formed reply for every request", async () => {
+  const a = { jsonrpc: "2.0", id: 1, result: {} };
+  const b = { ...a, id: 2 };
+  for (const answers of [
+    a, null, [a], [a, b, b], [a, a], [a, null], [a, { ...b, id: 0 }], [a, { ...b, id: 3 }],
+    [a, { ...b, id: "2" }], [a, { ...b, jsonrpc: "1.0" }], [a, { id: 2, jsonrpc: "2.0" }],
+    [a, { ...b, error: null }], [a, { jsonrpc: "2.0", id: 2, error: false }],
+  ]) {
+    const rpc = createRpc(SPARK, { fetch: async () => reply(answers) });
+    await assert.rejects(rpc.historicalHeaders(0, 2), /header/);
+  }
+  const error = { code: -32000, message: "no header", data: 123 };
+  const rpc = createRpc(SPARK, { fallbacks: [SEED], fetch: async () => reply([a, { jsonrpc: "2.0", id: 2, error }]) });
+  await assert.rejects(rpc.historicalHeaders(0, 2), { name: "RpcError", ...error });
+  assert.equal(rpc.url, SPARK);
+});
+
+test("a failed header batch can move the client for the next read without repeating the failed request", async () => {
+  for (const mode of ["http", "hang"]) {
+    const net = network({ [SPARK]: node({ mode }), [SEED]: node() });
+    const rpc = createRpc(SPARK, { fetch: net.fetch, fallbacks: [SEED], timeoutMs: 50 });
+    await assert.rejects(rpc.historicalHeaders(0, 2));
+    assert.equal(rpc.url, SEED);
+    assert.equal(await rpc.call("eth_chainId"), CHAIN);
+    assert.deepEqual(net.calls.map(({ url, method }) => [url, method]),
+      [[SPARK, undefined], [SEED, "eth_chainId"], [SEED, "eth_chainId"]]);
+  }
+});
 
 test("every request carries a time limit and a hanging one fails instead of holding the page", async () => {
   const net = network({ [SPARK]: node({ mode: "hang" }) });
