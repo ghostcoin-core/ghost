@@ -32,6 +32,8 @@ need_tool() {
 
 step_required_files() {
   scripts/check-required-files.sh
+  need_tool python3 required-files
+  python3 -B tests/genesis/test_derive_genesis.py -v
 }
 
 step_markdown_lint() {

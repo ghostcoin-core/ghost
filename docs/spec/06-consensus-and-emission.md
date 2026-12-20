@@ -694,6 +694,9 @@ earlier.
 | `T_L` | The launch time, Unix seconds, announced at least 30 days ahead and fixed in the frozen release at least two weeks ahead |
 | `CONFIRMATIONS` | 6 |
 | `GENESIS_OFFSET` | 6,000 seconds |
+| Bitcoin mainnet checkpoint height | 971712 |
+| Checkpoint hash in Bitcoin display order | `00000000000000000000c185f0906690a08d62d6fe842682a888d5560217e467` |
+| Checkpoint difficulty bits | `0x17020093` |
 
 ### 8.3 The rule
 
@@ -766,31 +769,58 @@ canonical genesis.
 
 ### 8.5 Checking it
 
-Everything needed is 17 consecutive Bitcoin headers: the 11 before `B`, `B`, and
-the 5 after. That is enough to compute `MTP(B)` and `MTP` of the block before
-it (to show `B` is the lowest, since median time past never decreases), to read
-the hash of `B`, to check the 6 confirmations, and to check Bitcoin's proof of
-work on each header against a minimum-work constant in the tool. The release
-includes a tool that derives the genesis from such a file. An announcement of the
-derived genesis hash is a convenience only: a node and an operator trust their
-own derivation, and if it differs from any announcement, the derivation wins.
+The 17 headers around `B` establish the local time crossing and confirmation
+count. Both derivation tools also require the path from the checkpoint in
+section 8.2. This is a one-time check of the launch input. Ordinary transfers
+do not replay Bitcoin headers.
+
+The first header must match the checkpoint. Every subsequent header must
+link to an earlier header. Reject duplicates. Check every header's proof of
+work against its own positive target, bounded by `2^224 - 1`. Once the
+parent has 11 timestamps available, require the child's time to exceed the
+parent's median time past.
+
+Start a difficulty period at the checkpoint. On each branch the child uses
+its parent's exact bits except at heights divisible by 2,016. At such a
+height take the elapsed seconds from the previous period's first block to
+the parent, clamped to 302,400 through 4,838,400. Multiply the previous target
+by that duration, divide by 1,209,600 rounding down, cap at the work limit
+and encode in Bitcoin's compact format. Require those exact bits.
+
+Sum `floor(2^256 / (target + 1))` for each header along each branch. If
+multiple tips have the greatest work, all must establish the same first
+qualifying block, with its parent's full median below `T_L` and at least
+six confirmations each. Report the first such tip's confirmation count in
+file order. A file alone cannot rule out an omitted branch with more work
+or validate Bitcoin transactions. Use the best chain of your own fully
+validating Bitcoin node.
 
 ### 8.6 Running both tools and comparing
 
-Take 17 or more consecutive Bitcoin headers from your own node, each as hex
-(`bitcoin-cli getblockheader <hash> false`), one per line in chain order, into
-`headers.hex`, and turn them into the raw file both tools read:
+Export Bitcoin headers from height 971712 through the chosen tip from the
+same snapshot of your node. Save each as hex
+(`bitcoin-cli getblockheader <hash> false`), one per line in chain order in
+`headers.hex`. Set `T_L` to the frozen launch time in decimal Unix seconds.
+Run both commands against the same raw file, stopping on any error.
 
 ```sh
-xxd -r -p headers.hex headers.bin
-ghost-genesis derive -tl <T_L> -headers headers.bin
-python3 scripts/derive_genesis.py -tl <T_L> -headers headers.bin
+set -eu
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+xxd -r -p < headers.hex > "$work/headers.bin"
+ghost-genesis derive -tl "$T_L" -headers "$work/headers.bin" > "$work/node"
+python3 scripts/derive_genesis.py -tl "$T_L" -headers "$work/headers.bin" > "$work/reference"
+cmp "$work/node" "$work/reference"
+cat "$work/reference"
 ```
 
-The Python script is a second implementation written from this section and
-spec 05 alone. Compare the `genesis-hash` and `genesis-block` lines of the two
-outputs. If they differ, or either tool refuses, do not launch: find which
-derivation departs from this specification, and the one that follows it wins.
+Compare all six lines including the Bitcoin block and height, confirmation
+count, median time past, genesis hash and complete block bytes. The genesis
+header includes all 23 fields in spec 05 section 10. Keep the inputs,
+software revisions and matching outputs. Stop launch on any refusal or
+difference and resolve it against the specification. An announced hash
+cannot replace independent derivation. Matching test fixtures do not
+establish agreement on a future launch.
 
 ## 9. Reproducing the numbers
 
