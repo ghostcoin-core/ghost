@@ -7,6 +7,10 @@ to the assumptions below. A spend of the resulting change uses a new
 opening. For a data opening, release and revocation compete for the same
 right. A holding check leaves that right in place.
 
+[The branch proof](branches.md) follows the same input through a
+replacement of the accepted history. It also bounds the reads made by
+a successful indexed root check.
+
 ## Run the check
 
 Use Lean 4.24.0, Rust 1.99.1, Go, Git, a POSIX environment with Bash and
