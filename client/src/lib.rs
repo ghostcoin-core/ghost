@@ -44,12 +44,13 @@
 //!   `0x0002`, a 380-byte note version 3 remainder note with the empty
 //!   rule's capsule), proved by the proofs crate (section 8; spec 02,
 //!   section 4).
-//! - [`restore`]: finding the key's current coin from the digits and the
-//!   chain's leaves, notes and spent markers (section 8); the keep-up check
-//!   that re-derives a found coin's spent status from a later header proof
-//!   without a restore; and the coin lookup index, coin marker-set tree and
-//!   coin tree rebuilt along the checked chain across reorganisations, so a
-//!   spend only on a disconnected block shows unspent again.
+//! - [`restore`]: finding the key's current coin and data commitments from
+//!   the digits and the chain's leaves, notes and spent markers (section 8).
+//!   For data see [`ProvenChain::restore_data`]. The coin keep-up check
+//!   re-derives a found coin's spent status from a later header proof
+//!   without a restore. The coin lookup index, coin marker-set tree and
+//!   coin tree follow the checked chain across reorganisations, so a spend
+//!   only on a disconnected block shows unspent again.
 //! - [`restore_requests`]: the requests of a restore by private lookup, the
 //!   same 31 queries in the same order for every key (22 padded probes of
 //!   the lookup hints, then the fetches for the highest number found),
@@ -166,9 +167,9 @@ pub use receipts::{
 };
 pub use restore::{
     check_keep_up, keep_up_holds, restore_coins, restore_coins_at, CanonicalBlock, CanonicalError, CanonicalTrees,
-    Current, DiscardReason, DiscardedNote, Followed, FoundCoin, HeaderRoots, KeepUp, KeepUpAnswer, KeepUpError,
-    KeepUpStatus, MarkerStatus, RestoreError, Restored, SpentAt, TreeLeaf, TreeRoot, MAX_TREE_LEAVES,
-    REORG_WINDOW,
+    Current, DataRestoreError, DiscardReason, DiscardedNote, Followed, FoundCoin, FoundData, HeaderRoots, KeepUp,
+    KeepUpAnswer, KeepUpError, KeepUpStatus, MarkerStatus, RestoreError, Restored, SpentAt, TreeLeaf, TreeRoot,
+    MAX_TREE_LEAVES, REORG_WINDOW,
 };
 pub use reveal::{
     claim_to_new_key, full_reveal, partial_reveal, prove_reveal, reveal_params, BuiltReveal, OwnedCoin,

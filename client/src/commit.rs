@@ -534,18 +534,27 @@ impl PhantomKey {
         if !rule.is_empty() {
             return Err(CommitError::RuleNotSupported);
         }
+        Ok(self.data_commit_from_fingerprint(content.fingerprint(), salt))
+    }
+
+    /// A data commitment always uses the empty rule. Restore has the
+    /// authenticated fingerprint even if the content itself is unavailable.
+    pub(crate) fn data_commit_from_fingerprint(
+        &self,
+        content_fingerprint: ContentFingerprint,
+        salt: Salt,
+    ) -> DataCommit {
         let key_bytes = self.key_bytes();
         let s = key_bytes.secret();
         let r = key_bytes.reveal_secret();
         let b = key_bytes.blinding(0);
-        let content_fingerprint = content.fingerprint();
-        let fingerprint = salted_data_fingerprint(&s, &r, &b, &salt, &content_fingerprint, &rule);
-        Ok(DataCommit {
+        let fingerprint = salted_data_fingerprint(&s, &r, &b, &salt, &content_fingerprint, &Rule::EMPTY);
+        DataCommit {
             content_fingerprint,
             fingerprint,
             commitment: salted_data_commitment(&fingerprint),
             marker: salted_data_marker(&r, &b, &salt),
             salt,
-        })
+        }
     }
 }

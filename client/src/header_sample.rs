@@ -616,11 +616,7 @@ impl ProvenChain {
         challenge: [u8; 32],
         cf: [u8; 32],
     ) -> Option<ghost_proofs::HoldContext> {
-        let tip = self.tip_height();
-        if tip.checked_sub(tree_height)? < crate::tree_state::SETTLE_DEPTH {
-            return None;
-        }
-        let (root, marker_set_root) = crate::seal::data_hold_roots(self.header_at(tree_height)?, self.header_at(tip)?)?;
+        let (root, marker_set_root) = self.settled_data_roots(tree_height)?;
         Some(ghost_proofs::HoldContext {
             type_tag: ghost_proofs::DATA_V2,
             root,
@@ -629,6 +625,15 @@ impl ProvenChain {
             challenge,
             cf,
         })
+    }
+
+    /// A holder and a verifier use the same pair of headers.
+    pub(crate) fn settled_data_roots(&self, tree_height: u64) -> Option<([u8; 32], [u8; 32])> {
+        let tip = self.tip_height();
+        if tip.checked_sub(tree_height)? < crate::tree_state::SETTLE_DEPTH {
+            return None;
+        }
+        crate::seal::data_hold_roots(self.header_at(tree_height)?, self.header_at(tip)?)
     }
 
     /// The hash the proof links at `height`: a tail header's, or the header

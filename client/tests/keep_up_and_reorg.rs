@@ -58,6 +58,9 @@ use rand::rngs::StdRng;
 use rand::SeedableRng;
 use tiny_keccak::{Hasher, Keccak};
 
+#[path = "keep_up_and_reorg/data_restore.rs"]
+mod data_restore;
+
 const CHAIN: ChainParams =
     ChainParams { block_time: 30, half_life: 3600, start_difficulty: 4096, min_difficulty: 1, future_drift: 30 };
 const GENESIS_TIME: u64 = 0x6abd_a280;
@@ -120,6 +123,7 @@ struct Draft {
     timestamp: u64,
     difficulty: u64,
     branch: u8,
+    data_root: [u8; 32],
     data_markers: [u8; 32],
     roots: HeaderRoots,
 }
@@ -146,7 +150,7 @@ impl Draft {
             0u64.to_be_bytes().to_vec(),
             int(1_000_000_000),
             self.roots.coin_tree_root.to_vec(),
-            vec![self.number as u8; 32],
+            self.data_root.to_vec(),
             self.data_markers.to_vec(),
             self.roots.coin_lookup_root.to_vec(),
             vec![0x77; 32],
@@ -171,6 +175,10 @@ fn required(number: u64, timestamp: u64) -> u64 {
 
 /// The coin tree's root over `leaves`, level by level over the whole depth.
 fn coin_root(leaves: &[[u8; 32]]) -> [u8; 32] {
+    tree_root(CoinTree::Coin, leaves)
+}
+
+fn tree_root(tree: CoinTree, leaves: &[[u8; 32]]) -> [u8; 32] {
     let mut level = leaves.to_vec();
     let mut zero = empty_leaf();
     for depth in 0..32u8 {
@@ -179,9 +187,9 @@ fn coin_root(leaves: &[[u8; 32]]) -> [u8; 32] {
         }
         level = level
             .chunks(2)
-            .map(|pair| tree_node(CoinTree::Coin, depth, &pair[0], pair.get(1).unwrap_or(&zero)))
+            .map(|pair| tree_node(tree, depth, &pair[0], pair.get(1).unwrap_or(&zero)))
             .collect();
-        zero = tree_node(CoinTree::Coin, depth, &zero, &zero);
+        zero = tree_node(tree, depth, &zero, &zero);
     }
     level[0]
 }
@@ -234,6 +242,7 @@ impl Branch {
             timestamp: GENESIS_TIME,
             difficulty: 4096,
             branch: 0,
+            data_root: [0; 32],
             data_markers: [0; 32],
             roots,
         };
@@ -269,6 +278,7 @@ impl Branch {
             timestamp,
             difficulty: required(number, timestamp),
             branch,
+            data_root: [number as u8; 32],
             data_markers: [(branch << 4) | number as u8; 32],
             roots,
         };
