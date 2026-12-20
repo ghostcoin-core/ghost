@@ -6,6 +6,9 @@ use ghost_client::{
 };
 use ghost_proofs::{EMPTY_RULE, PROTOCOL_VERSION_1, verify_salted_data_reveal};
 
+#[path = "data_copy.rs"]
+mod copy;
+
 fn decode(prepared: &PreparedDataCommit) -> TreeLeaf {
     let payload = prepared.payload();
     assert_eq!(payload.len(), 446);
@@ -57,8 +60,9 @@ fn each_payload_has_its_own_key_and_an_authenticated_salted_note() {
 fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
     let mut sampler = sampler();
     let mut rng = StdRng::seed_from_u64(165);
-    let (original, prepared) =
-        prepare_data_commit(CHAIN_ID, &Content::new(vec![0x80, 0, 0xff]), &mut rng).unwrap();
+    let (original, prepared, copy) =
+        ghost_client::prepare_data_with_copy(CHAIN_ID, &Content::new(vec![0x80, 0, 0xff]), &mut rng).unwrap();
+    drop(copy);
     let digits = original.format_groups();
     drop(original);
     let key = PhantomKey::parse(digits.as_str()).unwrap();

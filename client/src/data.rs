@@ -6,6 +6,11 @@
 //! chain identifier. [`FoundData::prove_data_reveal`] takes the holder's key
 //! and the checked record without asking the caller to handle an opening.
 //!
+//! To keep a copy of the bytes use [`prepare_data_with_copy`] instead.
+//! Store the encrypted copy separately. On recovery, [`FoundData::open_data_copy`]
+//! checks both the copy and its correspondence to the commitment before
+//! returning any content. The chain stores neither the file nor its location.
+//!
 //! Both actions publish the content fingerprint. Anyone with a candidate
 //! file can compare it. Neither action sends the file or its decryption key.
 //! Revocation consumes the commitment and cannot erase existing copies.
@@ -14,7 +19,9 @@
 //! call [`BuiltDataReveal::encode_for`] with the latest checked record.
 //! The result is a complete native transaction. This library never sends it.
 
+mod copy;
 mod wire;
+pub use copy::{DataCopyError, EncryptedDataCopy, prepare_data_with_copy};
 pub use wire::{DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE};
 
 use core::fmt;
@@ -208,6 +215,11 @@ impl Drop for Inputs {
 }
 
 impl FoundData {
+    fn matches_key(&self, key: &PhantomKey) -> bool {
+        let commit = self.commit();
+        key.data_commit_from_fingerprint(commit.content_fingerprint, commit.salt) == *commit
+    }
+
     fn require_unspent(&self, current: &ProvenChain) -> Result<(), DataError> {
         match self.status_at(current).map_err(|_| DataError::WrongTip)? {
             DataMarkerStatus::Unspent { .. } => Ok(()),
@@ -235,10 +247,10 @@ impl FoundData {
         if !(1..=DATA_RESERVE_WEI).contains(&terms.fee.wei()) {
             return Err(DataError::Fee);
         }
-        let commit = self.commit();
-        if key.data_commit_from_fingerprint(commit.content_fingerprint, commit.salt) != *commit {
+        if !self.matches_key(key) {
             return Err(DataError::WrongKey);
         }
+        let commit = self.commit();
         current.check_data_reveal_fee(terms.fee)?;
         let params = ChainParams {
             chain_id: self.chain_id().to_be_bytes(),
