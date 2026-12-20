@@ -622,3 +622,46 @@ fn key_block_not_on_its_own_branch_is_refused() {
     assert_eq!(chain.cached_keys(), vec![key_b, PINNED_GENESIS_HASH]);
     assert!(chain.cache_count() <= MAX_CACHES);
 }
+
+#[test]
+fn shorter_heavier_branch_replaces_exactly_the_indexed_suffix() {
+    // The pin is three half-lives early. The fast child has work eight,
+    // while the other branch returns to schedule and gains one per block.
+    let (pin, start) = pinned(1000, 10_800);
+    let mut chain = HeaderChain::from_pinned(start, TEST_CHAIN).unwrap();
+    let mut slow = vec![pin.child(10_830)];
+    slow.extend(branch(&slow[0], 1, 8));
+    for draft in &slow[..4] {
+        assert_eq!(chain.add_saved_header(&draft.rlp(), LATER), Ok(Added::Extended));
+    }
+    let fast = Draft { difficulty: 8, branch: 2, ..pin.child(30) };
+    assert_eq!(
+        chain.add_saved_header(&fast.rlp(), LATER),
+        Ok(Added::Reorganised { removed: 4, added: 1 })
+    );
+    assert_eq!(chain.best_hash_at(999), None);
+    assert_eq!(chain.best_hash_at(1000), Some(pin.hash()));
+    assert_eq!(chain.best_hash_at(1001), Some(fast.hash()));
+    assert_eq!(chain.best_hash_at(1002), None);
+    assert_eq!(chain.best_hash_at(u64::MAX), None);
+    assert_eq!(chain.confirmations(&pin.hash()), Some(2));
+    for draft in &slow[..4] {
+        assert!(chain.contains(&draft.hash()));
+        assert_eq!(chain.confirmations(&draft.hash()), None);
+    }
+    for draft in &slow[4..8] {
+        assert_eq!(chain.add_saved_header(&draft.rlp(), LATER), Ok(Added::SideBranch));
+        assert_eq!(chain.best_hash(), fast.hash());
+    }
+    assert_eq!(
+        chain.add_saved_header(&slow[8].rlp(), LATER),
+        Ok(Added::Reorganised { removed: 1, added: 9 })
+    );
+    assert_eq!(chain.confirmations(&fast.hash()), None);
+    for draft in &slow {
+        assert_eq!(chain.best_hash_at(draft.number), Some(draft.hash()));
+        assert_eq!(chain.confirmations(&draft.hash()), Some(1010 - draft.number));
+    }
+    assert_eq!(chain.start_hash(), pin.hash());
+    assert_eq!(chain.best_hash_at(1010), None);
+}

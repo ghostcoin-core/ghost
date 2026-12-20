@@ -18,11 +18,11 @@
 //!   hashes on its own branch (spec 08, sections 8 and 9).
 //!
 //! No seal is skipped after the trusted start, except by
-//! [`HeaderChain::add_saved_header`]: a header the caller checked in full
-//! before and read back from its own store has every check above made again
-//! but the seal. A header that cannot be fully checked (its parent or its key
-//! block is not held) is refused and reported as such; it is never accepted
-//! on trust.
+//! [`HeaderChain::add_saved_header`] and its pre-parsed equivalent. A header
+//! the caller checked in full before and read back from its own store has
+//! every check above made again but the seal. A header that cannot be fully
+//! checked (its parent or its key block is not held) is refused and reported
+//! as such.
 //!
 //! The work of a header is its difficulty; the best chain is the one with the
 //! most total work, and the first seen wins a tie (spec 06, section 4.5).
@@ -36,7 +36,7 @@ use core::cmp::Ordering;
 use core::fmt;
 use std::collections::HashMap;
 
-use crate::seal::{header_fields, seed_height, verify_seal, HeaderError, SealError, SealKey, EPOCH_BLOCKS};
+use crate::seal::{header_fields, seed_height, verify_seal, HeaderError, HeaderFields, SealError, SealKey, EPOCH_BLOCKS};
 
 /// An unsigned 256-bit integer: a difficulty, a target or a total work.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash)]
@@ -443,17 +443,36 @@ pub const MAX_CACHES: usize = 2;
 
 const TIMESTAMP_LIMIT: u64 = 1 << 63;
 
+/// A decoded header bound to the bytes from which it was read. This lets a
+/// caller compare the claimed hash before admission without decoding twice.
+/// Parsing alone does not check the parent, work or seal.
+pub struct ParsedHeader<'a> {
+    bytes: &'a [u8],
+    fields: HeaderFields,
+}
+
+impl<'a> ParsedHeader<'a> {
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, HeaderError> {
+        Ok(Self { bytes, fields: header_fields(bytes)? })
+    }
+
+    pub fn fields(&self) -> &HeaderFields {
+        &self.fields
+    }
+}
+
 /// A header chain checked from a trusted start; see the module documentation.
 pub struct HeaderChain {
     params: ChainParams,
     genesis_timestamp: u64,
     /// Every held header by hash, the trusted start included.
     headers: HashMap<[u8; 32], Held>,
-    start_hash: [u8; 32],
     start_height: u64,
     /// Key blocks below the trusted start, by height.
     pinned_keys: HashMap<u64, [u8; 32]>,
-    best: [u8; 32],
+    /// Active branch in height order, starting at the trusted pin. Only
+    /// hashes are duplicated. Side branches remain in `headers`.
+    best: Vec<[u8; 32]>,
     /// The most recently used first.
     caches: Vec<([u8; 32], SealKey)>,
 }
@@ -521,10 +540,9 @@ impl HeaderChain {
             params,
             genesis_timestamp: pin.genesis_timestamp,
             headers,
-            start_hash: fields.hash,
             start_height: fields.number,
             pinned_keys,
-            best: fields.hash,
+            best: vec![fields.hash],
             caches: Vec::new(),
         })
     }
@@ -532,6 +550,12 @@ impl HeaderChain {
     /// Checks a header and, if it passes, holds it and updates the best
     /// chain. `now` is the caller's clock in Unix seconds.
     pub fn add_header(&mut self, header: &[u8], now: u64) -> Result<Added, ChainError> {
+        self.add_parsed_header(&ParsedHeader::parse(header).map_err(ChainError::Header)?, now)
+    }
+
+    /// Like [`add_header`](Self::add_header), including the seal check, when
+    /// the caller already parsed the header to compare its hash.
+    pub fn add_parsed_header(&mut self, header: &ParsedHeader<'_>, now: u64) -> Result<Added, ChainError> {
         self.add(header, now, true)
     }
 
@@ -543,11 +567,18 @@ impl HeaderChain {
     /// own store holds only headers it adopted with `add_header`; a header
     /// from anywhere else must go through that.
     pub fn add_saved_header(&mut self, header: &[u8], now: u64) -> Result<Added, ChainError> {
+        self.add_saved_parsed_header(&ParsedHeader::parse(header).map_err(ChainError::Header)?, now)
+    }
+
+    /// Like [`add_saved_header`](Self::add_saved_header), only for headers
+    /// the caller has already checked in full and kept in its own store.
+    pub fn add_saved_parsed_header(&mut self, header: &ParsedHeader<'_>, now: u64) -> Result<Added, ChainError> {
         self.add(header, now, false)
     }
 
-    fn add(&mut self, header: &[u8], now: u64, seal: bool) -> Result<Added, ChainError> {
-        let fields = header_fields(header).map_err(ChainError::Header)?;
+    fn add(&mut self, parsed: &ParsedHeader<'_>, now: u64, seal: bool) -> Result<Added, ChainError> {
+        let header = parsed.bytes;
+        let fields = parsed.fields();
         if self.headers.contains_key(&fields.hash) {
             return Ok(Added::AlreadyHeld);
         }
@@ -574,7 +605,7 @@ impl HeaderChain {
             return Err(ChainError::TooFarAhead);
         }
 
-        let best_work = self.headers[&self.best].total_work;
+        let best_work = self.best_total_work();
         self.headers.insert(
             fields.hash,
             Held {
@@ -588,11 +619,26 @@ impl HeaderChain {
         if total_work <= best_work {
             return Ok(Added::SideBranch);
         }
-        let old = core::mem::replace(&mut self.best, fields.hash);
-        if old == fields.parent_hash {
+        if self.best_hash() == fields.parent_hash {
+            self.best.push(fields.hash);
             return Ok(Added::Extended);
         }
-        let (removed, added) = self.divergence(old, fields.hash);
+
+        // Every accepted header connects to the same trusted start. Walk
+        // only the winning suffix until it meets the active branch, then
+        // replace the old suffix even when the winner has fewer blocks.
+        let mut suffix = Vec::new();
+        let mut hash = fields.hash;
+        let mut height = fields.number;
+        while self.best_hash_at(height) != Some(hash) {
+            suffix.push(hash);
+            hash = self.headers[&hash].parent;
+            height -= 1;
+        }
+        let removed = self.best_height() - height;
+        let added = suffix.len() as u64;
+        self.best.truncate(self.best.len() - removed as usize);
+        self.best.extend(suffix.into_iter().rev());
         Ok(Added::Reorganised { removed, added })
     }
 
@@ -603,6 +649,11 @@ impl HeaderChain {
         let seed = seed_height(height);
         if seed < self.start_height {
             return self.pinned_keys.get(&seed).copied();
+        }
+        // Only use the index when the parent is on the active branch.
+        // A competing branch must use its own ancestor at the seed height.
+        if self.best_hash_at(height - 1).as_ref() == Some(parent) {
+            return self.best_hash_at(seed);
         }
         let mut hash = *parent;
         let mut number = height - 1;
@@ -628,42 +679,24 @@ impl HeaderChain {
         &self.caches[0].1
     }
 
-    /// How many headers of `old`'s branch and of `new`'s branch lie above
-    /// their common ancestor.
-    fn divergence(&self, mut old: [u8; 32], mut new: [u8; 32]) -> (u64, u64) {
-        let (mut removed, mut added) = (0, 0);
-        while old != new {
-            let (old_number, new_number) = (self.headers[&old].number, self.headers[&new].number);
-            if old_number >= new_number {
-                old = self.headers[&old].parent;
-                removed += 1;
-            }
-            if new_number >= old_number {
-                new = self.headers[&new].parent;
-                added += 1;
-            }
-        }
-        (removed, added)
-    }
-
     /// The hash of the best chain's tip.
     pub fn best_hash(&self) -> [u8; 32] {
-        self.best
+        *self.best.last().expect("the trusted start is always held")
     }
 
     /// The height of the best chain's tip.
     pub fn best_height(&self) -> u64 {
-        self.headers[&self.best].number
+        self.start_height + (self.best.len() - 1) as u64
     }
 
     /// The total work of the best chain.
     pub fn best_total_work(&self) -> U256 {
-        self.headers[&self.best].total_work
+        self.headers[&self.best_hash()].total_work
     }
 
     /// The trusted start's hash.
     pub fn start_hash(&self) -> [u8; 32] {
-        self.start_hash
+        self.best[0]
     }
 
     /// The total work up to and including a held header.
@@ -685,16 +718,8 @@ impl HeaderChain {
     /// The hash of the best chain's header at `height`, if the best chain
     /// holds one there (from the trusted start to the tip).
     pub fn best_hash_at(&self, height: u64) -> Option<[u8; 32]> {
-        let mut hash = self.best;
-        let mut held = &self.headers[&hash];
-        if height < self.start_height || height > held.number {
-            return None;
-        }
-        while held.number > height {
-            hash = held.parent;
-            held = &self.headers[&hash];
-        }
-        Some(hash)
+        let offset = usize::try_from(height.checked_sub(self.start_height)?).ok()?;
+        self.best.get(offset).copied()
     }
 
     /// The confirmations of a header on the best chain (1 for the tip), or
