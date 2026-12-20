@@ -395,9 +395,25 @@ pub struct ProvenSample {
     pub key_block: Option<ProvenHeader>,
 }
 
+/// The network the caller selected before checking any headers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Network {
+    pub(crate) genesis: [u8; 32],
+    pub(crate) params: ChainParams,
+}
+
+/// Identifies a checked tip even when the same header bytes are valid
+/// under two configurations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct CheckedTip {
+    network: Network,
+    hash: [u8; 32],
+}
+
 /// A tail checked against the root: the first step of the check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CheckedTail {
+    network: Network,
     root: [u8; 32],
     leaf_count: u64,
     total_work: u128,
@@ -575,6 +591,21 @@ impl ProvenChain {
         &self.tail
     }
 
+    /// The genesis hash the caller selected when checking these headers.
+    /// This identifies the network. A sampled check still authenticates
+    /// only the linked tail's work, even when the network agrees.
+    pub fn expected_genesis_hash(&self) -> [u8; 32] {
+        self.tail.network.genesis
+    }
+
+    pub(crate) fn network(&self) -> Network {
+        self.tail.network
+    }
+
+    pub(crate) fn checked_tip(&self) -> CheckedTip {
+        CheckedTip { network: self.network(), hash: self.tip_hash() }
+    }
+
     pub fn tip_hash(&self) -> [u8; 32] {
         self.tail.tip_hash
     }
@@ -672,9 +703,12 @@ impl ProvenChain {
         (from..=to).filter_map(|height| self.hash_at(height)).collect()
     }
 
-    /// How `later`, a proof checked after this one, stands to it; see
-    /// [`ChainChange`].
+    /// How `later`, a proof checked after this one, stands to it. Proofs
+    /// checked for different networks or rules give [`ChainChange::Unknown`].
     pub fn compare(&self, later: &ProvenChain) -> ChainChange {
+        if self.network() != later.network() {
+            return ChainChange::Unknown;
+        }
         if later.tip_hash() == self.tip_hash() {
             return ChainChange::Same;
         }
@@ -781,6 +815,8 @@ pub enum SampleError {
     Settings,
     /// The genesis header or the chain constants are refused.
     Start(StartError),
+    /// These headers were checked for a different genesis or chain rules.
+    Network,
     /// The tail is empty or not the last `tail_headers` headers.
     TailLength,
     /// A tail header is refused; `index` is its place in the tail.
@@ -816,6 +852,7 @@ impl fmt::Display for SampleError {
         match self {
             Self::Settings => f.write_str("the sampler's settings are out of range"),
             Self::Start(e) => fmt::Display::fmt(e, f),
+            Self::Network => f.write_str("the tail was checked for a different network or chain rules"),
             Self::TailLength => f.write_str("the tail is not the last headers of the chain"),
             Self::Tail { index, fault } => write!(f, "tail header {index}: {fault}"),
             Self::TailParentMissing => f.write_str("the header before the tail was not sent"),
@@ -990,6 +1027,7 @@ impl HeaderSampler {
         let tip = seen.last().expect("the tail is not empty");
         let linked = &seen[offset..];
         Ok(CheckedTail {
+            network: Network { genesis: self.genesis_hash, params: self.chain },
             root: *root,
             leaf_count,
             total_work: tip.position.total_work,
@@ -1018,6 +1056,19 @@ impl HeaderSampler {
         }
     }
 
+    // A checked tail can move between samplers. The network, the rules
+    // used to check each header and the required tail must still agree.
+    // The final checker chooses the samples or checks the whole prefix.
+    fn check_context(&self, tail: &CheckedTail) -> Result<(), SampleError> {
+        if tail.network.genesis != self.genesis_hash || tail.network.params != self.chain {
+            return Err(SampleError::Network);
+        }
+        if tail.headers.len() as u64 != tail.leaf_count.min(self.settings.tail_headers) {
+            return Err(SampleError::TailLength);
+        }
+        Ok(())
+    }
+
     /// Checks the server's answers to the points of [`request`](Self::request):
     /// `samples[i]` answers `points[i]`. Each sample must be the leaf whose
     /// work covers its point, with its path to the tail's root, the
@@ -1037,6 +1088,7 @@ impl HeaderSampler {
         if !matches!(self.settings.check, HeaderCheck::Sampled { .. }) {
             return Err(SampleError::Mode);
         }
+        self.check_context(tail)?;
         if points.len() != samples.len() || points.len() as u64 != self.required_samples(tail) {
             return Err(SampleError::Count);
         }
@@ -1103,6 +1155,7 @@ impl HeaderSampler {
         below_tail: &[Vec<u8>],
         now: u64,
     ) -> Result<CheckedChain, SampleError> {
+        self.check_context(tail)?;
         let count = tail.leaf_count - tail.headers.len() as u64;
         if below_tail.len() as u64 != count {
             return Err(SampleError::FullCount);

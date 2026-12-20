@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use ghost_proofs::{Tree, empty_leaf, tree_node};
 
 use super::{MAX_TREE_LEAVES, TREE_DEPTH, TreeLeaf};
+use crate::header_sample::CheckedTip;
 use crate::{
     CheckedDataMarkers, Content, DATA_V2, DataCommit, DataMarkerError, DataMarkerStatus, NoteError, PhantomKey,
     ProvenChain, decrypt_note,
@@ -61,7 +62,7 @@ pub struct FoundData {
     position: u32,
     path: [[u8; 32]; TREE_DEPTH],
     root: [u8; 32],
-    tip: [u8; 32],
+    tip: CheckedTip,
     status: DataMarkerStatus,
 }
 
@@ -100,7 +101,7 @@ impl FoundData {
     /// Whether the commitment had been revealed or revoked by this tip.
     /// A different tip requires a fresh marker check.
     pub fn status_at(&self, current: &ProvenChain) -> Result<&DataMarkerStatus, DataMarkerError> {
-        if current.tip_hash() != self.tip {
+        if current.checked_tip() != self.tip {
             return Err(DataMarkerError::WrongTip);
         }
         Ok(&self.status)
@@ -172,7 +173,7 @@ impl ProvenChain {
                 position: i as u32,
                 path: [[0; 32]; TREE_DEPTH],
                 root,
-                tip: self.tip_hash(),
+                tip: self.checked_tip(),
             });
         }
 

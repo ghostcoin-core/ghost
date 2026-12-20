@@ -620,6 +620,39 @@ fn sampler_catches_a_forked_invalid_stretch_at_the_stated_rate() {
 }
 
 #[test]
+fn the_final_check_requires_the_network_and_tail_it_asked_for() {
+    let _one = one_at_a_time();
+    let config = settings(0.5, 2.0);
+    let initial = Chain::new(&[genesis()]);
+    let tail = sampler(config).check_tail(&initial.root, None, &[initial.sample(0)], LATER).unwrap();
+
+    // Matching independent samplers can share the checked header. The
+    // chain is shorter than either requested window, so both hold it all.
+    let mut matching = sampler(SampleSettings { tail_headers: TAIL + 1, ..config });
+    let sample = matching.prove_sampled(tail.clone(), &[], &[]).unwrap();
+    assert_eq!(sample.expected_genesis_hash(), genesis().hash());
+    let mut full = sampler(SampleSettings::full());
+    assert_eq!(full.prove_every_header(tail.clone(), &[], LATER).unwrap().tip_hash(), sample.tip_hash());
+
+    let mut other = genesis();
+    other.branch = 8;
+    let changed = ChainParams { future_drift: CHAIN.future_drift + 1, ..CHAIN };
+    for (start, rules) in [(other.rlp(), CHAIN), (genesis().rlp(), changed)] {
+        let mut checker = HeaderSampler::new(&start, rules, config).unwrap();
+        assert_eq!(checker.check_samples(&tail, &[], &[]), Err(SampleError::Network));
+        assert_eq!(checker.prove_sampled(tail.clone(), &[], &[]), Err(SampleError::Network));
+        let mut full = HeaderSampler::new(&start, rules, SampleSettings::full()).unwrap();
+        assert_eq!(full.check_every_header(&tail, &[], LATER), Err(SampleError::Network));
+        assert_eq!(full.prove_every_header(tail.clone(), &[], LATER), Err(SampleError::Network));
+    }
+
+    let history = Chain::new(&honest());
+    let tail = history.check_tail(&mut sampler(config), LATER).unwrap();
+    assert_eq!(matching.check_samples(&tail, &[], &[]), Err(SampleError::TailLength));
+    assert_eq!(full.check_every_header(&tail, &[], LATER), Err(SampleError::TailLength));
+}
+
+#[test]
 fn honest_chain_passes_with_the_wallets_own_points() {
     let _one = one_at_a_time();
     let mut sampler = sampler(settings(0.5, 2.0));
