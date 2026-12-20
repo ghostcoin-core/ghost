@@ -172,3 +172,48 @@ test("build.sh stops when the page loads a module src does not have", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Inspect the actual inputs of both release builds without compiling or
+// fetching anything. A failure of the second build must also clean up.
+test("release builds give Cargo relative crate paths and keep a spaced checkout path intact", () => {
+  const repo = mkdtempSync(join(tmpdir(), "release with spaces "));
+  const dir = join(repo, "webapp");
+  try {
+    for (const sub of ["client", "proofs", "webapp/src", "webapp/wasm/src"]) mkdirSync(join(repo, sub), { recursive: true });
+    copyFileSync(buildPath, join(dir, "build.sh"));
+    for (const file of ["Cargo.toml", "Cargo.lock"]) copyFileSync(join(webapp, "wasm", file), join(dir, "wasm", file));
+    writeFileSync(join(dir, "index.html"), '<script type="module" src="src/main.mjs"></script>\n');
+    writeFileSync(join(dir, "src/main.mjs"), "");
+    const script = [
+      'rustup() { echo "rust-src (installed)"; }',
+      'rustc() { echo "$PWD/host toolchain"; }',
+      'cargo() {',
+      '  if [[ "$2" == fetch ]]; then return 0; fi',
+      '  [[ "$2" == build ]]',
+      '  local file="${!#}"',
+      '  local base="${file%/*}"',
+      '  cmp "$base/Cargo.lock" wasm/Cargo.lock',
+      '  [[ "$base/src" -ef wasm/src && "$base/client" -ef ../client && "$base/proofs" -ef ../proofs ]]',
+      '  cat "$file" > "$1.toml"',
+      '  printf "%s" "$CARGO_ENCODED_RUSTFLAGS" > "$1.flags"',
+      '  if [[ "$1" == +nightly-* ]]; then return 42; fi',
+      '}',
+      'source build.sh',
+    ].join("\n");
+    const run = spawnSync("bash", ["-c", script], { cwd: dir, encoding: "utf8", timeout: 20000 });
+    assert.equal(run.status, 42, run.stderr);
+    const builds = readdirSync(dir).filter((file) => file.endsWith(".flags"));
+    assert.equal(builds.length, 2);
+    for (const file of builds) {
+      const manifest = readFileSync(join(dir, file.replace(".flags", ".toml")), "utf8");
+      assert.match(manifest, /ghost-client = \{ path = "client" \}/);
+      assert.match(manifest, /ghost-proofs = \{ path = "proofs" \}/);
+      const flags = readFileSync(join(dir, file), "utf8").split("\x1f");
+      assert.ok(flags.includes(`--remap-path-prefix=${repo}=/ghost`));
+      assert.ok(flags.includes(`--remap-path-prefix=${dir}/host toolchain=/rustup/nightly`));
+    }
+    assert.deepEqual(readdirSync(join(dir, "wasm/target")), []);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});

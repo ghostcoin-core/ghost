@@ -115,26 +115,67 @@ cargo "+$toolchain" fetch --locked --manifest-path "$manifest"
 cargo "+$threads_toolchain" fetch --locked -Z build-std=std,panic_abort --target wasm32-unknown-unknown \
   --manifest-path "$manifest"
 
-remap="--remap-path-prefix=$repo=/ghost --remap-path-prefix=$cargo_home=/cargo --remap-path-prefix=$rustup_home=/rustup"
+# Cargo incorporates the absolute paths of local crates outside its
+# workspace in their identifiers before rustc remaps diagnostic paths.
+# Put the same sources under one temporary workspace, with the web app's
+# manifest, lockfile and release profiles. Keep the nested workspaces
+# separate and use relative paths for the two dependencies.
+export CARGO_TARGET_DIR="$here/wasm/target"
+mkdir -p "$CARGO_TARGET_DIR"
+workspace="$(mktemp -d "$CARGO_TARGET_DIR/workspace.XXXXXXXX")"
+clean_workspace() {
+  local entry
+  for entry in src client proofs Cargo.toml Cargo.lock; do
+    if [[ -L "$workspace/$entry" || -f "$workspace/$entry" ]]; then
+      unlink "$workspace/$entry"
+    fi
+  done
+  rmdir "$workspace"
+}
+trap clean_workspace EXIT
+ln -s "$here/wasm/src" "$workspace/src"
+ln -s "$repo/client" "$workspace/client"
+ln -s "$repo/proofs" "$workspace/proofs"
+sed -e 's|path = "../../client"|path = "client"|' \
+    -e 's|path = "../../proofs"|path = "proofs"|' \
+    -e '/^\[workspace\]$/a\
+exclude = ["client", "proofs"]' "$manifest" > "$workspace/Cargo.toml"
+cp "$here/wasm/Cargo.lock" "$workspace/"
+manifest="$workspace/Cargo.toml"
 
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$remap -C target-feature=+simd128" \
+# Keep paths containing spaces together. The last remap also removes the
+# host triple from source paths in the rebuilt standard library.
+threads_sysroot="$(rustc "+$threads_toolchain" --print sysroot)"
+build_flags() {
+  local IFS=$'\x1f'
+  local flags=(
+    "--remap-path-prefix=$repo=/ghost"
+    "--remap-path-prefix=$cargo_home=/cargo"
+    "--remap-path-prefix=$rustup_home=/rustup"
+    "--remap-path-prefix=$threads_sysroot=/rustup/nightly"
+    "$@"
+  )
+  printf '%s' "${flags[*]}"
+}
+
+CARGO_ENCODED_RUSTFLAGS="$(build_flags -Ctarget-feature=+simd128)" \
   cargo "+$toolchain" build --release --locked --offline --target wasm32-unknown-unknown --manifest-path "$manifest"
 
 # Threads and atomics: a shared memory imported from the page, and the
 # exports each prover thread's worker needs to give its instance its own
 # stack and thread-local storage (src/thread.mjs).
 threads_flags=(
-  "-C target-feature=+simd128,+atomics,+bulk-memory,+mutable-globals"
-  "-C link-arg=--shared-memory"
-  "-C link-arg=--import-memory"
-  "-C link-arg=--initial-memory=$threads_initial_memory"
-  "-C link-arg=--max-memory=$threads_max_memory"
-  "-C link-arg=--export=__stack_pointer"
-  "-C link-arg=--export=__wasm_init_tls"
-  "-C link-arg=--export=__tls_size"
-  "-C link-arg=--export=__tls_align"
+  "-Ctarget-feature=+simd128,+atomics,+bulk-memory,+mutable-globals"
+  "-Clink-arg=--shared-memory"
+  "-Clink-arg=--import-memory"
+  "-Clink-arg=--initial-memory=$threads_initial_memory"
+  "-Clink-arg=--max-memory=$threads_max_memory"
+  "-Clink-arg=--export=__stack_pointer"
+  "-Clink-arg=--export=__wasm_init_tls"
+  "-Clink-arg=--export=__tls_size"
+  "-Clink-arg=--export=__tls_align"
 )
-CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="$remap ${threads_flags[*]}" \
+CARGO_ENCODED_RUSTFLAGS="$(build_flags "${threads_flags[@]}")" \
   cargo "+$threads_toolchain" build --release --locked --offline --target wasm32-unknown-unknown \
   -Z build-std=std,panic_abort --features threads --target-dir "$threads_target" --manifest-path "$manifest"
 
@@ -161,7 +202,7 @@ fi
 
 (
   cd "$dist"
-  find . -type f ! -name SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | while read -r f; do
+  find . -type f ! -path ./SHA256SUMS | sed 's|^\./||' | LC_ALL=C sort | while read -r f; do
     sha256sum "$f"
   done > SHA256SUMS
 )

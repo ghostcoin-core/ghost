@@ -108,38 +108,47 @@ as does a plain static server without those headers.
 
 ## Check a build
 
-A build is verifiable when anyone gets the same bytes from the same commit.
-To check one that was published with its `SHA256SUMS`:
+Run `webapp/build.sh` at the same commit in two separate checkout directories.
+Compare their `webapp/dist/SHA256SUMS` files with `cmp`. Both modules and
+every static file should be byte for byte identical. Use the same
+`GHOST_PIN_FILE` for both builds, or leave it unset for both.
 
-1. Check out the commit it names.
-2. Run `webapp/build.sh` with the toolchain above.
-3. Compare: `diff published/SHA256SUMS webapp/dist/SHA256SUMS`. No output
-   means every file is byte for byte the same. To check the files you were
-   served, run `sha256sum -c SHA256SUMS` in the folder that holds them.
-
-The module's bytes depend on the toolchain version, the locked crates and
-the build flags in `build.sh`, not on the machine's paths. A difference in
-any line means the files differ from what the commit builds; do not use them.
+The release script links the existing sources into a temporary Cargo
+workspace so the local crate identifiers use relative paths. It keeps the
+locked dependencies and release settings. The threaded module also remaps
+the path of the nightly compiler's standard library, including the host
+architecture in that path.
 
 ## Check the hosted site
 
-The hosted site is deployed from `main` by
-`.github/workflows/deploy-webapp.yml`. It serves exactly the files
-`build.sh` makes, nothing added, with the checksum list at `/SHA256SUMS`.
-To check it, fetch the list and each file it names into an empty folder,
-then check them (`SITE` is the site's address):
+The hosted page is built from `main` by
+[`deploy-webapp.yml`](../.github/workflows/deploy-webapp.yml). Start at the
+commit of the published deployment. The one network input to a release
+is `pin.json`. It can change between deployments of the same commit.
+Check that pin against the test network before using it for the comparison.
+The pin check compares headers with the nodes. It relies on them to check
+seals before the pin.
 
-```sh
-mkdir site && cd site
-curl -fsSO "$SITE/SHA256SUMS"
-awk '{print $2}' SHA256SUMS | while read -r f; do
-  curl -fsS --create-dirs -o "$f" "$SITE/$f"
-done
-sha256sum -c SHA256SUMS
+Run the following in Bash from the repository root. It compares the published
+list with an independent build, then fetches only the paths in the local
+build and checks the bytes served for each. Stop on any difference. If a new
+deployment arrived during the check, repeat with its commit and pin.
+
+```bash
+set -euo pipefail
+site=https://app.specter.cash
+published=$(mktemp -d)
+curl -q -fsS "$site/pin.json" -o "$published/pin.json"
+node webapp/scripts/make-pin.mjs --check "$published/pin.json"
+GHOST_PIN_FILE="$published/pin.json" webapp/build.sh
+curl -q -fsS "$site/SHA256SUMS" -o "$published/SHA256SUMS"
+cmp webapp/dist/SHA256SUMS "$published/SHA256SUMS"
+while read -r _ file; do
+  curl -q -fsS --create-dirs "$site/$file" -o "$published/$file"
+done < webapp/dist/SHA256SUMS
+(cd "$published" && sha256sum -c SHA256SUMS)
+curl -q -fsS "$site/" | cmp webapp/dist/index.html -
 ```
-
-Every line must say `OK`. Then compare the list with your own build of the
-same commit, as above: `diff SHA256SUMS ../webapp/dist/SHA256SUMS`.
 
 ## Run it
 
