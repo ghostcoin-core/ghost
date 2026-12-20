@@ -9,6 +9,8 @@ use ghost_client::{
 use ghost_proofs::merkle_root;
 use std::cell::Cell;
 
+#[path = "coin_refresh.rs"]
+mod refresh;
 #[path = "coin_spend.rs"]
 mod spend;
 
@@ -441,6 +443,8 @@ fn private_results_and_conflicts_consume_the_same_public_blocks() {
         &mut StdRng::seed_from_u64(47),
     );
     assert!(conflict.coin.marker == first.coin.marker);
+    let prefix = [vec![first, wrong_salt, wrong_value], vec![], vec![]];
+    let (base, before) = History::new(&prefix).check(&mut sampler);
     for last in [first, conflict] {
         let entries = [
             vec![first, wrong_salt, wrong_value],
@@ -457,6 +461,25 @@ fn private_results_and_conflicts_consume_the_same_public_blocks() {
             });
             let result = chain.restore_coins_from_receipts(holder, CHAIN_ID, stream);
             assert_eq!(read.get(), blocks.len());
+            let (mut session, _) = base
+                .begin_coin_recovery(holder, CHAIN_ID, before.iter().cloned())
+                .unwrap();
+            assert_eq!(session.first_height(), 2);
+            read.set(0);
+            let suffix = blocks[1..].iter().map(|(h, r)| {
+                read.set(read.get() + 1);
+                (h, r)
+            });
+            let fresh = session.refresh(&chain, suffix);
+            assert_eq!(read.get(), blocks.len() - 1);
+            assert_eq!(fresh.as_ref().err(), result.as_ref().err());
+            if let Ok(history) = &fresh {
+                assert_eq!(history.coins().len(), usize::from(matching));
+                assert!(history.discarded() == result.as_ref().ok().unwrap().discarded());
+            } else {
+                assert_eq!(session.first_height(), 2);
+                session.refresh(&base, before[1..].iter().cloned()).unwrap();
+            }
             if !matching {
                 let result = result.unwrap();
                 assert!(result.coins().is_empty() && result.discarded().is_empty());

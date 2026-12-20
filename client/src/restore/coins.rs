@@ -6,13 +6,13 @@ use std::collections::BTreeMap;
 
 use ghost_proofs::Tree;
 
-use super::history::{Sequence, visit_blocks};
+use super::history::{Boundary, Sequence, visit_blocks};
 use super::paths::{Opening, Paths};
 use super::{
     DiscardReason, DiscardedNote, FoundCoin, MAX_TREE_LEAVES, TREE_DEPTH, TreeLeaf, TreeRoot,
     open_coin_note,
 };
-use crate::header_sample::CheckedTip;
+use crate::header_sample::{CheckedTip, Network};
 use crate::lookup::{CoinMarkerSet, InsertError, global_position};
 use crate::receipts::{CoinRecord, ReceiptError, check_block_receipts};
 use crate::{
@@ -88,6 +88,7 @@ pub enum CoinStatus {
 
 /// A coin the key opened in a checked history. The note, position and
 /// private siblings are sensitive, so this type has no debug output.
+#[derive(Clone)]
 pub struct RecoveredCoin {
     coin: FoundCoin,
     block: HeaderRoot,
@@ -138,6 +139,7 @@ impl RecoveredCoin {
 }
 
 /// The result of reading all the blocks, even when the key opened no notes.
+#[derive(Clone)]
 pub struct CoinHistory {
     coins: Vec<RecoveredCoin>,
     discarded: Vec<(u32, DiscardedNote)>,
@@ -206,52 +208,137 @@ impl ProvenChain {
         B: AsRef<[R]>,
         R: AsRef<[u8]>,
     {
-        let mut scan = Scan::new(self, key, chain_id);
-        if self.tip_height() == 0 {
-            let roots = self
-                .recovery_roots_at(0)
-                .ok_or(CoinHistoryError::Chain { height: 0 })?;
-            scan.check_block(
-                HeaderRoot {
-                    height: 0,
-                    root: roots.coin_tree_root,
-                },
-                roots.coin_marker_root,
-            )?;
-        }
-        visit_blocks(
+        Scan::new(self, key, chain_id).read(
             self,
+            Boundary::genesis(self),
             blocks,
-            |height| CoinHistoryError::Chain { height },
-            |height, source| CoinHistoryError::Block { height, source },
-            |height, header, root, receipts| {
-                let bad = |source| CoinHistoryError::Block { height, source };
-                let roots = crate::seal::recovery_roots(header)
-                    .map_err(|e| bad(ReceiptError::Header(e)))?;
-                let checked = check_block_receipts(receipts, root).map_err(bad)?;
-                let block = HeaderRoot {
-                    height,
-                    root: roots.coin_tree_root,
-                };
-                for record in checked.records() {
-                    scan.append(block, record)?;
-                }
-                scan.check_block(block, roots.coin_marker_root)
-            },
-        )?;
-        scan.finish()
+            &mut CoinMarkerSet::new(),
+            |_, _, _| {},
+        )
+    }
+
+    /// Check the entire history once as in [`Self::restore_coins_from_receipts`],
+    /// and keep a local prefix for later [`CoinRecovery::refresh`] calls.
+    /// Nothing is returned until every block through the tip checks out.
+    ///
+    /// ```
+    /// use ghost_client::{CoinHistory, CoinHistoryError, PhantomKey, ProvenChain};
+    ///
+    /// type Block = (Vec<u8>, Vec<Vec<u8>>);
+    /// fn refresh(
+    ///     key: &PhantomKey, id: u64, first: &ProvenChain, later: &ProvenChain,
+    ///     read: impl Fn(u64, u64) -> Vec<Block>,
+    /// ) -> Result<CoinHistory, CoinHistoryError> {
+    ///     let (mut session, _) = first.begin_coin_recovery(key, id, read(1, first.tip_height()))?;
+    ///     let blocks = read(session.first_height(), later.tip_height());
+    ///     session.refresh(later, blocks)
+    /// }
+    /// ```
+    pub fn begin_coin_recovery<'k, H, B, R>(
+        &self,
+        key: &'k PhantomKey,
+        chain_id: u64,
+        blocks: impl IntoIterator<Item = (H, B)>,
+    ) -> Result<(CoinRecovery<'k>, CoinHistory), CoinHistoryError>
+    where
+        H: AsRef<[u8]>,
+        B: AsRef<[R]>,
+        R: AsRef<[u8]>,
+    {
+        let mut session = CoinRecovery {
+            network: self.network(),
+            from: Boundary::genesis(self),
+            prefix: Scan::new(self, key, chain_id),
+            markers: CoinMarkerSet::new(),
+        };
+        let history = session.refresh(self, blocks)?;
+        Ok((session, history))
     }
 }
 
+/// The checked prefix for one borrowed bearer key, chain identifier and
+/// network. Keep it private and in memory. It holds the spent set, a tree
+/// frontier, matches and discarded notes, without holding old receipts.
+/// Dropping the session releases its borrow of the key.
+pub struct CoinRecovery<'k> {
+    network: Network,
+    from: Boundary,
+    prefix: Scan<'k>,
+    markers: CoinMarkerSet,
+}
+
+impl CoinRecovery<'_> {
+    /// First block to fetch, inclusive. The last [`SETTLE_DEPTH`] blocks
+    /// of the previous history are read again, even for an unchanged tip.
+    pub fn first_height(&self) -> u64 {
+        self.from.height + 1
+    }
+
+    /// Supply whole blocks from [`Self::first_height`] through the tip
+    /// of the selected chain, in the same format as the initial replay.
+    /// The caller still selects a current chain. This accepts replacements
+    /// above the saved prefix. If the new chain changes the prefix or no
+    /// longer has it settled, start over from genesis.
+    ///
+    /// Returns fresh results at this exact tip or leaves the session
+    /// unchanged for retry. An error is never evidence of a balance.
+    pub fn refresh<H, B, R>(
+        &mut self,
+        chain: &ProvenChain,
+        blocks: impl IntoIterator<Item = (H, B)>,
+    ) -> Result<CoinHistory, CoinHistoryError>
+    where
+        H: AsRef<[u8]>,
+        B: AsRef<[R]>,
+        R: AsRef<[u8]>,
+    {
+        if chain.network() != self.network
+            || chain.tip_height().saturating_sub(SETTLE_DEPTH) < self.from.height
+        {
+            return Err(CoinHistoryError::WrongContext);
+        }
+        // Copy only the frontier and local matches. The much larger public
+        // spent set can be extended and rewound in place, even on early exit.
+        let mut trial = Trial {
+            keep: self.markers.len(),
+            markers: &mut self.markers,
+        };
+        let mut next = None;
+        let result = self.prefix.clone().read(
+            chain,
+            self.from,
+            blocks,
+            trial.markers,
+            |at, scan, count| next = Some((at, scan.clone(), count)),
+        )?;
+        if let Some((at, prefix, keep)) = next {
+            self.from = at;
+            self.prefix = prefix;
+            trial.keep = keep;
+        }
+        Ok(result)
+    }
+}
+
+struct Trial<'a> {
+    keep: u64,
+    markers: &'a mut CoinMarkerSet,
+}
+
+impl Drop for Trial<'_> {
+    fn drop(&mut self) {
+        self.markers.rewind(self.keep);
+    }
+}
+
+#[derive(Clone)]
 struct Scan<'a> {
     key: &'a PhantomKey,
-    note_key: NoteKey,
     chain_id: u64,
     tip: CheckedTip,
     tip_height: u64,
     sequence: Sequence,
     paths: Paths<usize>,
-    markers: CoinMarkerSet,
     // The first block that filled each earlier tree. The last tree is
     // current until the first append to the following one.
     earlier: Vec<HeaderRoot>,
@@ -266,13 +353,11 @@ impl<'a> Scan<'a> {
     fn new(chain: &ProvenChain, key: &'a PhantomKey, chain_id: u64) -> Self {
         Self {
             key,
-            note_key: key.note_key(),
             chain_id,
             tip: chain.checked_tip(),
             tip_height: chain.tip_height(),
             sequence: Sequence::new(),
             paths: Paths::new(Tree::Coin),
-            markers: CoinMarkerSet::new(),
             earlier: Vec::new(),
             full: None,
             settled: None,
@@ -285,7 +370,79 @@ impl<'a> Scan<'a> {
         }
     }
 
-    fn append(&mut self, block: HeaderRoot, record: &CoinRecord) -> Result<(), CoinHistoryError> {
+    fn read<H, B, R>(
+        mut self,
+        chain: &ProvenChain,
+        from: Boundary,
+        blocks: impl IntoIterator<Item = (H, B)>,
+        markers: &mut CoinMarkerSet,
+        mut remember: impl FnMut(Boundary, &Self, u64),
+    ) -> Result<CoinHistory, CoinHistoryError>
+    where
+        H: AsRef<[u8]>,
+        B: AsRef<[R]>,
+        R: AsRef<[u8]>,
+    {
+        self.tip = chain.checked_tip();
+        self.tip_height = chain.tip_height();
+        let settled = self.tip_height.saturating_sub(SETTLE_DEPTH);
+        let note_key = self.key.note_key();
+        if self.tip_height == 0 {
+            let roots = chain
+                .recovery_roots_at(0)
+                .ok_or(CoinHistoryError::Chain { height: 0 })?;
+            self.check_block(
+                HeaderRoot {
+                    height: 0,
+                    root: roots.coin_tree_root,
+                },
+                markers,
+                roots.coin_marker_root,
+            )?;
+        }
+        if settled == from.height {
+            self.freeze_paths();
+        }
+        visit_blocks(
+            chain,
+            from,
+            blocks,
+            |height| CoinHistoryError::Chain { height },
+            |height, source| CoinHistoryError::Block { height, source },
+            |at, header, root, receipts| {
+                let height = at.height;
+                let bad = |source| CoinHistoryError::Block { height, source };
+                let roots = crate::seal::recovery_roots(header)
+                    .map_err(|e| bad(ReceiptError::Header(e)))?;
+                let checked = check_block_receipts(receipts, root).map_err(bad)?;
+                let block = HeaderRoot {
+                    height,
+                    root: roots.coin_tree_root,
+                };
+                for record in checked.records() {
+                    self.append(block, record, &note_key, markers)?;
+                }
+                self.check_block(block, markers, roots.coin_marker_root)?;
+                if height == settled {
+                    self.settled = Some(block);
+                    // Keep the frontier before freezing the current paths.
+                    // Future appends may change any of their right siblings.
+                    remember(at, &self, markers.len());
+                    self.freeze_paths();
+                }
+                Ok(())
+            },
+        )?;
+        self.finish(markers)
+    }
+
+    fn append(
+        &mut self,
+        block: HeaderRoot,
+        record: &CoinRecord,
+        note_key: &NoteKey,
+        markers: &mut CoinMarkerSet,
+    ) -> Result<(), CoinHistoryError> {
         let height = block.height;
         let leaf = record.appended();
         self.sequence
@@ -302,23 +459,28 @@ impl<'a> Scan<'a> {
             return Err(bad);
         }
         if let Some(marker) = record.marker() {
-            self.markers
+            markers
                 .insert(*marker.as_bytes(), Some(global))
                 .map_err(|source| CoinHistoryError::Marker { height, source })?;
         }
-        let opened = self.open(block, record);
+        let opened = self.open(block, record, note_key);
         self.paths.push(hash, opened);
         Ok(())
     }
 
     // All work depending on the private note key is local. In particular,
     // never stop consuming the public stream on a match or a bad note.
-    fn open(&mut self, block: HeaderRoot, record: &CoinRecord) -> Option<usize> {
+    fn open(
+        &mut self,
+        block: HeaderRoot,
+        record: &CoinRecord,
+        note_key: &NoteKey,
+    ) -> Option<usize> {
         let leaf = record.appended();
         let tree = leaf.tree_index;
         let opened = open_coin_note(
             self.key,
-            &self.note_key,
+            note_key,
             self.chain_id,
             tree,
             leaf.position,
@@ -367,36 +529,34 @@ impl<'a> Scan<'a> {
             .then_some(index)
     }
 
+    fn freeze_paths(&mut self) {
+        let (_, found) = self.paths.take_paths();
+        for Opening { item, path } in found {
+            self.result.coins[item].path = Some(path);
+        }
+    }
+
     fn check_block(
         &mut self,
         block: HeaderRoot,
+        markers: &CoinMarkerSet,
         marker_root: [u8; 32],
     ) -> Result<(), CoinHistoryError> {
         let height = block.height;
         let filled = self.paths.count() == MAX_TREE_LEAVES && self.full.is_none();
         if filled {
             self.full = Some(block);
+            // This tree cannot grow. Keep its final paths even if the
+            // next block starts a new tree during a later refresh.
+            self.freeze_paths();
         }
-        let settled = self.tip_height.saturating_sub(SETTLE_DEPTH);
-        if height == settled {
-            self.settled = Some(block);
-        }
-        let root = if height == settled || (filled && height < settled) {
-            let (root, found) = self.paths.take_paths();
-            for Opening { item, path } in found {
-                self.result.coins[item].path = Some(path);
-            }
-            root
-        } else {
-            self.paths.root()
-        };
-        if root != block.root {
+        if self.paths.root() != block.root {
             return Err(CoinHistoryError::Root {
                 height,
                 tree: TreeRoot::CoinTree,
             });
         }
-        if self.markers.root() != marker_root {
+        if markers.root() != marker_root {
             return Err(CoinHistoryError::Root {
                 height,
                 tree: TreeRoot::CoinMarker,
@@ -405,14 +565,15 @@ impl<'a> Scan<'a> {
         Ok(())
     }
 
-    fn finish(mut self) -> Result<CoinHistory, CoinHistoryError> {
+    fn finish(mut self, markers: &CoinMarkerSet) -> Result<CoinHistory, CoinHistoryError> {
         if self.conflict {
             return Err(CoinHistoryError::ConflictingMarker);
         }
         for entry in &mut self.result.coins {
+            entry.tip = self.tip;
             let coin = &entry.coin;
             let earlier = self.earlier.get(coin.tree_index as usize);
-            entry.status = if self.markers.contains(coin.marker.as_bytes()) {
+            entry.status = if markers.contains(coin.marker.as_bytes()) {
                 CoinStatus::Spent
             } else if coin.amount.wei() == 0 {
                 CoinStatus::Empty
