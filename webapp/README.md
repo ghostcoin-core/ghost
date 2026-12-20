@@ -70,6 +70,23 @@ The design, the node methods it calls and its limits are in
   beside the page, which the page takes when it is newer, so a new visitor
   seal-checks only a few hundred headers. Check a pin against a node with
   `node webapp/scripts/make-pin.mjs --check [pin.json]`.
+- The public test network accepts a window of at most 1,024 blocks after
+  the start. Beyond that, reload for a fresh checkpoint. A new release
+  needs only genesis and the two most recent earlier epoch keys. The
+  worker checks new seals in bounded groups when threads are available.
+  It admits headers in order and stops at the first failure.
+- For a pending coin payment or reveal, the page checks the approved
+  transaction and its successful receipt in one selected block. It reads
+  EIP-1186 proofs of the parent’s public coin tree account and 36 storage
+  slots. It verifies these against the parent’s state root, reconstructs
+  the parent’s coin root, and applies the block’s verified appends in order
+  to obtain the child’s coin root. Missing evidence leaves the payment
+  unconfirmed. A displaced payment can remain pending while the page
+  cannot establish its inclusion on the new branch.
+- When the checkpoint’s coin tree, lookup index and marker set all have
+  their initial roots, every coin is newer than the checkpoint. The page
+  reconstructs these coins directly from the checked receipts. A
+  checkpoint that already contains coins still needs earlier evidence.
 
 ## Build it yourself
 

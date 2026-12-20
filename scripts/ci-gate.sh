@@ -82,7 +82,7 @@ rust_client_part() {
   fi
   echo "client integration tests: ${tests[*]}"
   if [ "$part" = headers ]; then
-    cargo test --release "${manifest[@]}" "${tests[@]}"
+    cargo test --release "${manifest[@]}" --features parallel-headers "${tests[@]}"
   else
     cargo test --release "${manifest[@]}" --lib "${tests[@]}"
     cargo test --release "${manifest[@]}" --doc

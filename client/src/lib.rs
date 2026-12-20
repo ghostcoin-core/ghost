@@ -193,7 +193,7 @@ pub use receipts::{
 };
 pub use restore::{
     check_keep_up, keep_up_holds, restore_coins, restore_coins_at, CanonicalBlock, CanonicalError, CanonicalTrees,
-    CoinHistory, CoinHistoryError, CoinRecovery, CoinStatus, Current, DataHistoryError, DataRecovery, DataRestoreError,
+    CoinHistory, CoinHistoryError, CoinRecovery, CoinStateProof, CoinStatus, Current, DataHistoryError, DataRecovery, DataRestoreError,
     DiscardReason, DiscardedNote, Followed, FoundCoin, FoundData, HeaderRoots, KeepUp, KeepUpAnswer, KeepUpError,
     KeepUpStatus, MarkerStatus, RecoveredCoin, RestoreError, Restored, SpentAt, TreeLeaf, TreeRoot,
     MAX_TREE_LEAVES, REORG_WINDOW,

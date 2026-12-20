@@ -594,6 +594,8 @@ impl Fields<'_> {
     }
 }
 
+pub(crate) mod state;
+
 fn nibbles(bytes: &[u8]) -> Vec<u8> {
     bytes.iter().flat_map(|&b| [b >> 4, b & 0x0f]).collect()
 }
@@ -670,7 +672,7 @@ fn node(items: &[(Vec<u8>, &[u8])], depth: usize) -> Vec<u8> {
 
 /// The RLP rules receipts and the trie need: byte strings, unsigned integers
 /// without leading zeros and lists, encoded and read strictly.
-mod rlp {
+pub(crate) mod rlp {
     pub const EMPTY: u8 = 0x80;
 
     fn length(out: &mut Vec<u8>, len: usize, short: u8) {
@@ -733,7 +735,7 @@ mod rlp {
         }
 
         /// The payload of the next item and whether it is a list.
-        fn item(&mut self) -> R<(&'a [u8], bool)> {
+        pub(crate) fn item(&mut self) -> R<(&'a [u8], bool)> {
             let prefix = *self.rest.first().ok_or("an item runs past the end")?;
             if prefix < 0x80 {
                 return Ok((self.take(1)?, false));

@@ -137,8 +137,8 @@ test("build.sh ships both modules and the thread modules, and links the memory t
   assert.equal(THREAD_STACK_BYTES % 16, 0);
 });
 
-test("the threads feature is the proofs crate's parallel prover, locked", () => {
-  assert.match(cargo, /^threads = \["dep:rayon", "ghost-proofs\/parallel"\]$/m);
+test("the threads feature uses the locked pool for proofs and header checks", () => {
+  assert.match(cargo, /^threads = \["dep:rayon", "ghost-proofs\/parallel", "ghost-client\/parallel-headers"\]$/m);
   assert.match(cargo, /^rayon = \{ version = "1\.12\.0", optional = true \}$/m);
   assert.match(lock, /name = "p3-maybe-rayon"\n[^[]*dependencies = \[\n "rayon",\n\]/);
   assert.match(lock, /name = "rayon"\nversion = "1\.12\.0"/);

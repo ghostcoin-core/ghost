@@ -220,6 +220,7 @@ dependencies = [
  "ghost-proofs",
  "ml-dsa",
  "rand_core",
+ "rayon",
  "sha2",
  "tiny-keccak",
 ]

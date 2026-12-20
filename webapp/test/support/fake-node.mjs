@@ -278,7 +278,14 @@ export async function startFakeNode({
   treeLeaves = treeDepth === 32 ? Infinity : 2 ** treeDepth,
   buckets = false,
   bucketBits = null,
+  // When provided, commit a fixture state trie in each header.
+  coinState = null,
+  // Test a short pinned tail high on a chain, without allocating its
+  // prefix. Internal array offsets are unchanged. The fee window is four.
+  heightOffset = 0,
 }) {
+  if (heightOffset % 4 !== 0 || heightOffset < 0) throw new Error("invalid fixture offset");
+  const heightOf = (n) => n === 0 ? 0 : n + heightOffset;
   const early = BigInt(earlyHalfLives) * BigInt(TEST_CHAIN_PARAMS.halfLife);
   const scheduled = 1n << BigInt(earlyHalfLives);
   let difficultyOverride = null;
@@ -429,10 +436,10 @@ export async function startFakeNode({
       receiptsRoot: toHex(receiptsRoot),
       logsBloom: toHex(new Uint8Array(256)),
       difficulty: q(number === 0 ? 1n : (difficultyOverride ?? scheduled)),
-      number: q(number),
+      number: q(heightOf(number)),
       gasLimit: q(30_000_000n),
       gasUsed: q(15_000_000n),
-      timestamp: q(BigInt(genesisTime) + 30n * BigInt(number) - (number === 0 ? 0n : early)),
+      timestamp: q(BigInt(genesisTime) + 30n * BigInt(heightOf(number)) - (number === 0 ? 0n : early)),
       extraData: "0x",
       // Spec 08: a sealed header's mix digest is all zero.
       mixHash: toHex(new Uint8Array(32)),
@@ -484,6 +491,8 @@ export async function startFakeNode({
     }));
     const receiptsRoot = ghost.receiptsRoot(txReceipts.map(receiptRlp));
     const json = headerFields(number, parentHash, coinTreeRoot, receiptsRoot);
+    const state = coinState?.(ghost, COIN_TREE_ACCOUNT, leaves);
+    if (state) json.stateRoot = state.root;
     // The test's stranger transactions have no signer. Use distinct
     // opaque bodies for those entries and the submitted bytes for ours.
     const transactions = txReceipts.map((r) => r.raw ?? fromHex(r.hash, 32));
@@ -497,9 +506,10 @@ export async function startFakeNode({
       baseFee,
       coinTreeRoot,
       leafCount,
+      proof: state?.proof,
       spentCount: spent.length,
       transactions,
-      receipts: txReceipts.map((r, index) => receiptJson(r, { index, blockNumber: number, blockHash: hash })),
+      receipts: txReceipts.map((r, index) => receiptJson(r, { index, blockNumber: heightOf(number), blockHash: hash })),
     });
     for (const hash of held.keys()) dropped.push(hash);
     held.clear();
@@ -520,7 +530,7 @@ export async function startFakeNode({
     while (leaves.length > 0 && leaves[leaves.length - 1].block >= cut) leaves.pop();
     while (spent.length > 0 && spent[spent.length - 1].block >= cut) spent.pop();
     for (const [hash, receipt] of receipts) {
-      if (receipt.blockNumber !== undefined && Number(BigInt(receipt.blockNumber)) >= cut) {
+      if (receipt.blockNumber !== undefined && Number(BigInt(receipt.blockNumber)) >= heightOf(cut)) {
         receipts.delete(hash);
         reorged.push(hash);
       }
@@ -561,7 +571,7 @@ export async function startFakeNode({
       after: (n) =>
         receipts.set(hash, {
           transactionHash: hash,
-          blockNumber: q(n),
+          blockNumber: q(heightOf(n)),
           blockHash: toHex(blocks[n].hash),
           status: "0x1",
           type: txHash ? "0x52" : "0x2",
@@ -717,7 +727,7 @@ export async function startFakeNode({
         if (reveal.out > 0n) balances.set(recipient, (balances.get(recipient) || 0n) + reveal.out);
         receipts.set(hash, {
           transactionHash: hash,
-          blockNumber: q(number),
+          blockNumber: q(heightOf(number)),
           blockHash: toHex(blocks[number].hash),
           status: "0x1",
           type: "0x50",
@@ -737,10 +747,19 @@ export async function startFakeNode({
 
   const methods = {
     eth_chainId: () => q(chainId),
-    eth_blockNumber: () => q(blocks.length - 1),
+    eth_blockNumber: () => q(heightOf(blocks.length - 1)),
+    eth_getProof: ([account, slots, anchor]) => {
+      const block = blocks.find((b) => toHex(b.hash) === anchor.blockHash);
+      if (!block?.proof || !anchor.requireCanonical || account !== COIN_TREE_ACCOUNT ||
+          slots.length !== 36 || !slots.every((key, n) => key === toHex(word(n)))) {
+        throw new Error("invalid public proof request");
+      }
+      return block.proof;
+    },
     eth_getBlockByNumber: ([tag]) => {
-      const n = tag === "latest" ? blocks.length - 1 : Number(BigInt(tag));
-      return n < blocks.length ? header(blocks[n]) : null;
+      const height = tag === "latest" ? heightOf(blocks.length - 1) : Number(BigInt(tag));
+      const n = height === 0 ? 0 : height - heightOffset;
+      return n >= 0 && heightOf(n) === height && n < blocks.length ? header(blocks[n]) : null;
     },
     eth_getTransactionReceipt: ([hash]) => receipts.get(String(hash).toLowerCase()) || null,
     // A transaction the node holds (no block yet) or one a block holds; null
@@ -1017,11 +1036,18 @@ export async function startFakeNode({
           ? null
           : {
               hash: toHex(blocks[pinAt].hash),
-              height: pinAt,
-              totalWork: 1n + BigInt(pinAt) * scheduled,
+              height: heightOf(pinAt),
+              totalWork: 1n + BigInt(heightOf(pinAt)) * scheduled,
               keyBlocks: [[0, genesisHash]],
             };
+      if (pin && heightOffset) {
+        // Fixed synthetic epoch hashes are part of this stand-in's pin.
+        // The test uses scheduled difficulty one and never searches a nonce.
+        const last = Math.floor((pin.height - 1) / 8192) * 8192;
+        for (const h of [last - 8192, last]) if (h > 0) pin.keyBlocks.push([h, toHex(sha256("epoch", String(h)))]);
+      }
       const entry = { params: TEST_CHAIN_PARAMS, genesisTimestamp: genesisTime, genesisHash, pin };
+      if (coinState) entry.coinProofs = true;
       return { [String(chainId)]: entry };
     },
     mineTo(height) {

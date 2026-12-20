@@ -119,6 +119,14 @@ const OPS = {
     return ghost.chainView(args);
   },
 
+  pristineCoins(ghost, args) {
+    return ghost.pristineCoins(args);
+  },
+
+  coinState(ghost, args) {
+    return ghost.coinState(args);
+  },
+
   confirmCoin(ghost, args) {
     return ghost.confirmCoin(args);
   },

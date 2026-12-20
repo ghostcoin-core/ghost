@@ -714,13 +714,30 @@ export class Ghost {
 
   // Check the approved action against both ordered roots of one block on
   // this worker's selected branch. Only return the authenticated location.
-  confirmCoin({ chainId, genesis, txHash, commitment, height, blockHash, transactions, receipts }) {
+  confirmCoin({ chainId, genesis, txHash, commitment, height, blockHash, transactions, receipts, parentState }) {
     const input = new Input().u64(chainId).bytes(genesis, 32).bytes(txHash, 32).bytes(commitment, 32)
       .u64(height).bytes(blockHash, 32);
     byteStrings(input, transactions);
     byteStrings(input, receipts);
+    if (parentState !== undefined) coinPaths(input, parentState);
     const out = new Output(this.call("ghost_confirm_coin", input));
-    return { treeIndex: out.u32(), position: out.u32() };
+    const location = { treeIndex: out.u32(), position: out.u32() };
+    if (parentState !== undefined) {
+      if (out.take(1)[0] !== 1) throw new Error("missing coin tree verification");
+      location.stateChecked = true;
+    }
+    return location;
+  }
+
+  pristineCoins({ height, blockHash }) {
+    const bytes = this.call("ghost_pristine_coins", new Input().u64(height).bytes(blockHash, 32));
+    return { pristine: bytes.length === 1 && bytes[0] === 1 };
+  }
+
+  coinState({ height, blockHash, proof }) {
+    const input = coinPaths(new Input().u64(height).bytes(blockHash, 32), proof);
+    const out = new Output(this.call("ghost_coin_state", input));
+    return { treeIndex: out.u64(), count: out.u64() };
   }
 
   // The receipts root of `receipts`, each a receipt's consensus encoding
@@ -934,6 +951,13 @@ function readFound(out) {
     });
   }
   return found;
+}
+
+function coinPaths(input, { account, slots }) {
+  if (slots.length !== 36) throw new Error("incomplete coin state proof");
+  byteStrings(input, account);
+  for (const path of slots) byteStrings(input, path);
+  return input;
 }
 
 // A list of byte strings as lib.rs reads one: a count, then each as a
