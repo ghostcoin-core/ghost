@@ -69,10 +69,11 @@ beside the single-thread one.
   Worker per further thread (`webapp/src/threads.mjs`, `thread.mjs`), all on
   the one memory. Otherwise, or if the threaded module does not start, it
   loads the single-thread module.
-- The hosted site sends `Cross-Origin-Embedder-Policy: require-corp` beside
-  `Cross-Origin-Opener-Policy: same-origin` on every path, which makes the
-  page cross-origin isolated. The page's Content-Security-Policy is
-  unchanged.
+- The benchmark server uses `Cross-Origin-Embedder-Policy: require-corp`
+  and `Cross-Origin-Opener-Policy: same-origin`. The hosted app keeps its
+  wallet connection with `same-origin-allow-popups` and requests
+  `Document-Isolation-Policy: isolate-and-require-corp`. It checks for
+  isolation and shared memory in the worker before using threads.
 - The statement, the proof and the configuration are those of the
   single-thread module: `keccak-256/hiding-fri/blowup-2^3/queries-43/grinding-q16-b16-o0/ext-5/zk`,
   the configuration `blowup-2^3/queries-43` unchanged, which passes the

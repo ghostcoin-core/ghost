@@ -212,6 +212,11 @@ function startPage({ refuse = null, stuck = null } = {}) {
           throw err;
         }
         if (stuck) {
+          for (const stage of ["building the commit", "checking the signed commit", "sending the commit"]) {
+            state.progress = { stage, since: 0 };
+            emit();
+            log.waitingText.push($("vanish-waiting-text").textContent);
+          }
           log.sent++;
           v.key = null;
           v.stage = "sent";
@@ -478,9 +483,11 @@ test("a wait that gives up after the commit was sent says the coin may be in the
   await submitCheck(page, right);
   assert.equal(page.log.sent, 1);
 
-  // While Sent, the line tells waiting for a block from checking it.
-  assert.match(page.log.waitingText[0], /^Sent\. Waiting for a block/);
-  assert.deepEqual(page.log.waitingText.slice(1), [
+  assert.deepEqual(page.log.waitingText, [
+    "Preparing your commit…",
+    "Checking the signed commit…",
+    "Sending your commit…",
+    "Sent. Waiting for a block to hold it…",
     "Sent. Checking the block that holds it…",
     "Sent. Checking the block that holds it…",
   ]);

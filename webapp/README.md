@@ -101,13 +101,14 @@ writes `webapp/dist/SHA256SUMS` with one line per file.
   not start, it loads the single-thread module. Both prove the same
   statements with the same configuration.
 
-The hosted site serves the page with
-`Cross-Origin-Opener-Policy: same-origin-allow-popups` and
-`Cross-Origin-Embedder-Policy: require-corp` (`vercel/config.json`). The
-opener policy lets the pop-up wallet, on its own origin, keep its link to
-the page; `same-origin` would cut it. Browsers that grant cross-origin
-isolation only with `same-origin` give the page the single-thread module,
-as does a plain static server without those headers.
+The hosted site requests `Document-Isolation-Policy: isolate-and-require-corp`
+on the page and workers. It keeps `Cross-Origin-Embedder-Policy: require-corp`
+and `Cross-Origin-Opener-Policy: same-origin-allow-popups` so the wallet on
+its own origin can answer the page (`vercel/config.json`). A browser that
+grants isolation this way can use multiple cores to make the proof. When
+the worker does not have cross-origin isolation or shared memory, the
+single-thread module still works. Both paths wait for confirmation from
+the holder before making and sending a reveal.
 
 ## Check a build
 

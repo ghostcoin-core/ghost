@@ -187,7 +187,6 @@ const REFUSED = "The network's chain failed the app's own check, so nothing from
 const DROPPED = "The chain dropped the summon before a block kept it. Your key still holds the coin. Summon again.";
 const WALLET_CHANGED = "Your wallet changed before you confirmed. Nothing was sent. Press Summon again.";
 const SUMMON_STEPS = ["summon-step-proof", "summon-step-send", "summon-step-confirm"];
-const STEP_NAMES = ["Making your proof", "Sending to the network", "Confirming"];
 
 // "This key holds <value> SPECTER.", and, when the amount fits the key but not
 // beside the network fee, the most that can go out.
@@ -241,11 +240,30 @@ function restOf(s) {
 // block is waited for and checked.
 function summonStepOf(state) {
   const p = state.progress ? state.progress.stage : "";
-  if (/waiting for a block|checking the block/.test(p)) return 3;
+  if (state.progress?.checkingPayment || /waiting for a block|checking the block/.test(p)) return 3;
   if (/sending/.test(p)) return 2;
-  if (p) return 1;
   const r = state.summon && state.summon.lastReveal;
-  return r && r !== summonBefore ? 3 : 1;
+  return r && r !== summonBefore && r.stage === "done" ? 3 : 1;
+}
+
+// A submission can be retried or still waiting for a block. Only the
+// checked receipt moves this payment to the balance update.
+function summonWaitingLine(state, step) {
+  const p = state.progress?.stage ?? "";
+  if (settling(state.progress)) return ""; // The settlement note is already visible.
+  if (step === 3) {
+    const r = state.summon?.lastReveal;
+    if (r && r !== summonBefore && r.stage === "done") return "Payment confirmed. Checking the remaining balance…";
+    if (p === "waiting for a block") return "Sent. Waiting for a block…";
+    if (/^(reading|checking) headers:/.test(p)) return sentCheckingLine(p);
+    return "Sent. Checking the payment against the block…";
+  }
+  if (step === 2) return /again/.test(p) ? "Retrying the same payment…" : "Sending the payment…";
+  if (p === "waiting for the next fee window") return "Waiting for the next network fee…";
+  if (p === "waiting for the chain to move on") return "Waiting for the next block…";
+  if (p === "proved") return "Proof ready. Checking the network fee…";
+  if (p === "proving in the background worker") return "Making the proof on this device…";
+  return "Checking the coin and network fee…";
 }
 
 // A line under the fields while the key is read or its coin must wait.
@@ -381,7 +399,9 @@ function renderSummon(state) {
   SUMMON_STEPS.forEach((id, i) => {
     $(id).dataset.state = i + 1 < step ? "done" : i + 1 === step ? "now" : "";
   });
-  $("summon-waiting-step").textContent = step ? `${STEP_NAMES[step - 1]}…` : "";
+  const status = $("summon-waiting-step");
+  const line = step ? summonWaitingLine(state, step) : "";
+  if (status.textContent !== line) status.textContent = line;
 
   $("summon-done-amount").textContent = d ? d.amount : "";
   $("summon-done-address").textContent = d ? shortAddress(d.address) : "";
@@ -659,22 +679,22 @@ function renderVanish(v, approving, progress = null) {
   }
   if (v && v.stage === "check") checkInputs($("vanish-check-groups"), v.groups, v.wrong);
   else clearCheck($("vanish-check-groups"));
-  $("vanish-waiting-text").textContent =
-    screen !== "waiting"
-      ? ""
-      : v && v.stage === "sent"
-        ? "Sent. Waiting for a block to hold it…"
-        : approving
-          ? "Approve the Vanish in the Specter wallet window. Can't see it? Show wallet."
-          : "Sending your commit…";
-  // Once a block holds the commit and the page checks that block (the
-  // header chain, the coin trees), the line says so.
-  if (screen === "waiting" && v && v.stage === "sent" && progress && !/^waiting for (a )?block/.test(progress.stage)) {
-    $("vanish-waiting-text").textContent = sentCheckingLine(progress.stage);
-  }
+  const status = $("vanish-waiting-text");
+  const line = screen === "waiting" ? vanishWaitingLine(v, approving, progress?.stage) : "";
+  if (status.textContent !== line) status.textContent = line;
 
   const wrong = screen === "check" && v.wrong.length > 0;
   $("vanish-error").textContent = vanishError || (wrong ? WRONG_WORDS : "");
+}
+
+function vanishWaitingLine(v, approving, stage) {
+  if (v?.stage === "done") return "Commit confirmed. Checking your wallet balance…";
+  if (approving) return "Approve the Vanish in the Specter wallet window. Can't see it? Show wallet.";
+  if (stage === "checking the signed commit") return "Checking the signed commit…";
+  if (stage === "sending the commit") return "Sending your commit…";
+  if (v?.stage !== "sent") return "Preparing your commit…";
+  if (!stage || /^waiting for (a )?block/.test(stage)) return "Sent. Waiting for a block to hold it…";
+  return sentCheckingLine(stage);
 }
 
 // The Network panel's node lines, while no endpoint is typed: which node is
