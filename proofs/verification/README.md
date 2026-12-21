@@ -34,6 +34,8 @@ The [branch selection proof](best/README.md) checks which confirmations
 survive when a different branch has more work.
 The [header range proof](range/README.md) checks how the client binds a
 header and its work to one position in a supplied range commitment.
+The [public payment checks](witness/README.md) connect checkpoint age,
+recent work and the two public block sources to the selected branch.
 
 ## What an ordinary coin reveal can pay
 

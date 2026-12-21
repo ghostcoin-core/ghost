@@ -1,0 +1,90 @@
+// Project the public payment thresholds and run the actual BigInt checks.
+// There are no requests to providers and no wallet data in this check.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { ChainRefused, CHECKPOINT_WINDOW, MAX_TIP_AGE, checkTipWork } from "../../../webapp/src/flow.mjs";
+import { CONFIRMATIONS, SETTLE_DEPTH } from "../../../webapp/src/chain.mjs";
+import { NETWORKS, EPOCH_BLOCKS, checkpointKeys } from "../../../webapp/src/header.mjs";
+import { PUBLIC_ENDPOINTS, PUBLIC_CHAIN_ID } from "../../../webapp/src/rpc.mjs";
+
+const read = (file) => readFileSync(new URL("../../../" + file, import.meta.url), "utf8");
+const fileHash = {
+  "webapp/src/flow.mjs": "47de3ae478b820b2e19a2fdc7f57985e231fbe82446510087e4ec1efeb846f26",
+  "webapp/src/header.mjs": "20d3273d529c424b0ba08a9e3f4feb56e6278bcbf20110933176ea78bac87e80",
+  "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
+  "webapp/src/rpc.mjs": "2b1d18deeea16b73df6ae18be001fcf48b0f92c1eaa30276b5227ebb5d3b041e",
+  "client/src/seal.rs": "d03c73ff713e3877b1ec5b393dc068ffbcaae213ce327e88dd2b01ced5145191",
+};
+for (const [name, expected] of Object.entries(fileHash)) {
+  if (createHash("sha256").update(read(name)).digest("hex") !== expected) {
+    throw new Error("Check the confirmation model against " + name);
+  }
+}
+function single(source, pattern) {
+  const matches = [...source.matchAll(pattern)];
+  if (matches.length !== 1) throw new Error("Check projection of " + pattern);
+  return Number(matches[0][1]);
+}
+const flow = read("webapp/src/flow.mjs");
+const client = read("client/src/seal.rs");
+const entry = NETWORKS[PUBLIC_CHAIN_ID];
+if (!entry.coinProofs || entry.pin !== null ||
+    single(client, /const EPOCH_BLOCKS: u64 = (\d+);/g) !== EPOCH_BLOCKS) {
+  throw new Error("Check the public confirmation network");
+}
+
+const params = {
+  chainId: Number(PUBLIC_CHAIN_ID),
+  blockTime: entry.params.blockTime,
+  drift: entry.params.futureDrift,
+  window: CHECKPOINT_WINDOW,
+  maxAge: MAX_TIP_AGE,
+  multiplier: single(checkTipWork.toString(), /(\d+)n \* work < periods \* start\.difficulty/g),
+  lead: single(flow, /const MAX_SOURCE_LEAD = (\d+);/g),
+  attemptsAfterFirst: single(flow, /if \(resamples >= (\d+)\)/g),
+  origins: new Set(PUBLIC_ENDPOINTS.map((s) => new URL(s).origin)).size,
+  sources: PUBLIC_ENDPOINTS.length,
+  display: CONFIRMATIONS,
+  depth: SETTLE_DEPTH,
+  epoch: EPOCH_BLOCKS,
+  lag: single(client, /const EPOCH_LAG: u64 = (\d+);/g),
+};
+console.log("namespace Ghost.Witness\n");
+for (const [name, value] of Object.entries(params)) {
+  if (!Number.isSafeInteger(value) || value <= 0) throw new Error("Invalid " + name);
+  console.log("def " + name + " : Nat := " + value);
+}
+
+// Include future starts on each side of the drift allowance and enough
+// accumulated work to distinguish BigInt arithmetic from JS Number.
+const cases = [
+  [-31, -30, 1], [-30, -30, 1], [-29, -30, 0], [0, 0, 0], [1, 0, 1],
+  [29, 0, 1], [30, 0, 1], [59, 0, 1], [60, 0, 4096], [60, 0, 4097],
+  [90, 0, 8192], [90, 0, 8193], [3600, 601, 1000000], [3600, 600, 1000000],
+  [3600, -31, 1000000], [3600, -30, 1000000], [30720, 0, 4190463],
+  [30720, 0, 4190464], [30720, 0, 9000000], [30721, 0, 9000000],
+];
+const start = { timestamp: 100000n, difficulty: 16385n };
+const oldWork = (1n << 96n) + 7n;
+const network = { ...entry, pin: { totalWork: String(oldWork) } };
+const lines = cases.map(([elapsed, age, added]) => {
+  const now = start.timestamp + BigInt(elapsed);
+  const tip = { timestamp: now - BigInt(age) };
+  let ok = true;
+  try {
+    checkTipWork(start, network, tip, oldWork + BigInt(added), Number(now));
+  } catch (err) {
+    if (!(err instanceof ChainRefused)) throw err;
+    ok = false;
+  }
+  return "(" + [Number(now), tip.timestamp, added, ok].join(",") + ")";
+});
+console.log("\ndef sampleStart : Nat := " + start.timestamp);
+console.log("def sampleDifficulty : Nat := " + start.difficulty);
+console.log("def priorWork : Nat := " + oldWork);
+console.log("def timeCases : List (Nat × Nat × Nat × Bool) :=\n  [" + lines.join(",\n   ") + "]");
+const heights = [1, 8192, 8193, 8448, 8449, 16384, 16385, 16640, 16641, 5256000,
+  4294967629, Number.MAX_SAFE_INTEGER];
+const pairs = heights.map((h) => "(" + h + ",[" + checkpointKeys(h).join(",") + "])");
+console.log("\ndef keyCases : List (Nat × List Nat) :=\n  [" + pairs.join(",\n   ") + "]");
+console.log("\nend Ghost.Witness");

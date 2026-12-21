@@ -182,3 +182,12 @@ mkdir "$range"
 python3 -B "$verify/project.py" > "$range/RangeTags.lean"
 cmp "$verify/RangeTags.lean" "$range/RangeTags.lean"
 python3 -B "$verify/check.py" "$range"
+
+# Compare the public payment policy with the browser's own integer checks.
+witness="$work/witness"
+verify=proofs/verification/witness
+mkdir "$witness"
+cp "$best"/*.olean "$witness/"
+node "$verify/project.mjs" > "$witness/WebPolicy.lean"
+cmp "$verify/WebPolicy.lean" "$witness/WebPolicy.lean"
+python3 -B "$verify/check.py" "$witness"

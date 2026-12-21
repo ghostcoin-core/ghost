@@ -116,6 +116,9 @@ jobs:
           cache-dependency-path: webapp/test/e2e/NODE_COMMIT
       - name: Install the client arithmetic compiler
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
       - name: Check the ledgers and header arithmetic against the implementations
         run: scripts/check-ledger.sh
 
