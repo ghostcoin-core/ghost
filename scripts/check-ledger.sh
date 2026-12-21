@@ -39,6 +39,11 @@ verify=proofs/verification/units
 python3 -B "$verify/project.py" "$units"
 python3 -B "$verify/check.py" "$units"
 
+# Verify ordered public-root entries and the two registration views.
+verify=proofs/verification/registry
+python3 -B "$verify/project.py" "$node" "$work/registry"
+python3 -B "$verify/check.py" "$work/registry"
+
 # Rebuild the assignment inventory and exercise nested VM storage.
 writes="$work/writes"
 verify=proofs/verification/writes

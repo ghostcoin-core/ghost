@@ -6,6 +6,10 @@ enters to its displayed value and the 32-byte commit and reveal fields.
 The [node update proof](updates/README.md) covers authority continuity,
 release approval and interrupted installs under the numbered policy.
 
+The [registered payment proof](registry/README.md) links each binding
+transaction to its own public root entry and to the registered key at
+the point of use.
+
 The [signature hint proof](hint/README.md) checks the signed rounding
 and bit packing used for public transaction signatures.
 The [matrix expansion proof](expand/README.md) checks which coefficients
