@@ -583,6 +583,9 @@ def expected():
 def current_sizes():
     """The implemented proof fields in the same envelopes and gas formulas."""
     e = transaction_sizes(CURRENT_STARK["PROOF_FIELD_BYTES"], CURRENT_ACTION_BYTES)
+    v1 = e["ORD_ENVELOPE_BYTES"] - NOTE_BYTES - REMAINDER_TAG_BYTES + V1_NOTE_BYTES
+    e["ORD_V1_ENVELOPE_BYTES"] = v1
+    e["V1_G_PRIV"] = gas_of(v1, V1_VERIFY_GAS)
     e["MAX_TRACE_WIDTH"] = CURRENT_STARK["MAX_TRACE_WIDTH"]
     return e
 
@@ -842,6 +845,11 @@ class Checker:
                 self.same(f"{what}: public values", num(m.group(2)), e["binding"][kind] + 32)
 
     def check_ordinary(self):
+        section = " ".join(" ".join(self.section(4)).split())
+        decision = ("The current test network accepts ordinary type `0x50` reveals in versions "
+                    "`0x0001` and `0x0002`.")
+        if section.count(decision) != 1 or "A version 1 reveal is not accepted" in section:
+            self.fail("section 4: expected dual ordinary reveal acceptance")
         e = self.e
         lines = self.sub("4.1")
         m = self.find(r"The payload is " + N + r" bytes and the envelope " + N + r" bytes",
@@ -1650,10 +1658,11 @@ class Checker:
         top = self.lines[:next((i for i, line in enumerate(self.lines) if line.startswith("## ")),
                                len(self.lines))]
         rows = [line for line in top if line.startswith("|")]
-        if len(rows) != 6 or rows[0] != columns:
+        if len(rows) != 7 or rows[0] != columns:
             self.fail("expected one current size and gas table before section 1")
         for name, size, gas in (
                 ("Ordinary", "ORD_ENVELOPE_BYTES", "G_PRIV"),
+                ("Ordinary V1", "ORD_V1_ENVELOPE_BYTES", "V1_G_PRIV"),
                 ("Policy", "POLICY_ENVELOPE_BYTES", "G_POLICY"),
                 ("Action", "ACTION_ENVELOPE_BYTES", "G_ACTION"),
                 ("Data", "DATA_ENVELOPE_BYTES", "G_DATA")):
