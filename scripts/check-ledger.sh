@@ -183,6 +183,12 @@ python3 -B "$verify/project.py" > "$range/RangeTags.lean"
 cmp "$verify/RangeTags.lean" "$range/RangeTags.lean"
 python3 -B "$verify/check.py" "$range"
 
+# Compare wallet authorization and single submission with the browser path.
+consent="$work/consent"
+verify=proofs/verification/consent
+python3 -B "$verify/project.py" "$consent"
+python3 -B "$verify/check.py" "$consent"
+
 # Compare the public payment policy with the browser's own integer checks.
 witness="$work/witness"
 verify=proofs/verification/witness
