@@ -12,7 +12,9 @@ export async function verifyGuide(tag, request = fetch) {
   const config = JSON.parse(await readFile(new URL("./vercel/config.json", import.meta.url)));
   const checks = [...files.keys()].map(name => [name, name, "Mozilla/5.0"]);
   checks.push(["", "index.html", "Mozilla/5.0"], ["", "install.sh", "curl/8.0"],
-    ["", "install.sh", "Wget/1.22"], ["", "install.sh", "PowerShell/7.4"]);
+    ["", "install.sh", "Wget/1.22"], ["", "install.sh", "wget2/2.1.0"],
+    ["", "win", "PowerShell/7.4"], ["", "win", "Mozilla/5.0 PowerShell/7.4.6"],
+    ["", "win", "Mozilla/5.0 WindowsPowerShell/5.1"]);
   for (const base of origins) {
     for (const [path, name, agent] of checks) {
       const res = await request(base + "/" + path, {
@@ -22,12 +24,18 @@ export async function verifyGuide(tag, request = fetch) {
       for (const [header, value] of Object.entries(config.routes[0].headers)) {
         if (res.headers.get(header) !== value) throw new Error("unexpected " + header + " for " + name);
       }
+      if (path === "" && !res.headers.get("vary")?.toLowerCase().split(/,\s*/).includes("user-agent")) {
+        throw new Error("missing root user-agent variation");
+      }
       const retired = ["install.sh", "win", "cmd"].includes(name);
       if ((path === "" || retired) && res.headers.get("cache-control") !== "no-store") {
         throw new Error("unexpected caching of " + name);
       }
       if (retired && !/^text\/plain(?:;|$)/i.test(res.headers.get("content-type"))) {
         throw new Error("unexpected response type for " + name);
+      }
+      if (name === "index.html" && !/^text\/html(?:;|$)/i.test(res.headers.get("content-type"))) {
+        throw new Error("unexpected guide type");
       }
       const expected = files.get(name);
       let at = 0;
