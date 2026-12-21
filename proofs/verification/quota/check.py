@@ -10,7 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "BudgetRows CountRows BoundedRead SnapshotCount QuotaPolicy RestoreGate QuotaWindow ProbeLimit "
+    "BudgetRows CountRows BoundedRead SnapshotCount QuotaPolicy RestoreGate Persistence QuotaWindow ProbeLimit "
     "BudgetExamples "
 ).split()
 REQUIRED = {"Ghost.Quota." + name for name in (
@@ -21,7 +21,7 @@ REQUIRED = {"Ghost.Quota." + name for name in (
     "disabledDuringWait activeLatest initial increment boundedDebit boundedStep boundedTrace "
     "clientMap malformed fullDenies rechecks staleReservation admittedOne resetClears stableFuel "
     "unlimited uniqueProbe measuredCounts measuredRoom measuredAnchors maxBudget smallestBudget "
-    "fullRange "
+    "fullRange stopWindow stopBound importCoverage "
 ).split()}
 
 
@@ -69,7 +69,15 @@ def main(work):
         "import BudgetExamples\nopen Ghost.Quota\n"
         "example : anchor 19 = 20 := by decide\n")
     bridge["must_reject"](bad, "Anchor.lean", "a future anchor")
-    print(f"Checked {len(seen)} bounded restore admission results.")
+    (bad / "Import.lean").write_text(
+        "import Persistence\nopen Ghost.Quota\n"
+        "example : 40 ∉ stopHeights false true 59 := by decide\n")
+    bridge["must_reject"](bad, "Import.lean", "omitting the anchor during offline import")
+    (bad / "Past.lean").write_text(
+        "import Persistence\nopen Ghost.Quota\n"
+        "example : 39 ∈ stopHeights true true 59 := by decide\n")
+    bridge["must_reject"](bad, "Past.lean", "writing outside the current restore interval")
+    print(f"Checked {len(seen)} bounded restore results.")
 
 
 if __name__ == "__main__":

@@ -27,6 +27,14 @@ the canonical header and history head are separate.
   state, one exclusive section for queries and updates, and at most eight
   workers per pool. Reaching the current 20-block anchor from the head
   takes at most 19 parent steps given connected consecutive headers.
+- [Persistence](Persistence.lean) checks which states the hash database
+  attempts to persist on clean shutdown. With an attached history or all
+  four lookup fields, the extra loop visits the anchor through the head
+  exactly once each, at most 20 heights. The index and block number fit
+  in unsigned 64-bit words even at the last possible height. The modeled
+  import covers the anchor and every later lookup state if commits succeed
+  and the same headers are canonical on restart. This does not repair a
+  missing state, guarantee a disk write, or enable the restore service.
 - [QuotaWindow](QuotaWindow.lean) checks the shared request count and
   validated client map for arbitrary interleavings of locked transitions.
   Reservations alone leave both unchanged. A validated request from an
@@ -44,8 +52,12 @@ and record fetch counts against those observations. The real loop runs
 against virtual storage for four kinds, eleven boundaries, six heights and
 missing or later records where representable. No large database is needed.
 Go tests also cover read failures, budget edges, concurrent admission and
-a restart. [The checker](check.py) requires each theorem, checks the reported
-axioms and rejects seven deliberately false claims.
+a restart. The offline path in `cmd/geth/chaincmd.go` uses `MakeChain`
+without attaching a tree history. On the selected node the tests close
+such a chain at heights 40, 59 and 178. They reopen it, check the state
+roots and serve the snapshot and ordered tail with canonical lookup
+digests. [The checker](check.py) requires each theorem, checks the
+reported axioms and rejects nine deliberately false claims.
 
 The source mapping is reviewed manually. These are proofs about the modeled
 operations, with comparisons to running Go code. They assume the database,
