@@ -37,6 +37,7 @@ test("both origins must serve the guide, all its assets and refusals with their 
   assert.deepEqual(origins, ["https://get.specter.cash", "https://get.ghostcoin.com"]);
   const count = await verify(() => {});
   assert.equal(count, calls.length);
+  assert.equal(count, 30);
   for (const origin of origins) {
     const responses = calls.filter(([site]) => site === origin);
     assert.equal(responses.length, files.size + 4);
