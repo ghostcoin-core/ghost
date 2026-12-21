@@ -639,6 +639,62 @@ fn key_block_not_on_its_own_branch_is_refused() {
     assert!(chain.cache_count() <= MAX_CACHES);
 }
 
+/// Replay the table shared with Lean through the real map, reorganization
+/// and confirmation methods. Use only synthetic locally saved headers.
+#[test]
+fn retained_confirmations_across_both_replacements() {
+    let table = include_str!("../../proofs/verification/best/branches.txt");
+    for start in [1000u64, 5_256_000, (1 << 32) + 333] {
+        let (pin, trusted) = pinned(start, 10_800);
+        let now = pin.timestamp + 100_000;
+        let mut chain = HeaderChain::from_pinned(trusted, TEST_CHAIN).unwrap();
+        let mut held = vec![pin];
+        let mut parents = vec![0usize];
+        let mut work = vec![0];
+        for line in table.lines().filter(|s| !s.starts_with('#')) {
+            let row: Vec<u64> = line.split_whitespace().map(|s| s.parse().unwrap()).collect();
+            let [id, parent, seconds, difficulty, offset, total, removed, added, best] = row[..] else {
+                panic!("invalid branch row");
+            };
+            assert_eq!(id as usize, held.len());
+            let head = Draft { difficulty, branch: id as u8, ..held[parent as usize].child(seconds) };
+            let expected = match (removed, added) {
+                (0, 0) => Added::SideBranch,
+                (0, 1) => Added::Extended,
+                _ => Added::Reorganised { removed, added },
+            };
+            assert_eq!(head.number, start + offset);
+            assert_eq!(chain.add_saved_header(&head.rlp(), now), Ok(expected));
+            assert_eq!(chain.total_work(&head.hash()), Some(U256::from(start + 1 + total)));
+            held.push(head);
+            parents.push(parent as usize);
+            work.push(total);
+            let winner = best as usize;
+            let mut at = winner;
+            let mut counts = vec![None; held.len()];
+            let mut count = 1u64;
+            loop {
+                counts[at] = Some(count);
+                assert_eq!(chain.best_hash_at(held[at].number), Some(held[at].hash()));
+                if at == 0 {
+                    break;
+                }
+                at = parents[at];
+                count += 1;
+            }
+            assert_eq!(chain.best_height(), held[winner].number);
+            assert_eq!(chain.best_total_work(), U256::from(start + 1 + work[winner]));
+            assert_eq!(chain.best_hash_at(start - 1), None);
+            assert_eq!(chain.best_hash_at(held[winner].number + 1), None);
+            for (h, depth) in held.iter().zip(counts) {
+                assert!(chain.contains(&h.hash()));
+                assert_eq!(chain.confirmations(&h.hash()), depth);
+            }
+        }
+        assert_eq!(held.len(), 13);
+    }
+}
+
 #[test]
 fn shorter_heavier_branch_replaces_exactly_the_indexed_suffix() {
     // The pin is three half-lives early. The fast child has work eight,

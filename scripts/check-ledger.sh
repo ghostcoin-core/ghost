@@ -165,3 +165,12 @@ for test in RecordHeaderArithmetic ASERTVectors ASERTAnchorConstants ASERTHeight
 done
 python3 -B "$verify/project.py" "$node" "$clock"
 python3 -B "$verify/check.py" "$clock"
+
+# The branch model uses the checked arithmetic above and the Rust test table.
+best="$work/best"
+verify=proofs/verification/best
+mkdir "$best"
+cp "$clock"/*.olean "$best/"
+python3 -B "$verify/project.py" > "$best/Replacements.lean"
+cmp "$verify/Replacements.lean" "$best/Replacements.lean"
+python3 -B "$verify/check.py" "$best"
