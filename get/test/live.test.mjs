@@ -23,12 +23,15 @@ test("both origins must serve the guide, all its assets and refusals with their 
   function verify(mutate) {
     return verifyGuide(tag, async (target, options) => {
       const url = new URL(target);
-      const name = url.pathname.slice(1) || (options.headers["User-Agent"] === "Mozilla/5.0" ? "index.html" : "install.sh");
+      const agent = options.headers["User-Agent"];
+      const name = url.pathname.slice(1) ||
+        (agent.includes("PowerShell") ? "win" : agent === "Mozilla/5.0" ? "index.html" : "install.sh");
       assert.equal(options.redirect, "error");
       assert.equal(options.cache, "no-store");
       assert.equal(url.protocol, "https:");
       calls.push([url.origin, url.pathname, name]);
-      const headers = { ...JSON.parse(config).routes[0].headers, "Content-Type": "text/plain", "Cache-Control": "no-store" };
+      const headers = { ...JSON.parse(config).routes[0].headers, "Content-Type": name === "index.html" ? "text/html" : "text/plain",
+        "Vary": "User-Agent", "Cache-Control": "no-store" };
       const input = { headers, bytes: files.get(name), status: 200 };
       if (url.origin === origins[1]) mutate(input, url.pathname, name);
       return new Response(input.bytes, { headers: input.headers, status: input.status });
@@ -37,13 +40,23 @@ test("both origins must serve the guide, all its assets and refusals with their 
   assert.deepEqual(origins, ["https://get.specter.cash", "https://get.ghostcoin.com"]);
   const count = await verify(() => {});
   assert.equal(count, calls.length);
-  assert.equal(count, 30);
+  assert.equal(count, 36);
+  const service = readFileSync(new URL("../scripts/redeploy.sh", import.meta.url), "utf8");
+  assert.ok(service.includes(`verified $1 ${count} responses from both production origins`));
   for (const origin of origins) {
     const responses = calls.filter(([site]) => site === origin);
-    assert.equal(responses.length, files.size + 4);
+    assert.equal(responses.length, files.size + 7);
     assert.equal(responses.filter(([, p, name]) => p === "/" && name === "install.sh").length, 3);
+    assert.equal(responses.filter(([, p, name]) => p === "/" && name === "win").length, 3);
     for (const name of files.keys()) assert.ok(responses.some(([, p]) => p === "/" + name));
   }
+  await assert.rejects(verify((input, path) => { if (path === "/") input.headers.Vary = "Accept"; }), /variation/);
+  await assert.rejects(verify((input, path, name) => {
+    if (path === "/" && name === "win") {
+      input.headers["Content-Type"] = "text/html";
+      input.bytes = files.get("index.html");
+    }
+  }), /response type/);
   await assert.rejects(verifyGuide("unreviewed"), /reviewed version/);
   await assert.rejects(verify((input, path) => { if (path === "/cmd") input.status = 302; }), /status/);
   await assert.rejects(verify((input, path) => { if (path === "/win") input.headers["Content-Type"] = "text/html"; }), /response type/);

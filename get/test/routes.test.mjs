@@ -30,7 +30,9 @@ function serve(dist, path, userAgent) {
     const matches = has.every((h) => {
       assert.equal(h.type, "header");
       const value = reqHeaders[h.key.toLowerCase()];
-      return value !== undefined && new RegExp(h.value).test(value);
+      // A provider can anchor a header matcher at both ends.
+      // A missing group or trailing wildcard loses versioned agents.
+      return value !== undefined && new RegExp(`^${h.value}$`).test(value);
     });
     if (!matches) continue;
     for (const [k, v] of Object.entries(route.headers ?? {})) headers[k.toLowerCase()] = v;
@@ -48,6 +50,7 @@ const AGENTS = {
   curl: "curl/8.7.1",
   wget: "Wget/1.24.5",
   wget2: "wget2/2.1.0",
+  simple: "PowerShell/7.4",
   powershell: "Mozilla/5.0 (Windows NT 10.0; Microsoft Windows 10.0.22631; en-US) PowerShell/7.4.6",
   windowsPowershell: "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) WindowsPowerShell/5.1.22621.4391",
   chrome: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
@@ -87,11 +90,19 @@ test("config.json is a version 3 Build Output config whose first route sets head
   assert.deepEqual(config.routes.at(-1), { handle: "filesystem" });
 });
 
-for (const name of ["curl", "wget", "wget2", "powershell", "windowsPowershell"]) {
+for (const name of ["curl", "wget", "wget2"]) {
   test(`${name} at / gets only the refusal as plain text`, () => {
     const res = serve(full.out, "/", AGENTS[name]);
     assert.equal(res.file, "install.sh");
     assertScript(res, refusal("v1.2.3"));
+  });
+}
+
+for (const name of ["simple", "powershell", "windowsPowershell"]) {
+  test(`${name} at / receives the PowerShell refusal`, () => {
+    const res = serve(full.out, "/", AGENTS[name]);
+    assert.equal(res.file, "win");
+    assertScript(res, WIN_STUB);
   });
 }
 
@@ -139,7 +150,7 @@ test("every script is typed as plain text in the overrides and on its route", ()
     assert.equal(config.overrides[file].contentType, PLAIN, file);
   }
   for (const route of config.routes.filter((r) => r.dest)) {
-    assert.equal(route.dest, "/install.sh", "the only rewrite is / to install.sh");
+    assert.ok(["/install.sh", "/win"].includes(route.dest));
     assert.equal(route.src, "/");
     assert.equal(route.headers["Content-Type"], PLAIN);
     assert.equal(route.headers["Cache-Control"], "no-store");

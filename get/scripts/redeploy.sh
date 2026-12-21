@@ -248,8 +248,8 @@ verify_live() {
   local receipt
   require_checker "$1"
   receipt=$(node "$TRUSTED_GET_DIR/check-guide.mjs" live "$1") || return 1
-  # Eleven static files and four root responses per origin.
-  [[ $receipt == "verified $1 30 responses from both production origins" ]]
+  # Eleven static files and seven root responses per origin.
+  [[ $receipt == "verified $1 36 responses from both production origins" ]]
 }
 
 verify_provenance() {

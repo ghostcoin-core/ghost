@@ -85,7 +85,7 @@ set -euo pipefail
 [[ "$1" == */check-guide.mjs && "$2" == live && "$3" == "$STUB_LIVE_TAG" ]] || exit 99
 [[ -z "\${VERCEL_TOKEN:-}" && -z "\${VERCEL_TOKEN_FILE:-}" ]] || exit 98
 if [[ "\${STUB_QUIET:-0}" != 1 ]]; then
-  echo "verified $3 \${STUB_COUNT:-30} responses from both production origins"
+  echo "verified $3 \${STUB_COUNT:-36} responses from both production origins"
 fi
 exit "\${STUB_LIVE_STATUS:-0}"
 `,
@@ -461,7 +461,7 @@ test("polling cannot be disabled to skip both origin checks", t => {
 
 test("an empty or partial live check cannot authorize a receipt", t => {
   const sb = makeSandbox(t);
-  for (const failure of [{ STUB_QUIET: "1" }, { STUB_COUNT: "15" }, { STUB_COUNT: "29" }]) {
+  for (const failure of [{ STUB_QUIET: "1" }, { STUB_COUNT: "18" }, { STUB_COUNT: "30" }, { STUB_COUNT: "35" }]) {
     const result = sb.run(["--check"], failure);
     assert.equal(result.status, 1);
     assert.match(result.stdout, /guide or response header differs/);
@@ -517,7 +517,7 @@ if [[ "$1" == */build.mjs ]]; then
 elif [[ "$2" == manifest ]]; then
   if [[ "$STUB_STEP" == manifest ]]; then echo changed; else echo inventory; fi
 elif [[ "$2" == live && "$STUB_STEP" == complete ]]; then
-  echo "verified $3 30 responses from both production origins"
+  echo "verified $3 36 responses from both production origins"
 else
   exit 1
 fi

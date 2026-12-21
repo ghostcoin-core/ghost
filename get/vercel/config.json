@@ -33,10 +33,25 @@
         {
           "type": "header",
           "key": "user-agent",
-          "value": "^(curl|[Ww]get2?)/|PowerShell/"
+          "value": "^(curl|[Ww]get2?)/.*$"
         }
       ],
       "dest": "/install.sh",
+      "headers": {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store"
+      }
+    },
+    {
+      "src": "/",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": "^.*[Pp]ower[Ss]hell/.*$"
+        }
+      ],
+      "dest": "/win",
       "headers": {
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-store"

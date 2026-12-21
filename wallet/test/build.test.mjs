@@ -11,6 +11,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 
 import { repoDir, wasmPath } from "./fakes.mjs";
 
@@ -162,7 +163,46 @@ test("nothing in the release reaches the network, evaluates text, or stores a se
   // The only addresses in the code are the configured web app origins.
   for (const path of files(first).filter((f) => f.endsWith(".mjs") && f !== "wallet/src/ghost-wasm.mjs")) {
     const urls = text(path).match(/https?:\/\/[^\s"'`)]+/g) ?? [];
-    if (path === "wallet/src/config.mjs") assert.ok(urls.length > 0);
+    if (path === "wallet/src/config.mjs") assert.deepEqual(urls, ["https://app.specter.cash"]);
     else assert.deepEqual(urls, [], path);
   }
+});
+
+test("the shipped wallet answers only its opener on the production origin", async (t) => {
+  const trusted = "https://app.specter.cash";
+  const sent = [];
+  let receive;
+  const opener = { postMessage: (data, origin) => sent.push({ data, origin }) };
+  const popup = {
+    opener,
+    addEventListener(type, listener) {
+      if (type === "message") receive = listener;
+    },
+  };
+  for (const [name, value] of Object.entries({
+    window: popup, document: { title: "Wallet", getElementById: () => ({}) }, indexedDB: {},
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else delete globalThis[name];
+    });
+  }
+
+  await import(pathToFileURL(join(first, "wallet/src/main.mjs")));
+  assert.deepEqual(sent, [{ data: { ready: true }, origin: trusted }]);
+  // Use a refused request as a receipt. It exercises routing without
+  // connecting an account, entering a credential or signing anything.
+  const data = { id: 5, method: "unknown" };
+  for (const origin of ["null", "http://app.specter.cash", "https://preview.example", trusted + ":8443", trusted + ".example"]) {
+    receive({ data, origin, source: opener });
+  }
+  receive({ data, origin: trusted, source: { ...opener } });
+  receive({ data: { ...data, id: 6 }, origin: trusted, source: opener });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sent.length, 2);
+  assert.equal(sent[1].origin, trusted);
+  assert.equal(sent[1].data.id, 6);
+  assert.ok(sent[1].data.error);
 });
