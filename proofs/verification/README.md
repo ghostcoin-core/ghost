@@ -62,6 +62,10 @@ recent work and the two public block sources to the selected branch.
 
 ## What an ordinary coin reveal can pay
 
+The [exact range proof](amounts/README.md) also checks the reverse direction.
+Every balanced split within the 96-bit bound has a witness to the
+projected amount constraints, including the carry and byte conditions.
+
 The amount rules in an ordinary v2 reveal conserve value. For every trace
 satisfying the checked arithmetic conditions, the following equality holds
 over ordinary nonnegative integers, in wei.
