@@ -336,6 +336,11 @@ These are execution examples, separate from the Lean theorems.
    It relies on the review of the pinned statements, Go syntax tools,
    translation code and Lean kernel.
 
+[Storage preservation](writes/README.md) checks how tree records,
+totals, escrow, nested calls and the key registries affect a watched
+marker. It separates ordinary account writes from metadata on a shared
+account and makes the remaining physical separation premise explicit.
+
 ### What the marker proof assumes
 
 The storage read must see preceding transactions on the selected branch.
