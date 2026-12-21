@@ -409,6 +409,11 @@ def main(work, node, library):
         output = run([*LEAN, "-o", f"{name}.olean", path.name], work, LEAN_PATH=str(work))
         seen.update(check_axioms(output, name))
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
+    links = work / "links"
+    links.mkdir()
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, links / obj.name)
+    run([sys.executable, "-B", HERE / "links/check.py", links], work)
     field = [work / "FieldLaw.olean"]
     check_table(work, current, pinned, "bits", "BitEquations.lean", field)
     check_table(work, current, pinned, "hint", "HintEquations.lean", field)
