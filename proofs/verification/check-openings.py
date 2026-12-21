@@ -414,6 +414,7 @@ def main(work, node, library):
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, links / obj.name)
     run([sys.executable, "-B", HERE / "links/check.py", links], work)
+    check_table(work, current, pinned, "gaps", "BorrowRows.lean", links.glob("*.olean"))
     field = [work / "FieldLaw.olean"]
     arithmetic = [work / (name + ".olean") for name in ("FieldLaw", "RevealEquations", "Conservation")]
     check_table(work, current, pinned, "amounts", "FixedAmounts.lean", arithmetic)

@@ -713,6 +713,65 @@ mod samples {
     include!("project-cases.rs");
 }
 
+// One step for each possible byte pair with either borrow in, followed by
+// full big-endian vectors so that Lean also checks position and propagation.
+fn record_subtractions(path: &std::path::Path) {
+    use crate::air::subtract;
+    for a in 0..=u8::MAX {
+        for b in 0..=u8::MAX {
+            for incoming in [0u8, 1] {
+                let mut left = [0; 32];
+                let mut right = [0; 32];
+                left[30] = a;
+                right[30] = b;
+                right[31] = incoming;
+                let (diff, flags) = subtract(&left, &right);
+                let lhs = u16::from(a);
+                let rhs = u16::from(b) + u16::from(incoming);
+                assert_eq!(flags[31], incoming == 1);
+                assert_eq!(flags[30], lhs < rhs);
+                assert_eq!(u16::from(diff[30]) + rhs, lhs + 256 * u16::from(flags[30]));
+            }
+        }
+    }
+
+    let hex = |v: [u8; 32]| v.iter().map(|x| format!("{x:02x}")).collect::<String>();
+    let mut rows = String::from(
+        "-- Generated with the statement witness builder.\nnamespace Ghost.Borrow\n\n\
+         abbrev Sample := Nat × Nat × Nat × Nat\n",
+    );
+    let zero = [0u8; 32];
+    let full = [u8::MAX; 32];
+    let mut cases = vec![(zero, zero), (full, full), (zero, full), (full, zero)];
+    for i in 0..32 {
+        let mut unit = zero;
+        unit[i] = 1;
+        cases.push((zero, unit));
+    }
+    for i in [1, 7, 15, 31] {
+        let a = core::array::from_fn(|j| if j < i { 0 } else { u8::MAX });
+        let mut b = zero;
+        b[i - 1] = 1;
+        cases.extend([(a, b), (b, a)]);
+    }
+    for (id, (a, b)) in cases.into_iter().enumerate() {
+        let (diff, flags) = subtract(&a, &b);
+        let mask = flags
+            .into_iter()
+            .fold(0u32, |m, bit| 2 * m + u32::from(bit));
+        writeln!(
+            rows,
+            "\ndef sample{id} : Sample :=\n  (0x{},\n   0x{},\n   0x{}, 0x{mask:08x})",
+            hex(a),
+            hex(b),
+            hex(diff)
+        )
+        .unwrap();
+    }
+    rows.push_str("\nend Ghost.Borrow\n");
+    std::fs::write(path, rows).unwrap();
+}
+
 #[test]
 fn project_openings() {
     let cols: Vec<_> = (0..NUM_KECCAK_COLS).collect();
@@ -767,4 +826,5 @@ fn project_openings() {
         std::path::PathBuf::from(std::env::var_os("GHOST_PROJECTION").expect("output filename"));
     std::fs::write(&path, text).unwrap();
     samples::write(&path.with_file_name("SampleValues.lean"), columns);
+    record_subtractions(&path.with_file_name("BorrowRows.lean"));
 }

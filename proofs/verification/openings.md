@@ -103,6 +103,26 @@ covers every record in strict key order and closes at the sentinel.
 The opening check validates the model and the saved coin and data rows.
 The ledger check regenerates those rows from the selected node.
 
+### Can two witnesses disagree about the same gap?
+
+For a positive 256-bit marker and an index constructed by the modeled
+history, [the gap theorem](gaps/UniqueNeighbor.lean) proves that an unused
+marker has exactly one possible predecessor and one set of interval
+witness bytes and flags. A used marker has none. A zero successor is
+the end of the list. Equality with either nonzero endpoint fails.
+
+[The column proof](gaps/ByteSubtract.lean) derives the borrow propagation
+in both directions. [The interval proof](gaps/OpenGap.lean) constructs
+the witness and forces every accepted column to agree with it. The check
+calls each Rust library's subtraction function with all 131,072 single
+byte inputs including the incoming borrow. Lean also compares the result
+and every borrow bit for [44 full pairs](gaps/BorrowRows.lean).
+
+The uniqueness claim covers the two differences, their borrow bits and
+the end flag. It assumes the right authenticated index and the projected
+row equations. It does not imply uniqueness of an entire proof, verify a
+hash, or prove correspondence of every compiled Rust execution.
+
 ## What changes hands
 
 | Question | Checked result | Additional premise |
