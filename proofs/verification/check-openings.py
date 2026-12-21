@@ -164,6 +164,7 @@ def rust(work, node, lib, mode):
                  "variant_check::amount_profiles",
                  "opening_check::rule_check::rule_profile",
                  "opening_check::frame_check::public_frames",
+                 "hint_check::hint_equations",
                  "opening_check::project_openings"):
         require(out.splitlines().count(f"test air::amount_check::{test} ... ok") == 1,
                 f"{mode} did not execute {test}")
@@ -404,6 +405,15 @@ def main(work, node, library):
     shutil.copyfile(equations, bits / equations.name)
     run([sys.executable, "-B", HERE / "bits/check.py", bits], work)
     amount_drift(work)
+    hint = work / "hint"
+    hint.mkdir()
+    shutil.copyfile(work / "FieldLaw.olean", hint / "FieldLaw.olean")
+    for path in (current, pinned):
+        equations = path.with_name("HintEquations.lean")
+        require(equations.read_bytes() == (HERE / "hint" / equations.name).read_bytes(),
+                f"Hint equations changed in {path.parent.name}")
+    shutil.copyfile(equations, hint / equations.name)
+    run([sys.executable, "-B", HERE / "hint/check.py", hint], work)
     rule_drift(work)
     frame_drift(work)
     drift(work)

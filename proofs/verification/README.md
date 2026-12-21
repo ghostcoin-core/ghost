@@ -1,5 +1,8 @@
 # Ordinary reveal checks
 
+The [signature hint proof](hint/README.md) checks the signed rounding
+and bit packing used for public transaction signatures.
+
 For policy reveals, the [escrow ledger proof](policy/README.md) covers
 the locked amount, cancellations, payments, action debits, forfeiture
 and storage across reloads.
