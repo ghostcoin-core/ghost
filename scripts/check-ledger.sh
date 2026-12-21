@@ -138,6 +138,14 @@ python3 -B "$verify/project.py" "$node" "$quotes"
 cp "$bundle"/{Schedule,Window,Fees,Match}.olean "$quotes/"
 python3 -B "$verify/check.py" "$quotes"
 
+# One retained history shares the ordinary, bundle and policy checks.
+mixed="$work/mixed"
+verify=proofs/verification/mixed
+python3 -B "$verify/project.py" "$node" "$mixed"
+cp "$work"/{Slot,Projected,Invariant,Transition,History,Storage,Action}.olean "$mixed/"
+cp "$bundle"/{Schedule,Reserve,Window,Fees,Match,Outcomes,Scan,Decision}.olean "$mixed/"
+python3 -B "$verify/check.py" "$mixed"
+
 # Execute the frozen Guard against the checked escrow transitions.
 verify=proofs/verification/guard
 mkdir "$work/guard"

@@ -276,6 +276,11 @@ a preexisting marker and a second use after any winning prefix.
 a fresh nonzero marker actually works when all other checks succeed.
 `separateAccounts` checks independence of the two kinds.
 
+[Mixed histories](mixed/README.md) combine ordinary coin and policy
+reveals with applied bundle entries. The two data purposes share their
+own limit. A retained policy action can consume a nonce even if the
+contract call fails.
+
 ### Reproduce the marker proof
 
 Use Lean 4.24.0, Go, Python 3 and Git. From the repository
