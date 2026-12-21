@@ -74,6 +74,50 @@ repeated change no charge covering that adjusted bound fits the
 original call. These are break-even costs. The test does not select
 a new price or establish the marginal cost of those writes.
 
+## Keeping existing approvals usable
+
+The [storage check](storage_test.go) measures 2,200 for each of those
+repeated writes when the native debit leaves the word cold. The 240,000
+case cannot cover that cost. Counting the entire call data and allowing a
+cold balance reread and account access raises the complete return
+comparison to 258,842. This assumes the same backing and positive opening
+time as above. It is a comparison with storage, log and deposit gas.
+It does not measure total execution time.
+
+A separate [approval check](authorization_test.go) signs complete and
+partial returns once. Both work with the current 31,000 charge. A trial
+260,000 charge for ordinary returns leaves the same signed limits too
+small. The test policy returns normally even if its inner call fails.
+The check inspects the escrow balances, new commitment and logs as well
+as the outer receipt. Increasing the ordinary charge alone would break
+these approvals.
+
+[An alternative](Refunds.lean) leaves both the signed amount and the
+sender's actual refund unchanged. For each account transaction, count
+every fully charged return, including work later reverted. Subtract
+31,000 per return from gross gas to get the other work. Reserve 260,000
+per return plus that other work, less the smaller of the actual refund
+and one fifth of the other work. Under that refund rule the additional
+space compared with the net receipt is between 229,000 and 235,200 per
+return. Transactions without such calls keep their existing net weight.
+
+[Policy actions](Capacity.lean) have a separate allowance of 25,238,536.
+This covers the original action gas, a larger debit reserve and up to
+eight fully charged inner returns. Do not count those inner returns again
+as ordinary calls. A 30 million budget then allows at most 115 returns
+including inner calls, or 26 alongside one action. A single account
+transaction with gas limit below 3,596,000 fits by itself under the
+stated assumptions. A limit below 589,000 fits alongside one action.
+These sufficient bounds say nothing about expiry, ordering or fee
+eligibility. Larger transactions require an actual work count and may
+not fit at all.
+
+The [refund test](refund_test.go) uses the node's refund step with
+controlled counter values. It checks the credit to the payer and the
+gas pool and compares the capacity calculation with Lean. These checks
+do not install a block selection rule, change transaction fees or
+establish compatibility for every policy.
+
 ## How the check works
 
 Run `bash scripts/check-ledger.sh`. The [VM test](record_test.go)
@@ -92,7 +136,7 @@ necessary and sufficient starting budget and exact conservation of gas,
 including gas returned by the child. The [forwarding calculation](Forward.lean)
 checks the one-sixty-fourth rule and 64-bit limits.
 
-This concerns gas inside the call. It assumes the measured instruction
+The trace check concerns gas inside the call. It assumes the measured instruction
 prices, memory expansion, access pattern, successful state transitions
 and the same control flow. It does not verify the VM itself or the
 transaction's total fees. A different runtime or gas schedule requires

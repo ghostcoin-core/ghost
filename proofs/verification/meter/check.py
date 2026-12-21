@@ -10,14 +10,14 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "NativeCosts Resources Forward CostTrace ActualCalls MaxRate Reserve AccessRates Capacity "
+    "NativeCosts Resources Forward CostTrace ActualCalls MaxRate Reserve AccessRates Capacity Refunds"
 ).split()
 REQUIRED = {"Ghost.Meter." + name for name in (
     "exactCap exactCall ceiling maximum oneMore tight least monotone afterRefund noWrap retained "
     "lowerBound sufficient exactRun unique refund minimum joinExpense joinNeed actualCancel "
     "actualRelease splitCosts totals fitsClose unspent cancelRate payRate anyRecommit anyRelease "
     "actual startingGas components candidate lastRate priceRange returnBound trialTrace trialBudget blockBound debitWindow minimumDebit repeatedWrites originalAllowance "
-    "debitBound storageComparison actionCapacity blockCapacity "
+    "debitBound storageComparison actionCapacity blockCapacity reserveAfterRefund reservedBlock signedRoom"
 ).split()}
 
 
@@ -33,6 +33,10 @@ def main(work):
                      LEAN_PATH=str(work))
         seen.update(bridge["check_axioms"](output, name))
     require(REQUIRED == seen, f"Changed kernel results {sorted(REQUIRED ^ seen)}")
+    rows = work / "RefundRows.lean"
+    guards = [line for line in rows.read_text().splitlines() if line.startswith("#guard reserved ")]
+    require(len(guards) == len(set(guards)) == 64, "Missing or duplicate refund observations")
+    run([*bridge["LEAN"], rows.name], work, LEAN_PATH=str(work))
     bad = work / "negative"
     bad.mkdir()
     for obj in work.glob("*.olean"):
@@ -70,6 +74,10 @@ def main(work):
         "example : limit allowance (expense beforePay) = 242489 := by decide\n")
     bridge["must_reject"](bad, "Transfer.lean", "confusing the two successful paths")
     for name, statement, reason in (
+        ("Reduced", "reserved 31000 6200 1 = 253800", "applying a refund to the full return budget"),
+        ("Unrelated", "reserved 62000 6200 1 = 291000", "ignoring the refund on unrelated execution"),
+        ("ActionRoom", "reserved (19 * recommit) 0 19 + actionReserve ≤ blockLimit",
+         "reserving nineteen ordinary returns alongside an action"),
         ("AsWarm", "coldRepeat = warmRepeat", "assuming a native debit warms the access list"),
         ("Creation", "firstDebitWord = changeGas", "overlooking a first debit into an empty word"),
         ("MissingReserve", "actionReserve + 5000000 ≤ blockLimit",
@@ -85,7 +93,7 @@ def main(work):
     ):
         test = name + ".lean"
         (bad / test).write_text(
-            "import Capacity\nopen Ghost.Meter\n"
+            "import Refunds\nopen Ghost.Meter\n"
             f"example : {statement} := by decide\n")
         bridge["must_reject"](bad, test, reason)
     print(f"Checked {len(seen)} Guard gas results.")

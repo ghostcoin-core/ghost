@@ -10,6 +10,12 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PINS = {
+    "core/gaspool.go": "85e39bf8101ab523d9c65845ffd11e2c74cab7ccddf03c70472243f0191e38d6",
+    "core/chain_makers.go": "67c960bcacd274d6a705b92af779a50800dfad3359237950a6702c6bce3ed226",
+    "core/ghostpriv/account_helper_test.go": "249df369eb2032ef781468503061b309b88bbf97cd452ada621a9c112d27adf0",
+    "core/ghostpriv/escrow_block_test.go": "e82923ea74617ab534e6d8852944987e213cb1863f7442d7e1489c66140276c0",
+    "core/ghostpriv/helpers_test.go": "d54d1113cf015fd5cf8cd31db8ecbf03d8aa29529ec696b6f7a24b037b8fbd61",
+    "core/ghostpriv/policy_action_test.go": "2f484dfa252927943aa35830801369dcfd45b175354b054108adaac5b260d18f",
     "core/vm/operations_acl.go": "73c8c8012af563845332169536aec08f3375b6be3048d888e754854508a44faa",
     "core/vm/frozen_policy_test.go": "feacd9438ebe26110c77f262a7c8a90382e7db7897513703d707c8a737ebe388",
     "core/vm/escrow_natives_test.go": "abcfc633bd64945e0063c7d82180dd338d850e427c661da8b70817d4a3f32a1c",
@@ -51,7 +57,9 @@ def project(node, work):
     vm = node / "core/vm"
     test = vm / "meter_record_test.go"
     storage = vm / "guard_charge_test.go"
-    if test.exists() or storage.exists():
+    refund = node / "core" / "meter_refund_test.go"
+    signed = node / "core" / "ghostpriv" / "meter_authorization_test.go"
+    if any(p.exists() for p in (test, storage, refund, signed)):
         raise SystemExit("Guard meter overlay already present")
     original = vm / "escrow_natives.go"
     text = original.read_text()
@@ -59,9 +67,11 @@ def project(node, work):
     if text.count(current) != 1:
         raise SystemExit("Expected the current escrow charge")
     overlay = work / "overlay.json"
+    approvals = [work / name for name in ("complete", "partial")]
     for charge in (31_000, 238_256, 240_000, 242_489, 253_000, 260_000):
         meter = work / "NativeCosts.lean"
         tests = ["GuardMeterBound", "ReturnNativeGas"]
+        packages = ["./core/vm"]
         files = {str(test): str(HERE / "record_test.go")}
         if charge == 31_000:
             tests.extend(("GuardMeterRows", "GuardStoragePricing"))
@@ -95,17 +105,32 @@ def project(node, work):
                 copy = work / source.name
                 copy.write_text(code.replace(old, new))
                 files[str(source)] = str(copy)
+        if charge == 31_000:
+            files[str(refund)] = str(HERE / "refund_test.go")
+            packages.append("./core")
+            tests.append("ReturnRefund")
+        if charge in (31_000, 260_000):
+            files[str(signed)] = str(HERE / "authorization_test.go")
+            packages.append("./core/ghostpriv")
+            tests.append("SignedReturnBudget")
         overlay.write_text(json.dumps({"Replace": files}))
         data = subprocess.check_output(
             ["go", "test", "-mod=readonly", "-count=1", "-v", "-overlay", str(overlay),
-             "-run", "^Test(" + "|".join(tests) + ")$", "./core/vm"], cwd=node, text=True,
+             "-run", "^Test(" + "|".join(tests) + ")$", *packages], cwd=node, text=True,
             env=dict(os.environ, GHOST_GUARD_METER=str(meter),
                      GHOST_GUARD_TRIAL=str(work / "Resources.lean"),
-                     GHOST_GUARD_STORAGE=str(work / "AccessRates.lean")))
+                     GHOST_GUARD_STORAGE=str(work / "AccessRates.lean"),
+                     GHOST_RETURN_ROWS=str(work),
+                     GHOST_RETURN_CHARGE=str(charge),
+                     GHOST_REFUND_ROWS=str(work / "RefundRows.lean")))
         print(data, end="")
         for name in tests:
             if f"--- PASS: Test{name} (" not in data:
                 raise SystemExit(f"Missing Guard result for {name}")
+        if charge == 31_000:
+            originals = [path.read_bytes() for path in approvals]
+        elif charge == 260_000 and originals != [path.read_bytes() for path in approvals]:
+            raise SystemExit("The trial changed the signed returns")
     split = (work / "SplitCosts.lean").read_text()
     normal = (work / "NativeCosts.lean").read_text()
     previous = "def recommit : Nat := 31000"
