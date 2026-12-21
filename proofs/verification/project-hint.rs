@@ -158,20 +158,20 @@ fn values() {
     assert_eq!(observed_hint(top + 1, false), None);
 }
 
-fn evaluate(expression: &Expr, main: &[F], fixed: &[F]) -> F {
+pub(super) fn evaluate(expression: &Expr, main: &[F], fixed: &[F]) -> F {
     let v = |e| evaluate(e, main, fixed);
     match expression {
         Expr::Leaf(BaseLeaf::Constant(c)) => *c,
         Expr::Leaf(BaseLeaf::Variable(x)) => match x.entry {
             BaseEntry::Main { offset: 0 } => main[x.index],
             BaseEntry::Preprocessed { offset: 0 } => fixed[x.index],
-            _ => panic!("unexpected hint cell"),
+            _ => panic!("unexpected table cell"),
         },
         Expr::Add { x, y, .. } => v(x) + v(y),
         Expr::Sub { x, y, .. } => v(x) - v(y),
         Expr::Mul { x, y, .. } => v(x) * v(y),
         Expr::Neg { x, .. } => -v(x),
-        _ => panic!("unexpected hint expression"),
+        _ => panic!("unexpected table expression"),
     }
 }
 
