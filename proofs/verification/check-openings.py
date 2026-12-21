@@ -9,7 +9,8 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 MODULES = (
-    "FieldLaw RevealEquations Conservation MarkerStep SpendOnce OpeningLayout NodeWire "
+    "FieldLaw RevealEquations Conservation AmountProfiles MappedCells MappedWords ProfileRows EmptyPolicy ProfileBalance ProfileTrail ProfileExamples "
+    "MarkerStep SpendOnce OpeningLayout NodeWire "
     "Opening Wire Retained Accounting Leaf Membership Identity Change Interval Index Holding Content Binding "
     "FrontStep FrontInvariant FrontRoot FrontPath FrontCount FrontArchive FrontHistory "
     "FrontSelect FrontRead FrontStore FrontBoundary FrontMachine "
@@ -20,6 +21,14 @@ MODULES = (
     "Deposit Origin Observed PackedRows LeafCases PathCases BoundRows DepositCases FundedCases SeriesCases FrontFunding FrontExamples"
 ).split()
 REQUIRED = {
+    *("Ghost.Variants." + t for t in (
+        "positions sourceBound canonical byteBound sameLimb constant sameBit sameOctet movePrivate "
+        "outByte feeByte sameAmount privateWord publicWords ordinaryAligned legacyAligned "
+        "policyAligned scaleAligned normalize policyByte zeroPair policyEmpty reconcile legacyMoney "
+        "ordinaryMoney scaleMoney policyMoney noHiddenChange feeBound tight residual anyMoney "
+        "wholeTrail noNewValue afterPolicy afterAllFees cannotAffordMore sampleOrdinary sampleLegacy "
+        "samplePolicy sampleScale mixedExample payWithChange "
+    ).split()),
     *("Ghost.Opening.Frontier." + t for t in (
         "retainedFunding coinAppend dataAppends "
         "pushLoopMatches rootLoopMatches atMostDepth exitsFull readsBound fixedDepth "
@@ -130,6 +139,7 @@ def rust(work, node, lib, mode):
               CARGO_PROFILE_TEST_OPT_LEVEL="0", CARGO_PROFILE_TEST_DEBUG="0",
               CARGO_PROFILE_TEST_INCREMENTAL="false")
     for test in ("ordinary_amount_constraints_match_the_checked_equations",
+                 "variant_check::amount_profiles",
                  "opening_check::project_openings"):
         require(out.splitlines().count(f"test air::amount_check::{test} ... ok") == 1,
                 f"{mode} did not execute {test}")
@@ -287,11 +297,31 @@ def frontier_drift(work):
     must_reject(bad, "Missing.lean", "a reader omitting the destination of a carry")
 
 
+def amount_drift(work):
+    bad = work / "amount-offset"
+    bad.mkdir()
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, bad / obj.name)
+    (bad / "Change.lean").write_text(
+        "import ProfileExamples\nopen Ghost Ghost.Variants\n"
+        "example : amount (hidden (sampleGrid policy) 960) = 4 := by decide\n")
+    must_reject(bad, "Change.lean", "nonzero policy change in the projected example")
+    (bad / "Offset.lean").write_text(
+        "import ProfileExamples\nopen Ghost Ghost.Variants\n"
+        "example : amount (published (samplePub policy) 163) = 3 := by decide\n")
+    must_reject(bad, "Offset.lean", "reading a policy payout at the ordinary offset")
+
+
 def main(work, node, library):
     current = rust(work, node, HERE.parent, "current")
     pinned = rust(work, node, library, "pinned")
     require(current.read_bytes() == pinned.read_bytes(), "The two proof libraries disagree")
     shutil.copyfile(pinned, work / pinned.name)
+    for path in (current, pinned):
+        extracted = path.with_name("AmountProfiles.lean")
+        require(extracted.read_bytes() == (HERE / extracted.name).read_bytes(),
+                "AmountProfiles changed in " + path.parent.name)
+    shutil.copyfile(extracted, work / extracted.name)
     samples = current.with_name("SampleValues.lean")
     require(samples.read_bytes() == pinned.with_name(samples.name).read_bytes(),
             "The examples differ between the two proof libraries")
@@ -307,6 +337,7 @@ def main(work, node, library):
         output = run([*LEAN, "-o", f"{name}.olean", path.name], work, LEAN_PATH=str(work))
         seen.update(check_axioms(output, name))
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
+    amount_drift(work)
     drift(work)
     fork_drift(work)
     recovery_drift(work)
