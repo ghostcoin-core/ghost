@@ -235,6 +235,7 @@ python3 -B "$verify/check.py" "$range"
 
 # Compare both Go encoders with the frames consumed by the opening check.
 python3 -B proofs/verification/rootwire/project.py "$node" "$work/root-frames"
+python3 -B proofs/verification/bundlelink/project.py "$node" "$work/grouped-rows"
 
 # Compare wallet authorization and single submission with the browser path.
 consent="$work/consent"
