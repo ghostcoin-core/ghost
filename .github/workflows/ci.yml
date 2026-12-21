@@ -841,7 +841,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, retry]
     env:
       SHARDS: 8
     steps:
@@ -863,14 +863,21 @@ jobs:
         run: |
           set -euo pipefail
           node --version
-          # Every test file but reveal-fast-node.test.mjs, which runs in
-          # webapp-unit-fast-node.
-          files=()
-          for f in webapp/test/*.test.mjs; do
-            [ "$f" = webapp/test/reveal-fast-node.test.mjs ] || files+=("$f")
-          done
-          # Under the job's 10 minutes, so a hung test is named rather than cut off.
-          node --test --test-timeout=540000 --test-shard="$SHARD/$SHARDS" "${files[@]}"
+          # Run the sustained retries separately to avoid delaying the
+          # checks for a moving head. Keep the original eight shares stable.
+          retry=webapp/test/flow-head-moved-retry.test.mjs
+          if [ "$SHARD" = retry ]; then
+            node --test --test-timeout=540000 "$retry"
+          else
+            files=()
+            for f in webapp/test/*.test.mjs; do
+              case "$f" in
+                webapp/test/reveal-fast-node.test.mjs|"$retry") continue ;;
+              esac
+              files+=("$f")
+            done
+            node --test --test-timeout=540000 --test-shard="$SHARD/$SHARDS" "${files[@]}"
+          fi
 
   # The Summon reveal against a stand-in that mines every 500 ms, in real
   # time: alone on its runner, as other test files proving at the same time
