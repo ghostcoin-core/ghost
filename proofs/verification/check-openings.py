@@ -458,6 +458,11 @@ def main(work, node, library):
     balance_drift(work)
     position_drift(work)
     frontier_drift(work)
+    recovered = work / "datareturn"
+    run([sys.executable, "-B", HERE / "datareturn/project.py", recovered], work)
+    for obj in (work / "rootwire").glob("*.olean"):
+        shutil.copyfile(obj, recovered / obj.name)
+    run([sys.executable, "-B", HERE / "datareturn/check.py", recovered], work)
     print("Checked the retained-use and accounting theorems against both projections.")
 
 
