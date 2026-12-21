@@ -44,9 +44,10 @@ else
   extract ghost-node "$pin" "$source_dir" \
     core/ghostpriv/testdata/rp24_constants.json \
     core/ghostpriv/{commit,escrow,ghostpriv,reveal,verifier_cgo}.go \
-    core/ghosttree/{depth_32,indexedset,lookup,markerset,pages,roots,tree}.go \
-    core/blockchain.go core/rawdb/{accessors_ghosttree,schema}.go \
-    core/types/tx_ghost_private.go params/ghost/treeaccounts.go \
+    core/ghosttree/{depth_32,indexedset,lookup,lookupdigest,markerset,pages,roots,tree}.go \
+    core/{blockchain,state_processor}.go core/rawdb/{accessors_ghosttree,schema}.go \
+    core/state/{journal,statedb,state_object}.go \
+    core/types/{tx_ghost_private,hashing,receipt,log}.go params/ghost/{treeaccounts,privaccounts}.go \
     ghostverifier/{Cargo.toml,Cargo.lock,ghost_data.h,ghost_hold.h,ghost_proofs.h,src/lib.rs}
   if "$opening"; then
     library=$(python3 -B "$verify/stage-opening.py" --revision)
@@ -61,11 +62,12 @@ cmp "$work/rp24.json" "$source_dir/core/ghostpriv/testdata/rp24_constants.json"
 
 # Require the same file digests and revision in online and offline mode.
 GO111MODULE=off GOPROXY=off GOTOOLCHAIN=local go run \
-  "$verify"/project-{spend,wire,ledger,branch}.go \
-  "$pin" "$source_dir" "$work/NodeWire.lean" "$work/RootStep.lean" > "$work/MarkerStep.lean"
+  "$verify"/project-{spend,wire,ledger,branch,journal}.go \
+  "$pin" "$source_dir" "$work/NodeWire.lean" "$work/RootStep.lean" "$work/ExecutionStep.lean" > "$work/MarkerStep.lean"
 cmp "$work/MarkerStep.lean" "$verify/MarkerStep.lean"
 cmp "$work/NodeWire.lean" "$verify/NodeWire.lean"
 cmp "$work/RootStep.lean" "$verify/RootStep.lean"
+cmp "$work/ExecutionStep.lean" "$verify/ExecutionStep.lean"
 
 if "$opening"; then
   python3 -B "$verify/check-openings.py" "$work" "$source_dir" "$library_dir"

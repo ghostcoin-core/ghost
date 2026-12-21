@@ -178,7 +178,7 @@ func projectReveal(f *ast.File) (string, string) {
 }
 
 func main() {
-	if (len(os.Args) != 4 && len(os.Args) != 5) || os.Args[1] != revision {
+	if (len(os.Args) < 4 || len(os.Args) > 6) || os.Args[1] != revision {
 		panic("review the spend projection for the selected node revision")
 	}
 	dir := os.Args[2]
@@ -189,8 +189,11 @@ func main() {
 
 	coin, data := projectReveal(reveal)
 	projectWire(dir, reveal, tree, markers, os.Args[3])
-	if len(os.Args) == 5 {
+	if len(os.Args) >= 5 {
 		projectBranch(dir, reveal, tree, os.Args[4])
+	}
+	if len(os.Args) == 6 {
+		projectJournal(dir, reveal, tree, accounts, markers, os.Args[5])
 	}
 	function(tree, "valid").exact("return k == Coin || k == Data")
 	function(tree, "MarkerAccount").exact(

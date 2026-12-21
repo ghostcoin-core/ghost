@@ -9,7 +9,8 @@ right. A holding check leaves that right in place.
 
 [The branch proof](branches.md) follows the same input through a
 replacement of the accepted history. It also bounds the reads made by
-a successful indexed root check.
+a successful indexed root check. The [journal proof](journal.md)
+follows errors, nested rollback, retained uses and their receipts.
 
 ## Run the check
 
@@ -140,11 +141,11 @@ bash build/check-verifier-fixtures.sh holding
   equations. Hash evaluations, security of the primitives and proof
   system soundness are outside this check.
 - The selected branch must include each modeled success, with the
-  correct inputs and effects. A refusal or rollback must retain no
-  provisional state or receipt. Other writes must preserve a nonzero
-  target slot. Physical storage isolation, atomic database writes,
-  truthful history and correct execution of the compiled program are
-  implementation assumptions.
+  correct inputs and effects. The [journal proof](journal.md) derives
+  rollback and marker persistence for its checked ordinary call model.
+  Other paths must preserve the watched keys. Physical key isolation,
+  coherent reads, atomic persistence, truthful history and correct
+  execution of the compiled program remain assumptions.
 - The caller authenticates the chain and relevant roots. A holding
   verified against an old root says nothing about current availability.
   The pinned node checks the proof only. Challenge issuance, single use

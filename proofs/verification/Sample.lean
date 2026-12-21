@@ -17,6 +17,15 @@ structure Sample where
   message : Nat
   result : Nat
 
+-- Raw bytes from an authenticated single-receipt block, the bloom and
+-- topic used by the source check, and the input and output at its root.
+structure ReceiptBytes where
+  raw : Nat
+  bloom : Nat
+  topic : Nat
+  input : Nat
+  root : Nat
+
 namespace Sample
 
 def byteAt (n i : Nat) : Fin 256 :=
