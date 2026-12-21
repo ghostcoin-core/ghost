@@ -12,7 +12,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { concat, equalBytes, fromHex, toHex, toQuantity, word } from "../../webapp/src/bytes.mjs";
-import { readHeader } from "../../webapp/src/header.mjs";
+import { readHeader, rlpList, rlpString } from "../../webapp/src/header.mjs";
+import { trie } from "../../webapp/test/support/coin-state.mjs";
 import { NOTE_BYTES } from "../../webapp/src/wasm.mjs";
 import { startFakeNode } from "../../webapp/test/support/fake-node.mjs";
 import { TRUSTED_GUARD, WARN_COST_UNKNOWN, WARN_HANDED_OVER, WARN_SLOT_TOO_SMALL, createWallet, vaultStore } from "../src/wallet.mjs";
@@ -337,6 +338,15 @@ const wordsOnlyRequest = (params = {}, id = 20) => ({
   params: { chainId: "0x76aae9", genesisHash: GENESIS, ...treeParams(), recipient: RECIPIENT, fee: toQuantity(FEE), baseFee: toQuantity(BASE_FEE), ...params },
 });
 
+test("words-only refuses unusable recipients before key entry", async () => {
+  const { ask, ui } = setUp();
+  for (const recipient of [toHex(new Uint8Array(20)), COMMIT_ENTRY, toHex(POLICY.address)]) {
+    const reply = await ask(wordsOnlyRequest({ recipient }));
+    assert.match(reply.error?.message ?? "", /escrow cannot pay/);
+  }
+  assert.equal(ui.log.length, 0);
+});
+
 test("the words-only spend needs the Phantom Key's words alone: a wallet with no vault makes it, with the warnings", async () => {
   const idb = fakeIndexedDB();
   const { ask, ui, typed, callsDuring } = setUp({ idb });
@@ -385,10 +395,10 @@ function slotWords(envelope) {
   const words = Array.from({ length: 15 }, () => new Uint8Array(32));
   words[0].set(p.subarray(170, 190), 12);
   words[1][31] = 1;
-  words[2].set(p.subarray(106, 138));
   words[3].set(p.subarray(106, 138));
-  words[9] = word(SLOT_HEIGHT);
-  words[10] = word(1_700_000_000n);
+  words[4].set(p.subarray(106, 138));
+  words[5] = word(SLOT_HEIGHT);
+  words[6] = word(1_700_000_000n);
   for (const [w, from] of [[11, 222], [12, 254], [13, 286], [14, 318]]) words[w].set(p.subarray(from, from + 32));
   return words;
 }
@@ -584,7 +594,20 @@ test("Guard spends refuse a 1-leaf tree and verify coinTreeRoot when supplied", 
 });
 
 test("on a pinned network, Guard spends require PoW-verified anchorHeaders committing to the coin tree root", async () => {
-  const node = await startFakeNode({ ghost, commitEntry: COMMIT_ENTRY, chainId: CHAIN_ID });
+  const registry = fromHex("0x67686f7374000000000000000000000000000009", 20);
+  const tag = new TextEncoder().encode("ghost/policy-registry/v1");
+  const hash = (bytes) => ghost.keccak256(bytes);
+  const keyOf = (recipient) => hash(concat([Uint8Array.of(tag.length), tag, recipient, Uint8Array.of(0)]));
+  const flag = new Uint8Array(32);
+  flag[0] = 1;
+  const flags = trie(hash, [POLICY.address, APP_POLICY.address].map((address) => [keyOf(address), rlpString(flag)]));
+  const registryAccount = rlpList([Uint8Array.of(1), Uint8Array.of(0x80), rlpString(flags.hash), rlpString(hash(new Uint8Array()))]);
+  const registryState = trie(hash, [[registry, registryAccount]]);
+  const recipientProof = (recipient) => ({ account: registryState.proof(registry), flag: flags.proof(keyOf(fromHex(recipient, 20))) });
+  const node = await startFakeNode({
+    ghost, commitEntry: COMMIT_ENTRY, chainId: CHAIN_ID,
+    coinState: () => ({ root: toHex(registryState.hash) }),
+  });
   try {
     node.foreignCommits(1);
     const net = node.networks()[String(CHAIN_ID)];
@@ -640,6 +663,29 @@ test("on a pinned network, Guard spends require PoW-verified anchorHeaders commi
     const good = await w.ask(spendRequest({ genesisHash: net.genesisHash, ...nodeTree, anchorHeaders: headerRlps }, 83));
     assert.equal(good.error, undefined, good.error?.message);
     assert.equal(good.result.remainder.number, "0x1");
+
+    // The proof is checked at that exact best header before asking for words.
+    const payout = (fields, id) => w.ask(wordsOnlyRequest({ genesisHash: net.genesisHash, ...nodeTree, anchorHeaders: headerRlps, ...fields }, id));
+    const screens = w.ui.log.length;
+    const valid = recipientProof(RECIPIENT);
+    let requestId = 84;
+    for (const [fields, message] of [
+      [{}, /recipientProof is required/],
+      [{ recipientProof: { ...valid, account: [] } }, /invalid recipient policy proof/],
+      [{ recipientProof: { ...valid, flag: [] } }, /invalid recipient policy proof/],
+      [{ recipientProof: { ...valid, account: Array(66).fill("0x01") } }, /invalid recipient proof path/],
+      [{ recipientProof: { ...valid, flag: ["0x" + "11".repeat(533)] } }, /invalid recipient proof node/],
+      [{ recipient: ATTACKER, recipientProof: recipientProof(ATTACKER) }, /escrow cannot pay/],
+      [{ recipient: ATTACKER, recipientProof: valid }, /invalid recipient policy proof|escrow cannot pay/],
+    ]) {
+      const refused = await payout(fields, requestId++);
+      assert.match(refused.error?.message ?? "", message);
+      assert.equal(w.ui.log.length, screens);
+    }
+    const permitted = await payout({ recipientProof: valid }, requestId);
+    assert.equal(permitted.error, undefined, permitted.error?.message);
+    assert.ok(permitted.result.envelope);
+
   } finally {
     await node.close();
   }

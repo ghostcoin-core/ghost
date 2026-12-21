@@ -80,6 +80,17 @@ another against the same four requests.
   entry in `COMMIT_ENTRIES`, the same address on both networks
   (`0x67686f7374000000000000000000000000000005`, ghost-node
   `params/ghost/privaccounts.go`).
+- **A Guard payout needs an eligible recipient.** On a pinned network,
+  `ghost_guardWordsOnlySpend` requires `recipientProof` alongside
+  `anchorHeaders`. Use the two lists of hex nodes from an EIP-1186 proof
+  at the last anchor. Set `account` to `accountProof` for
+  `0x67686f7374000000000000000000000000000009` and `flag` to the
+  `storageProof[0].proof` for
+  `K("ghost/policy-registry/v1", recipient, 0x00)`. Only an absent flag
+  permits payout at that header. Use a local or trusted node to avoid
+  disclosing the address being checked. The node checks again at release.
+  Unanchored development fixtures only check the reserved ranges and the
+  known Guard policy. No production Guard policy is configured.
 - **The key is never stored in the clear.** Create takes 32 bytes from
   `crypto.getRandomValues` and makes them the wallet's 24 words with the
   module's `ghost_wallet_new`. The words are encrypted with AES-256-GCM

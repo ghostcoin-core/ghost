@@ -1525,6 +1525,28 @@ fn coin_paths<'a>(input: &mut Input<'a>) -> Result<(Vec<&'a [u8]>, Vec<Vec<&'a [
     Ok((account, slots))
 }
 
+/// Check the recipient before requesting a key. The two trie paths must
+/// prove absence at the exact header selected by the wallet.
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_guard_recipient(ptr: *const u8, len: usize) -> u32 {
+    run(ptr, len, |input| {
+        let policy: [u8; 20] = input.array()?;
+        let recipient = input.array()?;
+        if policy == recipient {
+            return Err(ghost_client::guard::GuardError::InvalidPayout.to_string());
+        }
+        ghost_client::guard::instr_for(&recipient).map_err(|e| e.to_string())?;
+        if input.at < input.bytes.len() {
+            let anchor = input.array()?;
+            let account = byte_strings_up_to(input, 65)?;
+            let flag = byte_strings_up_to(input, 65)?;
+            ghost_client::guard::check_payout_proof(chain()?, anchor, &recipient, &account, &flag)
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(vec![1])
+    })
+}
+
 /// Compare all cumulative coin roots with their initial values at an
 /// exact selected header. Input is height (8) and block hash (32).
 #[unsafe(no_mangle)]

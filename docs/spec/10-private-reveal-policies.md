@@ -609,11 +609,11 @@ policy removes the rule with it.
 
 ### 6.5 Reserved addresses
 
-A policy cannot be created at, and `pay` cannot credit, a reserved address:
-every address below `0x0000000000000000000000000000000000010000`, the tree,
-marker, totals and commit-entry accounts of `params/ghost`
-(`0x67686f7374000000000000000000000000000001` to `...07`) and the three
-accounts this document adds (`...08` to `...0a`, section 7.1).
+The node reserves two complete address ranges. The first 18 bytes are
+either all zero, or the five ASCII bytes of `ghost` followed by 13 zero
+bytes. Every 16-bit suffix is reserved in both cases. A policy cannot
+be created there and escrow cannot pay there. Escrow also checks the
+current policy registry and refuses payments to registered policies.
 
 ### 6.6 What a frozen policy acts on
 
@@ -678,7 +678,7 @@ before the work.
 
 | Op | Function | Arguments | Output | Gas |
 |---|---|---|---|---|
-| `0x01` | `slot(marker)` | `marker (32)` | 15 words: `policy_address`, `open`, `remaining`, `out`, `paid`, `recommitted`, `action_debits`, `forfeited`, `action_nonce`, `height`, `timestamp`, `params_hash`, `action_tag`, `action_salt`, `instr`. A slot of another policy, or none, reads as absent: the call fails | 16,900 |
+| `0x01` | `slot(marker)` | `marker (32)` | 15 words: `policy_address`, `open`, `action_nonce`, `remaining`, `out`, `height`, `timestamp`, `paid`, `recommitted`, `action_debits`, `forfeited`, `params_hash`, `action_tag`, `action_salt`, `instr`. A slot of another policy, or none, reads as absent: the call fails | 16,900 |
 | `0x02` | `pay(marker, dest, amount)` | `marker (32)`, `dest (32, left-padded address)`, `amount (32)` | none | 56,000 |
 | `0x03` | `recommit(marker, F, salt, note, amount)` | `marker (32)`, `F (32)`, `salt (16)`, `amount (32)`, `note (380)` | none | 31,000 |
 | `0x04` | `close(marker)` | `marker (32)` | none | 20,000 |
@@ -778,6 +778,13 @@ instr (32)`.
 ## 8. Policy actions
 
 ### 8.1 The transaction
+
+**Current action encoding.** The pinned node uses the offsets below
+through the start of the proof. The current proof field at offset 1,148
+is 1,411,072 bytes. The payload is 1,412,220 bytes and the type byte
+brings the envelope to 1,412,221 bytes. Guard cancellation uses the
+first 516 bytes of the calldata field. The remaining 508 bytes are zero.
+The historical worksheet below uses an earlier proof bound.
 
 Type `0x54`, `ACTION_VERSION = 0x0001`. No sender, nonce, gas price or
 signature: the proof is the authority and the slot pays.
@@ -1195,6 +1202,14 @@ and looks like every other spend. The remainder rule is the owner's choice.
 recipient (12 zero bytes then the address). The coin's value goes to the slot.
 Anyone with the words can do this, and the stop card can cancel it.
 
+The wallet refuses reserved recipients and the Guard policy itself before
+requesting the words. On a pinned network it also requires proof that the
+recipient has no registration flag in `POLICY_REGISTRY`. The account and flag
+paths must verify against the state root of the same selected header that
+anchors the coin tree. This check says nothing about future registration.
+The escrow native checks again when the payment executes. No extra consensus
+data is added to the transaction.
+
 **Release.** `Guard.release(marker)` is an ordinary transaction that anyone
 may send and that pays its own gas. It reads `slot(marker)`, and needs
 `height >= E.height + HOLD_BLOCKS` and `timestamp >= E.timestamp + HOLD_SECONDS`
@@ -1213,6 +1228,17 @@ seconds a block), and the top 12 bytes of `instr` zero. Then it calls
    action.
 4. Guard's `cancel` requires that `actionMarker()` succeeds, then calls
    `recommit(marker, F_new, salt_new, note_new, actionSettle())`.
+
+The selector of `cancel(bytes32,bytes16,bytes)` is `0xd5b2bbe7`. The
+three ABI head words are the fingerprint, the 16-byte salt padded on
+the right with 16 zero bytes, and the dynamic offset `0x60`. The tail
+is a 32-byte word containing 380, then the 380-byte note and four zero
+bytes. The selector of `release(bytes32)` is `0x67d42a8b`.
+
+Run [the client and node check](../../scripts/check-guard-client.sh)
+from the repository root to regenerate the native slot words and verify
+the client's full action against the pinned node. It checks the
+replacement coin, closed slot and failed repeat actions in memory.
 
 The amount in the note matches the commitment, so a words-only restore finds
 the new coin. Release and cancel share the slot's single closed state: the

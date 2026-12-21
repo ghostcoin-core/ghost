@@ -194,10 +194,10 @@ function slotWords(envelope, { height = SLOT_HEIGHT, timestamp = SLOT_TIME } = {
   const words = Array.from({ length: 15 }, () => new Uint8Array(32));
   words[0].set(p.subarray(170, 190), 12);
   words[1][31] = 1;
-  words[2].set(p.subarray(106, 138));
   words[3].set(p.subarray(106, 138));
-  words[9] = word(height);
-  words[10] = word(timestamp);
+  words[4].set(p.subarray(106, 138));
+  words[5] = word(height);
+  words[6] = word(timestamp);
   words[11].set(p.subarray(222, 254));
   words[12].set(p.subarray(254, 286));
   words[13].set(p.subarray(286, 318));
@@ -210,6 +210,13 @@ let wordsOnly = null;
 
 test("the words-only spend takes the key's words and the chain alone and sweeps the coin into Guard's slot", () => {
   const [coin] = restore(OWNER);
+  for (const recipient of [new Uint8Array(20), POLICY.address]) {
+    assert.throws(
+      () => ghost.guardWordsOnlySpend({ chainId: CHAIN_ID, domain: DOMAIN, policy: POLICY, key: OWNER,
+        records: records(), salts: tree.salts, position: coin.position, fee: FEE, recipient, seed: seed(1), zk: zk(1) }),
+      /escrow cannot pay/,
+    );
+  }
   wordsOnly = ghost.guardWordsOnlySpend({
     chainId: CHAIN_ID,
     domain: DOMAIN,

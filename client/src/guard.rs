@@ -172,6 +172,10 @@ pub enum GuardError {
     HoldNotOver,
     /// The slot's `instr` has a non-zero byte in its top 12: release fails.
     InstrNotAnAddress,
+    /// Escrow cannot credit a reserved address or a registered policy.
+    InvalidPayout,
+    /// The caller has not proved an eligible payout at the selected header.
+    InvalidPayoutProof,
     /// A slot word that is not what `slot()` writes, or a slot whose amounts
     /// do not add up.
     MalformedSlot,
@@ -204,6 +208,8 @@ impl fmt::Display for GuardError {
             Self::Expired => f.write_str("the expiry is before the next block"),
             Self::HoldNotOver => f.write_str("the hold is not over"),
             Self::InstrNotAnAddress => f.write_str("the slot's payout instruction is not an address"),
+            Self::InvalidPayout => f.write_str("escrow cannot pay a reserved address or a registered policy"),
+            Self::InvalidPayoutProof => f.write_str("invalid recipient policy proof at the selected header"),
             Self::MalformedSlot => f.write_str("the slot words are malformed"),
             Self::TransferToSameKey => f.write_str("a transfer must go to a new key"),
             Self::NumbersExhausted => f.write_str("the key has no commitment number left"),
@@ -263,19 +269,16 @@ pub struct GuardPolicy {
     codehash: [u8; 32],
 }
 
-/// The prefix of the native accounts `0x6768...01` to `...0a`.
-const NATIVE_ACCOUNT_PREFIX: [u8; 5] = *b"ghost";
+/// The node reserves both complete 16-bit ranges, including future system
+/// entries. This is the same test as params/ghost.IsReservedAddress.
+fn reserved_address(address: &[u8; 20]) -> bool {
+    address[..18] == [0; 18] || (address[..5] == *b"ghost" && address[5..18] == [0; 13])
+}
 
 impl GuardPolicy {
-    /// The policy at `address` with `codehash`. A reserved address (below
-    /// `0x10000`, or a native account `0x6768...01` to `...0a`, spec 10,
-    /// section 6.5) or a zero code hash is [`GuardError::PolicyNotUsable`].
+    /// The policy must have a usable address and a nonzero code hash.
     pub fn new(address: [u8; POLICY_ADDRESS_BYTES], codehash: [u8; 32]) -> Result<Self, GuardError> {
-        let low = address[..POLICY_ADDRESS_BYTES - 2].iter().all(|&byte| byte == 0);
-        let native = address[..5] == NATIVE_ACCOUNT_PREFIX
-            && address[5..POLICY_ADDRESS_BYTES - 1].iter().all(|&byte| byte == 0)
-            && (0x01..=0x0a).contains(&address[POLICY_ADDRESS_BYTES - 1]);
-        if low || native || codehash == [0; 32] {
+        if reserved_address(&address) || codehash == [0; 32] {
             return Err(GuardError::PolicyNotUsable);
         }
         Ok(Self { address, codehash })
@@ -832,12 +835,46 @@ pub struct BuiltWordsOnlySpend {
     pub remainder: GuardRemainder,
 }
 
+/// EIP-1186 paths for the policy registry account and the recipient's
+/// registration flag. The client derives both keys itself. Only a proven
+/// absence at the selected tip permits a payout. The node checks again at
+/// settlement, since the registry may change during the hold.
+pub fn check_payout_proof(
+    chain: &crate::HeaderChain,
+    anchor: [u8; 32],
+    recipient: &[u8; 20],
+    account: &[&[u8]],
+    flag: &[&[u8]],
+) -> Result<(), GuardError> {
+    use crate::receipts::state;
+    const REGISTRY: [u8; 20] = [0x67, 0x68, 0x6f, 0x73, 0x74, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9];
+    if reserved_address(recipient) {
+        return Err(GuardError::InvalidPayout);
+    }
+    if chain.best_hash() != anchor {
+        return Err(GuardError::InvalidPayoutProof);
+    }
+    let header = chain.header(&anchor).ok_or(GuardError::InvalidPayoutProof)?;
+    let root = crate::seal::state_root(header).map_err(|_| GuardError::InvalidPayoutProof)?;
+    let storage = state::storage_root(root, &REGISTRY, account).map_err(|_| GuardError::InvalidPayoutProof)?;
+    let key = hash::k("ghost/policy-registry/v1", &[recipient, &[0]]);
+    match state::value(storage, &key, flag) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(GuardError::InvalidPayout),
+        Err(_) => Err(GuardError::InvalidPayoutProof),
+    }
+}
+
 /// The payout instruction of a words-only spend: 12 zero bytes, then the
 /// recipient's address (spec 10, section 12).
-pub fn instr_for(recipient: &[u8; 20]) -> [u8; 32] {
+/// Refuses both reserved ranges. The node checks the live policy registry.
+pub fn instr_for(recipient: &[u8; 20]) -> Result<[u8; 32], GuardError> {
+    if reserved_address(recipient) {
+        return Err(GuardError::InvalidPayout);
+    }
     let mut instr = [0u8; 32];
     instr[12..].copy_from_slice(recipient);
-    instr
+    Ok(instr)
 }
 
 /// The words-only spend of a Guard coin (spec 10, section 12): the policy
@@ -859,6 +896,10 @@ pub fn words_only_spend<R: CryptoRng + ?Sized>(
 ) -> Result<BuiltWordsOnlySpend, GuardError> {
     check_coin_rule(coin, rule)?;
     let number = coin.number.checked_add(1).ok_or(GuardError::NumbersExhausted)?;
+    if recipient == rule.policy().address() {
+        return Err(GuardError::InvalidPayout);
+    }
+    let instr = instr_for(recipient)?;
     let out = coin
         .amount
         .wei()
@@ -872,7 +913,7 @@ pub fn words_only_spend<R: CryptoRng + ?Sized>(
         root,
         out: out.to_bytes(),
         fee: fee.to_bytes(),
-        instr: instr_for(recipient),
+        instr,
         remainder_note: remainder.note,
     };
     let proved = prove_policy_reveal(
@@ -958,11 +999,8 @@ fn word_u64(word: &[u8; 32]) -> Result<u64, GuardError> {
 }
 
 impl EscrowSlot {
-    /// The slot from the fifteen 32-byte words of `slot(marker)`, in the
-    /// order of spec 10, section 7.2: `policy_address`, `open`, `remaining`,
-    /// `out`, `paid`, `recommitted`, `action_debits`, `forfeited`,
-    /// `action_nonce`, `height`, `timestamp`, `params_hash`, `action_tag`,
-    /// `action_salt`, `instr`. Refuses as [`GuardError::MalformedSlot`] an
+    /// The fifteen 32-byte words of the native slot response and the RPC.
+    /// The wire order differs from the packed storage layout. Refuses as [`GuardError::MalformedSlot`] an
     /// address word with a high byte set, an `open` word other than 0 or 1,
     /// an amount word at or above `2^96`, a number word above `2^64 - 1`, and
     /// amounts that break `out = remaining + paid + recommitted +
@@ -976,15 +1014,15 @@ impl EscrowSlot {
         let slot = Self {
             policy_address: word_address(&words[0])?,
             open,
-            remaining: word_amount(&words[2])?,
-            out: word_amount(&words[3])?,
-            paid: word_amount(&words[4])?,
-            recommitted: word_amount(&words[5])?,
-            action_debits: word_amount(&words[6])?,
-            forfeited: word_amount(&words[7])?,
-            action_nonce: word_u64(&words[8])?,
-            height: word_u64(&words[9])?,
-            timestamp: word_u64(&words[10])?,
+            action_nonce: word_u64(&words[2])?,
+            remaining: word_amount(&words[3])?,
+            out: word_amount(&words[4])?,
+            height: word_u64(&words[5])?,
+            timestamp: word_u64(&words[6])?,
+            paid: word_amount(&words[7])?,
+            recommitted: word_amount(&words[8])?,
+            action_debits: word_amount(&words[9])?,
+            forfeited: word_amount(&words[10])?,
             params_hash: words[11],
             action_tag: words[12],
             action_salt: words[13],
@@ -1074,6 +1112,10 @@ pub fn guard_release(
     slot.check_guard(policy)?;
     if slot.instr[..12].iter().any(|&byte| byte != 0) {
         return Err(GuardError::InstrNotAnAddress);
+    }
+    let recipient: &[u8; 20] = slot.instr[12..].try_into().expect("address suffix");
+    if reserved_address(recipient) || recipient == policy.address() {
+        return Err(GuardError::InvalidPayout);
     }
     let blocks_over = slot.height.checked_add(HOLD_BLOCKS).is_some_and(|end| head.height >= end);
     let seconds_over = slot.timestamp.checked_add(HOLD_SECONDS).is_some_and(|end| head.timestamp >= end);
