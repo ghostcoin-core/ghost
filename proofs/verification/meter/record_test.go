@@ -103,6 +103,17 @@ func guardPath(t *testing.T, payment bool, debit, budget uint64) []guardGasStep 
 	return r.steps
 }
 
+func writeSteps(text *strings.Builder, name string, base []guardGasStep) {
+	fmt.Fprintf(text, "\ndef %s : List Step := [\n", name)
+	for i, r := range base {
+		if i != 0 {
+			text.WriteString(",\n")
+		}
+		fmt.Fprintf(text, "  ⟨%d, %d, %d, %d, %d, %d, %d⟩", r.pc, r.op, r.gas, r.cost, r.requested, r.sent, r.spent)
+	}
+	text.WriteString("]\n")
+}
+
 func TestGuardMeterRows(t *testing.T) {
 	var text strings.Builder
 	text.WriteString("-- Generated with the selected node's Guard and native calls.\nnamespace Ghost.Meter\n\n")
@@ -113,7 +124,7 @@ func TestGuardMeterRows(t *testing.T) {
 		{"allowance", ghostpriv.ActionCallGas}, {"recommit", EscrowRecommitGas}, {"pay", EscrowPayGas}, {"marker", EscrowActionMarkerGas},
 		{"settle", EscrowActionSettleGas}, {"lookup", EscrowSlotGas}, {"appendCost", ghost.CommitExecutionGas},
 		{"logBase", vars.LogGas}, {"topicCost", vars.LogTopicGas}, {"logByte", vars.LogDataGas},
-		{"payload", closingBytes}, {"estimate", closingBudget},
+		{"payload", closingBytes}, {"estimate", closingBudget}, {"baseAction", ghostpriv.GasAction},
 	} {
 		fmt.Fprintf(&text, "def %s : Nat := %d\n", p.name, p.value)
 	}
@@ -129,14 +140,7 @@ func TestGuardMeterRows(t *testing.T) {
 		if pay && !slices.Equal(base, guardPath(t, true, 0, ghostpriv.ActionCallGas)) {
 			t.Fatal("full release")
 		}
-		fmt.Fprintf(&text, "\ndef %s : List Step := [\n", name)
-		for i, r := range base {
-			if i != 0 {
-				text.WriteString(",\n")
-			}
-			fmt.Fprintf(&text, "  ⟨%d, %d, %d, %d, %d, %d, %d⟩", r.pc, r.op, r.gas, r.cost, r.requested, r.sent, r.spent)
-		}
-		text.WriteString("]\n")
+		writeSteps(&text, name, base)
 	}
 	text.WriteString("\nend Ghost.Meter\n")
 	if err := os.WriteFile(os.Getenv("GHOST_GUARD_METER"), []byte(text.String()), 0600); err != nil {
@@ -153,14 +157,40 @@ func TestGuardMeterBound(t *testing.T) {
 		guardPath(t, true, 150, 76869)
 	case 238_256:
 		left = 8066
+	case 240_000:
+		left = 6322
 	case 242_489:
 		left = 3833
+	case 253_000:
+		left = 8322
 	default:
 		t.Fatal("unexpected budget")
 	}
 	steps := guardPath(t, false, 150, ghostpriv.ActionCallGas)
 	if steps[len(steps)-1].gas != left {
 		t.Fatal("final refund")
+	}
+	if EscrowRecommitGas == 253_000 {
+		var text strings.Builder
+		text.WriteString("-- Generated from a test overlay of the selected node.\nimport NativeCosts\n\nnamespace Ghost.Meter\n\n")
+		for _, p := range []struct {
+			name  string
+			value uint64
+		}{
+			{"readGas", vars.ColdSloadCostEIP2929}, {"warmGas", vars.WarmStorageReadCostEIP2929},
+			{"changeGas", vars.SstoreResetGasEIP2200}, {"createGas", vars.SstoreSetGasEIP2200},
+			{"inputGas", vars.TxDataNonZeroGasEIP2028}, {"inputBytes", 32 + ghostpriv.SaltSize + ghostpriv.NoteSize},
+			{"baseDivisor", vars.DefaultBaseFeeChangeDenominator},
+			{"refundDivisor", vars.RefundQuotientEIP3529}, {"blockLimit", ghost.MaxBlockGasLimit}, {"trialCharge", EscrowRecommitGas},
+			{"trialAllowance", ghostpriv.ActionCallGas}, {"trialAction", ghostpriv.GasAction},
+		} {
+			fmt.Fprintf(&text, "def %s : Nat := %d\n", p.name, p.value)
+		}
+		writeSteps(&text, "trial", steps)
+		text.WriteString("\nend Ghost.Meter\n")
+		if err := os.WriteFile(os.Getenv("GHOST_GUARD_TRIAL"), []byte(text.String()), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Logf("cost=%d left=%d", EscrowRecommitGas, left)
 }

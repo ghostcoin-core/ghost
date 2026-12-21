@@ -13,6 +13,7 @@ def topicCost : Nat := 375
 def logByte : Nat := 8
 def payload : Nat := 532
 def estimate : Nat := 238256
+def baseAction : Nat := 23311536
 
 structure Step where
   pc : Nat

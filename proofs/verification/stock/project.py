@@ -16,7 +16,7 @@ PINS = {
     "core/ghostpriv/reveal.go": "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7",
     "core/ghostpriv/policy_reveal.go": "e7bc761bc3d3a621b56c4f30cacf008324e902e9027dbad98a686deb890ae1e3",
     "core/ghostpriv/policy_action.go": "b9de05c1c581a762cf1b9b30740d3cbd635357b85b2816d8e0e3abc838cd934c",
-    "core/ghostpriv/escrow.go": "721fed42846cd8c971e3fe382e18e69a9761a23e01ffc46c2abb8cd55273ec20",
+    "core/ghostpriv/escrow.go": "38de2a909db3cf77d6a3b7b6c01b2328d7d8d48d0460935ecfb7658c13b37c14",
     "core/ghosttree/tree.go": "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7",
     "core/ghostpriv/policy_reveal_test.go": "5183eca8208d0fbd7e5fa89fe4c2b9e4b9661c0526021196fc1356a473cab5b2",
     "core/ghostpriv/reveal_test.go": "603df3abd715914745368cd021da45ddba846cea6fd8df5b1ecb129bd45f7b8d",

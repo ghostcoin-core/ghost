@@ -10,7 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "Slot Projected Invariant Transition History Storage Action Ledger Population Recorded RecordedCases"
+    "Slot Projected Invariant Transition History Storage Balance Action Ledger Population Recorded RecordedCases"
 ).split()
 REQUIRED = {"Ghost.Escrow." + name for name in (
     "feesExact actionTrace failedCall actionReplay exhaustedByFee discardedAction concatenate "
@@ -22,7 +22,7 @@ REQUIRED = {"Ghost.Escrow." + name for name in (
     "exampleCharge examplePaths exampleRollback exampleClose exampleLedger exampleValue "
     "largestAmount withinWords neverAbsent readBack injective closedDurable cannotReopen "
     "resumed replayRefused requestSplit effects stateAfter exhausted staleDebit nonceCeiling "
-    "zeroDebit "
+    "zeroDebit sameBalance balanceAfter "
 ).split()}
 
 
@@ -47,6 +47,10 @@ def main(work):
         "import Recorded\nopen Ghost.Escrow Ghost.Escrow.Observed\n"
         "example : (decode settled).debits = (decode distributed).debits := by decide\n")
     bridge["must_reject"](bad, "LostDebit.lean", "a missing retained action debit")
+    (bad / "WrongAmount.lean").write_text(
+        "import Balance\nimport Recorded\nopen Ghost.Escrow Ghost.Escrow.Observed\n"
+        "example : remainingWord settled.w1 = (decode settled).locked := by decide\n")
+    bridge["must_reject"](bad, "WrongAmount.lean", "reading the original amount as the current balance")
     print(f"Checked {len(seen)} escrow results against the selected node.")
 
 

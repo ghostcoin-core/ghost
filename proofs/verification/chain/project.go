@@ -67,7 +67,7 @@ func main() {
 	reveal := read("core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
 	policy_reveal := read("core/ghostpriv/policy_reveal.go", "e7bc761bc3d3a621b56c4f30cacf008324e902e9027dbad98a686deb890ae1e3")
 	policy_action := read("core/ghostpriv/policy_action.go", "b9de05c1c581a762cf1b9b30740d3cbd635357b85b2816d8e0e3abc838cd934c")
-	escrow := read("core/ghostpriv/escrow.go", "721fed42846cd8c971e3fe382e18e69a9761a23e01ffc46c2abb8cd55273ec20")
+	escrow := read("core/ghostpriv/escrow.go", "38de2a909db3cf77d6a3b7b6c01b2328d7d8d48d0460935ecfb7658c13b37c14")
 	ghostpriv := read("core/ghostpriv/ghostpriv.go", "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf")
 	consensus := read("consensus/randomx/consensus.go", "0d05c15b9ed4ca6e15e95ef163830803c41e908c643a145b19417c5e3beaf045")
 	commit["ApplyCommit"].expect(1, `if st.GetBalance(from).Lt(c.Value) { return fmt.Errorf("%w: address %v", ErrCommitFunds, from.Hex()) }`)
