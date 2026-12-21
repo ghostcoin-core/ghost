@@ -269,6 +269,43 @@ test("one evidence budget covers every batch and the locally saved transaction",
   await assert.rejects(large.historicalHeaders(0, 1), /download limit/);
 });
 
+test("a custom server sees at most eight concurrent reads and one shared header budget", async () => {
+  let active = 0;
+  let peak = 0;
+  let started = 0;
+  let large = false;
+  const rpc = createRpc(TYPED, { fetch: async (_, init) => {
+    const call = JSON.parse(init.body);
+    assert.equal(call.method, "eth_getBlockByNumber");
+    peak = Math.max(peak, ++active);
+    started++;
+    await new Promise((resolve) => setImmediate(resolve));
+    active--;
+    return Response.json({ id: call.id, result: large ? "x".repeat(HEADER_LIMIT - 100) : call.params[0] });
+  } });
+  const rows = await rpc.historicalHeaders(30, 19);
+  assert.deepEqual(rows, Array.from({ length: 19 }, (_, i) => "0x" + (30 + i).toString(16)));
+  assert.equal(peak, 8);
+  large = true;
+  started = 0;
+  await assert.rejects(rpc.historicalHeaders(0, HEADER_BATCH), /download limit/);
+  assert.equal(started, 16);
+});
+
+test("an inconsistent response-size refusal cannot shorten a group or trigger a retry", async () => {
+  const cut = ({ id }) => ({ id, jsonrpc: "2.0", error: { code: -32003, message: "response too large" } });
+  for (const transform of [
+    (rows) => rows.map(cut),
+    ([a, b, c]) => [a, cut(b), c],
+    ([a, b, c]) => [a, b, cut(b)],
+    ([a, b]) => [a, cut(b)],
+  ]) {
+    const { rpc, posts } = transactionReader(SPARK, transform);
+    await assert.rejects(blockTransactions(rpc, BLOCK_HASH, 3, -1, null));
+    assert.deepEqual(posts, [[0, 1, 2]]);
+  }
+});
+
 test("a range of numbered public headers takes one request and is ordered by id", async () => {
   for (const endpoint of PUBLIC_ENDPOINTS) {
     const posts = [];
