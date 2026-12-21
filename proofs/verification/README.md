@@ -151,6 +151,38 @@ and of nonzero policy change in the example. These results assume
 satisfaction of the projected constraints. They do not imply membership,
 ownership, cryptographic soundness or that a particular version is active.
 
+## Which rule an ordinary payment must open
+
+For an ordinary v2 payment, a nonempty committed rule cannot be
+silently treated as an empty one. [The authorization proof](RuleAuthority.lean)
+starts with a particular funded coin. It uses the same opening and
+binding assumptions as the [membership proof](Identity.lean).
+
+- With the switch off, all 32 rule bytes **used in the fingerprint**
+  are zero. The proof does not require an unused internal digest to be zero.
+- With the switch on, the effective rule equals the digest of the opened
+  policy fields. Its designated override field must equal the digest of
+  the override input. At least one byte of that field must be nonzero.
+- If the funded rule is nonempty and its designated field is all zeros,
+  ordinary spending is excluded under those assumptions. A policy spend
+  is a different statement and follows its own settlement rules.
+
+[The evaluator check](project-rule.rs) reads the two message formats,
+selector positions, carry transitions, byte equations and digest ties
+in both ordinary and scale layouts. [RuleCells](RuleCells.lean) states
+the selected constraints in natural numbers with field reduction.
+[RuleSelection](RuleSelection.lean), [RuleRange](RuleRange.lean) and
+[RuleMatch](RuleMatch.lean) derive the case split, bound the designated
+bytes, unpack the digest limbs and rule out an all-zero designation.
+
+Run `scripts/check-spend-once.sh --openings` for both source revisions.
+The check also runs all evaluator constraints on two synthetic traces.
+[RuleCases](RuleCases.lean) uses just the relevant extracted cells and
+the two computed digests in each trace. It checks both switch settings.
+The general result assumes correct digest evaluation and binding for the
+specific openings and policy messages compared. It does not establish
+hash security, proof-system soundness or knowledge of a real secret.
+
 ## One successful use per marker on a branch
 
 A payout and a transfer can compete for the same coin marker. A data

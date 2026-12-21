@@ -233,11 +233,22 @@ impl Checks<'_> {
 // Require the source of every byte in both the named segment and the
 // expanded permutation. Check the entire tagged message and its framing.
 fn block(air: &StatementAir, h: usize, tag: &str, fields: &[Seg], dest: Option<usize>) {
+    block_output(air, h, tag, fields, dest, None);
+}
+
+fn block_output(
+    air: &StatementAir,
+    h: usize,
+    tag: &str,
+    fields: &[Seg],
+    dest: Option<usize>,
+    carried: Option<crate::schedule::CarriedOutput>,
+) {
     let s = &air.schedule;
     let expected = [vec![Seg::Const(tag_bytes(tag))], fields.to_vec()].concat();
     assert_eq!(s.hashes[h].segs, expected, "hash {h}");
     assert_eq!(s.hashes[h].output, dest);
-    assert!(s.hashes[h].carried_output.is_none());
+    assert_eq!(s.hashes[h].carried_output, carried);
     let mut all = Vec::new();
     let mut prev = None;
     let mut node = None;
@@ -283,7 +294,7 @@ fn block(air: &StatementAir, h: usize, tag: &str, fields: &[Seg], dest: Option<u
         assert_eq!(p.prev_at, prev.take());
         assert_eq!(p.node_at, node.take());
         assert_eq!(p.output, (start + i + 1 == stop).then_some(dest).flatten());
-        assert!(p.carried_output.is_none());
+        assert_eq!(p.carried_output, (start + i + 1 == stop).then_some(carried).flatten());
     }
 }
 
