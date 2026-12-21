@@ -75,6 +75,10 @@ cmp "$work/FrontSelect.lean" "$verify/FrontSelect.lean"
 
 if "$opening"; then
   python3 -B "$verify/check-openings.py" "$work" "$source_dir" "$library_dir"
+  # Link the wallet retry decision to the checked retained-opening bound.
+  python3 -B "$verify/retry/project.py" "$work/retry"
+  cp "$work"/*.olean "$work/retry/"
+  python3 -B "$verify/retry/check.py" "$work/retry"
 else
   cp "$verify/SpendOnce.lean" "$work"
   cd "$work"
