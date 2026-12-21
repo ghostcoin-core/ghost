@@ -159,6 +159,9 @@ that a hosted page stays unchanged. The hosted app and the wallet use
 separate deployment environments. Access restrictions and independent
 reviewers must be configured on the repository.
 
+See the [publishing checks](../.github/hosting/README.md) for the full
+manifest and serving configuration, the environment pin and the live file check.
+
 Run the following in Bash from the repository root. It compares the published
 list with an independent build, then fetches only the paths in the local
 build and checks the bytes served for each. Stop on any difference. If a new

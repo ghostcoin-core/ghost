@@ -104,8 +104,8 @@ test("the workflow runs after a merge to main, every two hours or by hand, never
   const triggers = [...on.matchAll(/^ {2}(\w+):/gm)].map((m) => m[1]);
   assert.deepEqual(triggers, ["push", "schedule", "workflow_dispatch"]);
   assert.ok(!workflow.includes("pull_" + "request"));
-  assert.match(workflow, /runs-on: ubuntu-/);
-  assert.doesNotMatch(workflow, /self-hosted/);
+  const runners = [...workflow.matchAll(/^ +runs-on: (.*)$/gm)].map(x => x[1]);
+  assert.deepEqual(runners, Array(4).fill("ubuntu-24.04"));
 });
 
 test("every action is pinned by commit", () => {
@@ -166,16 +166,31 @@ test("both publishers isolate credentials and deploy the same immutable build th
   for (const [id, manifest] of [["wallet", "RELEASE.json"], ["webapp", "SHA256SUMS"]]) {
     const publish = read("../../.github/workflows/deploy-" + id + ".yml");
     const [build, other] = publish.split("\n  attest:\n");
-    const [attest, deploy] = other.split("\n  deploy:\n");
+    const [attest, rest] = other.split("\n  verify:\n");
+    const [verify, deploy] = rest.split("\n  deploy:\n");
     for (const [, name] of publish.matchAll(/uses: (\S+)/g)) assert.match(name, /@[0-9a-f]{40}$/);
-    assert.doesNotMatch(build + attest, /secrets\.|VERCEL_TOKEN/);
-    assert.doesNotMatch(build + deploy, /id-token: write|attestations: write/);
+    assert.doesNotMatch(build + attest + verify, /secrets\.|VERCEL_TOKEN/);
+    assert.doesNotMatch(build + verify + deploy, /id-token: write|attestations: write/);
     assert.doesNotMatch(attest, /checkout@|run:/);
     assert.match(build, /candidate: .*steps\.candidate\.outputs\.artifact-id/);
-    for (const job of [attest, deploy]) assert.match(job, /artifact-ids: .*needs\.build\.outputs\.candidate/);
+    for (const job of [attest, verify, deploy]) assert.match(job, /artifact-ids: .*needs\.build\.outputs\.candidate/);
     assert.match(attest, /uses: actions\/attest@/);
-    assert.ok(attest.includes("subject-path: candidate/static/" + manifest));
-    assert.match(deploy, /needs: \[build, attest\]/);
+    assert.ok(attest.includes("subject-path: |\n            candidate/static/" + manifest + "\n            candidate/config.json"));
+    assert.match(attest, /path: .*steps\.sign\.outputs\.bundle-path/);
+    assert.match(verify, /artifact-ids: .*needs\.attest\.outputs\.proof/);
+    assert.doesNotMatch(verify, /environment:|write|npm/);
+    assert.ok(verify.includes("gh attestation verify candidate/static/" + manifest));
+    assert.ok(verify.includes('--signer-workflow "$GITHUB_REPOSITORY/.github/workflows/deploy-' + id + '.yml"'));
+    assert.ok(verify.includes('--source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners'));
+    assert.match(verify, /--bundle .*--format json/);
+    assert.ok(verify.includes("check-site.mjs verified " + id + " candidate"));
+    assert.match(deploy, /STATIC_SITE_SHA256: .*vars\.STATIC_SITE_SHA256/);
+    assert.match(deploy, /VERIFIED_FILES: .*needs\.verify\.outputs\.files/);
+    const [before, after] = deploy.split("npm ci --prefix");
+    for (const part of [before, after.split("- name: Skip")[0]]) {
+      assert.ok(part.includes("check-site.mjs publish " + id + " .vercel/output"));
+    }
+    assert.match(deploy, /needs: \[build, attest, verify\]/);
     assert.ok(deploy.includes("environment: " + id + "-production"));
     assert.match(deploy, /npm ci --prefix \.github\/hosting --ignore-scripts/);
     assert.doesNotMatch(deploy, /npm install|--global/);
@@ -188,7 +203,8 @@ test("both publishers isolate credentials and deploy the same immutable build th
     const prefix = id === "wallet" ? "VERCEL_WALLET_" : "VERCEL_";
     for (const name of ["VERCEL_ORG_ID", prefix + "TOKEN", prefix + "PROJECT_ID"]) assert.ok(production.includes("secrets." + name + " "), name);
     assert.match(check, /if: steps\.head\.outputs\.current == 'true'/);
-    assert.ok(check.includes(".vercel/output/static/" + manifest));
+    assert.doesNotMatch(production, /--token/);
+    assert.ok(check.includes("check-live.mjs " + id + " .vercel/output"));
   }
 });
 
@@ -219,43 +235,6 @@ test("only the head of main deploys, and a newer run never cancels one in progre
   assert.match(head, /::notice /);
   for (const i of [deploy, live]) {
     assert.match(all[i].text, /\n {8}if: steps\.head\.outputs\.current == 'true'\n/, names[i]);
-  }
-});
-
-test("the signed manifest must match after a bounded propagation wait", () => {
-  const live = steps().find((s) => s.name === "Check the live site").text;
-  const command = live.split("\n        run: |\n")[1].split("\n          node -e '")[0]
-    .split("\n").map((line) => line.replace(/^ {10}/, "")).join("\n");
-  assert.match(command, /\nwait_manifest\s*$/);
-  for (const [stale, status, attempts] of [[0, 0, 1], [2, 0, 3], [6, 0, 7], [7, 1, 7], [-1, 22, 1]]) {
-    const dir = mkdtempSync(join(tmpdir(), "checkpoint-"));
-    try {
-      const run = spawnSync("bash", ["-c", `
-        set -euo pipefail
-        mkdir -p .vercel/output/static
-        printf current > .vercel/output/static/SHA256SUMS
-        curl() {
-          echo attempt
-          [[ "\${!#}" == "$SITE/SHA256SUMS" ]] || exit 9
-          if (( remaining < 0 )); then return 22; fi
-          if (( remaining > 0 )); then
-            printf old > "$live/SHA256SUMS"
-            remaining=$((remaining - 1))
-          else
-            printf current > "$live/SHA256SUMS"
-          fi
-        }
-        sleep() { [[ "$1" == 5 ]]; }
-        ${command}
-      `], {
-        cwd: dir, encoding: "utf8",
-        env: { PATH: process.env.PATH, TMPDIR: dir, SITE: "https://example.com", remaining: String(stale) },
-      });
-      assert.equal(run.status, status, run.stderr);
-      assert.equal(run.stdout.match(/^attempt$/gm)?.length, attempts);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
   }
 });
 
