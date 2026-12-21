@@ -74,6 +74,8 @@ The [supply equation](chain/README.md) combines those rewards with
 public, private and escrow balances across retained blocks.
 The [outstanding value proof](stock/README.md) separates live coin amounts
 from data reserves on those same histories.
+The [data recovery proof](datareturn/README.md) checks the file and
+the reported release or revocation against the selected history.
 The [header arithmetic proof](clock/README.md) checks the timestamp
 window, difficulty schedule and accumulation of work in the client.
 The [branch selection proof](best/README.md) checks which confirmations
