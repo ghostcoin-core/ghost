@@ -22,6 +22,9 @@ examples](deposits.md) link the signed inputs to the full member paths.
 The [frontier proof](frontier.md) follows each retained location across
 later appends, including a rollover to a new tree.
 
+The [issuance proof](emission/README.md) checks the reward schedule and
+its cumulative bounds on both published chains.
+
 ## What an ordinary coin reveal can pay
 
 The amount rules in an ordinary v2 reveal conserve value. For every trace
