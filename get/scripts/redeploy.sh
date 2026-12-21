@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# Keeps the installer site serving the latest ghost-node release installer and
-# the latest get/ page on ghost main. Each release's install.sh pins its own
-# release tag, and the site only picks up a new release (or a change to get/)
-# when rebuilt and deployed.
+# Publish only the locally approved verification guide. The version in
+# the refusal message is checked against the signed node release. Release
+# code is never served from these endpoints.
 #
 # Usage:
 #   redeploy.sh           redeploy when the live installer's pinned tag differs
@@ -29,11 +28,15 @@
 #   NOTIFY_CMD            Optional shell command; receives failure summary on stdin
 #                         (with NOTIFY_SUBJECT set) once per (tag, get_commit) failure
 set -euo pipefail
+umask 077
+# Inherited variables keep their export flag. Pass the credential only
+# to the publisher and use the authenticated release URL for this run.
+export -n VERCEL_TOKEN VERCEL_TOKEN_FILE
+unset GET_RELEASE_DIR
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 TRUSTED_GET_DIR="${TRUSTED_GET_DIR:-$(cd -- "$SCRIPT_DIR/.." && pwd -P)}"
 RELEASE_KEY_FILE="${RELEASE_KEY_FILE:-$TRUSTED_GET_DIR/release-key.pub}"
-ALLOW_DOWNGRADE="${ALLOW_DOWNGRADE:-0}"
 
 NODE_REPO="${NODE_REPO:-ghostcoin-core/ghost-node}"
 SITE_REPO="${SITE_REPO:-ghostcoin-core/ghost}"
@@ -78,8 +81,7 @@ usage() {
   cat <<'EOF'
 usage: redeploy.sh [--check|--force|--help]
 
-Keeps the installer site serving the latest ghost-node release installer and
-the latest get/ page on ghost main.
+Checks and publishes the reviewed guide on both installer domains.
 
 Modes:
   (default)   redeploy if the live installer tag or get/ commit is stale
@@ -189,7 +191,7 @@ pinned_tag() {
     return 1
   fi
   if [[ $target == https://* ]]; then
-    body=$(curl -q -fsSL --max-time 30 -A "curl/8 ghost-get-redeploy" -H "Cache-Control: no-cache" "$target")
+    body=$(curl -q -fsS --proto "=https" --max-filesize 1048576 --max-time 30 -A "curl/8 ghost-get-redeploy" -H "Cache-Control: no-cache" "$target")
   else
     body=$(cat -- "$target")
   fi
@@ -236,27 +238,20 @@ require_deploy_config() {
   resolve_vercel_token >/dev/null
 }
 
-sha256_stdin() {
-  if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum | awk '{print $1}'
-  else
-    shasum -a 256 | awk '{print $1}'
-  fi
+verify_live() {
+  node "$TRUSTED_GET_DIR/check-guide.mjs" live "$1"
 }
 
-# Prints the first built page file that $SITE_URL does not serve byte for byte
-# (nothing when all match), so a page-only change is confirmed live too.
-served_mismatch() {
-  local dist_dir="$1" f served_hash local_hash
-  for f in index.html style.css install.sh win cmd; do
-    [[ -f "$dist_dir/$f" ]] || continue
-    served_hash=$(curl -q -fsSL --max-time 30 -A "Mozilla/5.0 ghost-get-redeploy" -H "Cache-Control: no-cache" "$SITE_URL/$f" | sha256_stdin)
-    local_hash=$(sha256_stdin <"$dist_dir/$f")
-    if [[ "$served_hash" != "$local_hash" ]]; then
-      printf '%s' "$f"
-      return 0
-    fi
-  done
+verify_provenance() {
+  local inventory="$1" revision="$2"
+  [[ $revision =~ $SHA_RE && $SITE_REPO == ghostcoin-core/ghost ]] || return 1
+  gh attestation verify "$inventory" --repo "$SITE_REPO" \
+    --signer-workflow "$SITE_REPO/.github/workflows/ci.yml" \
+    --source-ref refs/heads/main --source-digest "$revision" \
+    --deny-self-hosted-runners --format json \
+    | jq -e 'any(.[].verificationResult.statement;
+        .predicate.buildDefinition.internalParameters.github.event_name == "push" and
+        (.subject | length == 1 and .[0].name == "GUIDE.json"))' >/dev/null
 }
 
 cleanup() {
@@ -303,6 +298,12 @@ main() {
     *) echo "usage: redeploy.sh [--check|--force|--help]" >&2; exit 2 ;;
   esac
 
+  if [[ ! $POLL_ATTEMPTS =~ ^([1-9]|[1-5][0-9]|60)$ ||
+        ! $POLL_INTERVAL_SECONDS =~ ^([0-9]|[1-5][0-9]|60)$ ]]; then
+    echo "invalid verification polling bounds" >&2
+    exit 2
+  fi
+
   # Only one run at a time (a slow deploy must not overlap the next timer tick).
   # In --check mode, avoid creating any files or directories.
   if [[ $mode == check ]]; then
@@ -334,7 +335,7 @@ main() {
   deployed_get=$(deployed_get_commit)
 
   if [[ $mode == check ]]; then
-    if [[ $ALLOW_DOWNGRADE != 1 ]] && ! version_gte "$latest" "$live"; then
+    if ! version_gte "$latest" "$live"; then
       log "downgrade refused: live installer pins $live, latest release is $latest"
       exit 1
     fi
@@ -346,12 +347,13 @@ main() {
       log "stale: live site was built from get/ commit ${deployed_get:0:12}, main has ${main_get:0:12}"
       exit 1
     fi
+    verify_live "$latest" || fail "a production guide or response header differs" "$latest"
     log "ok: live installer pins $live, the latest release; get/ commit ${main_get:0:12} is deployed"
     exit 0
   fi
 
-  if [[ $ALLOW_DOWNGRADE != 1 ]] && ! version_gte "$latest" "$live"; then
-    fail "refusing downgrade: live installer pins $live, latest release is $latest (set ALLOW_DOWNGRADE=1 to override)" "$latest"
+  if ! version_gte "$latest" "$live"; then
+    fail "refusing downgrade: live installer pins $live, latest release is $latest" "$latest"
   fi
 
   if ! cfg_err=$(require_deploy_config 2>&1); then
@@ -363,6 +365,7 @@ main() {
   unset VERCEL_TOKEN VERCEL_TOKEN_FILE
 
   if [[ $live == "$latest" && $deployed_get == "$main_get" && $mode != force ]]; then
+    verify_live "$latest" || fail "a production guide or response header differs" "$latest"
     log "up to date: live installer pins $latest; get/ commit ${main_get:0:12} is deployed"
     rm -f "$FAILED_FOR"
     exit 0
@@ -384,6 +387,8 @@ main() {
   [[ -f "$TRUSTED_GET_DIR/vercel/config.json" && ! -L "$TRUSTED_GET_DIR/vercel/config.json" ]] \
     || fail "trusted local vercel/config.json is missing: $TRUSTED_GET_DIR/vercel/config.json" "$latest"
 
+  local publisher="$TRUSTED_GET_DIR/publisher/node_modules/.bin/vercel"
+  [[ -x $publisher ]] || fail "local locked publisher is missing" "$latest"
   reason=()
   [[ $live != "$latest" ]] && reason+=("live installer pins $live, latest release is $latest")
   [[ $deployed_get != "$main_get" ]] && reason+=("deployed get/ commit ${deployed_get:0:12}, main has ${main_get:0:12}")
@@ -402,9 +407,11 @@ main() {
   # as passive page data.
   git clone --quiet --filter=blob:none --single-branch --branch main "$SITE_REPO_URL" "$site" >&2 \
     || fail "git clone of $SITE_REPO main failed" "$latest"
-  commit=$(git -C "$site" rev-parse --short=12 HEAD)
+  commit=$(git -C "$site" rev-parse HEAD)
   built_get=$(git -C "$site" log -1 --format=%H -- get)
   [[ $built_get =~ $SHA_RE ]] || fail "could not read the last get/ commit in the clone of $SITE_REPO main $commit" "$latest"
+
+  [[ $built_get == "$main_get" ]] || fail "guide source moved during preparation" "$latest"
 
   # Pin the release download URL to the exact validated tag rather than floating
   # releases/latest/download, and run the trusted local builder + pinned key.
@@ -420,6 +427,9 @@ main() {
   built=$(pinned_tag "$dist/install.sh") || fail "the built install.sh pins no release tag" "$latest"
   [[ $built == "$latest" ]] || fail "the built install.sh pins $built but the requested release is $latest" "$latest"
 
+  verify_provenance "$dist/GUIDE.json" "$commit" \
+    || fail "guide lacks a verified main-branch build for this revision" "$latest"
+
   mkdir -p "$deploy/.vercel"
   printf '{"orgId":"%s","projectId":"%s"}\n' "$VERCEL_ORG_ID" "$VERCEL_PROJECT_ID" >"$deploy/.vercel/project.json" \
     || fail "could not write the Vercel project link" "$latest"
@@ -427,20 +437,30 @@ main() {
   cp -R "$dist/." "$deploy/.vercel/output/static/"
   cp "$TRUSTED_GET_DIR/vercel/config.json" "$deploy/.vercel/output/config.json"
 
-  ( cd "$deploy" && VERCEL_ORG_ID="$VERCEL_ORG_ID" VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID" VERCEL_TOKEN="$vercel_token" vercel deploy --prebuilt --prod --yes ) >"$work/deploy.log" 2>&1 \
-    || fail "vercel deploy failed: $(tail -n 20 "$work/deploy.log")" "$latest"
+  [[ $(git -C "$site" ls-remote origin refs/heads/main | cut -f1) == "$commit" ]] \
+    || fail "main moved before publication" "$latest"
+  (
+    cd "$deploy"
+    VERCEL_TELEMETRY_DISABLED=1 VERCEL_ORG_ID="$VERCEL_ORG_ID" VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID" \
+      VERCEL_TOKEN="$vercel_token" "$publisher" deploy --prebuilt --prod --yes --non-interactive
+  ) >"$work/deploy.log" 2>&1 \
+    || fail "provider rejected publication of the guide" "$latest"
   url=$(grep -Eo 'https://[A-Za-z0-9.-]+\.vercel\.app' "$work/deploy.log" | tail -n1 || true)
 
-  mismatch=""
-  local attempt
+  mismatch="unverified"
+  local attempt confirmed=false
   for (( attempt = 1; attempt <= POLL_ATTEMPTS; attempt++ )); do
     live=$(pinned_tag "$SITE_URL" 2>/dev/null || true)
-    mismatch=$(served_mismatch "$dist" 2>/dev/null || echo "(fetch failed)")
-    [[ $live == "$latest" && -z $mismatch ]] && break
+    mismatch=""
+    verify_live "$latest" >"$work/check.log" 2>&1 || mismatch="file, header or response"
+    if [[ $live == "$latest" && -z $mismatch ]]; then
+      confirmed=true
+      break
+    fi
     sleep "$POLL_INTERVAL_SECONDS"
   done
   [[ $live == "$latest" ]] || fail "deployed ${url:-(no url)} from $SITE_REPO main $commit, but $SITE_URL still pins ${live:-nothing} after polling" "$latest"
-  [[ -z $mismatch ]] || fail "deployed ${url:-(no url)} from $SITE_REPO main $commit, but $SITE_URL still serves an old $mismatch after polling" "$latest"
+  [[ $confirmed == true ]] || fail "deployed ${url:-(no url)} from $SITE_REPO main $commit, but $SITE_URL did not pass $mismatch checks after polling" "$latest"
 
   { printf '%s\n' "$built_get" >"$DEPLOYED_GET.tmp" && mv -f "$DEPLOYED_GET.tmp" "$DEPLOYED_GET"; } \
     || fail "deployed ${url:-(no url)} from $SITE_REPO main $commit, but could not record get/ commit $built_get in $DEPLOYED_GET" "$latest"

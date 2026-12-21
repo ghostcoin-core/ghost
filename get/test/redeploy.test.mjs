@@ -74,6 +74,16 @@ EOF
 `,
   );
 
+  writeExecutable(
+    join(binDir, "node"),
+    `#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == */check-guide.mjs && "$2" == live && "$3" == "$STUB_LIVE_TAG" ]] || exit 99
+[[ -z "\${VERCEL_TOKEN:-}" && -z "\${VERCEL_TOKEN_FILE:-}" ]] || exit 98
+exit "\${STUB_LIVE_STATUS:-0}"
+`,
+  );
+
   // Canary stubs: --check and failed deploy guards must never invoke git or vercel.
   for (const tool of ["git", "vercel"]) {
     writeExecutable(
@@ -407,4 +417,37 @@ test("redeploy.sh never executes code from the cloned repo and passes VERCEL_TOK
   assert.match(source, /GET_RELEASE_URL="\$release_url"/, "must pin exact release download tag URL");
   assert.doesNotMatch(source, /\$site\/get\/vercel\/config\.json/, "must not deploy routing config from untrusted clone");
   assert.match(source, /cp "\$TRUSTED_GET_DIR\/vercel\/config\.json"/, "must deploy trusted local vercel routing config");
+});
+
+test("a matching tag and receipt cannot hide changed live files or headers", t => {
+  const sb = makeSandbox(t);
+  const check = sb.run(["--check"], { STUB_LIVE_STATUS: "1" });
+  assert.equal(check.status, 1);
+  assert.match(check.stdout, /guide or response header differs/);
+  assert.equal(existsSync(sb.callsLog), false);
+});
+
+test("only a successful complete guide attestation permits the publication check", t => {
+  const sb = makeSandbox(t);
+  const verify = (event, name, result) => {
+    const statement = { predicate: { buildDefinition: { internalParameters: { github: { event_name: event } } } }, subject: [{ name }] };
+    const data = [{ verificationResult: { statement } }];
+    return runBash('source "$1"; gh() { printf "%s" "$STUB_REPORT"; return "$STUB_RESULT"; }; verify_provenance GUIDE.json "$2"',
+      [REDEPLOY_SH, SHA_A], { ...sb.baseEnv, STUB_REPORT: JSON.stringify(data), STUB_RESULT: String(result) });
+  };
+  assert.equal(verify("push", "GUIDE.json", 0).status, 0);
+  assert.notEqual(verify("push", "GUIDE.json", 1).status, 0);
+  assert.notEqual(verify("pull_request", "GUIDE.json", 0).status, 0);
+  assert.notEqual(verify("push", "different", 0).status, 0);
+});
+
+test("polling cannot be disabled to skip both origin checks", t => {
+  const sb = makeSandbox(t, { deployedCommit: SHA_B });
+  for (const invalid of ["0", "-1", "99", "08", "1+1"]) {
+    const result = sb.run(["--force"], { POLL_ATTEMPTS: invalid });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /invalid verification polling bounds/);
+    assert.equal(readFileSync(join(sb.stateDir, "deployed-get-commit"), "utf8").trim(), SHA_B);
+    assert.equal(existsSync(sb.callsLog), false);
+  }
 });

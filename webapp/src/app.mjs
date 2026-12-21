@@ -1303,7 +1303,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closePanels();
 });
 
-// The Run a node block: the install line for the visitor's system, as fixed
+// The Run a node block: a local verification command for the system, as fixed
 // text with one Copy button, and the install site. Systems without a published
 // installer (Windows) show a short note instead of a command or Copy button.
 // Copying a public line needs no error: a refused clipboard leaves the line

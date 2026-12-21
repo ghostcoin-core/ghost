@@ -136,11 +136,13 @@ test("the system is macOS, Linux or Windows from the user agent, Linux by defaul
   assert.equal(systemOf(undefined), "Linux");
 });
 
-test("the install lines are fixed one-line commands for supported systems from the install site", () => {
+test("the local check cannot download or execute the installer", () => {
   assert.deepEqual(Object.keys(INSTALL_LINES).sort(), ["Linux", "macOS"]);
   assert.equal(INSTALL_SITE, "https://get.specter.cash");
-  assert.equal(INSTALL_LINES.macOS, "curl -fsSL https://get.specter.cash/install.sh | bash");
-  assert.equal(INSTALL_LINES.Linux, "curl -fsSL https://get.specter.cash/install.sh | bash");
+  assert.equal(INSTALL_LINES.macOS, './ghost-verify --verified-installer update-root.pub "$BUILD" "$SHA256" install.sh > checked.sh');
+  assert.equal(INSTALL_LINES.Linux, INSTALL_LINES.macOS);
+  assert.match(html, /wait for a co-signed release/i);
+  assert.doesNotMatch(html, /curl |wget |[|]\s*(?:bash|sh|iex)/i);
   assert.equal(INSTALL_LINES.Windows, undefined);
   for (const line of Object.values(INSTALL_LINES)) assert.doesNotMatch(line, /\n/);
 });
@@ -353,7 +355,7 @@ test("the Network panel holds the node in use line and the Run a node block, bot
   assert.equal([...block.matchAll(/<button\b/g)].length, 1, "one button");
   assert.match(element("local-node-copy"), />Copy</);
   assert.match(tags.get("local-node-site"), /rel="noopener noreferrer"/);
-  assert.match(element("local-node-site"), />get\.specter\.cash</);
+  assert.match(element("local-node-site"), />Read the verification guide at get\.specter\.cash</);
   // Nowhere else on the page.
   assert.equal(html.split("Run a node").length, 2);
 });

@@ -1,17 +1,16 @@
 <!doctype html>
-<html lang="en" data-ready="sh">
+<html lang="en">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; connect-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
     <meta name="referrer" content="no-referrer">
     <meta name="theme-color" content="#FFFFFF">
     <meta name="color-scheme" content="light">
     <title>Run a Ghost node</title>
-    <meta name="description" content="One line installs a Ghost node: on the network, syncing and mining, with nothing else to do.">
+    <meta name="description" content="How to verify a Ghost node installer using independent release approvals.">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/style.css">
-    <script type="module" src="/src/page.mjs"></script>
   </head>
   <body>
     <main>
@@ -38,49 +37,26 @@
         <rect x="104" y="104" width="20" height="20" rx="2" fill="#FFFFFF"/><rect x="106" y="106" width="16" height="16" fill="none" stroke="#0E0D1A" stroke-width="4"/>
       </svg>
       <h1>Run a Ghost node</h1>
-      <p class="lede">Verify the installer before running it. The installer starts your node, syncs the chain and enables mining.</p>
-      <p class="notice" id="test-network" role="note">This is the Ghost public test network. Its coins are test coins with no value, and the network may be reset; if it is, nodes move to the new chain on their own.</p>
-
-      <details class="verify">
-        <summary>Check the installer before running it</summary>
-        <p>The quick command below runs a download immediately. For an independent check on macOS or Linux, save
-          <strong>install.sh</strong> and <strong>install.sh.sig</strong> from the same
-          <a href="https://github.com/ghostcoin-core/ghost-node/releases/latest">node release</a>.
-          Get <strong>install/release-key.pub</strong> from an independently authenticated checkout of that release.
-          Save it as <strong>release-key.pub</strong> beside the files.</p>
-        <p>Use OpenSSL 3 in that directory to check the signature over the entire file.</p>
-        <code>openssl pkeyutl -verify -rawin -pubin -inkey release-key.pub -in install.sh -sigfile install.sh.sig</code>
-        <p>Stop if verification fails. The online signature alone cannot establish independent approval.
-          For co-signed releases also check <strong>install.sh.root.sig</strong> with the independently
-          enrolled public key and trusted checker, following <strong>docs/emergency-release.md</strong>
-          in the node repository. Check the expected version. Run only the verified local file with
-          <strong>sh ./install.sh</strong>.</p>
-      </details>
-
-      <section class="primary" aria-labelledby="primary-label">
-        <h2 id="primary-label">macOS and Linux</h2>
-        <div class="command" id="primary-command">
-          <code id="primary-line">curl -fsSL https://get.specter.cash | sh</code>
-          <button type="button" id="copy" hidden>Copy</button>
-        </div>
-        <p class="soon" id="primary-soon" hidden>Coming soon: the installer for this system is not published yet.</p>
+      <p class="lede">Check the installer before it can make changes to your computer.</p>
+      <p class="notice" id="test-network" role="note"><strong>Public test network.</strong> Test coins have no value. The network may reset.</p>
+      <section class="primary" aria-labelledby="availability">
+        <h2 id="availability">First installation</h2>
+        <p>Wait for an independently approved release. Version 0.2.0 lacks that approval. The old one-line commands have been retired.</p>
+        <p>If you already run a node, keep your keys and data. This page cannot upgrade your installation.</p>
       </section>
 
-      <section class="wallet" aria-labelledby="wallet-label">
-        <h2 id="wallet-label">Use the Ghost web app?</h2>
-        <p id="wallet-note">Mines straight to your Ghost wallet, so the coins show up in the web app. Put your wallet address in place of 0xYOUR_WALLET_ADDRESS.</p>
-        <ul>
-          <li><span class="label">macOS and Linux</span><code id="wallet-sh">curl -fsSL https://get.specter.cash | GHOST_MINE_TO=0xYOUR_WALLET_ADDRESS sh</code></li>
-          <li><span class="label">Windows (PowerShell)</span><code id="wallet-win">$env:GHOST_MINE_TO='0xYOUR_WALLET_ADDRESS'; irm https://get.specter.cash/win | iex</code></li>
-        </ul>
+      <section class="verify" aria-labelledby="check">
+        <h2 id="check">How to check a future release on macOS or Linux</h2>
+        <ol>
+          <li><strong>Establish trust first.</strong> Get a trusted copy of <strong>ghost-verify</strong>, the public key pair in <strong>update-root.pub</strong>, the build number and the installer’s SHA-256 through an independent channel. Stop if this site or the download account is your only source.</li>
+          <li><strong>Save the files together.</strong> In a fresh private folder, place the checker and public keys alongside <strong>install.sh</strong>, <strong>install.sh.sig</strong> and <strong>install.sh.root.sig</strong> from the same <a href="https://github.com/ghostcoin-core/ghost-node/releases">node release</a>. Leave the installer unopened.</li>
+          <li><strong>Verify the saved file.</strong> Set <strong>BUILD</strong> and <strong>SHA256</strong> to the values you authenticated separately. Compare this command with your trusted copy of the <a href="https://github.com/ghostcoin-core/ghost-node/blob/main/docs/emergency-release.md">release guide</a>.</li>
+        </ol>
+        <code>./ghost-verify --verified-installer update-root.pub "$BUILD" "$SHA256" install.sh &gt; checked.sh</code>
+        <p>The checker verifies the online signature and both offline approvals. If any check fails, stop. Only a successful check produces the verified installer in <strong>checked.sh</strong>. Follow the trusted guide for installation and migration.</p>
       </section>
 
-      <section class="others" aria-labelledby="others-label">
-        <h2 id="others-label">Other systems</h2>
-        <ul id="others"></ul>
-      </section>
-
-      <p class="source">Each script is served from the <a href="https://github.com/ghostcoin-core/ghost-node/releases/latest">latest signed ghost-node release</a> and checked against the release key before it is published here.</p>
+      <p class="source">Windows installation is unavailable. Installation can start mining. Never enter a recovery phrase or private key on an installer page.</p>
     </main>
   </body>
 </html>

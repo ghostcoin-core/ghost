@@ -1,5 +1,5 @@
-// A Ghost node on this computer: one look on page load, and the one-line
-// install for the visitor's system when none answers. The look is a single
+// A Ghost node on this computer: one look on page load, and a local
+// verification command when none answers. The look is a single
 // JSON-RPC rpc_modules request with no parameters: it names no key, no
 // coin and no address, sends no cookie and is not cached. A Ghost node
 // registers the ghost namespace, so its answer has a ghost key; anything
@@ -14,12 +14,10 @@ export const PROBE_BODY = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "rpc_m
 // The install site, linked from the Run a node block.
 export const INSTALL_SITE = "https://get.specter.cash";
 
-// The one pasted line for each supported system, shown as fixed text.
-// Windows node binaries are not published, so Windows has no install line.
-export const INSTALL_LINES = {
-  macOS: "curl -fsSL https://get.specter.cash/install.sh | bash",
-  Linux: "curl -fsSL https://get.specter.cash/install.sh | bash",
-};
+// This requires an independently authenticated local checker and values.
+// It cannot download or execute the installer.
+const verify = './ghost-verify --verified-installer update-root.pub "$BUILD" "$SHA256" install.sh > checked.sh';
+export const INSTALL_LINES = Object.freeze({ macOS: verify, Linux: verify });
 
 // The visitor's system from the browser's user agent: "macOS", "Windows" or
 // "Linux", Linux when it is neither of the others.

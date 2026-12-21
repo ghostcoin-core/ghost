@@ -98,11 +98,9 @@ test("every color outside :root comes from the palette tokens", () => {
   }
 });
 
-test("the install command is a dark code box, the buttons violet with white text, links violet", () => {
+test("the verification command uses a dark code box and the links use violet", () => {
   assert.equal(token(rule("code").background), PALETTE["--code-bg"]);
   assert.equal(token(rule("code").color), PALETTE["--code-text"]);
-  assert.equal(token(rule("button").background), PALETTE["--accent"]);
-  assert.equal(token(rule("button").color), PALETTE["--on-accent"]);
   assert.equal(token(rule("a").color), PALETTE["--accent"]);
   assert.equal(token(rule("::selection").background), PALETTE["--highlight"]);
 });

@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const FIXTURES = {
-  "install.sh": "#!/bin/sh\n# fixture install.sh for the get site tests\necho installing a test node\n",
+  "install.sh": "#!/bin/sh\n# fixture install.sh for the get site tests\nrelease_url=${GHOST_RELEASE_URL:-https://github.com/ghostcoin-core/ghost-node/releases/download/v1.2.3}\necho installing a test node\n",
   "install.ps1": "# fixture install.ps1 for the get site tests\nWrite-Host 'installing a test node'\n",
   "install.cmd": "@echo off\r\nrem fixture install.cmd for the get site tests\r\necho installing a test node\r\n",
 };
