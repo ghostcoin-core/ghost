@@ -310,6 +310,22 @@ function commitEntryField(p, chainId, trust) {
   return to;
 }
 
+// Bounded EIP-1186 node lists. The verifier derives the registry address
+// and flag key using the recipient bytes committed in the instruction.
+function recipientProofField(p) {
+  if (!Object.hasOwn(p, "recipientProof")) return null;
+  const proof = p.recipientProof;
+  exactKeys(proof, ["account", "flag"], "recipientProof");
+  const path = (list) => {
+    if (!Array.isArray(list) || list.length > 65) throw refuse("invalid recipient proof path");
+    return Array.from(list, (node) => {
+      if (typeof node !== "string" || node.length < 4 || node.length > 2 + 2 * 532) throw refuse("invalid recipient proof node");
+      return bytesField({ node }, "node");
+    });
+  };
+  return { account: path(proof.account), flag: path(proof.flag) };
+}
+
 function anchorHeadersField(p) {
   if (!Object.hasOwn(p, "anchorHeaders")) return null;
   if (!Array.isArray(p.anchorHeaders) || p.anchorHeaders.length === 0) {
@@ -424,7 +440,7 @@ const GUARD_CHECKS = {
     };
   },
   [GUARD_WORDS_ONLY_SPEND](p, trust) {
-    exactKeys(p, GUARD_WORDS_ONLY_FIELDS, "params", GUARD_SPEND_OPTIONAL);
+    exactKeys(p, GUARD_WORDS_ONLY_FIELDS, "params", [...GUARD_SPEND_OPTIONAL, "recipientProof"]);
     const chainId = chainIdField(p);
     const tree = treeField(p);
     if (tree.records.length / LEAF_RECORD_BYTES < MIN_GUARD_SPEND_LEAVES) {
@@ -438,6 +454,7 @@ const GUARD_CHECKS = {
       coinTreeRoot: Object.hasOwn(p, "coinTreeRoot") ? bytesField(p, "coinTreeRoot", 32) : null,
       anchorHeaders: anchorHeadersField(p),
       recipient: bytesField(p, "recipient", 20),
+      recipientProof: recipientProofField(p),
       fee: quantityField(p, "fee", U256_MAX),
       baseFee: quantityField(p, "baseFee", U256_MAX),
     };
@@ -1044,6 +1061,14 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
   // words alone: nothing is unlocked, no guard secret and no stop root.
   async function guardWordsOnlySpend(f, origin) {
     const { treeRoot, treeLeaves } = verifiedGuardTree(f);
+    if (f.anchorHeaders && !f.recipientProof) throw refuse("recipientProof is required for a verified Guard payout");
+    if (!f.anchorHeaders && f.recipientProof) throw refuse("recipientProof requires anchorHeaders");
+    guarded(() => ghost.guardRecipient({
+      policy: f.policy,
+      recipient: f.recipient,
+      anchor: f.anchorHeaders ? ghost.keccak256(f.anchorHeaders.at(-1)) : null,
+      proof: f.recipientProof,
+    }));
     const key = await typedKey({ kind: "guardWordsOnly", origin });
     const coin = unspentGuardCoin(f, key);
     if (coin.amount <= f.fee) throw refuse("the fee is not less than the coin holds: nothing would go to the slot");

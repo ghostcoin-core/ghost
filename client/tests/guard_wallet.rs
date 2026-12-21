@@ -209,10 +209,10 @@ fn slot_words(reveal: &PolicyReveal) -> [[u8; 32]; SLOT_WORDS] {
     let mut words = [[0u8; 32]; SLOT_WORDS];
     words[0][12..].copy_from_slice(&reveal.policy_address);
     words[1][31] = 1;
-    words[2] = reveal.out;
     words[3] = reveal.out;
-    words[9][24..].copy_from_slice(&SLOT_HEIGHT.to_be_bytes());
-    words[10][24..].copy_from_slice(&SLOT_TIME.to_be_bytes());
+    words[4] = reveal.out;
+    words[5][24..].copy_from_slice(&SLOT_HEIGHT.to_be_bytes());
+    words[6][24..].copy_from_slice(&SLOT_TIME.to_be_bytes());
     words[11] = reveal.params_hash;
     words[12] = reveal.action_tag;
     words[13] = reveal.action_salt;
@@ -347,6 +347,13 @@ fn scenario() -> &'static Scenario {
         assert_eq!(found.coin.amount.wei(), left2);
         let (owned2, root2) = chain.owned(0, left2, found.coin.rule, found.coin.salt, found.coin.position);
         let receiver_coin = chain.owned(0, left2, found.coin.rule, found.coin.salt, found.coin.position);
+        for recipient in [[0; 20], GUARD_TEST_ADDRESS] {
+            let result = words_only_spend(
+                &guard_chain(), &receiver, &owned2, &found.rule, root2,
+                amount(FEE), &recipient, &mut rng, zk(&mut zk_rng),
+            );
+            assert_eq!(result.err(), Some(GuardError::InvalidPayout));
+        }
         let built = words_only_spend(
             &guard_chain(),
             &receiver,
@@ -511,7 +518,7 @@ fn the_words_only_spend_is_a_policy_reveal_with_the_recipient_in_instr() {
     let mut instr = [0u8; 32];
     instr[12..].copy_from_slice(&RECIPIENT);
     assert_eq!(reveal.instr, instr);
-    assert_eq!(instr_for(&RECIPIENT), instr);
+    assert_eq!(instr_for(&RECIPIENT).unwrap(), instr);
     // A full sweep: everything but the fee goes to the slot.
     let value = s.receiver_coin.0.amount.wei();
     assert_eq!(reveal.out, amount(value - FEE).to_bytes());
@@ -934,6 +941,12 @@ fn release_waits_for_both_holds_and_pays_the_address_in_instr() {
     instr[0] = 1;
     let bad_instr = EscrowSlot { instr, ..s.slot };
     assert_eq!(release(&bad_instr, end_height, end_time).err(), Some(GuardError::InstrNotAnAddress));
+    for dest in [[0; 20], GUARD_TEST_ADDRESS] {
+        let mut instr = [0; 32];
+        instr[12..].copy_from_slice(&dest);
+        let unusable = EscrowSlot { instr, ..s.slot };
+        assert_eq!(release(&unusable, end_height, end_time).err(), Some(GuardError::InvalidPayout));
+    }
     let closed = EscrowSlot { open: false, ..s.slot };
     assert_eq!(release(&closed, end_height, end_time).err(), Some(GuardError::SlotClosed));
     let other = EscrowSlot { policy_address: [0x48; 20], ..s.slot };
@@ -961,7 +974,7 @@ fn the_slot_words_are_read_strictly() {
     refuse(&|w| w[2][11] = 1);
     refuse(&|w| w[8][0] = 1);
     // The accounting identity: out = remaining + paid + ... + forfeited.
-    refuse(&|w| w[4][31] = 1);
+    refuse(&|w| w[7][31] = 1);
     refuse(&|w| w[3][31] ^= 1);
 }
 
@@ -1017,6 +1030,20 @@ fn warnings_for_words_handover_and_a_small_slot() {
 }
 
 #[test]
+fn instructions_refuse_both_reserved_ranges() {
+    for prefix in [[0; 5], *b"ghost"] {
+        let mut address = [0; 20];
+        address[..5].copy_from_slice(&prefix);
+        for suffix in [0u16, 1, 10, 11, 255, 256, 65535] {
+            address[18..].copy_from_slice(&suffix.to_be_bytes());
+            assert_eq!(instr_for(&address), Err(GuardError::InvalidPayout));
+        }
+        address[17] = 1;
+        assert_eq!(&instr_for(&address).unwrap()[12..], &address);
+    }
+}
+
+#[test]
 fn the_guard_policy_is_a_parameter_and_never_a_reserved_address() {
     assert!(GuardPolicy::new(GUARD_TEST_ADDRESS, GUARD_TEST_CODEHASH).is_ok());
     let mut low = [0u8; 20];
@@ -1029,11 +1056,13 @@ fn the_guard_policy_is_a_parameter_and_never_a_reserved_address() {
     assert!(GuardPolicy::new(low, GUARD_TEST_CODEHASH).is_ok());
     let mut native = [0u8; 20];
     native[..5].copy_from_slice(b"ghost");
-    for last in 1..=0x0a {
+    for last in [0,1,0x0a,0x0b,0xff] {
         native[19] = last;
         assert_eq!(GuardPolicy::new(native, GUARD_TEST_CODEHASH).err(), Some(GuardError::PolicyNotUsable));
     }
-    native[19] = 0x0b;
+    native[18] = 0xff;
+    assert_eq!(GuardPolicy::new(native, GUARD_TEST_CODEHASH).err(), Some(GuardError::PolicyNotUsable));
+    native[17] = 1;
     assert!(GuardPolicy::new(native, GUARD_TEST_CODEHASH).is_ok());
     assert_eq!(GuardPolicy::new(GUARD_TEST_ADDRESS, [0; 32]).err(), Some(GuardError::PolicyNotUsable));
 
