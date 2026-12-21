@@ -20,6 +20,8 @@ the locked amount, cancellations, payments, action debits, forfeiture
 and storage across reloads.
 The [Guard execution proof](guard/README.md) follows the frozen program
 through the two deadlines and the final payout or recommit.
+The [Guard gas proof](meter/README.md) checks what each path forwards
+to the native call and what remains after it returns.
 
 The [bundle fee check](bundle/README.md) covers the gas reservation,
 the two fee windows, skipped entries and the difference between local

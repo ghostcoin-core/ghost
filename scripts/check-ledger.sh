@@ -187,6 +187,11 @@ for test in ConstantsMatchFactory UsesOnlyAllowedOpcodes RP25ReleaseFloors RP25R
 done
 python3 -B "$verify/check.py" "$work/guard"
 
+# Replay the gas trace with the same checked runtime and program.
+verify=proofs/verification/meter
+python3 -B "$verify/project.py" "$node" "$work/meter"
+python3 -B "$verify/check.py" "$work/meter"
+
 # Header arithmetic and its saturation boundaries use the same consensus profiles.
 clock="$work/clock"
 verify=proofs/verification/clock
