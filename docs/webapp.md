@@ -323,6 +323,7 @@ these requests:
 | `ghost_getTreePage` | `"coin"`, tree index, page, anchor block hash | `{ kind, treeIndex, page, filled, entries }`: `filled` positions of the page, and `entries`, one `{ leaf, note, salt }` (32, 380 and 16 bytes of hex) per filled position, in order; `salt` beside the leaf of a commit, left out for a reveal's remainder, whose 156-byte note is served zero-padded to 380 bytes |
 | `ghost_getTreePage` | `"coin-markers"` | Not asked: the app no longer reads the spent marker pages; it takes the spent markers from the block receipts it has checked (see Block receipts) |
 | `ghost_getNoteBucket` | `"coin"`, tree index, bucket bits, prefix, anchor block hash | `{ kind, treeIndex, bits, prefix, count, entries }`: every filled position of the tree at the anchor whose note's lookup tag starts with the `bits`-bit `prefix`, one `{ position, leaf, note, salt }` each in increasing position order; `bits` must be `clamp(floor(log2(n / 4096)), 0, 24)` for the tree's `n` leaves at the anchor (see Summon and Claim, Restore). A node without it answers `-32601` |
+| `eth_getRawTransactionByBlockHashAndIndex` | a block hash and transaction index | The serialized transaction at that slot |
 | `eth_getBlockReceipts` | a block hash | The block's receipts in transaction order, each with `type`, `status`, `cumulativeGasUsed`, `logsBloom` and `logs` (`address`, `topics`, `data`) |
 | `eth_sendRawTransaction` | the reveal envelope, or the commit's account transaction | The transaction hash |
 | `eth_getBalance` | the wallet's address, `"latest"` | The account's balance |
@@ -330,6 +331,16 @@ these requests:
 | `eth_maxPriorityFeePerGas` | none | The priority fee of the commit |
 | `eth_estimateGas` | the commit as a call from the wallet's address | The commit's gas, without the account transaction's extra 63,256 |
 | `eth_getTransactionReceipt` | a transaction hash | `null` until the transaction is in a block |
+
+For a payment check, the page can reuse the transaction it just sent.
+It verifies the receipt root before requesting other transactions.
+The built-in nodes can answer up to 64 slot requests in one round trip.
+Each request ID must occur once. The page restores the transaction order
+before checking the block root. If the server explicitly ends a group at
+its response size limit, the remaining reads are individual, as they are
+on a custom node. One 16 MiB allowance covers all the decoded transaction
+bytes in the block, including any local copy. No payment submission is
+batched or retried by this reader.
 
 The page requests follow [spec 05](spec/05-trees-and-headers.md),
 section 8: whole pages from page 0, as of a block hash, whatever the wallet

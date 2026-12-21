@@ -39,6 +39,17 @@ list sizes and verification time. The 40-node bound for a pair of
 inclusion paths in Lean does not describe browser downloads. The
 browser can rebuild roots from complete block lists.
 
+[PaymentBatch](PaymentBatch.lean) proves that the count, unique IDs and
+range checks give exactly one reply for each request. Restoring request
+order preserves the total cost assigned to those IDs. Each successful
+read accounts for every decoded transaction byte, including saved bytes.
+The next group must continue with the remaining budget. This assumes
+well-formed envelopes and the actual transaction widths. It does not
+certify a transport or replace the subsequent block root checks.
+[BatchCases](BatchCases.lean) compares the model with the browser
+[reader](batch.mjs) on reordered, incomplete and duplicate replies,
+empty bodies, saved transactions and both sides of a batch boundary.
+
 ## Correspondence and limits
 
 The opening check runs [the projection](project.py) against pinned
@@ -49,7 +60,7 @@ wrong roots, unconfirmed state, missing replies, short windows and height
 2^48. The driver checks identity, pin retention on pending outcomes and
 the expected errors. [DisplayCases](DisplayCases.lean) computes the
 display result and fallback read bound on the regenerated observations.
-Six intentionally false claims must fail. Run the opening check as in
+Eight intentionally false claims must fail. Run the opening check as in
 [the guide](../openings.md).
 
 The driver controls the tip, headers, replies, time, proof worker and

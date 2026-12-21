@@ -1,6 +1,8 @@
 // Wallet RPCs go to the chosen endpoint. For public payment confirmations
 // the page also compares public block headers at both configured nodes.
 
+import { fromHex, toQuantity } from "./bytes.mjs";
+
 // The local internal network, the built-in default.
 export const DEFAULT_ENDPOINT = "http://127.0.0.1:8545";
 
@@ -31,6 +33,12 @@ export const REQUEST_TIMEOUT_MS = 30000;
 // A bounded run of historical headers. Only the built-in public nodes
 // are known to accept this many calls in a single request.
 export const HEADER_BATCH = 256;
+export const HEADER_LIMIT = 2 * 1024 * 1024;
+export const EVIDENCE_BYTES = 16 * 1024 * 1024;
+export const MAX_TRANSACTIONS = 4096;
+export const TRANSACTION_BATCH = 64;
+const RAW_TRANSACTION = "eth_getRawTransactionByBlockHashAndIndex";
+const HEADER_RANGE_LIMIT = 26 * 1024 * 1024;
 
 // geth's code for an error a method returned (its rpc package, errcodeDefault).
 export const SERVER_ERROR = -32000;
@@ -140,7 +148,7 @@ export function createRpc(
 
   // Bound decoded transport bytes before parsing a block supplied as
   // evidence. Content-Length alone would miss compressed or chunked data.
-  async function limitedJson(response, limit) {
+  async function limitedJson(response, limit, range) {
     const reader = response.body?.getReader();
     if (!reader) throw new Error("the endpoint supplied no block evidence");
     const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -149,7 +157,10 @@ export function createRpc(
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
-        if (value.length > limit) throw new Error("the block evidence exceeds the download limit");
+        if (value.length > limit || (range && value.length > range.remaining)) {
+          throw new Error("the block evidence exceeds the download limit");
+        }
+        if (range) range.remaining -= value.length;
         limit -= value.length;
         parts.push(decoder.decode(value, { stream: true }));
       }
@@ -163,7 +174,7 @@ export function createRpc(
     }
   }
 
-  async function post(payload, limit) {
+  async function post(payload, limit, range) {
     const at = url;
     try {
       const response = await fetch(at, {
@@ -175,7 +186,7 @@ export function createRpc(
         signal: AbortSignal.timeout(timeoutMs),
       });
       if (!response.ok) throw new RpcError(`the endpoint answered HTTP ${response.status}`, response.status);
-      return limit === undefined ? await response.json() : await limitedJson(response, limit);
+      return limit === undefined ? await response.json() : await limitedJson(response, limit, range);
     } catch (err) {
       await moveOn(at);
       throw err;
@@ -198,9 +209,29 @@ export function createRpc(
     return result(await post(request(method, params), limit));
   }
 
-  // This operation can only read a consecutive range of numbered blocks.
-  // A batch reply can arrive in any order. Require each requested id once
-  // and restore request order before checking heights, hashes and links.
+  // A batch can arrive in any order. Check the complete set of ids and
+  // exactly one outcome per id before using a result or a size refusal.
+  async function ordered(method, params, kind, limit) {
+    const requests = params.map((p) => request(method, p));
+    const replies = await post(requests, limit);
+    if (!Array.isArray(replies) || replies.length !== requests.length) throw new Error("incomplete " + kind + " batch");
+    const byId = new Map();
+    for (const reply of replies) {
+      if (reply?.jsonrpc !== "2.0" || !Number.isSafeInteger(reply.id) ||
+          reply.id < requests[0].id || reply.id > requests.at(-1).id || byId.has(reply.id)) {
+        throw new Error("unexpected or repeated " + kind + " reply");
+      }
+      const hasError = Object.hasOwn(reply, "error");
+      if (hasError === Object.hasOwn(reply, "result") || (hasError && !reply.error)) {
+        throw new Error("invalid " + kind + " reply");
+      }
+      byId.set(reply.id, reply);
+    }
+    return requests.map((r) => byId.get(r.id));
+  }
+
+  // Only numbered blocks, with a transport bound before JSON decoding.
+  // Typed endpoints may not offer batching. Limit in-flight reads there.
   async function historicalHeaders(first, count) {
     if (!Number.isSafeInteger(first) || first < 0 || !Number.isInteger(count) || count < 1 ||
         count > HEADER_BATCH || !Number.isSafeInteger(first + (count - 1))) {
@@ -208,23 +239,42 @@ export function createRpc(
     }
     const method = "eth_getBlockByNumber";
     const params = Array.from({ length: count }, (_, i) => [`0x${(first + i).toString(16)}`, false]);
-    if (!PUBLIC_ENDPOINTS.includes(url)) return Promise.all(params.map((p) => call(method, p)));
-    const requests = params.map((p) => request(method, p));
-    const replies = await post(requests);
-    if (!Array.isArray(replies) || replies.length !== count) throw new Error("incomplete header batch");
-    const byId = new Map();
-    for (const reply of replies) {
-      if (reply?.jsonrpc !== "2.0" || !Number.isSafeInteger(reply.id) ||
-          reply.id < requests[0].id || reply.id > requests[count - 1].id || byId.has(reply.id)) {
-        throw new Error("unexpected or repeated header reply");
+    if (!PUBLIC_ENDPOINTS.includes(url)) {
+      const headers = [];
+      const range = { remaining: HEADER_RANGE_LIMIT };
+      for (let i = 0; i < count; i += 8) {
+        const group = params.slice(i, i + 8);
+        headers.push(...await Promise.all(group.map(async (p) =>
+          result(await post(request(method, p), HEADER_LIMIT, range)))));
       }
-      const hasError = Object.hasOwn(reply, "error");
-      if (hasError === Object.hasOwn(reply, "result") || (hasError && !reply.error)) {
-        throw new Error("invalid header reply");
-      }
-      byId.set(reply.id, result(reply));
+      return headers;
     }
-    return requests.map((r) => byId.get(r.id));
+    const replies = await ordered(method, params, "header", Math.min(count * HEADER_LIMIT, HEADER_RANGE_LIMIT));
+    return replies.map(result);
+  }
+
+  // Only public slots of one identified block. Never batch a send,
+  // a single-payment lookup or a request to a user-specified server.
+  async function transactionBatch(hash, slots, remaining) {
+    if (!PUBLIC_ENDPOINTS.includes(url) || typeof hash !== "string" || !/^0x[0-9a-f]{64}$/.test(hash) ||
+        !Array.isArray(slots) || slots.length < 2 || slots.length > TRANSACTION_BATCH ||
+        !Number.isSafeInteger(remaining) || remaining < slots.length || remaining > EVIDENCE_BYTES) {
+      throw new Error("invalid transaction batch");
+    }
+    const params = Array.from(slots, (slot, i) => {
+      if (!Number.isInteger(slot) || slot < 0 || slot >= MAX_TRANSACTIONS || (i && slot <= slots[i - 1])) {
+        throw new Error("invalid transaction slot");
+      }
+      return [hash, toQuantity(slot)];
+    });
+    const replies = await ordered(RAW_TRANSACTION, params, "transaction", remaining * 2 + slots.length * 1024);
+    // The node may stop a batch at its response-size limit. Only this
+    // explicit read refusal can switch the remainder to single reads.
+    const refused = (r) => r.error?.code === -32003 && r.error.message === "response too large";
+    const cut = replies.findIndex(refused);
+    if (cut < 0) return replies.map(result);
+    if (!cut || !replies.slice(cut).every(refused)) throw new Error("inconsistent transaction batch limit");
+    return replies.slice(0, cut).map(result);
   }
 
   return {
@@ -233,5 +283,43 @@ export function createRpc(
     },
     call,
     historicalHeaders,
+    transactionBatch,
   };
+}
+
+// Call after checking the receipt root. A saved local transaction can
+// fill at most one position. Every byte counts towards the same limit.
+// The worker still verifies the complete ordered list against the
+// transaction root and checks the payment and receipt at the same slot.
+export async function blockTransactions(rpc, hash, count, local, raw, limit = EVIDENCE_BYTES) {
+  if (!Number.isInteger(count) || count < 1 || count > MAX_TRANSACTIONS ||
+      !Number.isInteger(local) || local < -1 || local >= count ||
+      !Number.isInteger(limit) || limit < count || limit > EVIDENCE_BYTES) {
+    throw new Error("invalid transaction evidence range");
+  }
+  const transactions = new Array(count);
+  let left = limit;
+  const put = (slot, tx) => {
+    if (!(tx instanceof Uint8Array) || !tx.length || tx.length > left) {
+      throw new Error("missing or oversized transaction evidence");
+    }
+    left -= tx.length;
+    transactions[slot] = tx;
+  };
+  if (local >= 0) put(local, raw);
+  let grouped = PUBLIC_ENDPOINTS.includes(rpc.url);
+  const pending = Array.from({ length: count }, (_, i) => i).filter((i) => i !== local);
+  for (let i = 0; i < pending.length;) {
+    if (left < pending.length - i) throw new Error("oversized transaction evidence");
+    const slots = pending.slice(i, i + (grouped ? TRANSACTION_BATCH : 1));
+    const replies = slots.length > 1 ? await rpc.transactionBatch(hash, slots, left) :
+      [await rpc.call(RAW_TRANSACTION, [hash, toQuantity(slots[0])], left * 2 + 1024)];
+    if (replies.length < 1 || replies.length > slots.length) throw new Error("unexpected transaction count");
+    if (replies.length < slots.length) grouped = false;
+    for (const hex of replies) {
+      put(pending[i], fromHex(hex));
+      i++;
+    }
+  }
+  return transactions;
 }

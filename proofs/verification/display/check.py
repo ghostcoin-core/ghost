@@ -10,6 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
+    "PaymentBatch BatchRows BatchCases "
     "CurrentBlock ConfirmHistory DisplayPayment HintWindow DisplayRows DisplayCases "
 ).split()
 REQUIRED = {"Ghost.Display." + name for name in (
@@ -17,7 +18,7 @@ REQUIRED = {"Ghost.Display." + name for name in (
     "beforeStart joined keeps heldThrough origin afterLoss newProof afterDisagreement "
     "afterReplacement grounded backed inclusion success retained paidOnce positionAndSize "
     "exactWindow width limited inRange newestFirst unique hit absent allRows replacement declined "
-    "oldBranchBack "
+    "oldBranchBack exactReplyIds orderedCost evidenceBudget continueReading batchReader "
 ).split()}
 
 
@@ -61,6 +62,14 @@ def main(work):
         "import DisplayCases\nopen Ghost.Display\n"
         "example : observe (some first) [movedHint false,⟨some (branch 100 60),none,false⟩] = some first := by decide\n")
     bridge["must_reject"](bad, "Back.lean", "reviving an old confirmation without evidence")
+    (bad / "Duplicate.lean").write_text(
+        "import PaymentBatch\nopen Ghost.Display\n"
+        "example : fitsBatch 1 3 [1,2,2] = true := by decide\n")
+    bridge["must_reject"](bad, "Duplicate.lean", "a repeated reply for a missing slot")
+    (bad / "ResetBudget.lean").write_text(
+        "import PaymentBatch\nopen Ghost.Display\n"
+        "example : payBytes 8 ([3,4] ++ [3]) = some 5 := by decide\n")
+    bridge["must_reject"](bad, "ResetBudget.lean", "starting the byte budget again mid-block")
     print(f"Checked {len(seen)} payment confirmation results.")
 
 

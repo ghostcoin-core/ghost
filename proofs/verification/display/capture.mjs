@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import { toHex, fromHex, equalBytes, toQuantity } from "./bytes.mjs";
+import { MAX_TRANSACTIONS, blockTransactions } from "./rpc.mjs";
 import { CONFIRMATIONS } from "./chain.mjs";
 
 // RECEIPT CONSTANT

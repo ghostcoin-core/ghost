@@ -62,7 +62,10 @@ import {
 import { HEADER_FIELDS, NETWORKS, loadNetworks, networkOf, readHeader, rlpList, rlpString } from "./header.mjs";
 import { isWorkerTimeout } from "./prover.mjs";
 import { blockOfPosition, checkRecord, createBlockSets, findRecord } from "./receipts-at.mjs";
-import { DEFAULT_ENDPOINT, HEADER_BATCH, PUBLIC_ENDPOINTS, SERVER_ERROR, answersChain, createRpc, validateEndpoint } from "./rpc.mjs";
+import {
+  DEFAULT_ENDPOINT, EVIDENCE_BYTES, HEADER_BATCH, HEADER_LIMIT, MAX_TRANSACTIONS, PUBLIC_ENDPOINTS, SERVER_ERROR,
+  answersChain, blockTransactions, createRpc, validateEndpoint,
+} from "./rpc.mjs";
 import { MAX_SIGNED_COMMIT_BYTES, WalletRejected, WalletSignFailed, isWalletRejection } from "./wallet-connect.mjs";
 
 // The coin commit entry address of the internal network ("ghost" in ASCII,
@@ -182,8 +185,6 @@ const HELD_BLOCKS = 2;
 // Times a receipt that names a replaced block is read again before the
 // transaction counts as dropped by a reorganisation.
 const REREADS = 3;
-// Local download bounds for an ordered transaction or receipt list.
-const EVIDENCE_BYTES = 16 * 1024 * 1024;
 // Each path has at most 65 nodes of 532 bytes. The bound includes hex
 // encoding and the remaining RPC fields. The slots are public constants.
 const STATE_BYTES = 3 * 1024 * 1024;
@@ -201,7 +202,6 @@ const MAX_OBSERVATION = 30;
 // This is never a timer for releasing money or accepting a proof.
 const MAX_PUBLIC_AGE = 330;
 const SOURCE_TIMEOUT = 5000;
-const HEADER_LIMIT = 2 * 1024 * 1024;
 const RELOAD_PIN = "a recent verified starting block is unavailable; reload the page to get the latest checkpoint";
 
 function checkStart(start, network, now) {
@@ -1317,7 +1317,7 @@ export function createFlow({
   // yet: the worker's chain checks the hash, the difficulty and the seal.
   // `number` "latest" is the endpoint's tip, whatever its number.
   async function fetchHeader(number) {
-    const raw = await rpc.call("eth_getBlockByNumber", [number === "latest" ? "latest" : toQuantity(number), false]);
+    const raw = await rpc.call("eth_getBlockByNumber", [number === "latest" ? "latest" : toQuantity(number), false], HEADER_LIMIT);
     return parseRequestedHeader(raw, number);
   }
 
@@ -2101,7 +2101,7 @@ export function createFlow({
   // the receipt list before using its size to fetch additional transactions.
   async function evidenceReceipts(block) {
     const list = await rpc.call("eth_getBlockReceipts", [toHex(block.hash)], EVIDENCE_BYTES);
-    if (!Array.isArray(list) || list.length < 1 || list.length > 4096) {
+    if (!Array.isArray(list) || list.length < 1 || list.length > MAX_TRANSACTIONS) {
       throw new Error("the endpoint did not return the block's receipts");
     }
     return list;
@@ -2114,8 +2114,13 @@ export function createFlow({
     if (added && findLeaf(added.tree.leaves, commitment, added.before, added.after) < 0) {
       throw new Error(`block ${block.number} does not hold the transaction's new coin; it has not settled`);
     }
-    const parentState = trees ? undefined : await coinProof(rpc, parent);
-    const list = supplied ?? await evidenceReceipts(block);
+    // Both requests name fixed public blocks. Neither depends on the
+    // other's answer. Do not request other transactions until the
+    // receipt list is authenticated.
+    const [parentState, list] = await Promise.all([
+      trees ? undefined : coinProof(rpc, parent),
+      supplied ?? evidenceReceipts(block),
+    ]);
     const receipts = list.map(receiptBytes);
     // A one-transaction block normally needs no further download. Reuse
     // the bytes just sent while this call still has them. A receipt's
@@ -2126,19 +2131,7 @@ export function createFlow({
       const { root } = await prover.request("receiptsRoot", { receipts });
       if (!equalBytes(root, block.receiptsRoot)) throw new Error("the receipts do not match the checked block");
     }
-    const transactions = [];
-    let left = EVIDENCE_BYTES;
-    for (let index = 0; index < list.length; index += 1) {
-      let tx = raw;
-      if (index !== local) {
-        const params = [toHex(block.hash), toQuantity(index)];
-        const hex = await rpc.call("eth_getRawTransactionByBlockHashAndIndex", params, left * 2 + 1024);
-        tx = fromHex(hex);
-      }
-      if (!tx.length || tx.length > left) throw new Error("missing or oversized transaction evidence");
-      left -= tx.length;
-      transactions.push(tx);
-    }
+    const transactions = await blockTransactions(rpc, toHex(block.hash), list.length, local, raw, EVIDENCE_BYTES);
     const { treeIndex, position, stateChecked } = await prover.request("confirmCoin", {
       parentState,
       chainId: action.chainId,

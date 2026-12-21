@@ -8,7 +8,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PINS = {
-    "webapp/src/flow.mjs": "77ea59ee6ec33aead68a3a4a2d4373505895a7de70798adde31b27ed36af15f7",
+    "webapp/src/rpc.mjs": "8436a0b7932c3eb20edeb005d2f1dc539e7c26cf644aa7205fd62535330a2f5d",
+    "webapp/src/flow.mjs": "0a810d61e44ed1aa09bf8688b3dbf61be419a983fd732d3ab9cc3ac6bf8985be",
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
 }
@@ -39,7 +40,8 @@ def project(work):
     harness = harness.replace('from "./', f'from "{base}/')
     (work / "drive.mjs").write_text(harness.replace("  // EXTRACTED", functions))
     subprocess.run(["node", "drive.mjs"], cwd=work, check=True)
-    for name in ("DisplayRows.lean",):
+    subprocess.run(["node", HERE / "batch.mjs"], cwd=work, check=True)
+    for name in ("DisplayRows.lean", "BatchRows.lean"):
         if (work / name).read_bytes() != (HERE / name).read_bytes():
             raise SystemExit(f"Changed confirmation results in {name}")
 
