@@ -10,7 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "Installer ReleaseTrust SavedFloor UpdateLog RecordRows UpdateCases "
+    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid RecordRows UpdateCases "
 ).split()
 REQUIRED = {"Ghost.Updates." + name for name in (
     "floorMirror floorSigned conditions noDowngrade automatic sameAuthority sameApproval legacy "
@@ -19,6 +19,7 @@ REQUIRED = {"Ghost.Updates." + name for name in (
     "interrupted resumable uniqueRetry recordBeforeRun rejected advances monotone splitLog recorded "
     "located authenticRun anchored afterFirst interruptedFloor initial previous enrolledState "
     "newReceipt highMirror lateReader interruptedExample rotate atExpiry needsBoth legacyBlocked "
+    "exactBootstrap enrolledTrace withdrawnAfterSave "
     "advanceDespiteLoss signedContents olderBelow authorizedRotation cannotRelabel "
 ).split()}
 
@@ -79,6 +80,22 @@ def main(work):
         "import UpdateCases\nopen Ghost.Updates\n"
         "example : authentic fixture (some 1) 200 {first with build := 8} = true := by decide\n")
     bridge["must_reject"](bad, "Reissued.lean", "substituting unparsed metadata")
+    bootstrap = (
+        "import UpdateCases\nimport Hybrid\nopen Ghost.Updates\n"
+        "def passBoth : Approvals := ⟨fixture.offline,fixture.offline⟩\n")
+    (work / "Authorized.lean").write_text(bootstrap +
+        "example : bootstrap fixture passBoth (some 1) 200 7 1 first = some 1 := by decide\n")
+    run([*bridge["LEAN"], "Authorized.lean"], work, LEAN_PATH=str(work))
+    for name, keys, number, digest, why in (
+        ("ClassicalOnly", "{passBoth with hashBased := fun _ _ => false}", 7, 1, "missing hash-based approval"),
+        ("HashOnly", "{passBoth with classical := fun _ _ => false}", 7, 1, "missing classical approval"),
+        ("UnauthenticatedBuild", "passBoth", 8, 1, "a different expected build"),
+        ("DifferentFile", "passBoth", 7, 2, "a different expected installer"),
+    ):
+        path = name + ".lean"
+        (bad / path).write_text(bootstrap +
+            f"example : bootstrap fixture ({keys}) (some 1) 200 {number} {digest} first = some 1 := by decide\n")
+        bridge["must_reject"](bad, path, why)
     print(f"Checked {len(seen)} numbered release results.")
 
 
