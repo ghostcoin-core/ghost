@@ -7,6 +7,9 @@ use ghost_client::{
 use ghost_proofs::{PROOF_FIELD_BYTES, verify_coin_reveal_v2};
 use rand_core::Rng;
 
+#[path = "lifecycle.rs"]
+mod lifecycle;
+
 const VALUE: u128 = 800_000_000_000_000_000;
 const ADDRESS: [u8; 20] = [23; 20];
 
