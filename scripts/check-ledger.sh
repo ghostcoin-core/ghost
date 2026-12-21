@@ -141,3 +141,27 @@ for test in ConstantsMatchFactory UsesOnlyAllowedOpcodes RP25ReleaseFloors RP25R
     grep -Fq -- "--- PASS: TestGuard$test (" "$work/guard.log"
 done
 python3 -B "$verify/check.py" "$work/guard"
+
+# Header arithmetic and its saturation boundaries use the same consensus profiles.
+clock="$work/clock"
+verify=proofs/verification/clock
+mkdir "$clock"
+python3 - "$node" "$PWD/$verify" > "$clock/overlay.json" <<'PY'
+from pathlib import Path
+import json,sys
+src=Path(sys.argv[2])/"record_test.go"
+dst=Path(sys.argv[1])/"consensus/ghostrules/header_arithmetic_record_test.go"
+if dst.exists():
+    raise SystemExit("header arithmetic overlay already present")
+print(json.dumps({"Replace":{str(dst):str(src)}}))
+PY
+(
+    cd "$node"
+    GHOST_HEADER_ARITHMETIC="$clock/actual.txt" go test -mod=readonly -count=1 -overlay "$clock/overlay.json" \
+        -v -run '^Test(RecordHeaderArithmetic|ASERTVectors|ASERTAnchorConstants|ASERTHeightZero|ASERTFloorSemantics|TimestampRule)$' ./consensus/ghostrules
+) | tee "$clock/go.log"
+for test in RecordHeaderArithmetic ASERTVectors ASERTAnchorConstants ASERTHeightZero ASERTFloorSemantics TimestampRule; do
+    grep -Fq -- "--- PASS: Test$test (" "$clock/go.log"
+done
+python3 -B "$verify/project.py" "$node" "$clock"
+python3 -B "$verify/check.py" "$clock"

@@ -87,6 +87,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
+      RUSTUP_TOOLCHAIN: 1.99.1
       LEAN_ARCHIVE: lean-4.24.0-linux.tar.zst
       LEAN_SHA256: b14f5e5159219dd1a1956c3b806813319f5e94ccd5bdfd56f54520609a5bb5ec
     steps:
@@ -113,7 +114,9 @@ jobs:
         with:
           go-version: 1.26.9
           cache-dependency-path: webapp/test/e2e/NODE_COMMIT
-      - name: Compare the ledgers with the node and check the proofs
+      - name: Install the client arithmetic compiler
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Check the ledgers and header arithmetic against the implementations
         run: scripts/check-ledger.sh
 
   # One job per Rust crate: release tests, then a library check for the

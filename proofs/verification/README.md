@@ -28,6 +28,8 @@ The [issuance proof](emission/README.md) checks the reward schedule and
 its cumulative bounds on both published chains.
 The [supply equation](chain/README.md) combines those rewards with
 public, private and escrow balances across retained blocks.
+The [header arithmetic proof](clock/README.md) checks the timestamp
+window, difficulty schedule and accumulation of work in the client.
 
 ## What an ordinary coin reveal can pay
 
