@@ -13,7 +13,8 @@ MODULES = (
     "Opening Wire Retained Accounting Leaf Membership Identity Change Interval Index Holding Content Binding "
     "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases "
     "ExecutionStep Journal Execution Isolation Calls CallHistory Notices Receipt ReceiptEncoding "
-    "JournalCases ReceiptCases PositionStep Position TrieWalk Included TrieDecode TrieCases Presentation"
+    "JournalCases ReceiptCases PositionStep Position TrieWalk Included TrieDecode TrieCases Presentation "
+        "Funds Money Postings Settled Solvent Reconcile Books BackedInput Withdrawals CashChain CashCases"
 ).split()
 REQUIRED = {
     *("Ghost." + t for t in "amountBytes conservation sequenceConservation emptyCannotPay".split()),
@@ -54,7 +55,17 @@ REQUIRED = {
         "rawSame uniqueWalk uniqueIndex presentNotAbsent keyLength indexDepth walkLength proofBound "
         "receiptSize encodedNotice receiptAt samePair pairBound txBytesAgree envelopeField sameCharge "
         "decodingProgress lookupBound bothBound "
-        "unpackWord entrySlot retainedProof witnessedOnce samePresentedInput samePresentedBytes"
+        "unpackWord entrySlot retainedProof witnessedOnce samePresentedInput samePresentedBytes "
+        "totalSplit amountWithin sumCredit sumDebit creditTwice "
+        "counterKeys fundsPush fundsApplied updateSame wordExact increased decreased postAppend "
+        "destinationExact markerSilent traceMoney orderedRun posted rejectedFunds "
+        "depositOrder spendOrder paidTwice depositExact spendExact "
+        "depositSafe settlementRange paidBook paymentSafe "
+        "admissionProof oneLedger oneAccount oneStep "
+        "coveredHistory allAccounts commonBook counterStep counterHistory outgoingReceipts hiddenAccount "
+        "depositMessage backedOpening fundedBudget openDeposit "
+        "retainedUses receivedSeries removedSeries eligibleSeries "
+        "oneWithdrawal linkedSeries fromDeposit paidAccounts"
     ).split()),
     *("Ghost.Opening.Samples." + t for t in (
         "coinFields dataFields checkedPayments checkedData allReachable alternatives charges "
@@ -62,7 +73,8 @@ REQUIRED = {
         "exampleContent releaseContent coinsBound actionsBound alternativeBindings "
         "startOK takesPayment takesReplacement observedReorg droppedRoot singlePaid commitThen "
         "checks validCalls trialEntry realTrial ordinaryRetries receiptTrial paymentMatches decisionMatches distinctReceipts "
-        "observedDigests firstTwoSteps mixedTerminal mixedProof mixedReached differentPosition"
+        "observedDigests firstTwoSteps mixedTerminal mixedProof mixedReached differentPosition "
+        "refundAndRetry coversDeposit coversFirst coversSecond cashCovered cashBacked installmentChecked exampleDepositChecked creditsInjected sameAccount dataNoPayout"
     ).split()),
 }
 LEAN = ["lean", "-j1", "-t0", "-DmaxRecDepth=8192", "-DwarningAsError=true"]
@@ -201,6 +213,24 @@ def decision_drift(work):
     must_reject(bad, "WrongDecision.lean", "a release in place of the included revocation")
 
 
+def balance_drift(work):
+    # Model the second credit overwriting the earlier payout. Require
+    # the posting correspondence itself to reject it, without the final
+    # balance assertions from the example.
+    bad = work / "lost-credit"
+    bad.mkdir()
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, bad / obj.name)
+    source = (work / "CashCases.lean").read_text()
+    setup = source[:source.index("theorem refundAndRetry")]
+    old = "else 502994297176621480"
+    require(setup.count(old) == 1, "Review the combined credit example")
+    check = source[source.index("def tracked"):source.index("theorem coversSecond")]
+    (bad / "LostPayment.lean").write_text(
+        setup.replace(old, "else 2994297176621480") + check + "\nend Samples\nend Ghost.Opening\n")
+    must_reject(bad, "LostPayment.lean", "a tip overwriting the payout to the same account")
+
+
 def main(work, node, library):
     current = rust(work, node, HERE.parent, "current")
     pinned = rust(work, node, library, "pinned")
@@ -225,6 +255,7 @@ def main(work, node, library):
     fork_drift(work)
     recovery_drift(work)
     decision_drift(work)
+    balance_drift(work)
     print("Checked the retained-use and accounting theorems against both projections.")
 
 

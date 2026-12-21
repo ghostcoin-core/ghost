@@ -8,6 +8,8 @@ the different effects of release and revocation. The [journal
 check](journal.md) tracks the marker and event through an error or retry.
 The [inclusion check](inclusion.md) pairs the outcome with the actual
 transaction under the two roots in a selected block header.
+The [balance proof](funds.md) tracks the debit at deposit, the payouts,
+the fees and the change through the retained calls.
 
 ## What an ordinary coin reveal can pay
 

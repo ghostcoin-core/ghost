@@ -38,6 +38,19 @@ func checkJournal(dir string) {
 		"s.setState(key, value)")
 	method(obj, "*stateObject", "setState").exact("s.dirtyStorage[key] = value")
 	method(j, "storageChange", "revert").exact("s.getStateObject(*ch.account).setState(ch.key, ch.prevalue)")
+	method(db, "*StateDB", "GetBalance").exact("stateObject := s.getStateObject(addr)",
+		"if stateObject != nil { return stateObject.Balance() }", "return common.U2560")
+	for _, op := range []string{"AddBalance", "SubBalance"} {
+		method(db, "*StateDB", op).exact("stateObject := s.getOrNewStateObject(addr)",
+			"if stateObject != nil { stateObject."+op+"(amount) }")
+	}
+	method(obj, "*stateObject", "Balance").exact("return s.data.Balance")
+	method(obj, "*stateObject", "AddBalance").exact(
+		"if amount.IsZero() { if s.empty() { s.touch() } return }",
+		"s.SetBalance(new(uint256.Int).Add(s.Balance(), amount))")
+	method(obj, "*stateObject", "SubBalance").exact(
+		"if amount.IsZero() { return }",
+		"s.SetBalance(new(uint256.Int).Sub(s.Balance(), amount))")
 	method(obj, "*stateObject", "SetBalance").exact(
 		"s.db.journal.append(balanceChange{account: &s.address, prev: new(uint256.Int).Set(s.data.Balance)})",
 		"s.setBalance(amount)")

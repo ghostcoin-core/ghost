@@ -71,7 +71,8 @@ ordinary calls, including failed trials and discarded successes.
   the log lists and the next global index from the same calls.
 - `journalBudget` bounds what those uses can draw from an input. The
   journal projection alone does not establish the individual balances
-  credited by quiet writes.
+  credited by quiet writes. The [balance check](funds.md) adds an
+  ordered projection of those writes.
 - [Notices](Notices.lean) proves that retained coin and data outcomes
   have matching events and that a release and a revocation cannot
   both appear for the same input.
