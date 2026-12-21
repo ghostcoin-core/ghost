@@ -70,6 +70,15 @@ def stage(node, library, dest, pinned):
     shutil.copyfile(HERE.parent / "src/air/amount_check.rs", src / "air/amount_check.rs")
     with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod opening_check { include!("project-opening.rs"); }\n')
+        f.write('\nmod hint_check { include!("project-hint.rs"); }\n')
+    shutil.copyfile(HERE / "project-hint.rs", src / "air/project-hint.rs")
+    with (src / "mldsa/tables.rs").open("a") as f:
+        f.write("""
+#[cfg(test)]
+pub(crate) fn observed_hint(w: u32, h: bool) -> Option<u32> {
+    hint_values(w, h).map(|values| values.4)
+}
+""")
     shutil.copyfile(HERE / "project-opening.rs", src / "air/project-opening.rs")
     with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod variant_check { include!("project-amounts.rs"); }\n')
