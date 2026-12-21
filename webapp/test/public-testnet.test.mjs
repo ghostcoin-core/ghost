@@ -235,6 +235,34 @@ test("elapsed time and verified work bound acceptance even at a plausible height
   assert.throws(() => checkTipWork(start, net, { timestamp }, work + floor, timestamp + 86400n), /checkpoint/);
 });
 
+test("a witness may lead by at most two linked blocks", async () => {
+  for (const lead of [1, 2, 3]) {
+    const blocks = BLOCKS.slice(0, -lead);
+    const { flow, prover, saves, checks } = flowOn(blocks, { other: BLOCKS });
+    try {
+      const { key } = await prover.request("newKey");
+      if (lead > 2) {
+        await assert.rejects(flow.summonOpen(key), /cannot confirm the same recent block/);
+        assert.equal(saves.length, 0);
+      } else {
+        assert.equal((await flow.summonOpen(key)).status, "not-found");
+        assert.equal(saves.at(-1).records.at(-1).hash, blocks.at(-1).hash);
+      }
+      const reads = checks.filter((r) => r.url === PUBLIC_ENDPOINTS[1] && r.method === "eth_getBlockByNumber");
+      assert.ok(reads.some((r) => r.params[0] === "latest"));
+      const parents = reads.filter((r) => r.params[0] !== "latest");
+      if (lead === 2) {
+        assert.ok(parents.length > 0);
+        for (const parent of parents) assert.deepEqual(parent.params, [BLOCKS.at(-2).number, false]);
+      } else {
+        assert.equal(parents.length, 0);
+      }
+    } finally {
+      prover.terminate();
+    }
+  }
+});
+
 test("no single endpoint can supply a confirmation, even with a saved checkpoint", async (t) => {
   const other = structuredClone(BLOCKS);
   other.at(-1).gasUsed = "0x123";
