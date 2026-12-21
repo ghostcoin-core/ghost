@@ -134,3 +134,48 @@ fn main() -> Result<()> {
     println!();
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Public test network headers 0 and 1, in wire order. Exercise an
+    // actual verified extension, then the same start at a nonzero height.
+    const PAIR: &str = include_str!("../tests/fixtures/check_pin.hex");
+    const ONE: &str = "4beb59146d46072a67732e53c8c71a03426030e97ccec8afcb574901708c8379";
+
+    #[test]
+    fn verified_extension_and_resume_agree() {
+        let input = format!("0 4000 {GENESIS}\n\n{PAIR}");
+        let chain = check(input.as_bytes(), GENESIS_TIME + 86400).unwrap();
+        assert_eq!(chain.best_height(), 1);
+        assert_eq!(chain.best_hash(), hash(ONE).unwrap());
+        let total = chain.best_total_work();
+        let work = total
+            .to_be_bytes()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>();
+        let last = PAIR.lines().nth(1).unwrap();
+        let start = format!("1 {work} {ONE}\n0 {GENESIS}\n\n{last}\n");
+        let resumed = check(start.as_bytes(), GENESIS_TIME + 86400).unwrap();
+        assert_eq!(resumed.best_hash(), chain.best_hash());
+        assert_eq!(resumed.best_total_work(), total);
+        assert!(check(start.replace(ONE, GENESIS).as_bytes(), GENESIS_TIME + 86400).is_err());
+    }
+
+    #[test]
+    fn reject_invalid_start_and_incomplete_extension() {
+        let genesis = PAIR.lines().next().unwrap();
+        for input in [
+            format!("0 4001 {GENESIS}\n\n{genesis}\n"),
+            format!("0 4000 {ONE}\n\n{genesis}\n"),
+            format!("0 4000 {GENESIS}\n0 {GENESIS}\n\n{genesis}\n"),
+            format!("1 8000 {ONE}\n\n{genesis}\n"),
+            format!("0 4000 {GENESIS}\n\n{genesis}\n00\n"),
+            format!("0 4000 {GENESIS}\n\n{genesis}\n0\n"),
+        ] {
+            assert!(check(input.as_bytes(), GENESIS_TIME + 86400).is_err());
+        }
+    }
+}
