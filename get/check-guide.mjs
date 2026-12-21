@@ -47,7 +47,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const files = await guide(await approvedVersion());
     process.stdout.write(files.get("GUIDE.json"));
   } else if (action === "live" && tag) {
-    console.log("Verified", await verifyGuide(tag), "responses from both production origins");
+    const count = await verifyGuide(tag);
+    console.log("verified", tag, count, "responses from both production origins");
   } else {
     throw new Error("expected manifest or live VERSION");
   }

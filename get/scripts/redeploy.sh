@@ -239,7 +239,11 @@ require_deploy_config() {
 }
 
 verify_live() {
-  node "$TRUSTED_GET_DIR/check-guide.mjs" live "$1"
+  local receipt script="$TRUSTED_GET_DIR/check-guide.mjs"
+  [[ -f $script && ! -L $script ]] || return 1
+  receipt=$(node "$script" live "$1") || return 1
+  # Eleven static files and four root responses per origin.
+  [[ $receipt == "verified $1 30 responses from both production origins" ]]
 }
 
 verify_provenance() {

@@ -80,6 +80,9 @@ EOF
 set -euo pipefail
 [[ "$1" == */check-guide.mjs && "$2" == live && "$3" == "$STUB_LIVE_TAG" ]] || exit 99
 [[ -z "\${VERCEL_TOKEN:-}" && -z "\${VERCEL_TOKEN_FILE:-}" ]] || exit 98
+if [[ "\${STUB_QUIET:-0}" != 1 ]]; then
+  echo "verified $3 \${STUB_COUNT:-30} responses from both production origins"
+fi
 exit "\${STUB_LIVE_STATUS:-0}"
 `,
   );
@@ -448,6 +451,16 @@ test("polling cannot be disabled to skip both origin checks", t => {
     assert.equal(result.status, 2);
     assert.match(result.stderr, /invalid verification polling bounds/);
     assert.equal(readFileSync(join(sb.stateDir, "deployed-get-commit"), "utf8").trim(), SHA_B);
+    assert.equal(existsSync(sb.callsLog), false);
+  }
+});
+
+test("an empty or partial live check cannot authorize a receipt", t => {
+  const sb = makeSandbox(t);
+  for (const failure of [{ STUB_QUIET: "1" }, { STUB_COUNT: "15" }, { STUB_COUNT: "29" }]) {
+    const result = sb.run(["--check"], failure);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /guide or response header differs/);
     assert.equal(existsSync(sb.callsLog), false);
   }
 });
