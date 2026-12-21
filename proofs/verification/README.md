@@ -4,7 +4,8 @@
 [one use per marker](#one-successful-use-per-marker-on-a-branch) address
 different properties of the same spend. The [opening check](openings.md)
 connects those results to the original bearer input, its successor and
-the different effects of release and revocation.
+the different effects of release and revocation. The [journal
+check](journal.md) tracks the marker and event through an error or retry.
 
 ## What an ordinary coin reveal can pay
 

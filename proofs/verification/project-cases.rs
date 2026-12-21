@@ -125,9 +125,41 @@ fn emit(text: &mut String, name: &str, bytes: &[u8]) {
     text.push('\n');
 }
 
+// A single transaction at index zero goes under the RLP key 0x80.
+// Its compact leaf path is [0x20, 0x80]. Build that leaf independently
+// and require agreement with the synthetic header's receipts root.
+// The kernel separately checks the receipt body and both length fields.
+fn receipt(text: &mut String, id: &str, name: &str, coin: bool, line: &str) {
+    let cols: Vec<_> = line.split_whitespace().collect();
+    assert_eq!(cols.len(), 3);
+    assert_eq!(cols[0], id);
+    let root = parse(cols[1], 32);
+    let raw = parse(cols[2], if coin { 839 } else { 384 });
+    let n = u16::try_from(raw.len()).unwrap();
+    let mut leaf = vec![0xf9];
+    leaf.extend_from_slice(&(n + 6).to_be_bytes());
+    leaf.extend_from_slice(&[0x82, 0x20, 0x80, 0xb9]);
+    leaf.extend_from_slice(&n.to_be_bytes());
+    leaf.extend_from_slice(&raw);
+    assert_eq!(keccak256(&leaf), root.as_slice());
+    let tag = if coin {
+        "ghost/reveal-receipt/v1"
+    } else {
+        "ghost/data-reveal-receipt/v1"
+    };
+    let topic = keccak256(&tag_bytes(tag));
+    writeln!(text, "\ndef {name}Receipt : ReceiptBytes where").unwrap();
+    emit(text, "raw", &raw);
+    emit(text, "bloom", &raw[13..269]);
+    emit(text, "topic", &topic);
+    emit(text, "input", &leaf);
+    emit(text, "root", &root);
+}
+
 pub(super) fn write(path: &std::path::Path, columns: &KeccakCols<usize>) {
     let mut text = String::from("import Sample\n\nnamespace Ghost.Opening.Samples\n");
     let mut lines = include_str!("node-cases.txt").lines();
+    let mut logs = include_str!("node-receipts.txt").lines();
     for (i, (id, name)) in [
         ("claim", "claimCase"),
         ("partial", "partCase"),
@@ -258,8 +290,10 @@ pub(super) fn write(path: &std::path::Path, columns: &KeccakCols<usize>) {
         emit(&mut text, "carried", &carried);
         emit(&mut text, "message", &preimage);
         emit(&mut text, "result", &result);
+        receipt(&mut text, id, name, coin, logs.next().unwrap());
     }
     assert!(lines.next().is_none());
+    assert!(logs.next().is_none());
     text.push_str("\nend Ghost.Opening.Samples\n");
     std::fs::write(path, text).unwrap();
 }

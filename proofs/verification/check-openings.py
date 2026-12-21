@@ -11,10 +11,17 @@ HERE = Path(__file__).resolve().parent
 MODULES = (
     "FieldLaw RevealEquations Conservation MarkerStep SpendOnce OpeningLayout NodeWire "
     "Opening Wire Retained Accounting Leaf Membership Identity Change Interval Index Holding Content Binding "
-    "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases"
+    "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases "
+    "ExecutionStep Journal Execution Isolation Calls CallHistory Notices Receipt ReceiptEncoding "
+    "JournalCases ReceiptCases"
 ).split()
 REQUIRED = {
     *("Ghost." + t for t in "amountBytes conservation sequenceConservation emptyCannotPay".split()),
+    *("Ghost.Journal." + t for t in (
+        "restore removeLog popPush pushed rewinds rollback applyAppend saveAppend nested retrySame repeated "
+        "exitsGuarded markBeforeDebit stopsRestore tailRun allOrNone ordinaryGuard rejected accepted resolved discarded "
+        "separate unrelated pushMark pushLog quietOne quietMany onePhase projected spendEffects depositEffects"
+    ).split()),
     *("Ghost.Root." + t for t in (
         "locate lowest keepEarlier dropFirst moveIsRebuild atFork probePrefix answer eligible orphanExcluded "
         "backedByHeader stillChecksOnSide movingView mismatchedEntry faultRefused walkOK fallback "
@@ -37,13 +44,19 @@ REQUIRED = {
         "logUnique revokeRulesOutRelease bindingFormat bindingDigest fieldsAgree paymentBound "
         "dataBound holdingBound differentPurpose separateDomains inHistory selectedRoot "
         "replayAppend branchState alignedAfter supportedAppend incomingRoots supportedSound origin "
-        "checkedAfter checkedAlways retainedOrigin oneAfterReorg noReleaseAfterReorg"
+        "checkedAfter checkedAlways retainedOrigin oneAfterReorg noReleaseAfterReorg "
+        "requestChecked executedCall callOutcome failedCall publishCall logOutcome slotObservation mirror "
+        "emittedCount checkedReplay checkedSound checkedStable emittedLogs journalOnce journalCommitment singleProjection ordinaryReplay markerExact usedExactly journalBudget positiveUsed "
+        "noticeSlot oneCharge chargeLimit receiptAgreement sameTopic decisionUnique noSecondPurpose noticeOrigin noticeFor paymentNotice decisionNotice "
+        "fieldBound fixedSame encodedField payloadLengths paymentBytes decisionBytes logDeterminesNotice differentLog "
+        "standardType payloadWidth receiptLengths stringPayload listPayload logInjective sameBytesLog rootNotice"
     ).split()),
     *("Ghost.Opening.Samples." + t for t in (
         "coinFields dataFields checkedPayments checkedData allReachable alternatives charges "
         "actualWins exactChange changePaid positiveSpend retainedExamples "
         "exampleContent releaseContent coinsBound actionsBound alternativeBindings "
-        "startOK takesPayment takesReplacement observedReorg droppedRoot singlePaid commitThen"
+        "startOK takesPayment takesReplacement observedReorg droppedRoot singlePaid commitThen "
+        "checks validCalls trialEntry realTrial ordinaryRetries receiptTrial paymentMatches decisionMatches distinctReceipts"
     ).split()),
 }
 LEAN = ["lean", "-j1", "-t0", "-DmaxRecDepth=8192", "-DwarningAsError=true"]
@@ -98,6 +111,15 @@ def check_axioms(log, name):
     return found
 
 
+def must_reject(bad, test, reason):
+    result = subprocess.run([*LEAN, test], cwd=bad,
+                            env={**os.environ, "LEAN_PATH": str(bad)},
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
+    require(result.returncode == 1 and "decide" in result.stdout and "false" in result.stdout,
+            f"Expected Lean to reject {reason}.\n" + result.stdout)
+    print(f"The kernel rejected {reason}.")
+
+
 def drift(work):
     # Mutate a *generated* source after all digest checks. The first
     # marker byte comes from the root in this copy. The route theorem
@@ -119,12 +141,7 @@ def drift(work):
     prefix = route[route.index("namespace Ghost.Opening"):route.index("theorem framing")]
     test = route[route.index("theorem coinMarkerRoute"):route.index("theorem coinRemainderRoute")]
     (bad / "Misrouted.lean").write_text(source + prefix + test + "\nend Ghost.Opening\n")
-    result = subprocess.run([*LEAN, "Misrouted.lean"], cwd=bad,
-                            env={**os.environ, "LEAN_PATH": str(bad)},
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
-    require(result.returncode == 1 and "decide" in result.stdout and "false" in result.stdout,
-            "Expected the marker theorem to reject the altered mapping.\n" + result.stdout)
-    print("The kernel rejected the deliberately misrouted marker byte.")
+    must_reject(bad, "Misrouted.lean", "the deliberately misrouted marker byte")
 
 
 def fork_drift(work):
@@ -140,12 +157,26 @@ def fork_drift(work):
     test = route[route.index("theorem atFork"):route.index("theorem probePrefix")]
     (bad / "Excluded.lean").write_text(
         "import RootStep\nnamespace Ghost.Root\n" + test + "\nend Ghost.Root\n")
-    result = subprocess.run([*LEAN, "Excluded.lean"], cwd=bad,
-                            env={**os.environ, "LEAN_PATH": str(bad)},
-                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
-    require(result.returncode == 1 and "decide" in result.stdout and "false" in result.stdout,
-            "Expected the boundary assertion to reject an exclusive fork.\n" + result.stdout)
-    print("The kernel rejected the deliberately excluded common ancestor.")
+    must_reject(bad, "Excluded.lean", "the deliberately excluded common ancestor")
+
+
+def recovery_drift(work):
+    # The projected node now loses its rewind after a successful mark.
+    # Use the original exit theorem with the modified projection.
+    bad = work / "omission"
+    bad.mkdir()
+    for name in ("MarkerStep", "Journal"):
+        shutil.copyfile(work / f"{name}.olean", bad / f"{name}.olean")
+    source = (work / "ExecutionStep.lean").read_text()
+    phase = "(.debitTotal, .restore)"
+    require(source.count(phase) == 2, "Review the two reveal continuations")
+    (bad / "ExecutionStep.lean").write_text(
+        source.replace(phase, "(.debitTotal, .direct)", 1))
+    run([*LEAN, "-o", "ExecutionStep.olean", "ExecutionStep.lean"], bad, LEAN_PATH=str(bad))
+    source = (work / "Execution.lean").read_text()
+    (bad / "NoUndo.lean").write_text(
+        source[:source.index("theorem markBeforeDebit")] + "\nend Ghost.Journal\n")
+    must_reject(bad, "NoUndo.lean", "the missing rollback after marking an input")
 
 
 def main(work, node, library):
@@ -170,6 +201,7 @@ def main(work, node, library):
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
     drift(work)
     fork_drift(work)
+    recovery_drift(work)
     print("Checked the retained-use and accounting theorems against both projections.")
 
 
