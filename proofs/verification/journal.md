@@ -90,7 +90,9 @@ event topic. For a single ordinary reveal at index zero, `rootNotice`
 proves that two such receipts under one root agree on the outcome,
 given binding for the two encoded trie inputs. This case uses a
 four-byte cumulative gas value and one log. The proof neither chooses
-a header nor establishes the transaction's inclusion.
+a header nor establishes the transaction's inclusion. The separate
+[inclusion check](inclusion.md) covers ordinary reveals at other
+positions with both transaction and receipt proofs.
 
 [The samples](node-receipts.txt) contain the case name, receipt root
 and encoded receipt in the order of [the opening samples](node-cases.txt).

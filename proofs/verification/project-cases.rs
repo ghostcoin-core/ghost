@@ -156,6 +156,27 @@ fn receipt(text: &mut String, id: &str, name: &str, coin: bool, line: &str) {
     emit(text, "root", &root);
 }
 
+// Each row records a node hash and the exact serialized node fetched
+// at that hash. The Lean check verifies the links, key and terminal value.
+fn mixed_path(text: &mut String) {
+    let mut lines = include_str!("node-path.txt").lines();
+    for (i, width) in [115, 115, 391].into_iter().enumerate() {
+        let cols: Vec<_> = lines.next().unwrap().split_whitespace().collect();
+        assert_eq!(cols.len(), 2);
+        let hash = parse(cols[0], 32);
+        let raw = parse(cols[1], width);
+        assert_eq!(keccak256(&raw), hash.as_slice());
+        for (field, value) in [("Hash", hash), ("Bytes", raw)] {
+            write!(text, "\ndef path{i}{field} : Nat := 0x").unwrap();
+            for b in value.iter().rev() {
+                write!(text, "{b:02x}").unwrap();
+            }
+            text.push('\n');
+        }
+    }
+    assert!(lines.next().is_none());
+}
+
 pub(super) fn write(path: &std::path::Path, columns: &KeccakCols<usize>) {
     let mut text = String::from("import Sample\n\nnamespace Ghost.Opening.Samples\n");
     let mut lines = include_str!("node-cases.txt").lines();
@@ -294,6 +315,7 @@ pub(super) fn write(path: &std::path::Path, columns: &KeccakCols<usize>) {
     }
     assert!(lines.next().is_none());
     assert!(logs.next().is_none());
+    mixed_path(&mut text);
     text.push_str("\nend Ghost.Opening.Samples\n");
     std::fs::write(path, text).unwrap();
 }

@@ -114,7 +114,7 @@ pub(crate) fn observed_trace(params: &ChainParams, opening: &SaltedDataOpening,
         carried: w.carried_values(), free, dirs }
 }
 """)
-    for name in ("project-cases.rs", "node-cases.txt", "node-receipts.txt"):
+    for name in ("project-cases.rs", "node-cases.txt", "node-receipts.txt", "node-path.txt"):
         shutil.copyfile(HERE / name, src / "air" / name)
 
 

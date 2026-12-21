@@ -13,7 +13,7 @@ MODULES = (
     "Opening Wire Retained Accounting Leaf Membership Identity Change Interval Index Holding Content Binding "
     "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases "
     "ExecutionStep Journal Execution Isolation Calls CallHistory Notices Receipt ReceiptEncoding "
-    "JournalCases ReceiptCases"
+    "JournalCases ReceiptCases PositionStep Position TrieWalk Included TrieDecode TrieCases Presentation"
 ).split()
 REQUIRED = {
     *("Ghost." + t for t in "amountBytes conservation sequenceConservation emptyCannotPay".split()),
@@ -49,14 +49,20 @@ REQUIRED = {
         "emittedCount checkedReplay checkedSound checkedStable emittedLogs journalOnce journalCommitment singleProjection ordinaryReplay markerExact usedExactly journalBudget positiveUsed "
         "noticeSlot oneCharge chargeLimit receiptAgreement sameTopic decisionUnique noSecondPurpose noticeOrigin noticeFor paymentNotice decisionNotice "
         "fieldBound fixedSame encodedField payloadLengths paymentBytes decisionBytes logDeterminesNotice differentLog "
-        "standardType payloadWidth receiptLengths stringPayload listPayload logInjective sameBytesLog rootNotice"
+        "standardType payloadWidth receiptLengths stringPayload listPayload logInjective sameBytesLog rootNotice "
+        "positionRange encodedUnique readKey routeUnique fitsGas oneOrdinary "
+        "rawSame uniqueWalk uniqueIndex presentNotAbsent keyLength indexDepth walkLength proofBound "
+        "receiptSize encodedNotice receiptAt samePair pairBound txBytesAgree envelopeField sameCharge "
+        "decodingProgress lookupBound bothBound "
+        "unpackWord entrySlot retainedProof witnessedOnce samePresentedInput samePresentedBytes"
     ).split()),
     *("Ghost.Opening.Samples." + t for t in (
         "coinFields dataFields checkedPayments checkedData allReachable alternatives charges "
         "actualWins exactChange changePaid positiveSpend retainedExamples "
         "exampleContent releaseContent coinsBound actionsBound alternativeBindings "
         "startOK takesPayment takesReplacement observedReorg droppedRoot singlePaid commitThen "
-        "checks validCalls trialEntry realTrial ordinaryRetries receiptTrial paymentMatches decisionMatches distinctReceipts"
+        "checks validCalls trialEntry realTrial ordinaryRetries receiptTrial paymentMatches decisionMatches distinctReceipts "
+        "observedDigests firstTwoSteps mixedTerminal mixedProof mixedReached differentPosition"
     ).split()),
 }
 LEAN = ["lean", "-j1", "-t0", "-DmaxRecDepth=8192", "-DwarningAsError=true"]
@@ -179,6 +185,22 @@ def recovery_drift(work):
     must_reject(bad, "NoUndo.lean", "the missing rollback after marking an input")
 
 
+def decision_drift(work):
+    # Substitute release for revocation in a copy of the terminal check.
+    # Earlier gas, marker, selected block, path and position stay fixed.
+    bad = work / "swapped"
+    bad.mkdir()
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, bad / obj.name)
+    source = (work / "TrieCases.lean").read_text()
+    field = "item := act false"
+    require(source.count(field) == 1, "Review the mixed decision")
+    (bad / "WrongDecision.lean").write_text(
+        source[:source.index("theorem mixedProof")].replace(field, "item := act true") +
+        "\nend Samples\nend Ghost.Opening\n")
+    must_reject(bad, "WrongDecision.lean", "a release in place of the included revocation")
+
+
 def main(work, node, library):
     current = rust(work, node, HERE.parent, "current")
     pinned = rust(work, node, library, "pinned")
@@ -202,6 +224,7 @@ def main(work, node, library):
     drift(work)
     fork_drift(work)
     recovery_drift(work)
+    decision_drift(work)
     print("Checked the retained-use and accounting theorems against both projections.")
 
 
