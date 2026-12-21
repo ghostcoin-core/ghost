@@ -170,8 +170,21 @@ jobs:
             echo "200 /$1"
           }
           safe() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ && "$1" != *..* ]]; }
-          fetch SHA256SUMS "$live/SHA256SUMS"
-          cmp .vercel/output/static/SHA256SUMS "$live/SHA256SUMS"
+          # During propagation HTTP 200 can still serve the previous pin.
+          # Verify the same public URL again, without relaxing byte equality.
+          wait_manifest() {
+            local attempt
+            for attempt in 1 2 3 4 5 6 7; do
+              fetch SHA256SUMS "$live/SHA256SUMS"
+              if cmp -s .vercel/output/static/SHA256SUMS "$live/SHA256SUMS"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 7 ]; then sleep 5; fi
+            done
+            echo "live manifest still differs from the signed build" >&2
+            return 1
+          }
+          wait_manifest
           node -e '
             const expected = require("./.vercel/output/config.json").routes[0].headers;
             (async () => {

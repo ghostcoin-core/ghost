@@ -222,6 +222,43 @@ test("only the head of main deploys, and a newer run never cancels one in progre
   }
 });
 
+test("the signed manifest must match after a bounded propagation wait", () => {
+  const live = steps().find((s) => s.name === "Check the live site").text;
+  const command = live.split("\n        run: |\n")[1].split("\n          node -e '")[0]
+    .split("\n").map((line) => line.replace(/^ {10}/, "")).join("\n");
+  assert.match(command, /\nwait_manifest\s*$/);
+  for (const [stale, status, attempts] of [[0, 0, 1], [2, 0, 3], [6, 0, 7], [7, 1, 7], [-1, 22, 1]]) {
+    const dir = mkdtempSync(join(tmpdir(), "checkpoint-"));
+    try {
+      const run = spawnSync("bash", ["-c", `
+        set -euo pipefail
+        mkdir -p .vercel/output/static
+        printf current > .vercel/output/static/SHA256SUMS
+        curl() {
+          echo attempt
+          [[ "\${!#}" == "$SITE/SHA256SUMS" ]] || exit 9
+          if (( remaining < 0 )); then return 22; fi
+          if (( remaining > 0 )); then
+            printf old > "$live/SHA256SUMS"
+            remaining=$((remaining - 1))
+          else
+            printf current > "$live/SHA256SUMS"
+          fi
+        }
+        sleep() { [[ "$1" == 5 ]]; }
+        ${command}
+      `], {
+        cwd: dir, encoding: "utf8",
+        env: { PATH: process.env.PATH, TMPDIR: dir, SITE: "https://example.com", remaining: String(stale) },
+      });
+      assert.equal(run.status, status, run.stderr);
+      assert.equal(run.stdout.match(/^attempt$/gm)?.length, attempts);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 // The head check's script, run with a stand-in git whose ls-remote prints the
 // given head of main (or fails), for each kind of run.
 function runHeadCheck({ event, ref, sha, head }) {
