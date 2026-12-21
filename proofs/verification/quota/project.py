@@ -9,6 +9,11 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PINS = {
+    "core/blockchain.go": "80f6000c62a2ec5eaa3e74f3371d57e07f40f07bc65d6d3b0ebe3176709b2636",
+    "core/types/header_ghost.go": "41ed58d1b2fe7a5d25b76792b2fde7eff75b0cb2e0a050278d98e6ae0cac56f4",
+    "core/restore_restart_test.go": "b68675db0dfad0f34b1ad42f6e37a9892111f91c953f16669c6d1148f4ea51b8",
+    "cmd/geth/chaincmd.go": "e08b47e976302c32d97879e762b21a1482bfd5ae2cca9e8e6da463c458c66abd",
+    "cmd/utils/flags.go": "2806842e6b5215c0c3ca82cba9bc3757fb4b5855d900eb62f215fb14b05ae998",
     "core/ghostpir/capacity.go": "3602972a59c51bb711828701d32e9851817ecda4587b061e8e9d75136dd0180f",
     "core/ghostpir/budget.go": "435da64194d91fbba05a679765f51f0e23bfc8a3374e9fba37ef0cee2992ba43",
     "core/ghostpir/bulk.go": "28d2a95ca069bfd1b5d3b678a478ea943ef2b27d2eaa694f53e0251c7856e963",
@@ -27,6 +32,7 @@ PINS = {
 TESTS = ("QuotaAccounting", "AnchorBounds", "RecordedAdmission", "NodeRestoreOptIn",
          "RestoreAdmissionBounds", "RestoreRefusesBeforeStateOrBuild", "RestoreCountsMatchHistory",
          "RestoreSharedComputeBudget", "RestoreServerAfterRestart",
+         "RestoreServerServesAfterRestart", "RestoreServerServesAfterImport",
          "BulkServerMalformedQueriesDoNotSpendTotalBudget",
          "BudgeterWindowRolloverRevalidatesClientAndBoundsMap")
 
@@ -46,12 +52,13 @@ def project(node, work):
     result = subprocess.run([
         "go", "test", "-mod=readonly", "-count=1", "-overlay", overlay,
         "-v", "-run", "^Test(" + "|".join(TESTS) + ")$",
-        "./core/ghosttree", "./core/ghostpir", "./eth"
+        "./core", "./core/ghosttree", "./core/ghostpir", "./eth"
     ], cwd=node, env={**os.environ, "GHOST_COUNT_RECORD": str(work)},
         stdout=subprocess.PIPE, text=True, check=False)
     print(result.stdout, end="", flush=True)
     result.check_returncode()
-    for test in TESTS:
+    imports = tuple(f"RestoreServerServesAfterImport/{h}" for h in (40, 59, 178))
+    for test in TESTS + imports:
         if result.stdout.count(f"--- PASS: Test{test} (") != 1:
             raise SystemExit(f"Expected one pass for Test{test}")
     for name in ("BudgetRows.lean", "CountRows.lean"):
