@@ -47,6 +47,20 @@ authority has withheld approval for every installer using the old
 signer at or above a saved replacement build, no continuation can
 launch that signer, even if execution stopped after the save.
 
+[Site.lean](Site.lean) covers the publishing decision separately. Under
+binding of the compared file, configuration and policy digests, a checked
+handoff binds both signed subjects for the same run. Filtering the one
+rotating checkpoint preserves every entry of each other path, including
+absence, order and multiplicity, across any number of accepted refreshes.
+All wallet entries are fixed. The model takes canonical, unambiguous
+paths, checked identities, same-run provenance and exact digest comparisons
+as inputs. It does not establish correct parsing, workflow or provider
+behavior, a trustworthy checkpoint, independent approval or what a browser
+eventually receives. The projection pins the implementation and both
+workflows and runs the corresponding local candidate and workflow tests.
+Four negative examples separately require rejection of a changed page,
+a wallet exemption, a different attempt and a post-verification pin change.
+
 ## What runs
 
 Run `bash scripts/check-ledger.sh` from the repository root. The

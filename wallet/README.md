@@ -165,6 +165,9 @@ The security of the source and the bytes actually served to each browser
 are separate questions. The workflow retrieves every listed file and
 checks its bytes and response headers after deployment.
 
+See the [publishing checks](../.github/hosting/README.md) for the full
+manifest and serving configuration, the environment pin and the live file check.
+
 `wallet/dist` then holds `index.html` at its root, the files under their
 repository paths (so no import is rewritten), `wallet/src/ghost-wasm.mjs`
 (the module in base64; `GHOST_WEBAPP_WASM` names another module file), and

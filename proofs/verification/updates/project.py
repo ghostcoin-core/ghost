@@ -8,6 +8,12 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
+PUBLISHERS = {
+    ".github/hosting/check-site.mjs": "c7e275298478820843d0906463288ca4f16b0eb427c148b12c5f99d0dd8868fc",
+    ".github/hosting/check-live.mjs": "c6232ccfba6fe840c1528c7f11eef4829e01b673e7381cb9b84d46d58cfa87bf",
+    ".github/workflows/deploy-wallet.yml": "31517636fc9839f586d1e59339411aaa26aec5131e38e750cb31e5f45f8c9207",
+    ".github/workflows/deploy-webapp.yml": "554b1994b529fc03a95971277aa11d9cc31d752210c8992691d8283d5fbc3569",
+}
 PINS = {
     "install/approval_test.go": "e1d40eb93585ff4c87e11d364b181fb9e6678d45a9ca9c0a1bef9af33990d6d1",
     "install/check-approval.sh": "dc1189b5fe6cf16d38dc5b6869029b9912567edfbb4f8aeb0cea64444d0458de",
@@ -73,6 +79,13 @@ def observe(work, script, index, state):
 
 
 def project(node, work):
+    root = HERE.parents[2]
+    for name, digest in PUBLISHERS.items():
+        if sha256((root / name).read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"Review the publication model against {name}")
+    subprocess.run([
+        "node", "--test", "webapp/test/hosted-candidate.test.mjs", "webapp/test/hosting.test.mjs",
+    ], check=True, cwd=root)
     for name, digest in PINS.items():
         if sha256((node / name).read_bytes()).hexdigest() != digest:
             raise SystemExit(f"Review the updated installer mapping for {name}")

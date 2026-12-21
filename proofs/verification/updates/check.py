@@ -10,7 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid RecordRows UpdateCases "
+    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid Site RecordRows UpdateCases "
 ).split()
 REQUIRED = {"Ghost.Updates." + name for name in (
     "floorMirror floorSigned conditions noDowngrade automatic sameAuthority sameApproval legacy "
@@ -19,6 +19,7 @@ REQUIRED = {"Ghost.Updates." + name for name in (
     "interrupted resumable uniqueRetry recordBeforeRun rejected advances monotone splitLog recorded "
     "located authenticRun anchored afterFirst interruptedFloor initial previous enrolledState "
     "newReceipt highMirror lateReader interruptedExample rotate atExpiry needsBoth legacyBlocked "
+    "heldThroughHandoff acrossRefreshes "
     "exactBootstrap enrolledTrace withdrawnAfterSave "
     "advanceDespiteLoss signedContents olderBelow authorizedRotation cannotRelabel "
 ).split()}
@@ -96,7 +97,25 @@ def main(work):
         (bad / path).write_text(bootstrap +
             f"example : bootstrap fixture ({keys}) (some 1) 200 {number} {digest} first = some 1 := by decide\n")
         bridge["must_reject"](bad, path, why)
-    print(f"Checked {len(seen)} numbered release results.")
+    sites = (
+        "import Site\nopen Ghost.Updates\n"
+        'def draft (web : Bool) (page pin : Nat) : Site := '
+        '⟨web, [("index.html",page),("pin.json",pin)],10⟩\n'
+        'def check (web : Bool) (page run pin : Nat) := '
+        'canPublish 7 ⟨run,draft web page 3⟩ (draft web page pin) (draft web 1 2) 5 5\n')
+    (work / "Refresh.lean").write_text(sites +
+        "example : check true 1 7 3 := by unfold check; decide\n")
+    run([*bridge["LEAN"], "Refresh.lean"], work, LEAN_PATH=str(work))
+    for name, args, why in (
+        ("Page", "true 9 7 3", "a changed entry page with a current statement"),
+        ("Wallet", "false 1 7 3", "a rotating path in the wallet"),
+        ("Attempt", "true 1 8 3", "a statement from another run"),
+        ("Pin", "true 1 7 4", "a checkpoint changed after verification"),
+    ):
+        path = f"Altered{name}.lean"
+        (bad / path).write_text(sites + f"example : check {args} := by unfold check; decide\n")
+        bridge["must_reject"](bad, path, why)
+    print(f"Checked {len(seen)} release and publishing results.")
 
 
 if __name__ == "__main__":
