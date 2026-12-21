@@ -338,7 +338,7 @@ func projectWire(dir string, r, tree, markers *ast.File, path string) {
 	commit := read(dir, "core/ghostpriv/commit.go", "2765ca84f495fe5bfcc966f8521be4b9d896eed063f62bb38217eb7587f62947")
 	lookup := read(dir, "core/ghosttree/lookup.go", "aabeee3101f4a43bd398147395cc05bc9d8fca862e240340ebac99dbbff64fcd")
 	types := read(dir, "core/types/tx_ghost_private.go", "5c244e7613c101c2dc45fde9af6b2deb922ad06241ddd88972ef4f9d1f5a7974")
-	escrow := read(dir, "core/ghostpriv/escrow.go", "721fed42846cd8c971e3fe382e18e69a9761a23e01ffc46c2abb8cd55273ec20")
+	escrow := read(dir, "core/ghostpriv/escrow.go", "38de2a909db3cf77d6a3b7b6c01b2328d7d8d48d0460935ecfb7658c13b37c14")
 	function(escrow, "amountOrZero").exact("if v == nil { return new(uint256.Int) }", "return v")
 	method(r, "*Reveal", "IsV1").exact("return r.Version == RevealVersionV1")
 	method(r, "*Reveal", "noteBytes").exact("if r.IsV1() { return r.Note[:RevealNoteSize] }", "return r.Note[:]")

@@ -19,6 +19,11 @@ The [storage proof](Storage.lean) checks all eight words. A valid slot
 survives encoding and decoding, including at the 96-bit amount boundary.
 Closed slots retain the original amount and cannot become empty records.
 The marker therefore stays occupied even when its policy data is cleared.
+The [balance proof](Balance.lean) compares the one-word amount lookup
+with the full decoder, including the zero returned for an absent slot.
+After any retained sequence of valid changes, that lookup accounts for
+the starting balance less payments, returns, debits and forfeitures.
+It cannot replace ownership, existence or open-slot checks.
 
 [An action](Action.lean) first pays its debit and consumes a nonce.
 A failed policy call keeps that settlement. A discarded transaction

@@ -15,7 +15,7 @@ PINS = {
     "core/types/tx_ghost_public_root.go": "d725896c2eb9a00b9cbef0cbc297438d6e90d23054ffba95036801bbf378a451",
     "params/ghost/accounttx.go": "12debc4b450f9ebac8e53fcdc66424575898d65004be3c9f431b75dca4d1317c",
     "core/ghostpriv/publicroot_block_test.go": "505802449562246cb185c62db8c88f789f47214ee9cec74f22f59efdac5d5c25",
-    "core/ghostpriv/registered_root_test.go": "14b3e5a26f7928072a09dfdaa252d245f46096d330f3e5a87553df1336b343b2",
+    "core/ghostpriv/registered_root_test.go": "db28d86c2795dee524637f338864cf20f918467af28adaaa0c305a47e46eeb72",
 }
 TESTS = ("RegistryRows", "PublicRootBlockImportsAndRefuses", "PublicRootSchemeAndRegistryGuards",
          "PublicRootWithoutVerifierIsInvalid")
