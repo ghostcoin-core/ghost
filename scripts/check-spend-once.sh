@@ -75,6 +75,10 @@ cmp "$work/FrontSelect.lean" "$verify/FrontSelect.lean"
 
 if "$opening"; then
   python3 -B "$verify/check-openings.py" "$work" "$source_dir" "$library_dir"
+  # Use the same branch model to check publication of root-index batches.
+  mkdir "$work/rootbatch"
+  cp "$work"/*.olean "$work/rootbatch/"
+  python3 -B "$verify/rootbatch/check.py" "$work/rootbatch"
   # Link the wallet retry decision to the checked retained-opening bound.
   python3 -B "$verify/retry/project.py" "$work/retry"
   cp "$work"/*.olean "$work/retry/"
