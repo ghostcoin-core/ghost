@@ -17,11 +17,23 @@ MODULES = (
     "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases "
     "ExecutionStep Journal Execution Isolation Calls CallHistory Notices Receipt ReceiptEncoding "
     "RuleLayout RuleCells RuleSelection RuleRange RuleMatch RuleAuthority RuleSample RuleWitnesses RuleCases "
+    "FrameLayout StatementHeaders ReadFields DomainPacket AdapterOrder FrameReader FrameNode FrameRoutes RoutedFrame FrameBinding "
     "JournalCases ReceiptCases PositionStep Position TrieWalk Included TrieDecode TrieCases Presentation "
     "Funds Money Postings Settled Solvent Reconcile Books BackedInput Withdrawals CashChain CashCases "
     "Deposit Origin Observed PackedRows LeafCases PathCases BoundRows DepositCases FundedCases SeriesCases FrontFunding FrontExamples"
 ).split()
 REQUIRED = {
+    *("Ghost.Frame." + t for t in (
+        "checkedLayouts headerCodes distinctCodes sharedPrefix purposeCodes shortCode decodeCode "
+        "decodeTag decodeFields networkWidth networkValue fieldsWidth decodePacket framed "
+        "distinctIntent chainSpecific dataChoice boundFields completeOrder orderedFields readOrder "
+        "adapterWidth adapterSizes adapterCodes adapterExact adapterUnique exactBytes "
+        "partitionNetwork partitionParts readFrame readBack readSources coinSource holdSource "
+        "dataSource publishSource revokeSource embeddedBytes mapSplit mapOrder positionBytes "
+        "actualBody coinBytes dataBytes holdBytes parameterRoutes fullArgument paymentRoute "
+        "holdingRoute publishRoute withdrawRoute sameMessage sameIntent sameArguments intentBound "
+        "releaseDiffers sampleFits sampleIgnoresNoField exampleData "
+    ).split()),
     *("Ghost.Rule." + t for t in (
         "layout visibleRows binary mode preserved carriedBit ruleBytes overrideBytes overridePresent "
         "effectiveInput plain rulePresent packedByte readBound namedBytes chosenBytes digestByte "
@@ -150,6 +162,7 @@ def rust(work, node, lib, mode):
     for test in ("ordinary_amount_constraints_match_the_checked_equations",
                  "variant_check::amount_profiles",
                  "opening_check::rule_check::rule_profile",
+                 "opening_check::frame_check::public_frames",
                  "opening_check::project_openings"):
         require(out.splitlines().count(f"test air::amount_check::{test} ... ok") == 1,
                 f"{mode} did not execute {test}")
@@ -337,12 +350,27 @@ def rule_drift(work):
     must_reject(bad, "NoRule.lean", "an empty rule in the active example")
 
 
+def frame_drift(work):
+    bad = work / "wrong-frame"
+    bad.mkdir()
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, bad / obj.name)
+    (bad / "Mixed.lean").write_text(
+        "import FrameBinding\nopen Ghost.Frame\n"
+        "example : (wire (sample .withdraw 0)).head? = some 2 := by decide\n")
+    must_reject(bad, "Mixed.lean", "a release prefix for a data revocation")
+    (bad / "Misplaced.lean").write_text(
+        "import FrameBinding\nopen Ghost.Frame\n"
+        "example : (layout .payment).order[3]? = some 3 := by decide\n")
+    must_reject(bad, "Misplaced.lean", "placing the recipient ahead of the change note")
+
+
 def main(work, node, library):
     current = rust(work, node, HERE.parent, "current")
     pinned = rust(work, node, library, "pinned")
     require(current.read_bytes() == pinned.read_bytes(), "The two proof libraries disagree")
     shutil.copyfile(pinned, work / pinned.name)
-    for name in ("AmountProfiles", "RuleLayout"):
+    for name in ("AmountProfiles", "RuleLayout", "FrameLayout"):
         for path in (current, pinned):
             extracted = path.with_name(f"{name}.lean")
             require(extracted.read_bytes() == (HERE / extracted.name).read_bytes(),
@@ -367,6 +395,7 @@ def main(work, node, library):
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
     amount_drift(work)
     rule_drift(work)
+    frame_drift(work)
     drift(work)
     fork_drift(work)
     recovery_drift(work)
