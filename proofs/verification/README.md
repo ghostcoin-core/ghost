@@ -35,6 +35,8 @@ later appends, including a rollover to a new tree.
 
 The [private restore arithmetic proof](restore/README.md) checks the
 query sums, division, rounding and machine widths at maximum grid size.
+The [restore admission proof](quota/README.md) bounds the lookups needed
+to decide whether to build a snapshot, independently of chain height.
 
 The [issuance proof](emission/README.md) checks the reward schedule and
 its cumulative bounds on both published chains.
