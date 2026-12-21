@@ -238,10 +238,16 @@ require_deploy_config() {
   resolve_vercel_token >/dev/null
 }
 
+require_checker() {
+  local script="$TRUSTED_GET_DIR/check-guide.mjs"
+  [[ -f $script && -s $script && ! -L $script && $(stat -c %h -- "$script") == 1 ]] \
+    || fail "trusted guide checker must be a nonempty regular file with one link" "$1"
+}
+
 verify_live() {
-  local receipt script="$TRUSTED_GET_DIR/check-guide.mjs"
-  [[ -f $script && ! -L $script ]] || return 1
-  receipt=$(node "$script" live "$1") || return 1
+  local receipt
+  require_checker "$1"
+  receipt=$(node "$TRUSTED_GET_DIR/check-guide.mjs" live "$1") || return 1
   # Eleven static files and four root responses per origin.
   [[ $receipt == "verified $1 30 responses from both production origins" ]]
 }
@@ -384,6 +390,7 @@ main() {
     exit 1
   fi
 
+  require_checker "$latest"
   [[ -f "$TRUSTED_GET_DIR/build.mjs" && ! -L "$TRUSTED_GET_DIR/build.mjs" ]] \
     || fail "trusted local build.mjs is missing: $TRUSTED_GET_DIR/build.mjs" "$latest"
   [[ -f "$RELEASE_KEY_FILE" && ! -L "$RELEASE_KEY_FILE" ]] \
@@ -431,6 +438,12 @@ main() {
   built=$(pinned_tag "$dist/install.sh") || fail "the built install.sh pins no release tag" "$latest"
   [[ $built == "$latest" ]] || fail "the built install.sh pins $built but the requested release is $latest" "$latest"
 
+  # Exercise the installed checker against this exact build before publishing.
+  require_checker "$latest"
+  node "$TRUSTED_GET_DIR/check-guide.mjs" manifest >"$work/approved.json" \
+    || fail "local checker could not construct the approved guide" "$latest"
+  cmp -s "$work/approved.json" "$dist/GUIDE.json" \
+    || fail "local checker did not reproduce the approved guide" "$latest"
   verify_provenance "$dist/GUIDE.json" "$commit" \
     || fail "guide lacks a verified main-branch build for this revision" "$latest"
 
@@ -443,6 +456,7 @@ main() {
 
   [[ $(git -C "$site" ls-remote origin refs/heads/main | cut -f1) == "$commit" ]] \
     || fail "main moved before publication" "$latest"
+  require_checker "$latest"
   (
     cd "$deploy"
     VERCEL_TELEMETRY_DISABLED=1 VERCEL_ORG_ID="$VERCEL_ORG_ID" VERCEL_PROJECT_ID="$VERCEL_PROJECT_ID" \
