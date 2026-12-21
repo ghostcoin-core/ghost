@@ -3,6 +3,8 @@
 For policy reveals, the [escrow ledger proof](policy/README.md) covers
 the locked amount, cancellations, payments, action debits, forfeiture
 and storage across reloads.
+The [Guard execution proof](guard/README.md) follows the frozen program
+through the two deadlines and the final payout or recommit.
 
 The [bundle fee check](bundle/README.md) covers the gas reservation,
 the two fee windows, skipped entries and the difference between local
