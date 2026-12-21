@@ -723,7 +723,7 @@ jobs:
           persist-credentials: false
       - run: scripts/check-production-root-keys-job.sh
 
-  # Keep the header checks separate from the coin and data lifecycle tests.
+  # Header chain and sample checks each need a separate ten-minute budget.
   # The cross-language Guard test has its own build cache.
   rust-client-tests:
     name: rust-client-${{ matrix.part }}
@@ -732,7 +732,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [headers, commitments]
+        part: [headers, samples, commitments]
     env:
       RUST_TOOLCHAIN: 1.99.1
       PART: ${{ matrix.part }}
