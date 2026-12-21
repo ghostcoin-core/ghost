@@ -53,9 +53,9 @@ with a modeled deposit, a failure, a discarded payment, a retained
 payment, a duplicate attempt and a spend of the change. The receiver
 also earns both tips. Of the original 10^18 wei, 940114056467570416
 reach that account and 59885943532429584 are retired. The directions,
-amounts and fee inputs are fixed for this example. It checks postings
-and rollbacks separately from the membership assumptions of the
-general series theorem. The runner also replaces the combined credit
+amounts and fee inputs are fixed for this example. The [deposit check](deposits.md) supplies
+the corresponding membership evidence and applies the general series
+theorem to this journal. The runner also replaces the combined credit
 with just the tip in a temporary copy. Lean must reject the posting
 even with the final balance assertions removed.
 
