@@ -107,6 +107,50 @@ symbolic builder, extraction code and Lean kernel are trusted. No
 conclusion about other transaction types or a running binary follows
 from this check alone.
 
+## Amounts across versions and policy openings
+
+The same accounting rule can be checked on four evaluator layouts.
+[The extraction test](project-amounts.rs) checks the amount bit columns,
+byte selectors, high zeros, limb ties, transition equalities, carry bits
+and six balance equations in each. For the policy form it additionally
+checks six first-row zero constraints on the change amount.
+
+| Layout | Input row | Change row | Payout offset | Fee offset |
+| --- | --- | --- | --- | --- |
+| Historical salted coin | 48 | 912 | 163 | 195 |
+| Ordinary v2 | 120 | 984 | 163 | 195 |
+| Scale arithmetic | 120 | 984 | 163 | 195 |
+| Policy | 96 | 960 | 143 | 175 |
+
+[The extracted coordinates](AmountProfiles.lean) must agree between the
+client source and the proof library linked by the pinned node. The scale
+row describes the underlying reveal evaluator. It makes no statement
+about the aggregation circuit or its verifier.
+
+[The mapping](MappedCells.lean) changes just the positions used for
+accounting. [The byte proof](MappedWords.lean) preserves both private
+amounts and both public amounts. [The normalization](ProfileRows.lean)
+checks the six limb equations at the mapped cells. This lets the original
+ordinary theorem establish [all four balances](ProfileBalance.lean),
+including the strict 96-bit range of every amount. For a policy,
+[zero change](EmptyPolicy.lean) forces the input to equal exactly the
+locked value plus the fee.
+
+[The sequence proof](ProfileTrail.lean) lets the next step use the
+previous change across layouts. It proves the initial balance equals all
+payouts, all fees and the last change combined. No positive payout can
+follow a policy step or a fee that consumed the full input on that line
+of descent. The policy's separate locked balance can still be settled.
+[Small arithmetic examples](ProfileExamples.lean) establish that the
+projected premises can hold with both payout and change positive,
+and that a historical row can fund a policy row.
+
+Run `scripts/check-spend-once.sh --openings` to regenerate the tables,
+check all four layouts and require rejection of the wrong payout offset
+and of nonzero policy change in the example. These results assume
+satisfaction of the projected constraints. They do not imply membership,
+ownership, cryptographic soundness or that a particular version is active.
+
 ## One successful use per marker on a branch
 
 A payout and a transfer can compete for the same coin marker. A data
