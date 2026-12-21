@@ -63,10 +63,9 @@ another against the same four requests.
   `from` that is none of them is refused before any screen, or, in a window
   that has not unlocked yet, once unlocked and before anything is signed.
 - **Origin checks both ways.** The wallet reads a message only from its
-  opener on one of the web app origins in `src/config.mjs` (the hosted web
-  app, `https://app.specter.cash`, and its first address
-  `https://ghost-webapp-alpha.vercel.app`), and answers that origin
-  only; the web app (`webapp/src/popup-wallet.mjs`) reads a reply only from
+  opener on the single production origin in `src/config.mjs` and only
+  answers that origin. Preview hosts receive no wallet messages.
+  The web app (`webapp/src/popup-wallet.mjs`) reads a reply only from
   the wallet's origin (`https://wallet.specter.cash`) and the
   window it opened. Anything else is ignored.
 - **Strict refusal, before any screen.** An unknown method, a chain id not
@@ -133,12 +132,27 @@ unchanged.
 
 ## Build and check a release
 
-Build the module, then the release:
+Use the source commit of the deployment, reviewed independently. From
+the repository root, build the same module as the host and compare the
+manifest with both your build and the signed workflow record on GitHub.
 
-```sh
-cargo build --release --locked --target wasm32-unknown-unknown --manifest-path webapp/wasm/Cargo.toml
-node wallet/build.mjs            # or: node wallet/build.mjs <folder>
+```bash
+set -euo pipefail
+webapp/build.sh
+node wallet/build.mjs
+published=$(mktemp -d)
+curl -q -fsS https://wallet.specter.cash/RELEASE.json -o "$published/RELEASE.json"
+gh attestation verify "$published/RELEASE.json" --repo ghostcoin-core/ghost \
+  --signer-workflow ghostcoin-core/ghost/.github/workflows/deploy-wallet.yml \
+  --source-ref refs/heads/main --source-digest "$(git rev-parse HEAD)" \
+  --deny-self-hosted-runners
+cmp wallet/dist/RELEASE.json "$published/RELEASE.json"
 ```
+
+This identifies the publishing workflow for releases with provenance.
+The security of the source and the bytes actually served to each browser
+are separate questions. The workflow retrieves every listed file and
+checks its bytes and response headers after deployment.
 
 `wallet/dist` then holds `index.html` at its root, the files under their
 repository paths (so no import is rewritten), `wallet/src/ghost-wasm.mjs`

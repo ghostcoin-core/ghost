@@ -404,8 +404,7 @@ again only when it is reloaded. Both lines stay hidden until the look ends,
 and both hide once an endpoint is typed. The link's address and the
 lines are set by `app.mjs`, so `index.html` still names no external URL.
 For the look to succeed from the hosted page, the node's CORS setting must
-allow `https://ghost-webapp-alpha.vercel.app` and
-`https://ghost-wallet-nine.vercel.app`; the installer sets that.
+allow the production app origin as listed in `wallet/src/config.mjs`.
 
 ### Public test nodes
 
@@ -744,10 +743,10 @@ so a wallet that signs only with an elliptic curve cannot sign a Ghost
 transaction and the page never offers one. "Connect wallet" lists only
 wallets that hold a Ghost account key; today that is the Ghost pop-up
 wallet (`wallet/` in this repository, with its own README), a small static
-site hosted on its own origin, `https://ghost-wallet-nine.vercel.app`, that
+site hosted on its own origin, that
 creates and keeps the Ghost account key there and signs the account's
 transactions once the user approves them in its window. The wallet answers
-only the hosted web app, `https://ghost-webapp-alpha.vercel.app`
+only the production web app origin
 (`wallet/src/config.mjs`). The address is the account's as spec 09 gives
 it:
 

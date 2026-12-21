@@ -179,6 +179,22 @@ button:focus-visible {
   display: block;
 }
 
+.verify {
+  margin-top: 1rem;
+  line-height: 1.5;
+}
+
+.verify summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.verify code {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .source {
   color: var(--quiet);
   font-size: 0.9rem;

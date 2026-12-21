@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { publisherRun } from "../scripts/checkpoint-source.mjs";
+import { hostedConfig, hostedPage, hostedPolicy } from "../scripts/hosted-policy.mjs";
+import { DEFAULT_ENDPOINT, PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const config = JSON.parse(read("../vercel/config.json"));
@@ -130,26 +132,67 @@ test("the workflow builds with build.sh's toolchain and lays out the prebuilt si
   const names = steps().map((x) => x.name);
   assert.ok(names.indexOf("Take the pin of the public test network") < names.indexOf("Build the web app"), names.join(", "));
   assert.match(workflow, /cp -R webapp\/dist\/\. \.vercel\/output\/static\//);
-  assert.match(workflow, /cp webapp\/vercel\/config\.json \.vercel\/output\/config\.json/);
+  assert.match(workflow, /node webapp\/scripts\/hosted-policy\.mjs --config > \.vercel\/output\/config\.json/);
 });
 
-test("the Vercel CLI is pinned to an exact version and deploys the prebuilt site to production", () => {
-  const pin = workflow.match(/VERCEL_CLI_VERSION: (\S+)/);
-  assert.ok(pin, "the workflow pins the Vercel CLI");
-  assert.match(pin[1], /^\d+\.\d+\.\d+$/);
-  assert.match(workflow, /npm install --global [^\n]*"vercel@\$VERCEL_CLI_VERSION"/);
-  assert.doesNotMatch(workflow, /vercel@(?!\$VERCEL_CLI_VERSION)/);
-  assert.doesNotMatch(workflow, /latest/);
-  assert.match(workflow, /vercel deploy --prebuilt --prod/);
+test("hosted page and response restrict connections to the configured nodes", () => {
+  const html = hostedPage(page);
+  assert.match(html, /<html lang="en" data-hosted-rpc>/);
+  const meta = html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/)[1];
+  const header = hostedConfig().routes[0].headers["Content-Security-Policy"];
+  const allowed = ["connect-src", "'self'", DEFAULT_ENDPOINT, ...PUBLIC_ENDPOINTS].join(" ");
+  for (const policy of [meta, header]) {
+    assert.deepEqual(directives(policy).filter((rule) => rule.startsWith("connect-src")), [allowed]);
+  }
+  assert.equal(meta, hostedPolicy(pagePolicy()));
+  assert.match(buildScript, /hosted-policy\.mjs.*--page/);
+  assert.throws(() => hostedPolicy("default-src 'none'"));
+  assert.throws(() => hostedPolicy(pagePolicy() + "; connect-src *"));
 });
 
-test("the workflow uses the three repository secrets", () => {
-  for (const name of ["VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID"]) {
-    assert.ok(workflow.includes(`${name}: \${{ secrets.${name} }}`), name);
+test("the publisher and its dependency tree have locked versions and integrity checks", () => {
+  const manifest = JSON.parse(read("../../.github/hosting/package.json"));
+  const { packages } = JSON.parse(read("../../.github/hosting/package-lock.json"));
+  assert.match(manifest.dependencies.vercel, /^\d+\.\d+\.\d+$/);
+  assert.equal(packages["node_modules/vercel"].version, manifest.dependencies.vercel);
+  for (const [name, pkg] of Object.entries(packages)) {
+    if (name === "") continue;
+    assert.match(pkg.integrity, /^sha512-[a-zA-Z0-9+/]+=*$/, name);
+    assert.equal(new URL(pkg.resolved).origin, "https://registry.npmjs.org", name);
   }
 });
 
-// The steps under jobs.deploy, by name, in order, each with its text.
+test("both publishers isolate credentials and deploy the same immutable build they attest", () => {
+  for (const [id, manifest] of [["wallet", "RELEASE.json"], ["webapp", "SHA256SUMS"]]) {
+    const publish = read("../../.github/workflows/deploy-" + id + ".yml");
+    const [build, other] = publish.split("\n  attest:\n");
+    const [attest, deploy] = other.split("\n  deploy:\n");
+    for (const [, name] of publish.matchAll(/uses: (\S+)/g)) assert.match(name, /@[0-9a-f]{40}$/);
+    assert.doesNotMatch(build + attest, /secrets\.|VERCEL_TOKEN/);
+    assert.doesNotMatch(build + deploy, /id-token: write|attestations: write/);
+    assert.doesNotMatch(attest, /checkout@|run:/);
+    assert.match(build, /candidate: .*steps\.candidate\.outputs\.artifact-id/);
+    for (const job of [attest, deploy]) assert.match(job, /artifact-ids: .*needs\.build\.outputs\.candidate/);
+    assert.match(attest, /uses: actions\/attest@/);
+    assert.ok(attest.includes("subject-path: candidate/static/" + manifest));
+    assert.match(deploy, /needs: \[build, attest\]/);
+    assert.ok(deploy.includes("environment: " + id + "-production"));
+    assert.match(deploy, /npm ci --prefix \.github\/hosting --ignore-scripts/);
+    assert.doesNotMatch(deploy, /npm install|--global/);
+    const [prepare, publishAndCheck] = deploy.split("- name: Deploy to production");
+    const [production, check] = publishAndCheck.split("- name: Check the live");
+    assert.doesNotMatch(prepare + check, /secrets\./);
+    assert.match(prepare, /git ls-remote origin refs\/heads\/main/);
+    assert.match(production, /if: steps\.head\.outputs\.current == 'true'/);
+    assert.match(production, /vercel deploy --prebuilt --prod/);
+    const prefix = id === "wallet" ? "VERCEL_WALLET_" : "VERCEL_";
+    for (const name of ["VERCEL_ORG_ID", prefix + "TOKEN", prefix + "PROJECT_ID"]) assert.ok(production.includes("secrets." + name + " "), name);
+    assert.match(check, /if: steps\.head\.outputs\.current == 'true'/);
+    assert.ok(check.includes(".vercel/output/static/" + manifest));
+  }
+});
+
+// The workflow steps, by name, in order, each with its text.
 function steps() {
   const body = workflow.slice(workflow.indexOf("\n    steps:\n"));
   return body
