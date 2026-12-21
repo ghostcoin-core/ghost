@@ -27,6 +27,12 @@ fi
 git -C "$repo" archive "$pin" | tar xf - -C "$node"
 export GOTOOLCHAIN=local
 
+# Compare the exact decimal and byte encodings across the browser and client.
+units="$work/units"
+verify=proofs/verification/units
+python3 -B "$verify/project.py" "$units"
+python3 -B "$verify/check.py" "$units"
+
 # Reward arithmetic uses the same launch profiles and finalization code.
 emission="$work/emission"
 verify=proofs/verification/emission
