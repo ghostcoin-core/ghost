@@ -35,6 +35,15 @@ the canonical header and history head are separate.
   import covers the anchor and every later lookup state if commits succeed
   and the same headers are canonical on restart. This does not repair a
   missing state, guarantee a disk write, or enable the restore service.
+- [HistoryReplay](HistoryReplay.lean) checks the separate startup walk
+  from a known fork or genesis. With verified parent links, eight levels
+  of at most 256 endpoint hashes cover every unsigned 64-bit range in
+  order, exactly once. Only blocks without records can share a write.
+  Each write contains at most 256 entries. Given atomic writes with the
+  corresponding head, any interruption leaves a prefix whose remaining
+  suffix starts at the next height on the same branch. This bound applies
+  to traversal storage. A full rebuild still visits every relevant block
+  and can read a header more than once.
 - [QuotaWindow](QuotaWindow.lean) checks the shared request count and
   validated client map for arbitrary interleavings of locked transitions.
   Reservations alone leave both unchanged. A validated request from an
@@ -56,8 +65,11 @@ a restart. The offline path in `cmd/geth/chaincmd.go` uses `MakeChain`
 without attaching a tree history. On the selected node the tests close
 such a chain at heights 40, 59 and 178. They reopen it, check the state
 roots and serve the snapshot and ordered tail with canonical lookup
-digests. [The checker](check.py) requires each theorem, checks the
-reported axioms and rejects nine deliberately false claims.
+digests. The history tests check the selected node's write boundaries,
+resume after read or write failure, unwind, a change of branch across
+several groups, a missing incoming header and the maximum block number.
+[The checker](check.py) requires each theorem, checks the reported axioms
+and rejects eleven deliberately false claims.
 
 The source mapping is reviewed manually. These are proofs about the modeled
 operations, with comparisons to running Go code. They assume the database,

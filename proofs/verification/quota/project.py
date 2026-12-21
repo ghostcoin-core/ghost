@@ -23,7 +23,8 @@ PINS = {
     "eth/backend.go": "716b4f66c5451112c2bbbc66457f4b4278bd8ddfe1289c18833d7729e82a17fa",
     "eth/ghostrestore.go": "6b92171ae6871814159b8bd3826b17e56bbca706c5522730a8a5fa3100b140b8",
     "core/ghosttree/serve.go": "74c4d8f76b071721828ea3ac8e089285b733c9c57b4c4f005f9539016a4d770b",
-    "core/ghosttree/sync.go": "5686e6f8ae7cd8e8b4f9e24bb587e36f73bdbe32a0626039270c0b785d1c4674",
+    "core/ghosttree/sync.go": "dc388af35f2207eab2d60855d009049718e79ae621bfb0ef018b86d12348040c",
+    "core/ghosttree/sync_window_test.go": "b6d196b4c7d2ca8be80397ffe14cca16bd8f3796c2a4fe264ba255557ca9e03d",
     "core/ghosttree/history.go": "70d26fb8b0c77aec68cfd6ed829905524917c2db1bcfd3457177d52f25c2d84b",
     "core/ghosttree/tree.go": "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7",
     "core/ghosttree/depth_32.go": "80164ffcb9ea6706ca824b8076880f712d4f060ed01c29c3f8aeba5879f8bde5",
@@ -33,6 +34,8 @@ TESTS = ("QuotaAccounting", "AnchorBounds", "RecordedAdmission", "NodeRestoreOpt
          "RestoreAdmissionBounds", "RestoreRefusesBeforeStateOrBuild", "RestoreCountsMatchHistory",
          "RestoreSharedComputeBudget", "RestoreServerAfterRestart",
          "RestoreServerServesAfterRestart", "RestoreServerServesAfterImport",
+         "SyncEmptyRunRecovery", "SyncEmptyRunRecordError", "SyncForkAcrossEmptyRuns",
+         "SyncMissingNewHeaderKeepsPriorHistory", "SyncLastHeight",
          "BulkServerMalformedQueriesDoNotSpendTotalBudget",
          "BudgeterWindowRolloverRevalidatesClientAndBoundsMap")
 
