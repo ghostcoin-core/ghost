@@ -13,6 +13,8 @@ a successful indexed root check. The [journal proof](journal.md)
 follows errors, nested rollback, retained uses and their receipts.
 [Receipt inclusion](inclusion.md) pairs the transaction and receipt at
 the same position and connects their outcome to the retained history.
+The [balance proof](funds.md) follows the deposit through successive
+withdrawals and reconciles the journal with the private reserve.
 
 ## Run the check
 
