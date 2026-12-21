@@ -25,8 +25,35 @@ else
     exit 2
 fi
 git -C "$repo" archive "$pin" | tar xf - -C "$node"
-verify=proofs/verification/policy
 export GOTOOLCHAIN=local
+
+# Reward arithmetic uses the same launch profiles and finalization code.
+emission="$work/emission"
+verify=proofs/verification/emission
+mkdir "$emission"
+GO111MODULE=off go run "$verify/project.go" "$node" > "$emission/Recipe.lean"
+cmp "$verify/Recipe.lean" "$emission/Recipe.lean"
+python3 - "$node" "$PWD/$verify" > "$emission/overlay.json" <<'PY'
+from pathlib import Path
+import json,sys
+src=Path(sys.argv[2])/"record_test.go"
+dst=Path(sys.argv[1])/"consensus/ghostrules/emission_record_test.go"
+if dst.exists():
+    raise SystemExit("emission overlay already present")
+print(json.dumps({"Replace":{str(dst):str(src)}}))
+PY
+(
+    cd "$node"
+    GHOST_REWARDS_RECORD="$emission/Observed.lean" go test -mod=readonly -count=1 -overlay "$emission/overlay.json" \
+        -v -run '^Test(RecordRewards|RewardVectors|RewardNonIncreasingAroundTail)$' ./consensus/ghostrules
+) | tee "$emission/rewards.log"
+for test in RecordRewards RewardVectors RewardNonIncreasingAroundTail; do
+    grep -Fq -- "--- PASS: Test$test (" "$emission/rewards.log"
+done
+cmp "$verify/Observed.lean" "$emission/Observed.lean"
+python3 -B "$verify/check.py" "$emission"
+
+verify=proofs/verification/policy
 GO111MODULE=off go run "$verify/project.go" "$node" > "$work/Projected.lean"
 cmp "$verify/Projected.lean" "$work/Projected.lean"
 python3 - "$node" "$PWD/proofs/verification/policy" > "$work/overlay.json" <<'PY'
