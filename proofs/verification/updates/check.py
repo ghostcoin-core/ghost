@@ -1,0 +1,86 @@
+"""Kernel checks for numbered release."""
+
+from pathlib import Path
+import runpy
+import shutil
+import sys
+
+HERE = Path(__file__).resolve().parent
+bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
+require = bridge["require"]
+run = bridge["run"]
+MODULES = (
+    "Installer ReleaseTrust SavedFloor UpdateLog RecordRows UpdateCases "
+).split()
+REQUIRED = {"Ghost.Updates." + name for name in (
+    "floorMirror floorSigned conditions noDowngrade automatic sameAuthority sameApproval legacy "
+    "newerMirror staleCheck decoded fixedMetadata both numbered fresh unconfigured expired notYet "
+    "authorized boundPair localAuthority sameBytes notOlderApproval unchanged through afterSave "
+    "interrupted resumable uniqueRetry recordBeforeRun rejected advances monotone splitLog recorded "
+    "located authenticRun anchored afterFirst interruptedFloor initial previous enrolledState "
+    "newReceipt highMirror lateReader interruptedExample rotate atExpiry needsBoth legacyBlocked "
+    "advanceDespiteLoss signedContents olderBelow authorizedRotation cannotRelabel "
+).split()}
+
+
+def main(work):
+    seen = set()
+    for name in MODULES:
+        path = work / f"{name}.lean"
+        source = HERE / path.name
+        if not path.exists():
+            shutil.copyfile(source, path)
+        require(path.read_bytes() == source.read_bytes(), f"{name} differs from the node")
+        output = run([*bridge["LEAN"], "-o", f"{name}.olean", path.name], work,
+                     LEAN_PATH=str(work))
+        seen.update(bridge["check_axioms"](output, name))
+    require(REQUIRED == seen, f"Changed kernel results {sorted(REQUIRED ^ seen)}")
+    bad = work / "negative"
+    bad.mkdir()
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, bad / obj.name)
+    (bad / "NoPin.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : authentic fixture none 200 first = true := by decide\n")
+    bridge["must_reject"](bad, "NoPin.lean", "an unconfigured authority")
+    (bad / "Unsigned.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : authentic {fixture with offline := fun _ _ => false} (some 1) 200 first = true := by decide\n")
+    bridge["must_reject"](bad, "Unsigned.lean", "a single online signature")
+    (bad / "Rewind.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : admits (state 5 7) 5 true ⟨6,1,1⟩ = true := by decide\n")
+    bridge["must_reject"](bad, "Rewind.lean", "lowering the floor after interruption")
+    (bad / "Substitute.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : admits (state 7 7) 7 true ⟨7,1,2⟩ = true := by decide\n")
+    bridge["must_reject"](bad, "Substitute.lean", "a different installer at the same build")
+    (bad / "Expired.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : authentic fixture (some 1) 2592100 first = true := by decide\n")
+    bridge["must_reject"](bad, "Expired.lean", "an approval at its expiry second")
+    (bad / "Enroll.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : admits (state 5 0) 5 true ⟨7,1,1⟩ = true := by decide\n")
+    bridge["must_reject"](bad, "Enroll.lean", "automatic enrollment")
+    (bad / "Replaced.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : admits (state 7 7) 7 true ⟨8,2,2⟩ = true := by decide\n")
+    bridge["must_reject"](bad, "Replaced.lean", "a new authority on an enrolled node")
+    (bad / "OldAsset.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : ready fixture (some 1) 200 (state 7 7) true {second with asset := 1} true = true := by decide\n")
+    bridge["must_reject"](bad, "OldAsset.lean", "an asset from the old release")
+    (bad / "UnverifiedProgram.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : ready fixture (some 1) 200 (state 7 7) true second false = true := by decide\n")
+    bridge["must_reject"](bad, "UnverifiedProgram.lean", "different running installer code")
+    (bad / "Reissued.lean").write_text(
+        "import UpdateCases\nopen Ghost.Updates\n"
+        "example : authentic fixture (some 1) 200 {first with build := 8} = true := by decide\n")
+    bridge["must_reject"](bad, "Reissued.lean", "substituting unparsed metadata")
+    print(f"Checked {len(seen)} numbered release results.")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())

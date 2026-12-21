@@ -27,6 +27,12 @@ fi
 git -C "$repo" archive "$pin" | tar xf - -C "$node"
 export GOTOOLCHAIN=local
 
+# Compare the numbered installer decisions with the selected node.
+updates="$work/updates"
+verify=proofs/verification/updates
+python3 -B "$verify/project.py" "$node" "$updates"
+python3 -B "$verify/check.py" "$updates"
+
 # Compare the exact decimal and byte encodings across the browser and client.
 units="$work/units"
 verify=proofs/verification/units
