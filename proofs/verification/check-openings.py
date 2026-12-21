@@ -11,13 +11,26 @@ HERE = Path(__file__).resolve().parent
 MODULES = (
     "FieldLaw RevealEquations Conservation MarkerStep SpendOnce OpeningLayout NodeWire "
     "Opening Wire Retained Accounting Leaf Membership Identity Change Interval Index Holding Content Binding "
+    "FrontStep FrontInvariant FrontRoot FrontPath FrontCount FrontArchive FrontHistory "
+    "FrontSelect FrontRead FrontStore FrontBoundary FrontMachine "
     "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases "
     "ExecutionStep Journal Execution Isolation Calls CallHistory Notices Receipt ReceiptEncoding "
     "JournalCases ReceiptCases PositionStep Position TrieWalk Included TrieDecode TrieCases Presentation "
     "Funds Money Postings Settled Solvent Reconcile Books BackedInput Withdrawals CashChain CashCases "
-    "Deposit Origin Observed PackedRows LeafCases PathCases BoundRows DepositCases FundedCases SeriesCases"
+    "Deposit Origin Observed PackedRows LeafCases PathCases BoundRows DepositCases FundedCases SeriesCases FrontFunding FrontExamples"
 ).split()
 REQUIRED = {
+    *("Ghost.Opening.Frontier." + t for t in (
+        "retainedFunding coinAppend dataAppends "
+        "pushLoopMatches rootLoopMatches atMostDepth exitsFull readsBound fixedDepth "
+        "initialTape storeHere storeEarlier tapeStep newlyAdded headCoherent lastInTree locate "
+        "historicalPath nextAgrees legal roomNext advances rolled fullNow justFilled nextBlock "
+        "noMore retains endsHonest oldLeaves replayAdds uniqueLocations finalLeaf sizeLimit "
+        "leafCapacity start restrict mergePatch modelStep lowBit pathPosition shortProof folded "
+        "authenticated atPosition fitsWord selects readFull readLive Reads.here Reads.carry "
+        "Live.climbs sameRoot sameCheck compress complete padding partialRoot readRoot extended "
+        "noWrite overwrite unfiltered storeSlot storeFinal stores sameApply "
+    ).split()),
     *("Ghost." + t for t in "amountBytes conservation sequenceConservation emptyCannotPay".split()),
     *("Ghost.Journal." + t for t in (
         "restore removeLog popPush pushed rewinds rollback applyAppend saveAppend nested retrySame repeated "
@@ -260,6 +273,20 @@ def position_drift(work):
     must_reject(bad, "Moved.lean", "the correct deposit at a different position")
 
 
+def frontier_drift(work):
+    # With three leaves, the next append carries through levels zero
+    # and one, then writes level two. Requiring just the common bits of
+    # the counts would skip that destination.
+    bad = work / "frontier"
+    bad.mkdir()
+    model = (work / "FrontSelect.lean").read_text()
+    require(model.count(" ||| ") == 1, "Review the projected read mask")
+    (bad / "Missing.lean").write_text(
+        model.replace(" ||| ", " &&& ") +
+        "\nexample : Ghost.Opening.Frontier.selected 32 3 2 = true := by decide\n")
+    must_reject(bad, "Missing.lean", "a reader omitting the destination of a carry")
+
+
 def main(work, node, library):
     current = rust(work, node, HERE.parent, "current")
     pinned = rust(work, node, library, "pinned")
@@ -286,6 +313,7 @@ def main(work, node, library):
     decision_drift(work)
     balance_drift(work)
     position_drift(work)
+    frontier_drift(work)
     print("Checked the retained-use and accounting theorems against both projections.")
 
 

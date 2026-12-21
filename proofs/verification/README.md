@@ -11,6 +11,8 @@ transaction under the two roots in a selected block header.
 The [balance proof](funds.md) tracks the debit at deposit, the payouts,
 the fees and the change through the retained calls. The [deposit
 examples](deposits.md) link the signed inputs to the full member paths.
+The [frontier proof](frontier.md) follows each retained location across
+later appends, including a rollover to a new tree.
 
 ## What an ordinary coin reveal can pay
 

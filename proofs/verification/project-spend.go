@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-const revision = "3eee2bb089020e8c9303826ba5bb40d55adc1bf9"
+const revision = "74c8826d31670b9553650a739e8c9380a2741e05"
 
 // Pin the whole files too. In particular, a change outside the projected
 // statements, including a new success path, requires reviewing the model.
@@ -178,15 +178,18 @@ func projectReveal(f *ast.File) (string, string) {
 }
 
 func main() {
-	if (len(os.Args) < 4 || len(os.Args) > 7) || os.Args[1] != revision {
+	if (len(os.Args) < 4 || len(os.Args) > 8) || os.Args[1] != revision {
 		panic("review the spend projection for the selected node revision")
 	}
 	dir := os.Args[2]
-	tree := read(dir, "core/ghosttree/tree.go", "1020c8b1e40d6388e0e0c46657ea3ca01e6f11f1cbc5340f57a4c8941152b7e6")
+	tree := read(dir, "core/ghosttree/tree.go", "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7")
 	markers := read(dir, "core/ghosttree/markerset.go", "7327603487eb91d73ba91b8a0ed6d7d48eb0f1bd2cbecfa6ef3586e49a440aec")
 	reveal := read(dir, "core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
 	accounts := read(dir, "params/ghost/treeaccounts.go", "69466b2b47372e3d985b611ef03939086f36959d596433ca2094650ea5451922")
 
+	if len(os.Args) == 8 {
+		projectFrontier(tree, os.Args[7])
+	}
 	coin, data := projectReveal(reveal)
 	projectWire(dir, reveal, tree, markers, os.Args[3])
 	if len(os.Args) >= 5 {
@@ -195,7 +198,7 @@ func main() {
 	if len(os.Args) >= 6 {
 		projectJournal(dir, reveal, tree, accounts, markers, os.Args[5])
 	}
-	if len(os.Args) == 7 {
+	if len(os.Args) >= 7 {
 		projectPosition(dir, os.Args[6])
 	}
 	function(tree, "valid").exact("return k == Coin || k == Data")

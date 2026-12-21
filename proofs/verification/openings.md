@@ -36,7 +36,7 @@ CARGO_NET_OFFLINE=true scripts/check-spend-once.sh --openings \
   "$NODE_SOURCE" "$LIBRARY_SOURCE/proofs"
 ```
 
-The selected node is `3eee2bb089020e8c9303826ba5bb40d55adc1bf9`.
+The selected node is `74c8826d31670b9553650a739e8c9380a2741e05`.
 Its verifier uses `88bb0c23f3ed753f556e16f56c5acee829457a09`. The
 current crate is checked separately. Identical projections are required
 for these statements. This does not imply identical binaries or identity
