@@ -113,7 +113,7 @@ jobs:
         with:
           go-version: 1.26.9
           cache-dependency-path: webapp/test/e2e/NODE_COMMIT
-      - name: Compare the slot ledger with the node and check the proofs
+      - name: Compare the ledgers with the node and check the proofs
         run: scripts/check-ledger.sh
 
   # One job per Rust crate: release tests, then a library check for the
