@@ -73,6 +73,8 @@ def stage(node, library, dest, pinned):
     shutil.copyfile(HERE / "project-opening.rs", src / "air/project-opening.rs")
     with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod variant_check { include!("project-amounts.rs"); }\n')
+        f.write('\nmod bit_check { include!("project-bits.rs"); }\n')
+    shutil.copyfile(HERE / "project-bits.rs", src / "air/project-bits.rs")
     shutil.copyfile(HERE / "project-amounts.rs", src / "air/project-amounts.rs")
     with (src / "air/project-opening.rs").open("a") as f:
         f.write('\nmod rule_check { include!("project-rule.rs"); }\n')

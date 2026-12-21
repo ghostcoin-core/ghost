@@ -10,6 +10,10 @@ The [bundle fee check](bundle/README.md) covers the gas reservation,
 the two fee windows, skipped entries and the difference between local
 selection and historical replay.
 
+The [recursive bit proof](bits/README.md) checks that asking for even one
+bit still fixes the full input and that recombining the requested bits
+returns the exact low part.
+
 [Amount conservation](#what-an-ordinary-coin-reveal-can-pay) and
 [one use per marker](#one-successful-use-per-marker-on-a-branch) address
 different properties of the same spend. The [opening check](openings.md)

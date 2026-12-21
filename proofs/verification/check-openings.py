@@ -160,6 +160,7 @@ def rust(work, node, lib, mode):
               CARGO_PROFILE_TEST_OPT_LEVEL="0", CARGO_PROFILE_TEST_DEBUG="0",
               CARGO_PROFILE_TEST_INCREMENTAL="false")
     for test in ("ordinary_amount_constraints_match_the_checked_equations",
+                 "bit_check::bit_equations",
                  "variant_check::amount_profiles",
                  "opening_check::rule_check::rule_profile",
                  "opening_check::frame_check::public_frames",
@@ -393,6 +394,15 @@ def main(work, node, library):
         output = run([*LEAN, "-o", f"{name}.olean", path.name], work, LEAN_PATH=str(work))
         seen.update(check_axioms(output, name))
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
+    bits = work / "bits"
+    bits.mkdir()
+    shutil.copyfile(work / "FieldLaw.olean", bits / "FieldLaw.olean")
+    for path in (current, pinned):
+        equations = path.with_name("BitEquations.lean")
+        require(equations.read_bytes() == (HERE / "bits" / equations.name).read_bytes(),
+                f"Bit equations changed in {path.parent.name}")
+    shutil.copyfile(equations, bits / equations.name)
+    run([sys.executable, "-B", HERE / "bits/check.py", bits], work)
     amount_drift(work)
     rule_drift(work)
     frame_drift(work)
