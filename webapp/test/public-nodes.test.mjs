@@ -24,12 +24,16 @@ import {
   CHAIN_ID_BODY,
   DEFAULT_ENDPOINT,
   HEADER_BATCH,
+  HEADER_LIMIT,
+  MAX_TRANSACTIONS,
+  TRANSACTION_BATCH,
   NODE_CHECK_MS,
   PUBLIC_CHAIN_ID,
   PUBLIC_ENDPOINTS,
   REQUEST_TIMEOUT_MS,
   RpcError,
   answersChain,
+  blockTransactions,
   createRpc,
   pickNode,
 } from "../src/rpc.mjs";
@@ -71,7 +75,7 @@ function node({ mode = "up", ghost = false, balance = 0n } = {}) {
 
 // A JSON answer of HTTP `status`.
 function reply(body, status = 200) {
-  return { ok: status >= 200 && status < 300, status, json: async () => body };
+  return Response.json(body, { status });
 }
 
 // A fetch serving `nodes`, keyed by URL; every request is recorded with the
@@ -175,6 +179,95 @@ test("pickNode asks the nodes in order and stops at the first that answers", asy
 });
 
 // --- The client: every request bounded, and the move to the next node ---
+
+const BLOCK_HASH = "0x" + "ab".repeat(32);
+const RAW = "eth_getRawTransactionByBlockHashAndIndex";
+
+function transactionReader(endpoint, transform = (rows) => rows) {
+  const posts = [];
+  const rpc = createRpc(endpoint, { fetch: async (url, init) => {
+    const body = JSON.parse(init.body);
+    assert.equal(url, new URL(endpoint).href);
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "error");
+    assert.equal(init.cache, "no-store");
+    const group = Array.isArray(body) ? body : [body];
+    const slots = group.map(({ method, params }) => {
+      assert.equal(method, RAW);
+      assert.equal(params[0], BLOCK_HASH);
+      return Number(BigInt(params[1]));
+    });
+    posts.push(slots);
+    const answers = group.map(({ id }, i) => ({
+      jsonrpc: "2.0", id, result: "0x" + slots[i].toString(16).padStart(4, "0"),
+    }));
+    return Response.json(Array.isArray(body) ? transform(answers, posts.length) : answers[0]);
+  }});
+  return { rpc, posts };
+}
+
+test("public block replies are ordered by request id across batches and a saved transaction", async () => {
+  const count = 2 * TRANSACTION_BATCH + 2;
+  const range = Array.from({ length: count }, (_, i) => i);
+  for (const url of PUBLIC_ENDPOINTS) {
+    for (const saved of [-1, 0, TRANSACTION_BATCH - 1, TRANSACTION_BATCH, count - 1]) {
+      const { rpc, posts } = transactionReader(url, (rows) => rows.reverse());
+      const local = saved < 0 ? null : Uint8Array.of(0, saved);
+      const bodies = await blockTransactions(rpc, BLOCK_HASH, count, saved, local, 2 * count);
+      assert.deepEqual(bodies.map(([hi, lo]) => hi * 256 + lo), range);
+      if (local) assert.equal(bodies[saved], local);
+      assert.deepEqual(posts.flat(), range.filter((i) => i !== saved));
+      assert.equal(posts.length, 3);
+      assert.ok(posts.every((p) => p.length <= TRANSACTION_BATCH));
+    }
+  }
+  const { rpc, posts } = transactionReader(TYPED);
+  await blockTransactions(rpc, BLOCK_HASH, 4, 1, Uint8Array.of(0, 1), 8);
+  assert.deepEqual(posts, [[0], [2], [3]]);
+});
+
+test("bad transaction ranges, incomplete replies and repeated ids stop the read", async () => {
+  const { rpc, posts } = transactionReader(SPARK);
+  for (const [count, local] of [[0, -1], [MAX_TRANSACTIONS + 1, 0], [4, 4], [4, -2], [3, 1.5]]) {
+    await assert.rejects(blockTransactions(rpc, BLOCK_HASH, count, local, null));
+  }
+  for (const slots of [[], [1], [1, 1], [2, 1], [0, 1.5], [2, MAX_TRANSACTIONS], [-1, 2],
+    new Array(2), Array.from({ length: TRANSACTION_BATCH + 1 }, (_, i) => i)]) {
+    await assert.rejects(rpc.transactionBatch(BLOCK_HASH, slots, 500));
+  }
+  assert.equal(posts.length, 0);
+  for (const corrupt of [
+    ([a]) => [a], ([a]) => [a, a], ([a, b]) => [a, { ...b, id: 9 }],
+    ([a, b]) => [a, { ...b, id: "2" }], ([a, b]) => [a, { ...b, jsonrpc: "1.0" }],
+    ([a, b]) => [a, { ...b, result: null }], ([a, b]) => [a, { ...b, result: "0x" }],
+    ([a, b]) => [a, { ...b, error: { code: -32003, message: "response too large" } }],
+    ([a, b]) => [a, { jsonrpc: "2.0", id: b.id, error: { code: -32000, message: "busy" } }],
+  ]) {
+    const r = transactionReader(SPARK, corrupt);
+    await assert.rejects(blockTransactions(r.rpc, BLOCK_HASH, 2, -1, null));
+    assert.equal(r.posts.length, 1);
+  }
+});
+
+test("only the node's explicit batch limit allows a read of the remaining slots separately", async () => {
+  const { rpc, posts } = transactionReader(SPARK, ([a, ...rows]) => [
+    a, ...rows.map(({ jsonrpc, id }) => ({ jsonrpc, id, error: { code: -32003, message: "response too large" } })),
+  ].reverse());
+  const tx = await blockTransactions(rpc, BLOCK_HASH, 5, 1, Uint8Array.of(0, 1), 10);
+  assert.deepEqual(tx.map((b) => b[1]), [0, 1, 2, 3, 4]);
+  assert.deepEqual(posts, [[0, 2, 3, 4], [2], [3], [4]]);
+});
+
+test("one evidence budget covers every batch and the locally saved transaction", async () => {
+  const { rpc, posts } = transactionReader(SPARK);
+  await assert.rejects(blockTransactions(rpc, BLOCK_HASH, TRANSACTION_BATCH + 2, 1,
+    Uint8Array.of(0, 1), 2 * (TRANSACTION_BATCH + 2) - 1), /oversized/);
+  assert.deepEqual(posts.map((p) => p.length), [TRANSACTION_BATCH, 1]);
+  const huge = transactionReader(SPARK, ([a, b]) => [a, { ...b, result: "0x" + "ff".repeat(1100) }]);
+  await assert.rejects(blockTransactions(huge.rpc, BLOCK_HASH, 2, -1, null, 4), /download limit/);
+  const large = createRpc(SEED, { fetch: async () => new Response(" ".repeat(HEADER_LIMIT + 1)) });
+  await assert.rejects(large.historicalHeaders(0, 1), /download limit/);
+});
 
 test("a range of numbered public headers takes one request and is ordered by id", async () => {
   for (const endpoint of PUBLIC_ENDPOINTS) {

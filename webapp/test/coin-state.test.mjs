@@ -3,7 +3,7 @@ import test from "node:test";
 
 import { toHex, word } from "../src/bytes.mjs";
 import { DEFAULT_COMMIT_ENTRY, createFlow } from "../src/flow.mjs";
-import { PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
+import { PUBLIC_ENDPOINTS, TRANSACTION_BATCH } from "../src/rpc.mjs";
 import { loadModule, nodeProver, openTestWallet } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
 import { stateOf } from "./support/coin-state.mjs";
@@ -61,6 +61,55 @@ for (const count of [0, 100_000]) {
       [toHex(node.blocks[3].hash)]);
   });
 }
+
+test("a public mixed block requires every transaction in order before and after a recheck", async (t) => {
+  const reads = [];
+  let mode = "wrong bytes";
+  const { node, flow, key } = await setup(t, 0, 0, (views, server) => {
+    views.endpoint = PUBLIC_ENDPOINTS[0];
+    server.pool.on = true;
+    const forward = views.fetch;
+    views.fetch = async (url, init) => {
+      const call = JSON.parse(init.body);
+      const response = await forward(url, init);
+      if (call.method === "eth_sendRawTransaction") server.foreignCommitsInOneBlock(TRANSACTION_BATCH + 1);
+      if (call.method === "eth_getBlockReceipts" && mode === "missing receipt") {
+        const reply = await response.json();
+        reply.result.pop();
+        return Response.json(reply);
+      }
+      const group = Array.isArray(call) ? call : [call];
+      if (group[0].method !== "eth_getRawTransactionByBlockHashAndIndex") return response;
+      assert.equal(url, PUBLIC_ENDPOINTS[0]);
+      reads.push(group.map(({ params }) => {
+        assert.equal(params[0], toHex(server.blocks.at(-1).hash));
+        return Number(BigInt(params[1]));
+      }));
+      if (!Array.isArray(call)) return response;
+      const replies = await response.json();
+      if (mode === "wrong bytes") replies[0].result = "0x01";
+      if (mode === "repeated") replies[0].id = replies[1].id;
+      return Response.json(replies.reverse());
+    };
+  });
+  await assert.rejects(flow.vanishCheck(answers(key, flow)), /transaction root differs/);
+  assert.equal(flow.state.vanish.stage, "sent");
+  assert.deepEqual(reads.map((r) => r.length), [TRANSACTION_BATCH, 1]);
+  assert.deepEqual(reads.flat(), Array.from({ length: TRANSACTION_BATCH + 1 }, (_, i) => i + 1));
+  reads.length = 0;
+  mode = "missing receipt";
+  await assert.rejects(flow.vanishRecheck(), /receipts/);
+  assert.equal(reads.length, 0);
+  mode = "repeated";
+  await assert.rejects(flow.vanishRecheck(), /repeated/);
+  assert.equal(flow.state.vanish.stage, "sent");
+  assert.equal(reads.length, 1);
+  reads.length = 0;
+  mode = "in order by id";
+  assert.equal((await flow.vanishRecheck()).stage, "done");
+  assert.deepEqual(reads.map((r) => r.length), [TRANSACTION_BATCH, 2]);
+  assert.equal(node.accountTxs.length, 1);
+});
 
 test("invalid and incomplete state paths leave the payment pending until rechecked", async (t) => {
   const { flow, node, key } = await setup(t, 23);
