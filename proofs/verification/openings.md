@@ -15,11 +15,13 @@ follows errors, nested rollback, retained uses and their receipts.
 the same position and connects their outcome to the retained history.
 The [balance proof](funds.md) follows the deposit through successive
 withdrawals and reconciles the journal with the private reserve.
+The [retry proof](retry/README.md) follows a single payment through
+changed fees, resubmissions and replacement blocks.
 
 ## Run the check
 
-Use Lean 4.24.0, Rust 1.99.1, Go, Git, a POSIX environment with Bash and
-Python 3. From the project root run
+Use Lean 4.24.0, Rust 1.99.1, Go, Node.js 24, Git, Bash and Python 3.
+From the project root run
 
 ```sh
 scripts/check-spend-once.sh --openings
