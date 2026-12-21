@@ -24,6 +24,8 @@ later appends, including a rollover to a new tree.
 
 The [issuance proof](emission/README.md) checks the reward schedule and
 its cumulative bounds on both published chains.
+The [supply equation](chain/README.md) combines those rewards with
+public, private and escrow balances across retained blocks.
 
 ## What an ordinary coin reveal can pay
 
