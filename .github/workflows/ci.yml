@@ -799,7 +799,7 @@ jobs:
             ~/.cargo/git/db
             client/target
           key: guard-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('client/Cargo.lock', 'webapp/test/e2e/NODE_COMMIT') }}
-      - name: Verify cancellation from the encoded slot to the replacement coin
+      - name: Replay Guard cancellation, signed deposits and bearer transfers at the node
         run: scripts/check-guard-client.sh
 
   rust-client:
