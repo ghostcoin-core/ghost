@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { toHex, word } from "../src/bytes.mjs";
 import { DEFAULT_COMMIT_ENTRY, createFlow } from "../src/flow.mjs";
+import { PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
 import { loadModule, nodeProver, openTestWallet } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
 import { stateOf } from "./support/coin-state.mjs";
@@ -12,7 +13,20 @@ function answers(key, flow) {
   return flow.vanishSaved().map((p) => words[p - 1]);
 }
 
-async function setup(t, count, heightOffset = 0) {
+// The fixture serves all three views without any real network access.
+function publicViews(node, offset = 0) {
+  return {
+    endpoint: node.url,
+    networks: node.networks({ pinAt: 1 }),
+    clock: () => 1_500_000_000 + (offset + node.blocks.length - 1) * 30,
+    fetch: (url, init) => {
+      assert.ok(url === node.url || PUBLIC_ENDPOINTS.includes(url));
+      return fetch(node.url, init);
+    },
+  };
+}
+
+async function setup(t, count, heightOffset = 0, adjust = () => {}) {
   const ghost = await loadModule();
   const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY, coinState: stateOf,
     heightOffset, genesisTime: 1_500_000_000 });
@@ -21,9 +35,12 @@ async function setup(t, count, heightOffset = 0) {
   // Construct the full tree and the storage trie independently.
   for (let n = 0; n < count; n += 1) node.leaves.push({ commitment: word(n + 1) });
   node.mine();
+  node.mine(); // a checked child above the checkpoint
   const worker = nodeProver();
   t.after(() => worker.terminate());
-  const flow = createFlow({ prover: worker, endpoint: node.url, networks: node.networks({ pinAt: 1 }) });
+  const views = publicViews(node, heightOffset);
+  adjust(views, node);
+  const flow = createFlow({ prover: worker, ...views });
   await openTestWallet(flow, node);
   const key = await flow.vanishStart("1");
   return { flow, node, key };
@@ -38,16 +55,16 @@ for (const count of [0, 100_000]) {
     const reads = node.requests.filter((r) => r.method === "eth_getProof");
     assert.equal(reads.length, 1);
     assert.deepEqual(reads[0].params[1], Array.from({ length: 36 }, (_, n) => toHex(word(n))));
-    assert.deepEqual(reads[0].params[2], { blockHash: toHex(node.blocks[1].hash), requireCanonical: true });
+    assert.deepEqual(reads[0].params[2], { blockHash: toHex(node.blocks[2].hash), requireCanonical: true });
     assert.equal(node.requests.filter((r) => r.method.startsWith("ghost_get")).length, 0);
     assert.deepEqual(node.requests.filter((r) => r.method === "eth_getBlockReceipts").map((r) => r.params[0]),
-      [toHex(node.blocks[2].hash)]);
+      [toHex(node.blocks[3].hash)]);
   });
 }
 
 test("invalid and incomplete state paths leave the payment pending until rechecked", async (t) => {
   const { flow, node, key } = await setup(t, 23);
-  const parent = node.blocks[1];
+  const parent = node.blocks[2];
   const good = parent.proof;
   parent.proof = structuredClone(good);
   parent.proof.storageProof[1].proof.pop();
@@ -78,12 +95,12 @@ test("five years of preceding blocks add no reads to a fresh balance and a revea
   const offset = 5 * 365 * 24 * 60 * 2;
   const { flow, node, key } = await setup(t, 0, offset);
   const { block } = await flow.vanishCheck(answers(key, flow));
-  assert.equal(block, offset + 2);
+  assert.equal(block, offset + 3);
   node.mineTo(block - offset + 10);
   const start = node.requests.length;
   const worker = nodeProver();
   t.after(() => worker.terminate());
-  const fresh = createFlow({ prover: worker, endpoint: node.url, networks: node.networks({ pinAt: 1 }) });
+  const fresh = createFlow({ prover: worker, ...publicViews(node, offset) });
   const balance = await fresh.summonOpen(key);
   assert.equal(balance.status, "unclaimed");
   assert.equal(balance.current.amount, 10n ** 18n);
@@ -92,7 +109,7 @@ test("five years of preceding blocks add no reads to a fresh balance and a revea
   assert.equal(node.reveals.length, 1);
   assert.equal(fresh.state.summon.current.amount + reveal.out + reveal.fee, 10n ** 18n);
   const calls = node.requests.slice(start);
-  const heights = calls.filter((r) => r.method === "eth_getBlockByNumber").map((r) => Number(BigInt(r.params[0])));
+  const heights = calls.filter((r) => r.method === "eth_getBlockByNumber" && r.params[0] !== "latest").map((r) => Number(BigInt(r.params[0])));
   assert.equal(Math.min(...heights), offset + 1);
   assert.ok(heights.length < 30);
   assert.equal(calls.some((r) => r.method.startsWith("ghost_get")), false);
@@ -129,7 +146,7 @@ test("a missing recent checkpoint stops before a historical sync or a new paymen
     if (call.method !== "eth_blockNumber") return globalThis.fetch(url, init);
     return Response.json({ id: call.id, jsonrpc: "2.0", result: "0x503340" });
   };
-  const fresh = createFlow({ prover: worker, endpoint: node.url, networks: node.networks({ pinAt: 1 }), fetch });
+  const fresh = createFlow({ prover: worker, endpoint: node.url, networks: node.networks({ pinAt: 1 }), clock: () => 1_500_000_060, fetch });
   await openTestWallet(fresh, node);
   await assert.rejects(fresh.summonOpen(key), /checkpoint/);
   const own = await fresh.vanishStart("1");
@@ -137,4 +154,42 @@ test("a missing recent checkpoint stops before a historical sync or a new paymen
   assert.equal(node.accountTxs.length, 0);
   assert.ok(node.requests.filter((r) => r.method === "eth_getBlockByNumber").length < 3);
   assert.equal(flow.state.vanish.stage, "shown");
+});
+
+test("public source loss stops signing and moves checked payments to pending without resending", async (t) => {
+  let available = false;
+  const { flow, node, key } = await setup(t, 0, 0, (views) => {
+    const read = views.fetch;
+    views.fetch = async (url, init) => {
+      if (url === PUBLIC_ENDPOINTS[1] && !available) throw new Error("unavailable");
+      return read(url, init);
+    };
+  });
+  const saved = answers(key, flow);
+  await assert.rejects(flow.vanishCheck(saved), /nothing was sent/);
+  assert.equal(node.accountTxs.length, 0);
+  available = true;
+  assert.ok((await flow.vanishCheck(saved)).ok);
+  assert.equal(flow.state.vanish.stage, "done");
+  available = false;
+  await assert.rejects(flow.vanishRecheck(), /cannot confirm/);
+  assert.equal(flow.state.vanish.stage, "sent");
+  available = true;
+  assert.equal((await flow.vanishRecheck()).stage, "done");
+  assert.equal(node.accountTxs.length, 1);
+});
+
+test("loss of agreement during receipt checking cannot create a Done payment", async (t) => {
+  let unavailable = false;
+  const { flow, node, key } = await setup(t, 0, 0, (views) => {
+    const read = views.fetch;
+    views.fetch = async (url, init) => {
+      if (JSON.parse(init.body).method === "eth_getBlockReceipts") unavailable = true;
+      if (unavailable && url === PUBLIC_ENDPOINTS[1]) throw new Error("offline");
+      return read(url, init);
+    };
+  });
+  await assert.rejects(flow.vanishCheck(answers(key, flow)), /cannot confirm/);
+  assert.equal(flow.state.vanish.stage, "sent");
+  assert.equal(node.accountTxs.length, 1);
 });

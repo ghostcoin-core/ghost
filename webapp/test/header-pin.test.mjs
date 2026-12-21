@@ -15,7 +15,7 @@ import { toHex } from "../src/bytes.mjs";
 import { DEFAULT_COMMIT_ENTRY, createFlow, headersStage, keccak256, readingStage } from "../src/flow.mjs";
 import { EPOCH_BLOCKS, NETWORKS, SERVED_PIN_URL, checkpointKeys, loadNetworks, readHeader, withServedPin } from "../src/header.mjs";
 import { HEADER_BATCH, PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
-import { checkPin, makePin } from "../scripts/make-pin.mjs";
+import { checkPin, makePin, publisherStart } from "../scripts/make-pin.mjs";
 import { loadModule, nodeProver, openTestWallet } from "./support/env.mjs";
 import { FAKE_CHAIN_ID, startFakeNode } from "./support/fake-node.mjs";
 
@@ -208,17 +208,11 @@ test("the Vanish card says how many headers are checked, in fixed words", () => 
 
 // --- This build's pin and the served one ---
 
-test("this build starts the public test network at its genesis with the lookup fields, and refuses the chain before them", async () => {
+test("a missing confirmation checkpoint refuses the public test network before any historical read", async () => {
   const net = NETWORKS["6777972"];
-  // The genesis of ghost-node's TestNetGenesis with the four lookup fields
-  // of decision 0004; no pin is built in until that chain is public, so the
-  // page checks from genesis unless the deploy serves a pin.json.
   assert.equal(net.genesisHash, "0x7c89bbc7eaa62e1924c31cad47fa0d00228bd1c88af64a720ce7882e2783605f");
   assert.equal(net.pin, null);
 
-  // A stand-in serving network 6777972 from another genesis (as a node on
-  // the old chain does): the page asks for block 0, finds it is not this
-  // build's start and refuses the chain.
   const ghost = await loadModule();
   const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY, chainId: 6777972n });
   const prover = nodeProver();
@@ -227,12 +221,12 @@ test("this build starts the public test network at its genesis with the lookup f
     await openTestWallet(flow, node);
     const key = await flow.vanishStart("1");
     const from = node.requests.length;
-    await assert.rejects(flow.summonOpen(key), /its block 0 is not the start this build pins for network 6777972/);
+    await assert.rejects(flow.summonOpen(key), /latest checkpoint/);
     const asked = node.requests
       .slice(from)
       .filter((r) => r.method === "eth_getBlockByNumber")
       .map((r) => r.params[0]);
-    assert.deepEqual(asked, ["0x0"]);
+    assert.deepEqual(asked, []);
   } finally {
     prover.terminate();
     await node.close();
@@ -519,4 +513,18 @@ test("a compact pin covers every possible earlier seal key across the epoch lag"
       assert.equal(withServedPin(NETWORKS, { ...pin, keyBlocks: [keyBlocks[0], keyBlocks[2], keyBlocks[2]] }), NETWORKS);
     }
   }
+});
+
+test("a reviewed bootstrap replaces an old publisher artifact and refuses a conflict at equal height", () => {
+  const start = {
+    chainId: "6777972", height: 40, hash: "0x" + "65".repeat(32), totalWork: "300000",
+    keyBlocks: [[0, NETWORKS["6777972"].genesisHash]],
+  };
+  const next = { ...start, height: 41, hash: "0x" + "33".repeat(32), totalWork: "310000" };
+  assert.deepEqual(publisherStart(start, next), next);
+  assert.deepEqual(publisherStart(next, start), next);
+  assert.deepEqual(publisherStart(start, start), start);
+  assert.throws(() => publisherStart(start, { ...start, hash: next.hash }), /conflicting/);
+  assert.throws(() => publisherStart(start, { ...start, totalWork: "1" }), /conflicting/);
+  assert.throws(() => publisherStart(start, { ...next, keyBlocks: [] }), /invalid/);
 });
