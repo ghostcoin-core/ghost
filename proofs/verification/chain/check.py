@@ -1,0 +1,61 @@
+"""Kernel checks for whole-ledger accounting and real node output."""
+
+from pathlib import Path
+import runpy
+import shutil
+import sys
+
+HERE = Path(__file__).resolve().parent
+bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
+require = bridge["require"]
+run = bridge["run"]
+POSTINGS = (
+    "MarkerStep ExecutionStep Journal Execution OpeningLayout FieldLaw RevealEquations "
+    "Conservation SpendOnce Opening NodeWire Wire Retained Accounting Leaf Membership "
+    "Interval Index Identity Holding Content Isolation Change Calls CallHistory Notices Funds "
+    "Money Receipt Postings Settled Solvent Reconcile Books"
+).split()
+MODULES = (
+    "Combined Ordinary Slots Charges Moves Blocks SupplyEquation RetainedRows NodeRows Examples"
+).split()
+REQUIRED = {"Ghost.Supply." + name for name in (
+    "heightBound creditOnce noOverflow completeSupply policyCharge publicCharge fundReserve "
+    "Unchanged.safe Unchanged.trans fromNothing spendable accountWord distinct initialCap "
+    "deposited lockFunds partialPayment chargedOnce retainedReturn retainedClose "
+    "compareAfterRollback oneMove sequenceCovered combineSteps valuesStart valuesEnd "
+    "ordinaryBatch newSlot distributed fromSlot retainedEquation sameHeight sameLoss noExcess "
+    "oneBalance noDoubleCount "
+).split()}
+
+
+def main(work):
+    seen = set()
+    for name in POSTINGS + MODULES:
+        path = work / f"{name}.lean"
+        source = (HERE.parent if name in POSTINGS else HERE) / path.name
+        if not path.exists():
+            shutil.copyfile(source, path)
+        require(path.read_bytes() == source.read_bytes(), f"{name} differs from the node")
+        output = run([*bridge["LEAN"], "-o", f"{name}.olean", path.name], work,
+                     LEAN_PATH=str(work))
+        checked = bridge["check_axioms"](output, name)
+        if name in MODULES:
+            seen.update(checked)
+    require(REQUIRED == seen, f"Changed kernel results {sorted(REQUIRED ^ seen)}")
+    bad = work / "negative"
+    bad.mkdir()
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, bad / obj.name)
+    (bad / "Refund.lean").write_text(
+        "import Examples\nopen Ghost.Supply\n"
+        "example : returned.retired = 0 := by decide\n")
+    bridge["must_reject"](bad, "Refund.lean", "refunding the retired part of an action fee")
+    (bad / "CountTwice.lean").write_text(
+        "import Examples\nopen Ghost.Supply\n"
+        "example : circulating holders opened = circulating holders blockOne + 1000 := by decide\n")
+    bridge["must_reject"](bad, "CountTwice.lean", "counting locked funds twice")
+    print(f"Checked {len(seen)} supply results against the selected node.")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())

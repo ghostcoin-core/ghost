@@ -1,0 +1,85 @@
+// Run the state and reward helpers on a ledger trace. This isolates the
+// postings from authorization, proof generation and block production.
+package ghostpriv_test
+
+import (
+	"fmt"
+	"math/big"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/consensus/ghostrules"
+	p "github.com/ethereum/go-ethereum/core/ghostpriv"
+	"github.com/ethereum/go-ethereum/core/rawdb"
+	"github.com/ethereum/go-ethereum/core/state"
+	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/holiman/uint256"
+)
+
+func TestRetainedSupply(t *testing.T) {
+	var output strings.Builder
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	st, err := state.New(types.EmptyRootHash, state.NewDatabase(rawdb.NewMemoryDatabase()), nil)
+	must(err)
+	owner, payee := common.Address{0x77}, common.Address{0x88}
+	key := common.Hash{1}
+	policy := common.HexToAddress("0x9152223381943abcde15171819aabbccddeef010")
+	credit := func(h uint64) { st.AddBalance(payee, ghostrules.Launch30s().BlockReward(h)) }
+	fmt.Fprintln(&output, "import Combined\n\nnamespace Ghost.Supply.Observed")
+	fmt.Fprintln(&output, "\nabbrev Row := Nat × Nat × Nat × Nat × Nat × Nat × Nat")
+	read := func(name string) {
+		in, out := p.Totals(st)
+		remain, nonce := new(uint256.Int), uint64(0)
+		if slot, ok := p.ReadEscrowSlot(st, key); ok {
+			if !slot.Balanced() {
+				t.Fatal("unbalanced", name)
+			}
+			remain, nonce = slot.Remaining, slot.ActionNonce
+		}
+		fmt.Fprintf(&output, "\ndef %s : Row :=\n  (%s, %s, %s, %s, %s, %s, %d)\n",
+			name, st.GetBalance(owner).Dec(), st.GetBalance(payee).Dec(),
+			in.Dec(), out.Dec(), p.TotalEscrow(st).Dec(), remain.Dec(), nonce)
+	}
+	salt := [p.SaltSize]byte{7}
+	st.SetBalance(owner, new(uint256.Int).AddUint64(p.DataReserve, 1000))
+	read("initial")
+	must(p.ApplyCommit(st, 1, owner, &p.Commit{F: common.Hash{5}, Value: uint256.NewInt(1000), Salt: &salt}))
+	must(p.ApplyDataCommit(st, 1, owner, &p.DataCommit{F: common.Hash{6}, Salt: &salt}))
+	credit(1)
+	read("committed")
+	must(p.OpenEscrowSlot(st, key, &p.EscrowSlot{Policy: policy, Out: uint256.NewInt(1000), Height: 2, Timestamp: 200}))
+	must(p.PayEscrowSlot(st, 2, policy, key, payee, uint256.NewInt(125)))
+	read("partialPay")
+	tx := st.Snapshot()
+	a := &p.Action{Marker: key, Debit: uint256.NewInt(15), ExpectedRemaining: uint256.NewInt(875)}
+	fee := p.Fee{Total: uint256.NewInt(15), Burn: uint256.NewInt(7), Tip: uint256.NewInt(8)}
+	env := &p.BlockEnv{Header: &types.Header{Number: big.NewInt(2), Coinbase: payee}}
+	_, err = p.SettleAction(st, env, a, fee)
+	must(err)
+	read("settlement")
+	call := st.Snapshot()
+	must(p.RecommitEscrowSlot(st, 2, policy, key, common.Hash{9}, salt, uint256.NewInt(860), [p.NoteSize]byte{}))
+	credit(2)
+	read("replaced")
+	st.RevertToSnapshot(call)
+	read("innerFailure")
+	st.RevertToSnapshot(tx)
+	read("discarded")
+	must(p.CloseEscrowSlot(st, 2, policy, key))
+	credit(2)
+	read("forfeited")
+	root, err := st.Commit(2, true)
+	must(err)
+	st, err = state.New(root, st.Database(), nil)
+	must(err)
+	read("reloaded")
+	fmt.Fprintln(&output, "\nend Ghost.Supply.Observed")
+	must(os.WriteFile(os.Getenv("GHOST_SUPPLY_RECORD"), []byte(output.String()), 0600))
+}

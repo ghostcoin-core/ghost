@@ -74,6 +74,31 @@ grep -Fq -- '--- PASS: TestRecordedLedger (' "$work/ledger.log"
 cmp "$verify/Recorded.lean" "$work/Recorded.lean"
 python3 -B "$verify/check.py" "$work"
 
+# Join the ordinary, escrow and issuance models on the same retained branch.
+supply="$work/supply"
+verify=proofs/verification/chain
+mkdir "$supply"
+GO111MODULE=off go run "$verify/project.go" "$node"
+python3 - "$node" "$PWD/$verify" > "$supply/overlay.json" <<'PY'
+from pathlib import Path
+import json,sys
+src=Path(sys.argv[2])/"record_test.go"
+dst=Path(sys.argv[1])/"core/ghostpriv/supply_record_test.go"
+if dst.exists():
+    raise SystemExit("supply overlay already present")
+print(json.dumps({"Replace":{str(dst):str(src)}}))
+PY
+(
+    cd "$node"
+    GHOST_SUPPLY_RECORD="$supply/RetainedRows.lean" go test -mod=readonly -count=1 -overlay "$supply/overlay.json" \
+        -v -run '^TestRetainedSupply$' ./core/ghostpriv
+) | tee "$supply/supply.log"
+grep -Fq -- '--- PASS: TestRetainedSupply (' "$supply/supply.log"
+cmp "$verify/RetainedRows.lean" "$supply/RetainedRows.lean"
+cp "$work"/{Slot,Projected,Invariant,Transition,History,Storage,Action,Ledger,Population}.olean "$supply/"
+cp "$emission"/{Recipe,Rewards,Bounds,Rounding,Monotone,Halving,Order,Supply,MachineReward}.olean "$supply/"
+python3 -B "$verify/check.py" "$supply"
+
 # Bundle gas and fee checks use the same archived node.
 bundle="$work/bundle"
 verify=proofs/verification/bundle
