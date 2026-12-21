@@ -183,6 +183,43 @@ The general result assumes correct digest evaluation and binding for the
 specific openings and policy messages compared. It does not establish
 hash security, proof-system soundness or knowledge of a real secret.
 
+## Which statement the verifier received
+
+`FrameBinding.lean` connects the node's ordinary argument bytes to the
+message used for the proof's final binding digest. The `--openings`
+check above runs this proof with the other statement checks.
+
+- `readBack`, `framed` and `exactBytes` use the actual extracted widths,
+  headers and tag lengths. For both coin versions, data release and
+  revocation, holding, policy reveal, action and preimage statements,
+  a well-shaped packet survives encoding and decoding unchanged. Two
+  such packets have the same tagged message exactly when they have the
+  same parameter bytes and ordered adapter bytes. All fields participate,
+  including the change note, which is in different positions on the two
+  sides. The result is about bytes before hashing.
+- `paymentRoute`, `holdingRoute`, `publishRoute` and `withdrawRoute`
+  establish that correspondence byte by byte for the current ordinary
+  paths in `NodeWire.lean`. The network input includes the chain,
+  version and domain. The data node codes 1 and 2 become statement
+  purposes 2 and 3. Release and revocation share a tag and size but
+  always have different messages.
+- `intentBound` combines these routes with the projected binding rows.
+  Given successful evaluations and the assumption that the two messages
+  under consideration agree if their digests agree, the same binding
+  fixes the intent and the entire verifier input described here. This
+  excludes proof bytes and unrelated envelope metadata.
+
+`project-frames.rs` checks the terminal binding block, public positions,
+constants and reported widths for all seven statement types in both
+proof libraries. It runs the pinned Rust decoders and real public-value
+builders on five patterns per intent, including the two digits of each
+byte's index. It also checks all 256 data purpose codes. These are
+implementation checks. The four paths outside the ordinary node routes
+have the generic Lean framing proof and these checks only. The byte model
+allows arbitrary natural values at each position. It does not prove
+transaction acceptance, the complete evaluator, collision resistance,
+or proof-system soundness. Zero-filled examples witness shape only.
+
 ## One successful use per marker on a branch
 
 A payout and a transfer can compete for the same coin marker. A data

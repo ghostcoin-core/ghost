@@ -76,6 +76,12 @@ def stage(node, library, dest, pinned):
     shutil.copyfile(HERE / "project-amounts.rs", src / "air/project-amounts.rs")
     with (src / "air/project-opening.rs").open("a") as f:
         f.write('\nmod rule_check { include!("project-rule.rs"); }\n')
+        f.write('\nmod frame_check { include!("project-frames.rs"); }\n')
+    shutil.copyfile(HERE / "project-frames.rs", src / "air/project-frames.rs")
+    extra = decoder(source, "POLICY_REVEAL_BYTES", "policy_reveal_from_bytes")
+    extra += decoder(source, "ACTION_STATEMENT_BYTES", "know_action_from_bytes")
+    extra += decoder(source, "PREIMAGE_STATEMENT_BYTES", "know_preimage_from_bytes")
+    (src / "air/domain-adapter.rs").write_text(extra)
     shutil.copyfile(HERE / "project-rule.rs", src / "air/project-rule.rs")
     with (src / "reveal_v2.rs").open("a") as f:
         f.write("\n" + (HERE / "example-rule.rs").read_text())
@@ -83,6 +89,7 @@ def stage(node, library, dest, pinned):
     # Access the private public-value constructors without changing the
     # code that defines or calls them.
     for name, arg, result in (("data", "DataReveal", "Vec<u8>"),
+                              ("reveal", "CoinReveal", "Vec<u8>"),
                               ("hold", "HoldContext", "Result<Vec<u8>, ProofError>")):
         with (src / f"{name}.rs").open("a") as f:
             f.write(f"\n#[cfg(test)]\npub(crate) fn observed(p: &ChainParams, x: &{arg}) -> {result} "
