@@ -160,6 +160,7 @@ def rust(work, node, lib, mode):
               CARGO_PROFILE_TEST_OPT_LEVEL="0", CARGO_PROFILE_TEST_DEBUG="0",
               CARGO_PROFILE_TEST_INCREMENTAL="false")
     for test in ("ordinary_amount_constraints_match_the_checked_equations",
+                 "layer_check::layer_equations",
                  "bit_check::bit_equations",
                  "variant_check::amount_profiles",
                  "expand_check::expand_equations",
@@ -420,6 +421,7 @@ def main(work, node, library):
     check_table(work, current, pinned, "bits", "BitEquations.lean", field)
     check_table(work, current, pinned, "hint", "HintEquations.lean", field)
     check_table(work, current, pinned, "expand", "ExpandEquations.lean", (work / "hint").glob("*.olean"))
+    check_table(work, current, pinned, "layers", "LayerEquations.lean", [])
     display = work / "display"
     run([sys.executable, "-B", HERE / "display/project.py", display], work)
     for obj in work.glob("*.olean"):

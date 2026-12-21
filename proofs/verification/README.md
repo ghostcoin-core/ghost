@@ -20,6 +20,9 @@ selection and historical replay.
 The [wallet fee proof](quotes/README.md) checks when a finished reveal
 remains covered and compares the browser and native client with the node.
 
+The [aggregation proof](layers/README.md) checks order, counts and
+padding through batches, roots and the final shrink.
+
 The [recursive bit proof](bits/README.md) checks that asking for even one
 bit still fixes the full input and that recombining the requested bits
 returns the exact low part.
