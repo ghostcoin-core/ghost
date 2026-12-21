@@ -214,6 +214,22 @@ fn spec_vectors() -> Vec<(String, u64, u64, String)> {
 }
 
 #[test]
+fn published_profiles_start_at_the_genesis_difficulty() {
+    for params in [ChainParams::THIRTY_SECONDS, ChainParams::SIXTY_SECONDS] {
+        for timestamp in [0, 19, GENESIS_TIME, (1 << 63) - 1] {
+            let anchor = Draft { timestamp, difficulty: params.start_difficulty, ..genesis() };
+            let chain = HeaderChain::from_genesis(&anchor.rlp(), params).unwrap();
+            assert_eq!(chain.best_height(), 0);
+            assert_eq!(chain.best_total_work(), U256::from(params.start_difficulty));
+            for difficulty in [params.start_difficulty - 1, params.start_difficulty + 1] {
+                let other = Draft { difficulty, ..anchor.clone() };
+                assert_eq!(HeaderChain::from_genesis(&other.rlp(), params).err(), Some(StartError::GenesisDifficulty));
+            }
+        }
+    }
+}
+
+#[test]
 fn asert_vectors_from_spec_agree() {
     let vectors = spec_vectors();
     assert_eq!(vectors.len(), 17, "spec 06 section 4.6 has 17 vectors");
