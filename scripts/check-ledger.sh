@@ -33,6 +33,12 @@ verify=proofs/verification/units
 python3 -B "$verify/project.py" "$units"
 python3 -B "$verify/check.py" "$units"
 
+# Rebuild the assignment inventory and exercise nested VM storage.
+writes="$work/writes"
+verify=proofs/verification/writes
+python3 -B "$verify/project.py" "$node" "$writes"
+python3 -B "$verify/check.py" "$writes"
+
 # Reward arithmetic uses the same launch profiles and finalization code.
 emission="$work/emission"
 verify=proofs/verification/emission
