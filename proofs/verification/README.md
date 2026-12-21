@@ -61,6 +61,8 @@ The [private restore arithmetic proof](restore/README.md) checks the
 query sums, division, rounding and machine widths at maximum grid size.
 The [restore admission proof](quota/README.md) bounds the lookups needed
 to decide whether to build a snapshot, independently of chain height.
+The [lookup proof](lookup/README.md) checks the first match, absence
+and all later copies, and gives the witness cost per tag.
 
 The [issuance proof](emission/README.md) checks the reward schedule and
 its cumulative bounds on both published chains.

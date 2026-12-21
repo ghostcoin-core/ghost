@@ -419,6 +419,11 @@ def main(work, node, library):
         shutil.copyfile(obj, links / obj.name)
     run([sys.executable, "-B", HERE / "links/check.py", links], work)
     check_table(work, current, pinned, "gaps", "BorrowRows.lean", links.glob("*.olean"))
+    lookup = work / "lookup"
+    lookup.mkdir()
+    for obj in links.glob("*.olean"):
+        shutil.copyfile(obj, lookup / obj.name)
+    run([sys.executable, "-B", HERE / "lookup/check.py", lookup], work)
     field = [work / "FieldLaw.olean"]
     arithmetic = [work / (name + ".olean") for name in ("FieldLaw", "RevealEquations", "Conservation")]
     check_table(work, current, pinned, "amounts", "FixedAmounts.lean", arithmetic)
