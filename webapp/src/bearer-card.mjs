@@ -10,13 +10,13 @@
 //
 // Faces: the amount face (Vanish, the coin a pasted key holds, Summoning),
 // the Phantom Key face with the 24 words (blank where the check asks for a
-// word), and the burned back, face-down once a Vanish is done and while
+// word), and the key reminder, face-down once a Vanish is done and while
 // Summon has no key yet. The card tilts toward the pointer and slides its
 // foil with the tilt, except on touch screens and under reduced motion,
 // where it rests.
 
 const STOPS = ["#FF7AD9", "#B58CFF", "#7FB8FF", "#8CFFE0", "#FFF3A0", "#FF9A8C", "#FF7AD9", "#B58CFF", "#7FB8FF"];
-const MICRO = "PAYABLE TO THE BEARER · NO NAME · NO NUMBER · NO LEDGER · ".repeat(7);
+const MICRO = "PAYABLE TO THE BEARER · KEEP YOUR KEY SAFE · ".repeat(7);
 
 // One foil gradient per face; sliding its ends is what makes the foil shimmer.
 const defs = (id) => `<defs>
@@ -56,7 +56,7 @@ function amountFace(svg, label, amount, quiet) {
   svg.innerHTML = `${defs(id)}<rect width="856" height="540" fill="#131316"/>${rings(640, 250, 26)}${microtext(id)}
 <circle cx="640" cy="250" r="118" fill="none" stroke="url(#${id})" stroke-width="5"/>
 <circle cx="640" cy="250" r="100" fill="none" stroke="url(#${id})" stroke-width="1.5" stroke-dasharray="2 7"/>
-<text x="640" y="257" text-anchor="middle" font-family="Red Hat Mono" font-size="14" letter-spacing="5" fill="#fff" fill-opacity=".55">NOTHING ON CHAIN</text>
+<text x="640" y="257" text-anchor="middle" font-family="Red Hat Mono" font-size="14" letter-spacing="5" fill="#fff" fill-opacity=".55">COMMIT · REVEAL</text>
 <text x="70" y="112" font-family="Red Hat Display" font-weight="900" font-size="50" letter-spacing="-2" fill="url(#${id})">specter</text>
 ${waves(id)}
 <text x="70" y="376" font-family="Red Hat Mono" font-size="19" letter-spacing="3.5" fill="#fff" fill-opacity=".45" data-slot="label"></text>
@@ -104,8 +104,8 @@ function backFace(svg) {
 <circle cx="428" cy="254" r="96" fill="#131316" stroke="url(#${id})" stroke-width="5"/>
 <circle cx="428" cy="254" r="80" fill="none" stroke="url(#${id})" stroke-width="1.5" stroke-dasharray="2 7"/>
 <text x="428" y="266" text-anchor="middle" font-family="Red Hat Display" font-weight="900" font-size="38" letter-spacing="-1.4" fill="#fff">specter</text>
-<text x="428" y="420" text-anchor="middle" font-family="Red Hat Mono" font-size="15" letter-spacing="5" fill="#fff" fill-opacity=".6">BURNED · NOTHING ON CHAIN</text>
-<text x="428" y="452" text-anchor="middle" font-family="Red Hat Mono" font-size="12" letter-spacing="3" fill="url(#${id})">ONLY THE 24 WORDS CAN MINT IT AGAIN</text>`;
+<text x="428" y="420" text-anchor="middle" font-family="Red Hat Mono" font-size="15" letter-spacing="5" fill="#fff" fill-opacity=".6">KEEP YOUR PHANTOM KEY SAFE</text>
+<text x="428" y="452" text-anchor="middle" font-family="Red Hat Mono" font-size="12" letter-spacing="3" fill="url(#${id})">INCLUSION CAN BE REVERSED</text>`;
 }
 
 // --- Reading the page ---
@@ -158,7 +158,7 @@ function current() {
     return { screen: "summoning", size: "s", face: "amount", label: "SUMMONING", amount: amountOf(text("summon-waiting-amount")) || "0.00" };
   }
   if (shown("summon-done")) {
-    return { screen: "summoned", size: "s", face: "amount", label: "SUMMONED", amount: amountOf(text("summon-done-amount")) || "0.00" };
+    return { screen: "summoned", size: "s", face: "amount", label: "INCLUDED · PROVISIONAL", amount: amountOf(text("summon-done-amount")) || "0.00" };
   }
   if (shown("summon-form") && shown("summon-amount-area")) {
     return { screen: "summon-coin", size: "s", face: "amount", label: "IN THIS KEY", amount: amountOf(text("summon-in-key")) || "0.00" };

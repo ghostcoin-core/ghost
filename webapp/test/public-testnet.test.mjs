@@ -1,4 +1,4 @@
-// The public test network, the one the one-line installer joins: this
+// The public test network: this
 // build's entry for it (header.mjs, NETWORKS) and its real chain.
 //
 // The entry's params are the network's own in ghost-node at v0.2.0 (3eee2bb08902)
@@ -19,7 +19,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { fromHex, toHex } from "../src/bytes.mjs";
-import { POW_FAILED, checkTipWork, createFlow } from "../src/flow.mjs";
+import { POW_FAILED, checkTipWork, coherentHeads, createFlow } from "../src/flow.mjs";
 import { NETWORKS, networkOf, readHeader } from "../src/header.mjs";
 import { PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
 import { requireFreshPublisher, requiredDifficulty } from "../scripts/make-pin.mjs";
@@ -120,7 +120,7 @@ function fixtureEndpoint(blocks, calls) {
 }
 
 // A trusted start drawn from the real chain, with both public reads local.
-function flowOn(blocks, { other = blocks, clock = () => NOW, networks = ANCHORED } = {}) {
+function flowOn(blocks, { first = blocks, other = blocks, clock = () => NOW, networks = ANCHORED, onRead } = {}) {
   const saves = [];
   const calls = [];
   const headerStore = {
@@ -134,13 +134,15 @@ function flowOn(blocks, { other = blocks, clock = () => NOW, networks = ANCHORED
   };
   const prover = nodeProver();
   const primary = fixtureEndpoint(blocks, calls);
+  const witness = fixtureEndpoint(first, calls);
   const second = fixtureEndpoint(other, calls);
   const checks = [];
   const fetch = async (url, init) => {
     if (!PUBLIC_ENDPOINTS.includes(url)) return primary(url, init);
     const { method, params } = JSON.parse(init.body);
     checks.push({ url, method, params, redirect: init.redirect, credentials: init.credentials });
-    if (url !== PUBLIC_ENDPOINTS[1]) return primary(url, init);
+    onRead?.(url, method);
+    if (url !== PUBLIC_ENDPOINTS[1]) return witness(url, init);
     if (!other) throw new Error("unavailable");
     return second(url, init);
   };
@@ -261,6 +263,88 @@ test("a witness may lead by at most two linked blocks", async () => {
       prover.terminate();
     }
   }
+});
+
+test("a common selected header does not excuse conflicting public children", async () => {
+  const ghost = await loadModule();
+  const selected = BLOCKS.slice(0, -2);
+  for (const [a, b, changed] of [[1, 1, 1], [2, 1, 1], [1, 2, 1], [2, 2, 2], [2, 2, 1]]) {
+    const first = BLOCKS.slice(0, selected.length + a);
+    const branch = structuredClone(BLOCKS.slice(0, selected.length + b));
+    const n = selected.length + changed - 1;
+    branch[n].gasUsed = "0x123";
+    // Fully linked public observations, never fed to the seal checker.
+    const other = rehashed(branch, n, ghost);
+    const { flow, prover, checks, saves } = flowOn(selected, { first, other });
+    try {
+      const { key } = await prover.request("newKey");
+      await assert.rejects(flow.summonOpen(key), /cannot confirm the same recent block/);
+      assert.equal(saves.length, 0);
+      assert.equal(checks.length, 4 + Number(a === 2) + Number(b === 2));
+    } finally {
+      prover.terminate();
+    }
+  }
+});
+
+test("an overlapping pair with different lengths does not count unchecked extensions", async () => {
+  const selected = BLOCKS.slice(0, -2);
+  const { flow, prover, saves, checks } = flowOn(selected, { first: BLOCKS, other: BLOCKS.slice(0, -1) });
+  try {
+    const { key } = await prover.request("newKey");
+    assert.equal((await flow.summonOpen(key)).status, "not-found");
+    assert.equal(saves.at(-1).records.at(-1).hash, selected.at(-1).hash);
+    const before = checks.length;
+    await flow.summonRefresh();
+    assert.equal(checks.length - before, 5, "two networks, two heads and one intermediate header");
+  } finally {
+    prover.terminate();
+  }
+});
+
+test("a resumed page must have a fresh reading even with a checked matching tip", async () => {
+  let now = NOW;
+  let suspend = false;
+  const { flow, prover, saves } = flowOn(BLOCKS, {
+    clock: () => now,
+    onRead: (url, method) => {
+      if (suspend && url === PUBLIC_ENDPOINTS[1] && method === "eth_getBlockByNumber") now += 31;
+    },
+  });
+  try {
+    const { key } = await prover.request("newKey");
+    await flow.summonOpen(key);
+    suspend = true;
+    await assert.rejects(flow.summonRefresh(), /cannot confirm the same recent block/);
+    suspend = false;
+    now = Number(BigInt(BLOCKS.at(-1).timestamp)) + 330;
+    await flow.summonRefresh();
+    assert.equal(flow.state.chainRefused, null);
+    now++;
+    await assert.rejects(flow.summonRefresh(), /cannot confirm the same recent block/);
+    assert.equal(saves.length, 1);
+  } finally {
+    prover.terminate();
+  }
+});
+
+test("bounds apply to every linked header and the full observation interval", () => {
+  const [tip, one, two] = BLOCKS.slice(-3).map(raw => {
+    const { values } = readHeader(raw);
+    return { ...values, number: Number(values.number), hash: fromHex(raw.hash, 32) };
+  });
+  const at = Number(tip.timestamp);
+  const check = (path, begin = at, end = at) => coherentHeads(tip, [[one], path], begin, end, 30);
+  assert.ok(check([one, two], at, at + 30));
+  assert.ok(!check([one], at, at + 31));
+  assert.ok(!check([one], at, at - 1));
+  assert.ok(!check([one, two, two]));
+  assert.ok(!check([{ ...one, timestamp: tip.timestamp }]));
+  assert.ok(!check([one, { ...two, timestamp: one.timestamp }]));
+  assert.ok(!check([one, { ...two, timestamp: tip.timestamp + 31n }]));
+  assert.ok(check([one, { ...two, timestamp: tip.timestamp + 30n }]));
+  assert.ok(!check([one, { ...two, parentHash: tip.hash }]));
+  assert.ok(!check([one, { ...two, number: two.number + 1 }]));
 });
 
 test("no single endpoint can supply a confirmation, even with a saved checkpoint", async (t) => {

@@ -49,6 +49,25 @@ needs new evidence. `depthForUse` gives the separate depth calculation.
 These results describe a decision when the checks run. They give no
 guarantee that an idle page has already noticed a new branch.
 
+## Overlapping observations
+
+`ConsistentHeads.lean` strengthens the earlier predicate without changing
+the previous results. Once the source checks pass, `exactExtension` relates
+the observed head and its checked intermediate parent to the list of
+identifiers above the selected tip. `checkedOverlap` requires equality at
+every shared offset in both readings. Each observed timestamp increases
+strictly along its path and remains within the clock allowance. The new
+limit is 330 seconds from the selected tip and 30 seconds per reading.
+`provisionalBound` counts only the worker's selected branch even when both
+sources report later headers. The depth used for spending remains separate.
+
+The projection exercises the browser function directly on twenty pairs
+of synthetic paths and clock readings. Negative checks include disagreement
+before and after payment verification, an expired tip and a delayed read.
+The model assumes unique header identifiers, their checked timestamps
+and the earlier network and parent checks. It does not model the user
+interface, clock accuracy or independent control of a service.
+
 ## History and trust
 
 The accepted path includes at most 1,024 headers after the checkpoint.

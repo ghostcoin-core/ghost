@@ -34,12 +34,12 @@ sees a wallet's seed or key (see Wallet). It does three things.
   Every block the app counts is one the page checked itself, its
   proof-of-work seal and difficulty included (see Headers).
 
-A commit, reveal or claim shows **Sent**, with its amount and transaction
-hash, as soon as the node takes it, and **Done** at the first
-block that holds it, with no block on top waited for (founder decision,
-2026-10-20: at 30-second blocks a wait for more blocks kept the holder
-waiting minutes). If a later reorganisation drops that block, the app says
-so plainly and the holder can send again (see Status below).
+A commit, reveal or claim is pending once sent. The first successful
+inclusion check can show **Included · provisional** and the last observed
+block. The user can check again without another payment. A fork can undo
+an inclusion. The app cannot establish settlement. References below to
+the flow's internal Done stage mean this particular checked observation.
+They never confer permission to release goods or funds.
 
 ## The page
 
@@ -112,10 +112,9 @@ text is large bold text (AA 3:1), and 4.5:1 or more where it sits.
      Any other failure to sign sends nothing either; it shows "Your wallet
      could not sign the Vanish. Nothing was sent." and the check screen
      stays, to try again.
-  3. **Done**, once the check returns with the commit in a block: the ghost
-     icon, "*amount* GHOST vanished", "Your Phantom Key now holds it. To use
-     it, open Summon and paste your key." and the button "Done", which
-     drops the key from memory and returns to an empty Vanish tab.
+  3. **Included · provisional** shows the committed amount, the last block
+     checked and a reminder to retain the key. Check again reads the
+     original transaction. Close returns to an empty Vanish tab.
 
   An amount under `MIN_VANISH_FEES` (4) Summon fees for the next block,
   computed by the flow's `minVanish` from the endpoint's tip header alone (no
@@ -191,18 +190,13 @@ text is large bold text (AA 3:1), and 4.5:1 or more where it sits.
      for: the reveal goes out as a type 0x50 reveal with no sender,
      authorized by the Phantom Key's proof, so whoever holds the key can
      summon.
-  2. **Waiting**, while the reveal goes out: "Summoning *amount* GHOST", a
-     thin bar and three steps, Making your proof, Sending to the network and
-     Confirming, each ticked off as the flow reaches it (from the flow's own
-     progress and the reveal record's Sent, never from a timer), then "Keep
-     this page open. This takes about 10 seconds."
-  3. **Done**, once the reveal is in a block: the ghost icon, "*amount*
-     GHOST summoned", "Sent to *short address*." (the payout address, the
-     full one as its title), then
-     "*rest* GHOST is still in your key. The same key still works." or
-     "This key is now empty.", "Check the summon is still in the chain"
-     (Refresh's recheck of the reveal's block), and the main button "Done",
-     which drops the key from memory and returns to an empty Summon tab.
+  2. **Waiting** shows the amount and three steps. Making your proof,
+     Sending to the network and Checking inclusion advance only as the
+     flow progresses.
+  3. **Included · provisional** shows the amount, payout address and
+     last checked block. A successful balance refresh also shows the
+     remaining amount. Check again rechecks the payment. Close drops
+     the key from memory and returns to an empty Summon tab.
 
   An error is one plain red line under the fields, a fixed sentence and
   never the error's own text: "That doesn't look like a Phantom Key. It
@@ -658,15 +652,32 @@ device clock. It does not change consensus.
 
 The page queries both configured public origins without redirects,
 cookies or failover, even when the selected endpoint is local. It checks
-their network IDs, re-encodes their headers and compares the exact
-selected block hash. A peer may be up to two blocks ahead. A peer one
-block behind gets one short retry. A conflict or outage leaves a payment
-unconfirmed. These extra requests identify only public blocks, and
-disclose the visitor's network address to both services. Both are run
-by the project, so agreement is no protection against joint control.
-The public test network still reports the first verified inclusion.
-It may be reversed. Mainnet confirmation depth requires a separate
-decision based on measured network conditions.
+their network IDs, re-encodes the headers and compares the exact selected
+block hash. Each reading must finish in 30 seconds on a clock that did
+not go backwards. The selected tip must be at most 330 seconds old at
+completion. This additional display limit allows five minutes without a
+new block and 30 seconds of clock drift. A longer honest pause can make
+confirmation unavailable. The client still requires the work checks.
+
+A source one block behind gets one retry. A source up to two blocks
+ahead must link to the selected header with strictly increasing timestamps
+within the drift allowance. Every height shared by the two paths must
+have the same hash. At most one additional parent is read per source.
+These extra headers never increase the checked work or the displayed
+depth. Only the selected branch has gone through the worker's validation.
+
+The app checks agreement again after the payment evidence. If the sources
+disagree or one stops answering, a public check fails and the affected
+inclusions return to pending. A new check must use the original transaction.
+An idle page reports its last observation. The public reads include only
+network and block information, and disclose the visitor's network address
+to both services. Both are run by the project. Their agreement cannot
+establish independence or settlement.
+
+The two blocks above a commit required for a reveal root are a spending
+rule. A settlement policy requires separately controlled observations and
+trust anchors, measurements on the intended network and an explicit risk
+decision. No number of seconds implies a safe depth.
 
 ## Block receipts
 

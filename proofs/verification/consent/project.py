@@ -9,7 +9,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PINS = {
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
-    "webapp/src/flow.mjs": "47de3ae478b820b2e19a2fdc7f57985e231fbe82446510087e4ec1efeb846f26",
+    "webapp/src/flow.mjs": "77ea59ee6ec33aead68a3a4a2d4373505895a7de70798adde31b27ed36af15f7",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
     "webapp/src/header.mjs": "20d3273d529c424b0ba08a9e3f4feb56e6278bcbf20110933176ea78bac87e80",
     "webapp/src/wallet-connect.mjs": "4cb6be790233218da6618b0378a02a06afbba5710399bad1c225a1e902b158ff",

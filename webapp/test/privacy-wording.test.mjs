@@ -53,9 +53,9 @@ test("a sent reveal says one block is not final settlement and not privacy", () 
     lastReveal: { stage: "sent", out: 3n, recipient: "0xabc", txHash: "0x01" },
   });
   assert.ok(text.includes(`transaction 0x01. ${IN_A_BLOCK}`));
-  assert.match(IN_A_BLOCK, /Done when a block holds it/);
-  assert.match(IN_A_BLOCK, /One block is not final/);
-  assert.match(IN_A_BLOCK, /harder to undo/);
+  assert.match(IN_A_BLOCK, /Pending a checked block/);
+  assert.match(IN_A_BLOCK, /fork can undo/);
+  assert.match(IN_A_BLOCK, /Check again before sending/);
   assert.match(IN_A_BLOCK, /no privacy/);
   assert.doesNotMatch(text, /Done once/);
 });
@@ -71,10 +71,20 @@ test("the Vanish and Claim sent messages use the same block wording", () => {
   assert.doesNotMatch(source, /hides this coin|Done once a block/);
 });
 
-test("Done is still shown when the block holds the reveal", () => {
+test("checked inclusions do not imply settlement or independent control", () => {
   const text = describeSummon({
     ...unclaimed,
     lastReveal: { stage: "done", out: 3n, recipient: "0xabc", block: 41 },
   });
-  assert.match(text, /Done: revealed 3 SPECTER to 0xabc in block 41\./);
+  assert.match(text, /Provisional reveal of 3 SPECTER to 0xabc in block 41\./);
+  assert.match(text, /proof of work.*fork can undo.*share an operator.*cannot verify settlement/);
+  assert.match(source, /Provisional claim of .*SEAL_TRUST/);
+  assert.doesNotMatch(source, /Done: (claimed|committed|revealed)|Payment confirmed|Commit confirmed/);
+});
+
+test("the card itself never promises an irreversible outcome", () => {
+  const card = readFileSync(new URL("../src/bearer-card.mjs", import.meta.url), "utf8");
+  assert.match(card, /INCLUSION CAN BE REVERSED/);
+  assert.match(card, /INCLUDED · PROVISIONAL/);
+  assert.doesNotMatch(card, /NOTHING ON CHAIN|NO LEDGER|label: "SUMMONED"/);
 });

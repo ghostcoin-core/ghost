@@ -196,6 +196,10 @@ export const CHECKPOINT_WINDOW = 1024;
 // height reported by a node, even on a previously opened page.
 export const MAX_TIP_AGE = 600;
 const MAX_SOURCE_LEAD = 2;
+const MAX_OBSERVATION = 30;
+// A separate availability limit for a public reading, in seconds.
+// This is never a timer for releasing money or accepting a proof.
+const MAX_PUBLIC_AGE = 330;
 const SOURCE_TIMEOUT = 5000;
 const HEADER_LIMIT = 2 * 1024 * 1024;
 const RELOAD_PIN = "a recent verified starting block is unavailable; reload the page to get the latest checkpoint";
@@ -222,6 +226,28 @@ export function checkTipWork(start, network, tip, totalWork, now) {
   if (work <= 0n || 4n * work < periods * start.difficulty) {
     throw new ChainRefused("too little checked work since the checkpoint for the elapsed time; no confirmation");
   }
+}
+
+// Each path starts immediately above the selected header. These are
+// observations only. Never add their work or use them as confirmations.
+export function coherentHeads(tip, paths, started, now, futureDrift) {
+  if (paths.length < 2 || !Number.isSafeInteger(started) || !Number.isSafeInteger(now) ||
+      now < started || now - started > MAX_OBSERVATION) return false;
+  const latest = BigInt(now) + BigInt(futureDrift);
+  if (BigInt(now) - tip.timestamp > BigInt(MAX_PUBLIC_AGE) || tip.timestamp > latest) return false;
+  const shared = [];
+  for (const path of paths) {
+    if (path.length > MAX_SOURCE_LEAD) return false;
+    let parent = tip;
+    for (const [i, head] of path.entries()) {
+      if (head.number !== parent.number + 1 || !equalBytes(head.parentHash, parent.hash) ||
+          head.timestamp <= parent.timestamp || head.timestamp > latest) return false;
+      if (shared[i] && !equalBytes(head.hash, shared[i])) return false;
+      shared[i] = head.hash;
+      parent = head;
+    }
+  }
+  return true;
 }
 
 async function coinProof(rpc, block) {
@@ -1272,7 +1298,10 @@ export function createFlow({
       return await task();
     } catch (err) {
       state.error = err.message;
-      if (err instanceof ChainRefused) state.chainRefused = err.message;
+      if (err instanceof ChainRefused) {
+        state.chainRefused = err.message;
+        withdrawPublicInclusions();
+      }
       throw err;
     } finally {
       state.busy = null;
@@ -1464,13 +1493,15 @@ export function createFlow({
   // No fallbacks here. A request can never count twice by moving to
   // the other source. Send only a network check and public block reads,
   // including when a user chose a local node for their wallet requests.
-  async function agreeOnTip(hc, top, tipHash) {
+  async function agreeOnTip(hc, tip) {
+    const top = tip.number;
+    const started = clock();
     const sources = PUBLIC_ENDPOINTS;
-    if (new Set(sources.map((url) => new URL(url).origin)).size < 2) {
+    if (sources.length < 2 || new Set(sources.map((url) => new URL(url).origin)).size !== sources.length) {
       throw new ChainRefused("two distinct confirmation sources are required");
     }
     const refused = () => new ChainRefused("the public nodes cannot confirm the same recent block; try again shortly");
-    await Promise.all(sources.map(async (url) => {
+    const paths = await Promise.all(sources.map(async (url) => {
       const peer = createRpc(url, { fetch, timeoutMs: SOURCE_TIMEOUT });
       const read = async (number) => {
         const tag = number === "latest" ? number : toQuantity(number);
@@ -1489,22 +1520,19 @@ export function createFlow({
           head = await read("latest");
         }
         if (head.number < top || head.number > top + MAX_SOURCE_LEAD) throw refused();
-        // Link a slightly newer head back to this exact block instead
-        // of trusting a separate height lookup on another branch.
-        while (head.number > top) {
-          if (head.number === top + 1) {
-            if (toHex(head.parentHash) !== tipHash) throw refused();
-            return;
-          }
-          const parent = await read(head.number - 1);
-          if (!equalBytes(head.parentHash, parent.hash)) throw refused();
-          head = parent;
+        if (head.number === top) {
+          if (!equalBytes(head.hash, tip.hash)) throw refused();
+          return [];
         }
-        if (toHex(head.hash) !== tipHash) throw refused();
+        // Fetch at most one intermediate header. Compare every parent
+        // link and every overlapping height after both reads finish.
+        if (head.number === top + 1) return [head];
+        return [await read(top + 1), head];
       } catch {
         throw refused();
       }
     }));
+    if (!coherentHeads(tip, paths, started, clock(), hc.network.params.futureDrift)) throw refused();
   }
 
   // The endpoint's tip, adopted through the page's header chain. The
@@ -1537,7 +1565,7 @@ export function createFlow({
     // worker and resample once caught up if this observation has aged.
     const selected = hc.network.coinProofs ? await fetchHeader(top) : null;
     if (selected && top > (hc.lastTip ?? hc.startHeight) + 1) {
-      await agreeOnTip(hc, top, toHex(selected.header.hash));
+      await agreeOnTip(hc, selected.header);
     }
     const pending = [];
     let tipHash = null;
@@ -1618,7 +1646,7 @@ export function createFlow({
         hc.lastTip = top;
         return syncTip(hc, resamples + 1);
       }
-      await agreeOnTip(hc, top, tipHash);
+      await agreeOnTip(hc, hc.known.get(tipHash));
       checkTipWork(hc.startHeader, hc.network, hc.known.get(tipHash), view.best.work, clock());
       hc.confirmedView = { top, tipHash, work: view.best.work };
     }
@@ -2130,8 +2158,8 @@ export function createFlow({
     }
     if (headerChain.network.coinProofs) {
       // Receipt and state evidence may themselves have taken time.
-      const { top, tipHash, work } = headerChain.confirmedView;
-      await agreeOnTip(headerChain, top, tipHash);
+      const { tipHash, work } = headerChain.confirmedView;
+      await agreeOnTip(headerChain, headerChain.known.get(tipHash));
       checkTipWork(headerChain.startHeader, headerChain.network, headerChain.known.get(tipHash), work, clock());
     }
     return { blockNumber: block.number, blockHash: block.hash, position };
@@ -2183,15 +2211,29 @@ export function createFlow({
     return confirmAction(action, parent, block, trees, raw);
   }
 
+  function pendingAgain(record) {
+    record.stage = "sent";
+    const s = state.summon;
+    if (s && (s.lastReveal === record || s.claim === record)) s.pinned ??= record.coin;
+  }
+
+  // A failed public reading may arrive while checking another operation.
+  // Withdraw all visible inclusions on that network, keeping the transaction
+  // identities and spent inputs available for a read-only check.
+  function withdrawPublicInclusions() {
+    if (!headerChain?.network.coinProofs) return;
+    for (const record of [state.vanish, state.summon?.lastReveal, state.summon?.claim]) {
+      if (record?.stage === "done" && record.chainId === headerChain.chainId) pendingAgain(record);
+    }
+  }
+
   function retireReplaced(hc, bestHash) {
     const confirmed = ownSent.filter((r) => r.stage === "done" && r.chainId === hc.chainId);
     let cursor = hc.known.get(toHex(bestHash));
     for (const record of confirmed.sort((a, b) => b.block - a.block)) {
       while (cursor && cursor.number > record.block) cursor = hc.known.get(toHex(cursor.parentHash));
       if (cursor && cursor.number === record.block && equalBytes(cursor.hash, record.blockHash)) continue;
-      record.stage = "sent";
-      const s = state.summon;
-      if (s && (s.lastReveal === record || s.claim === record)) s.pinned ??= record.coin;
+      pendingAgain(record);
     }
   }
 
@@ -2694,6 +2736,7 @@ export function createFlow({
       // A chain the page refused shows nothing of the key: no coin, no
       // status, no tip.
       if (err instanceof ChainRefused) {
+        withdrawPublicInclusions();
         Object.assign(s, {
           status: "refused",
           refusal: err.message,

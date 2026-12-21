@@ -395,7 +395,7 @@ test("the waiting screen: Summoning, a thin bar, three steps and keep this page 
   assert.match(element("summon-bar"), /class="bar steps"/);
   assert.deepEqual(
     ["summon-step-proof", "summon-step-send", "summon-step-confirm"].map((id) => words(element(id))),
-    ["Making your proof", "Sending to the network", "Confirming"],
+    ["Making your proof", "Sending to the network", "Checking inclusion"],
   );
   assert.ok(words(screen).endsWith("Keep this page open."), words(screen));
   assert.doesNotMatch(screen, /\d+ seconds/);
@@ -408,13 +408,14 @@ test("the waiting screen: Summoning, a thin bar, three steps and keep this page 
   assert.doesNotMatch(stepOf, /Date|since|setTimeout|setInterval/);
 });
 
-test("the Done screen: a Summoned line, the amount summoned, the payout address and Done", () => {
+test("the provisional payment screen shows the amount, payout address and limits", () => {
   const screen = element("summon-done");
-  assert.match(screen, /<p class="ok">Summoned<\/p>/);
-  assert.ok(words(screen).includes("<value> SPECTER summoned"), words(screen));
+  assert.match(screen, /<p class="ok">Included · provisional<\/p>/);
+  assert.match(screen, /fork can undo.*share an operator.*cannot verify settlement/);
+  assert.ok(words(screen).includes("<value> SPECTER"), words(screen));
   assert.ok(words(screen).includes("Sent to <value>."), words(screen));
   assert.doesNotMatch(screen, /your wallet/);
-  assert.match(element("summon-done-button"), /class="primary[^"]*"[^>]*>Done</);
+  assert.match(element("summon-done-button"), /class="primary[^"]*"[^>]*>Close</);
   assert.ok(source.includes("SPECTER is still in your key. The same key still works."));
   assert.ok(source.includes('"This key is now empty."'));
   // The reveal's block can be checked again from Done.
@@ -476,7 +477,7 @@ test("paste a key, summon part of it to a fresh address, see the rest, then summ
     "Sent. Waiting for a block…",
     "Sent. Checking the payment against the block…",
     "Sent. Checking the payment against the block…",
-    "Payment confirmed. Checking the remaining balance…",
+    "Payment included provisionally. Checking the remaining balance…",
   ]);
   assert.equal(page.log.waitingAmount[0], "0.5");
   assert.deepEqual(page.screens(), ["done"]);
@@ -757,6 +758,12 @@ test("a replaced payment with missing evidence leaves Done and checks again with
   await settle();
   assert.deepEqual(page.screens(), ["form"]);
   assert.equal(page.$("summon-refresh").hidden, false);
+  assert.equal(page.$("summon-inclusion").textContent, "");
+  assert.equal(page.$("summon-amount-area").hidden, true);
+  assert.equal(page.$("summon-in-key").textContent, "—");
+  assert.equal(page.$("summon-submit").textContent, "Payment pending");
+  page.$("summon-form").fire("submit");
+  assert.deepEqual(page.screens(), ["form"]);
   assert.equal(page.$("summon-submit").disabled, true);
   assert.match(page.$("summon-error").textContent, /Check again/);
   restored = true;
@@ -764,6 +771,7 @@ test("a replaced payment with missing evidence leaves Done and checks again with
   await settle();
   assert.deepEqual(page.screens(), ["done"]);
   assert.equal(page.$("summon-done-rest").textContent, "");
-  assert.match(page.$("summon-recheck-status").textContent, /payment was confirmed/);
+  assert.match(page.$("summon-recheck-status").textContent, /Payment included provisionally/);
+  assert.equal(page.$("summon-inclusion").textContent, "Last seen in block 12.");
   assert.equal(page.log.reveals.length, 1);
 });

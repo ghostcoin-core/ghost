@@ -2,14 +2,14 @@
 // There are no requests to providers and no wallet data in this check.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { ChainRefused, CHECKPOINT_WINDOW, MAX_TIP_AGE, checkTipWork } from "../../../webapp/src/flow.mjs";
+import { ChainRefused, CHECKPOINT_WINDOW, MAX_TIP_AGE, checkTipWork, coherentHeads } from "../../../webapp/src/flow.mjs";
 import { CONFIRMATIONS, SETTLE_DEPTH } from "../../../webapp/src/chain.mjs";
 import { NETWORKS, EPOCH_BLOCKS, checkpointKeys } from "../../../webapp/src/header.mjs";
 import { PUBLIC_ENDPOINTS, PUBLIC_CHAIN_ID } from "../../../webapp/src/rpc.mjs";
 
 const read = (file) => readFileSync(new URL("../../../" + file, import.meta.url), "utf8");
 const fileHash = {
-  "webapp/src/flow.mjs": "47de3ae478b820b2e19a2fdc7f57985e231fbe82446510087e4ec1efeb846f26",
+  "webapp/src/flow.mjs": "77ea59ee6ec33aead68a3a4a2d4373505895a7de70798adde31b27ed36af15f7",
   "webapp/src/header.mjs": "20d3273d529c424b0ba08a9e3f4feb56e6278bcbf20110933176ea78bac87e80",
   "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
   "webapp/src/rpc.mjs": "2b1d18deeea16b73df6ae18be001fcf48b0f92c1eaa30276b5227ebb5d3b041e",
@@ -42,6 +42,8 @@ const params = {
   multiplier: single(checkTipWork.toString(), /(\d+)n \* work < periods \* start\.difficulty/g),
   lead: single(flow, /const MAX_SOURCE_LEAD = (\d+);/g),
   attemptsAfterFirst: single(flow, /if \(resamples >= (\d+)\)/g),
+  publicAge: single(flow, /const MAX_PUBLIC_AGE = (\d+);/g),
+  readSpan: single(flow, /const MAX_OBSERVATION = (\d+);/g),
   origins: new Set(PUBLIC_ENDPOINTS.map((s) => new URL(s).origin)).size,
   sources: PUBLIC_ENDPOINTS.length,
   display: CONFIRMATIONS,
@@ -87,4 +89,32 @@ const heights = [1, 8192, 8193, 8448, 8449, 16384, 16385, 16640, 16641, 5256000,
   4294967629, Number.MAX_SAFE_INTEGER];
 const pairs = heights.map((h) => "(" + h + ",[" + checkpointKeys(h).join(",") + "])");
 console.log("\ndef keyCases : List (Nat × List Nat) :=\n  [" + pairs.join(",\n   ") + "]");
+// Compared after the parser and ancestry checks. Synthetic identifiers
+// have time floor(id / 10). Two hashes can have the same timestamp.
+const bytes = id => {
+  const value = new Uint8Array(32);
+  new DataView(value.buffer).setUint32(28, id);
+  return value;
+};
+const sample = id => ({ hash: bytes(id), timestamp: BigInt(Math.floor(id / 10)) });
+const tip = { ...sample(10000), number: 100 };
+const path = ids => ids.map((id, i) => ({
+  ...sample(id), number: tip.number + i + 1, parentHash: bytes(i ? ids[i-1] : 10000),
+}));
+const rows = [
+  [[], [], 1000, 1000], [[10010], [], 1000, 1000],
+  [[10010], [10010, 10020], 1000, 1030], [[10010, 10020], [10010], 1000, 1001],
+  [[10010, 10020], [10010, 10020], 1000, 1000],
+  [[10010], [10011], 1000, 1000], [[10010], [10011, 10021], 1000, 1000],
+  [[10010, 10020], [10011], 1000, 1000], [[10010, 10020], [10010, 10021], 1000, 1000],
+  [[10001], [], 1000, 1000], [[], [10010, 10011], 1000, 1000],
+  [[], [10010, 10020, 10030], 1000, 1000],
+  [[10300], [], 1000, 1000], [[], [10310], 1000, 1000],
+  [[], [], 970, 970], [[], [], 969, 969], [[], [], 1330, 1330], [[], [], 1331, 1331],
+  [[], [], 1001, 1000], [[], [], 1000, 1031],
+].map(([a, b, from, to]) => {
+  const ok = coherentHeads(tip, [path(a),path(b)], from, to, params.drift);
+  return " ([" + a + "],[" + b + "]," + from + "," + to + "," + ok + ")";
+});
+console.log("\ndef publicCases : List (List Nat × List Nat × Nat × Nat × Bool) :=\n  [" + rows.join(",\n  ") + "]");
 console.log("\nend Ghost.Witness");
