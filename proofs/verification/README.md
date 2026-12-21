@@ -2,6 +2,8 @@
 
 The [signature hint proof](hint/README.md) checks the signed rounding
 and bit packing used for public transaction signatures.
+The [matrix expansion proof](expand/README.md) checks which coefficients
+are selected, their order and the behavior of the generated padding.
 
 For policy reveals, the [escrow ledger proof](policy/README.md) covers
 the locked amount, cancellations, payments, action debits, forfeiture

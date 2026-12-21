@@ -69,6 +69,9 @@ def stage(node, library, dest, pinned):
     shutil.copyfile(HERE / "RevealEquations.lean", dest / "verification/RevealEquations.lean")
     shutil.copyfile(HERE.parent / "src/air/amount_check.rs", src / "air/amount_check.rs")
     with (src / "air/amount_check.rs").open("a") as f:
+        f.write('\nmod expand_check { include!("project-expand.rs"); }\n')
+    shutil.copyfile(HERE / "project-expand.rs", src / "air/project-expand.rs")
+    with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod opening_check { include!("project-opening.rs"); }\n')
         f.write('\nmod hint_check { include!("project-hint.rs"); }\n')
     shutil.copyfile(HERE / "project-hint.rs", src / "air/project-hint.rs")

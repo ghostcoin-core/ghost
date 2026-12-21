@@ -162,6 +162,7 @@ def rust(work, node, lib, mode):
     for test in ("ordinary_amount_constraints_match_the_checked_equations",
                  "bit_check::bit_equations",
                  "variant_check::amount_profiles",
+                 "expand_check::expand_equations",
                  "opening_check::rule_check::rule_profile",
                  "opening_check::frame_check::public_frames",
                  "hint_check::hint_equations",
@@ -367,6 +368,19 @@ def frame_drift(work):
     must_reject(bad, "Misplaced.lean", "placing the recipient ahead of the change note")
 
 
+def check_table(work, current, pinned, name, filename, dependencies):
+    dest = work / name
+    dest.mkdir()
+    for obj in dependencies:
+        shutil.copyfile(obj, dest / obj.name)
+    for path in (current, pinned):
+        equations = path.with_name(filename)
+        require(equations.read_bytes() == (HERE / name / filename).read_bytes(),
+                f"{filename} changed in {path.parent.name}")
+    shutil.copyfile(pinned.with_name(filename), dest / filename)
+    run([sys.executable, "-B", HERE / name / "check.py", dest], work)
+
+
 def main(work, node, library):
     current = rust(work, node, HERE.parent, "current")
     pinned = rust(work, node, library, "pinned")
@@ -395,25 +409,11 @@ def main(work, node, library):
         output = run([*LEAN, "-o", f"{name}.olean", path.name], work, LEAN_PATH=str(work))
         seen.update(check_axioms(output, name))
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
-    bits = work / "bits"
-    bits.mkdir()
-    shutil.copyfile(work / "FieldLaw.olean", bits / "FieldLaw.olean")
-    for path in (current, pinned):
-        equations = path.with_name("BitEquations.lean")
-        require(equations.read_bytes() == (HERE / "bits" / equations.name).read_bytes(),
-                f"Bit equations changed in {path.parent.name}")
-    shutil.copyfile(equations, bits / equations.name)
-    run([sys.executable, "-B", HERE / "bits/check.py", bits], work)
+    field = [work / "FieldLaw.olean"]
+    check_table(work, current, pinned, "bits", "BitEquations.lean", field)
+    check_table(work, current, pinned, "hint", "HintEquations.lean", field)
+    check_table(work, current, pinned, "expand", "ExpandEquations.lean", (work / "hint").glob("*.olean"))
     amount_drift(work)
-    hint = work / "hint"
-    hint.mkdir()
-    shutil.copyfile(work / "FieldLaw.olean", hint / "FieldLaw.olean")
-    for path in (current, pinned):
-        equations = path.with_name("HintEquations.lean")
-        require(equations.read_bytes() == (HERE / "hint" / equations.name).read_bytes(),
-                f"Hint equations changed in {path.parent.name}")
-    shutil.copyfile(equations, hint / equations.name)
-    run([sys.executable, "-B", HERE / "hint/check.py", hint], work)
     rule_drift(work)
     frame_drift(work)
     drift(work)
