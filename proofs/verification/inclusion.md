@@ -53,6 +53,12 @@ history with the right headers, statement soundness and binding on the
 specific hash inputs. These results cannot establish that an arbitrary
 header is canonical, remains selected, or came from a valid execution.
 
+## When a confirmation can be shown
+
+[Payment rechecks](display/README.md) connect a successful ordinary reveal
+to the current block. A replacement requires fresh evidence, even if the
+same block height or the same coin appears again.
+
 ## Work per proof
 
 [The decoder](TrieDecode.lean) handles byte strings, lists, short

@@ -413,6 +413,11 @@ def main(work, node, library):
     check_table(work, current, pinned, "bits", "BitEquations.lean", field)
     check_table(work, current, pinned, "hint", "HintEquations.lean", field)
     check_table(work, current, pinned, "expand", "ExpandEquations.lean", (work / "hint").glob("*.olean"))
+    display = work / "display"
+    run([sys.executable, "-B", HERE / "display/project.py", display], work)
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, display / obj.name)
+    run([sys.executable, "-B", HERE / "display/check.py", display], work)
     amount_drift(work)
     rule_drift(work)
     frame_drift(work)
