@@ -3,7 +3,7 @@
 At any height of either published schedule, for the retained branch in
 `Blocks.lean`, Lean checks the following equation in natural numbers.
 
-```
+```text
 sum of public balances
   + (incoming private value − outgoing private value)
   + sum of remaining escrow balances
