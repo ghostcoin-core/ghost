@@ -84,6 +84,35 @@ fn amount_profiles() {
                 }
             }
         }
+        // Project every periodic selector that can constrain the high
+        // twenty bytes in these columns, including other permutations.
+        if name == "ordinary" {
+            let mut lines = String::from(
+                "-- Selected constant bytes for the ordinary amount columns.\n\
+                 namespace Ghost.Amounts\n\ndef fixed (r i : Nat) : Option (Fin 256) :=\n",
+            );
+            for r in 0..air.height() {
+                for i in 59..79 {
+                    let gate = at(i, r);
+                    let literal = at(136 + i, r).as_canonical_u32();
+                    if gate == F::ZERO {
+                        assert_eq!(literal, 0);
+                    } else {
+                        assert_eq!(gate, F::ONE);
+                        assert!(literal < 256);
+                        writeln!(
+                            lines,
+                            "  if r = {r} ∧ i = {} then some {literal} else",
+                            i - 59
+                        )
+                        .unwrap();
+                    }
+                }
+            }
+            lines.push_str("  none\n\nend Ghost.Amounts\n");
+            let output = std::path::PathBuf::from(std::env::var_os("GHOST_PROJECTION").unwrap());
+            std::fs::write(output.with_file_name("FixedAmounts.lean"), lines).unwrap();
+        }
         let payout = binding.offset("out");
         let fee = binding.offset("fee");
         for offset in [payout, fee] {
