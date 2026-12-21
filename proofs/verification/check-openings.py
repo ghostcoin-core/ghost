@@ -427,6 +427,12 @@ def main(work, node, library):
     check_table(work, current, pinned, "expand", "ExpandEquations.lean", (work / "hint").glob("*.olean"))
     check_table(work, current, pinned, "layers", "LayerEquations.lean", [])
     check_table(work, current, pinned, "signed", "SignatureLayout.lean", (work / "layers").glob("*.olean"))
+    payment = work / "payment"
+    payment.mkdir()
+    for source in (work / "rootwire", work / "signed"):
+        for obj in source.glob("*.olean"):
+            shutil.copyfile(obj, payment / obj.name)
+    run([sys.executable, "-B", HERE / "payment/check.py", payment], work)
     display = work / "display"
     run([sys.executable, "-B", HERE / "display/project.py", display], work)
     for obj in work.glob("*.olean"):

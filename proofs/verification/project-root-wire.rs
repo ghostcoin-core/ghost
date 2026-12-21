@@ -41,6 +41,23 @@ fn root_frames() {
         assert_eq!(binding.protocol_version, [0, 2]);
         assert_eq!(binding.statement_version, 2);
         assert_eq!(values.len(), count);
+        // Compare all thirty public elements handed to layer verification.
+        // The running digest must agree with one-item updates in wire order.
+        let start = crate::layers::START_DIGEST;
+        assert_eq!(start, [0; 9]);
+        let claim = crate::layers::Claim::of(&start, &values);
+        let mut state = start;
+        for item in &values {
+            state = crate::layers::Claim::of(&state, std::slice::from_ref(item)).end;
+        }
+        let inputs = crate::layers::keys::claim_publics(&binding, &claim);
+        let actual: Vec<u32> = inputs.iter().map(|x| x.as_canonical_u32()).collect();
+        assert_eq!(actual.len(), 30);
+        let prefix: Vec<u32> = raw[..11].iter().map(|&v| u32::from(v)).collect();
+        assert_eq!(actual[..11], prefix);
+        assert_eq!(actual[11..20], start);
+        assert_eq!(actual[20..29], state);
+        assert_eq!(actual[29] as usize, count);
         let mut items = Vec::new();
         for v in values {
             let bytes: Vec<u8> = v
