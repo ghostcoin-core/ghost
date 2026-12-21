@@ -27,14 +27,11 @@ import { concat, fromHex, quantity } from "./bytes.mjs";
 //   headers after it use.
 //
 // The page fetches the start header from the endpoint and keeps it only if
-// its hash is the one here; that start is the one assumption the chain
-// rests on. With a pin, that includes its `totalWork`: it is taken as given,
-// never checked, and every header after the pin adds its difficulty to it,
-// so a wrong value moves which of two competing chains the page calls the
-// heavier. Headers below the pin are not authenticated. A pin is
-// made by scripts/make-pin.mjs, which walks the node's headers from genesis
-// to the pin (each hash, parent link and difficulty) and checks the other
-// public nodes agree; each deploy also serves a fresh one as pin.json next to
+// its hash is the one here. Each branch starts at the same trusted
+// cumulative work, with only fully checked work above that start used
+// for the elapsed-time guard. scripts/make-pin.mjs uses the native
+// client to validate each new seal and cross-checks the checkpoint at
+// both public nodes. Each deploy also serves a fresh pin.json next to
 // the page (loadNetworks), so a new visitor seal-checks only the headers since
 // that deploy. The headers the page saved in its own storage are kept per
 // chain and start, so a new pin starts them afresh. The table lists the
@@ -46,8 +43,8 @@ export const NETWORKS = Object.freeze({
   // 6777972, the 30-second launch preset with its own start and minimum
   // difficulty. Its genesis is the one with the lookup fields of decision
   // 0004, so the chain before them is not this network. No pin is built in:
-  // the page checks the chain from genesis unless the deploy's pin.json
-  // (scripts/make-pin.mjs) gives a newer start.
+  // the page requires a current checkpoint from the deploy's pin.json
+  // (scripts/make-pin.mjs) before checking payments on this network.
   "6777972": Object.freeze({
     // Both public nodes serve EIP-1186 evidence for the reserved tree.
     coinProofs: true,
@@ -117,7 +114,7 @@ export const SERVED_PIN_URL = new URL("../pin.json", import.meta.url);
 // Never throws: a missing, slow or malformed pin.json leaves the built-in pin.
 export async function loadNetworks({ fetch = globalThis.fetch, url = SERVED_PIN_URL, networks = NETWORKS, timeoutMs = 5000 } = {}) {
   try {
-    const response = await fetch(url, { cache: "no-cache", signal: AbortSignal.timeout(timeoutMs) });
+    const response = await fetch(url, { cache: "no-cache", credentials: "omit", redirect: "error", signal: AbortSignal.timeout(timeoutMs) });
     if (!response.ok) return networks;
     return withServedPin(networks, await response.json());
   } catch {

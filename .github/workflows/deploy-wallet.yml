@@ -19,6 +19,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 # One deploy at a time; a newer run waits instead of cancelling one that is
 # halfway through uploading.
@@ -28,6 +29,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.ref == 'refs/heads/main'
     name: deploy-wallet
     # GitHub-hosted, like the jobs in ci.yml: this repository is public.
     runs-on: ubuntu-24.04
@@ -48,13 +50,30 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
           rustup default "$RUST_TOOLCHAIN"
           rustc --version
-      # The wallet builds commits and checks headers in this build's formats,
-      # so it goes out only while the public test network runs this build's
-      # chain: make-pin.mjs fails unless a public node's block 0 is this
-      # build's genesis and its headers re-encode to their hashes, as the web
-      # app's deploy requires. A format change then ships with the node.
-      - name: Check the public test network runs this build's chain
-        run: node webapp/scripts/make-pin.mjs --out "$RUNNER_TEMP/pin.json"
+      - name: Select a previously verified checkpoint
+        id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node webapp/scripts/checkpoint-source.mjs
+      - name: Read the protected publisher's checkpoint
+        if: steps.prior.outputs.run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.prior.outputs.run }}
+          name: verified-network-6777972
+          path: ${{ runner.temp }}/verified
+      - name: Take the pin of the public test network
+        env:
+          PRIOR: ${{ steps.prior.outputs.run }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path client/Cargo.toml --features parallel-headers --example check_pin
+          node webapp/scripts/check-pin-fixture.mjs
+          from=webapp/scripts/verified-start.json
+          if [ -n "$PRIOR" ]; then from="$RUNNER_TEMP/verified/pin.json"; fi
+          node webapp/scripts/make-pin.mjs --out "$RUNNER_TEMP/pin.json" --verified-start "$from"
+          cat "$RUNNER_TEMP/pin.json"
       # The WebAssembly module, built exactly as the web app's deploy builds it.
       - name: Build the WebAssembly module
         run: webapp/build.sh

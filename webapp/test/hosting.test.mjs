@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { publisherRun } from "../scripts/checkpoint-source.mjs";
+
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const config = JSON.parse(read("../vercel/config.json"));
 const workflow = read("../../.github/workflows/deploy-webapp.yml");
@@ -117,7 +119,13 @@ test("the workflow builds with build.sh's toolchain and lays out the prebuilt si
   assert.match(workflow, new RegExp(`RUST_TOOLCHAIN: ${toolchain.replaceAll(".", "\\.")}\\n`));
   assert.match(workflow, /rustup toolchain install "\$RUST_TOOLCHAIN"/);
   // A fresh pin of the public test network, built into dist as pin.json.
-  assert.match(workflow, /run: node webapp\/scripts\/make-pin\.mjs --out "\$RUNNER_TEMP\/pin\.json"/);
+  for (const publish of [workflow, read("../../.github/workflows/deploy-wallet.yml")]) {
+    assert.match(publish, /if: github\.ref == 'refs\/heads\/main'/);
+    assert.match(publish, /cargo build --locked --release [^\n]+--example check_pin/);
+    assert.match(publish, /node webapp\/scripts\/check-pin-fixture\.mjs/);
+    assert.match(publish, /node webapp\/scripts\/make-pin\.mjs --out "\$RUNNER_TEMP\/pin\.json" --verified-start "\$from"/);
+    assert.match(publish, /run-id: \$\{\{ steps\.prior\.outputs\.run \}\}/);
+  }
   assert.match(workflow, /run: GHOST_PIN_FILE="\$RUNNER_TEMP\/pin\.json" webapp\/build\.sh\n/);
   const names = steps().map((x) => x.name);
   assert.ok(names.indexOf("Take the pin of the public test network") < names.indexOf("Build the web app"), names.join(", "));
@@ -221,4 +229,27 @@ test("the head check deploys only main's current head, for pushes, scheduled and
   const unreadable = runHeadCheck({ event: "push", ref: "refs/heads/main", sha: a, head: null });
   assert.notEqual(unreadable.status, 0);
   assert.doesNotMatch(unreadable.output, /current=true/);
+});
+
+test("the previous checkpoint must come from a completed main publisher in the same repository", async () => {
+  const artifact = {
+    id: 55, name: "verified-network-6777972", expired: false, size_in_bytes: 500,
+    workflow_run: { id: 14, head_branch: "main", head_sha: "abc", repository_id: 3, head_repository_id: 3 },
+  };
+  const repo = { full_name: "example/project" };
+  const run = {
+    id: 14, repository: repo, head_repository: repo, head_branch: "main", head_sha: "abc",
+    path: ".github/workflows/deploy-webapp.yml", event: "push", conclusion: "success",
+  };
+  const select = (change, fields = {}) => publisherRun(async (p) => p === "runs/14"
+    ? { ...run, ...change } : { artifacts: [{ ...artifact, ...fields }] }, repo.full_name, "3");
+  assert.equal(await select({}), 14);
+  assert.equal(await select({ event: "schedule" }), 14);
+  for (const change of [
+    { event: "pull_request" }, { head_branch: "test" }, { head_sha: "def" },
+    { conclusion: "failure" }, { path: ".github/workflows/ci.yml" }, { head_repository: null },
+  ]) assert.equal(await select(change), null);
+  assert.equal(await select({}, { expired: true }), null);
+  assert.equal(await select({}, { workflow_run: { ...artifact.workflow_run, repository_id: 8 } }), null);
+  await assert.rejects(select({}, { size_in_bytes: 16385 }), /size/);
 });
