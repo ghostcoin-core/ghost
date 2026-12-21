@@ -10,7 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "BudgetRows CountRows BoundedRead SnapshotCount QuotaPolicy RestoreGate Persistence QuotaWindow ProbeLimit "
+    "BudgetRows CountRows BoundedRead SnapshotCount QuotaPolicy RestoreGate Persistence HistoryReplay QuotaWindow ProbeLimit "
     "BudgetExamples "
 ).split()
 REQUIRED = {"Ghost.Quota." + name for name in (
@@ -21,7 +21,7 @@ REQUIRED = {"Ghost.Quota." + name for name in (
     "disabledDuringWait activeLatest initial increment boundedDebit boundedStep boundedTrace "
     "clientMap malformed fullDenies rechecks staleReservation admittedOne resetClears stableFuel "
     "unlimited uniqueProbe measuredCounts measuredRoom measuredAnchors maxBudget smallestBudget "
-    "fullRange stopWindow stopBound importCoverage "
+    "fullRange stopWindow stopBound importCoverage historyBounds historyOrder historyPrefix "
 ).split()}
 
 
@@ -77,6 +77,14 @@ def main(work):
         "import Persistence\nopen Ghost.Quota\n"
         "example : 39 ∈ stopHeights true true 59 := by decide\n")
     bridge["must_reject"](bad, "Past.lean", "writing outside the current restore interval")
+    (bad / "Top.lean").write_text(
+        "import HistoryReplay\nopen Ghost.Quota\n"
+        "example : (historyWalk 8 ⟨2^64-3,2⟩).getLast? = some 0 := by decide\n")
+    bridge["must_reject"](bad, "Top.lean", "wrapping the last history height")
+    (bad / "Mixed.lean").write_text(
+        "import HistoryReplay\nopen Ghost.Quota\n"
+        "example : (historyWrites [] [⟨1,true⟩,⟨2,false⟩,⟨3,true⟩]).length = 1 := by decide\n")
+    bridge["must_reject"](bad, "Mixed.lean", "batching a populated block with its neighbors")
     print(f"Checked {len(seen)} bounded restore results.")
 
 
