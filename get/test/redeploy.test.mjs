@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -56,6 +56,10 @@ if [[ "\${1:-}" == "release" && "\${2:-}" == "view" ]]; then
 fi
 if [[ "\${1:-}" == "api" ]]; then
   printf '%s\\n' "\${STUB_MAIN_COMMIT}"
+  exit 0
+fi
+if [[ -n "\${STUB_STEP:-}" && "$1" == attestation && "$2" == verify ]]; then
+  echo '[{"verificationResult":{"statement":{"predicate":{"buildDefinition":{"internalParameters":{"github":{"event_name":"push"}}}},"subject":[{"name":"GUIDE.json"}]}}}]'
   exit 0
 fi
 echo "unexpected gh invocation: $*" >&2
@@ -462,5 +466,73 @@ test("an empty or partial live check cannot authorize a receipt", t => {
     assert.equal(result.status, 1);
     assert.match(result.stdout, /guide or response header differs/);
     assert.equal(existsSync(sb.callsLog), false);
+  }
+});
+
+test("publication and live checks require a regular checker with one link", t => {
+  for (const variant of ["missing", "directory", "empty", "dangling", "symlink", "hardlink"]) {
+    const sb = makeSandbox(t, { deployedCommit: SHA_B });
+    const checker = join(sb.root, "check-guide.mjs");
+    const original = join(sb.root, "other.mjs");
+    writeFileSync(original, "export {};");
+    if (variant === "directory") mkdirSync(checker);
+    if (variant === "empty") writeFileSync(checker, "");
+    if (variant === "dangling") symlinkSync("absent", checker);
+    if (variant === "symlink") symlinkSync(original, checker);
+    if (variant === "hardlink") linkSync(original, checker);
+    const env = { TRUSTED_GET_DIR: sb.root, VERCEL_TOKEN: "fixture", VERCEL_PROJECT_ID: "project", VERCEL_ORG_ID: "org" };
+    const deploy = sb.run(["--force"], env);
+    assert.equal(deploy.status, 1, variant);
+    assert.match(deploy.stdout, /trusted guide checker/, variant);
+    assert.equal(existsSync(sb.callsLog), false);
+    assert.equal(readFileSync(join(sb.stateDir, "deployed-get-commit"), "utf8").trim(), SHA_B);
+    const check = sb.run(["--check"], { ...env, STUB_MAIN_COMMIT: SHA_B });
+    assert.equal(check.status, 1, variant);
+    assert.match(check.stdout, /trusted guide checker/, variant);
+  }
+});
+
+test("the local checker must reproduce the build before publication and confirm it afterwards", t => {
+  for (const step of ["manifest", "origin", "complete"]) {
+    const sb = makeSandbox(t, { deployedCommit: SHA_B });
+    const publisher = join(sb.root, "publisher", "node_modules", ".bin");
+    mkdirSync(publisher, { recursive: true });
+    mkdirSync(join(sb.root, "vercel"));
+    for (const path of ["build.mjs", "check-guide.mjs", "release-key.pub", "vercel/config.json"]) {
+      writeFileSync(join(sb.root, path), "fixture");
+    }
+    writeExecutable(join(sb.binDir, "git"), `#!/usr/bin/env bash
+set -eu
+[[ -z "\${VERCEL_TOKEN:-}" ]] || exit 99
+if [[ "$1" == clone ]]; then exit 0; fi
+echo "$STUB_MAIN_COMMIT"
+`);
+    writeExecutable(join(sb.binDir, "node"), `#!/usr/bin/env bash
+set -eu
+[[ -z "\${VERCEL_TOKEN:-}" ]] || exit 99
+if [[ "$1" == */build.mjs ]]; then
+  mkdir "$2"
+  echo "$GET_RELEASE_URL/asset" >"$2/install.sh"
+  echo inventory >"$2/GUIDE.json"
+elif [[ "$2" == manifest ]]; then
+  if [[ "$STUB_STEP" == manifest ]]; then echo changed; else echo inventory; fi
+elif [[ "$2" == live && "$STUB_STEP" == complete ]]; then
+  echo "verified $3 30 responses from both production origins"
+else
+  exit 1
+fi
+`);
+    writeExecutable(join(publisher, "vercel"), `#!/usr/bin/env bash
+set -eu
+[[ "$VERCEL_TOKEN" == fixture && -s .vercel/output/static/GUIDE.json ]] || exit 99
+echo published >"$STATE_DIR/published"
+`);
+    const result = sb.run([], {
+      STUB_STEP: step, POLL_ATTEMPTS: "1", POLL_INTERVAL_SECONDS: "0", TRUSTED_GET_DIR: sb.root,
+      VERCEL_TOKEN: "fixture", VERCEL_PROJECT_ID: "project", VERCEL_ORG_ID: "org",
+    });
+    assert.equal(result.status, step === "complete" ? 0 : 1, result.stdout + result.stderr);
+    assert.equal(existsSync(join(sb.stateDir, "published")), step !== "manifest", result.stdout);
+    assert.equal(readFileSync(join(sb.stateDir, "deployed-get-commit"), "utf8").trim(), step === "complete" ? SHA_A : SHA_B);
   }
 });
