@@ -529,6 +529,114 @@ fn mountain_range_paths_give_each_leafs_work() {
     assert_eq!(verify_mmr_path(&root, 12, &leaves[12], &tree.path(4)), Err(PathError::Shape));
 }
 
+#[test]
+fn range_work_matches_the_shared_table() {
+    let table = include_str!("../../proofs/verification/range/positions.txt");
+    let tree = Tree {
+        leaves: (0..13u8)
+            .map(|i| MmrNode::leaf(&[i; 32], u128::from(i) + 1))
+            .collect(),
+    };
+    let root = mmr_root(13, &tree.peaks()).unwrap();
+    let weights = |nodes: &[MmrNode]| -> String {
+        if nodes.is_empty() {
+            return String::from("-");
+        }
+        nodes
+            .iter()
+            .map(|v| v.work.to_string())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert_eq!(table.lines().count(), tree.leaves.len());
+    for (index, (row, item)) in table.lines().zip(&tree.leaves).enumerate() {
+        let path = tree.path(index as u64);
+        let pos = verify_mmr_path(&root, index as u64, item, &path).unwrap();
+        assert_eq!(
+            row,
+            format!(
+                "{index} {} {} {} | {} | {}",
+                item.work,
+                pos.work_before,
+                pos.total_work,
+                weights(&path.siblings),
+                weights(&path.peaks)
+            )
+        );
+    }
+}
+
+#[test]
+fn header_positions_cover_each_unit_of_work_once() {
+    for count in 1..=65u64 {
+        let tree = Tree {
+            leaves: (0..count)
+                .map(|i| leaf(&[i as u8; 32], u128::from(i % 5)))
+                .collect(),
+        };
+        let root = tree.root();
+        assert_eq!(mmr_root(count, &tree.peaks()), Some(root));
+        let mut prior = 0;
+        for (index, item) in tree.leaves.iter().enumerate() {
+            let index = index as u64;
+            let path = tree.path(index);
+            let pos = verify_mmr_path(&root, index, item, &path).unwrap();
+            assert_eq!(pos.work_before, prior);
+            assert_eq!(pos.total_work, tree.total());
+            assert_eq!(path.peaks.len() + 1, count.count_ones() as usize);
+            assert!(path.siblings.len() <= 63);
+            prior += item.work;
+        }
+        assert_eq!(prior, tree.total());
+    }
+}
+
+#[test]
+fn largest_header_path_and_checked_work() {
+    // The last leaf of the largest peak in a range of 2^64 - 1 leaves.
+    // Use fixed sibling values. No full range needs to be allocated.
+    let index = (1u64 << 63) - 1;
+    let item = MmrNode::leaf(&[1; 32], 1);
+    let sibling = |h: u32| MmrNode {
+        hash: [h as u8; 32],
+        work: 1u128 << h,
+    };
+    let siblings: Vec<_> = (0..63).map(sibling).collect();
+    let others: Vec<_> = (0..63).rev().map(sibling).collect();
+    let peak = siblings.iter().fold(item, |right, left| join(left, &right));
+    let mut peaks = vec![peak];
+    peaks.extend_from_slice(&others);
+    let root = mmr_root(u64::MAX, &peaks).unwrap();
+    let mut path = MmrPath {
+        leaf_count: u64::MAX,
+        siblings,
+        peaks: others,
+    };
+    assert_eq!(
+        (path.siblings.len() + path.peaks.len()) * MMR_NODE_BYTES,
+        6048
+    );
+    let pos = verify_mmr_path(&root, index, &item, &path).unwrap();
+    assert_eq!(pos.work_before, u128::from(index));
+    assert_eq!(pos.total_work, u128::from(u64::MAX));
+
+    path.peaks[0].work = u128::MAX;
+    assert_eq!(
+        verify_mmr_path(&root, index, &item, &path),
+        Err(PathError::Work)
+    );
+    path.siblings[0].work = u128::MAX;
+    assert_eq!(
+        verify_mmr_path(&root, index, &item, &path),
+        Err(PathError::Work)
+    );
+    path.siblings.pop();
+    assert_eq!(
+        verify_mmr_path(&root, index, &item, &path),
+        Err(PathError::Shape)
+    );
+}
+
 // ---------------------------------------------------------------------------
 // The sampler on real headers.
 

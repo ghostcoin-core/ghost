@@ -32,6 +32,8 @@ The [header arithmetic proof](clock/README.md) checks the timestamp
 window, difficulty schedule and accumulation of work in the client.
 The [branch selection proof](best/README.md) checks which confirmations
 survive when a different branch has more work.
+The [header range proof](range/README.md) checks how the client binds a
+header and its work to one position in a supplied range commitment.
 
 ## What an ordinary coin reveal can pay
 
