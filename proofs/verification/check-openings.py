@@ -432,6 +432,11 @@ def main(work, node, library):
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, display / obj.name)
     run([sys.executable, "-B", HERE / "display/check.py", display], work)
+    claim = work / "claim"
+    run([sys.executable, "-B", HERE / "claim/project.py", claim], work)
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, claim / obj.name)
+    run([sys.executable, "-B", HERE / "claim/check.py", claim], work)
     amount_drift(work)
     rule_drift(work)
     frame_drift(work)

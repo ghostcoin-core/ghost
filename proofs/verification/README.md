@@ -2,6 +2,9 @@
 
 The [amount encoding proof](units/README.md) connects the payment a user
 enters to its displayed value and the 32-byte commit and reveal fields.
+The [claim and payout proof](claim/README.md) connects the wallet choices,
+fee ceiling and change holder to the retained opening. It also checks
+the scope of the three-word browser save check.
 
 The [node update proof](updates/README.md) covers authority continuity,
 release approval and interrupted installs under the numbered policy.
