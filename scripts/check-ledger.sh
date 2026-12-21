@@ -125,6 +125,13 @@ done
 cmp "$verify/Observed.lean" "$bundle/Observed.lean"
 python3 -B "$verify/check.py" "$bundle"
 
+# Recheck the wallet and node quotes on the same linked headers.
+quotes="$work/quotes"
+verify=proofs/verification/quotes
+python3 -B "$verify/project.py" "$node" "$quotes"
+cp "$bundle"/{Schedule,Window,Fees,Match}.olean "$quotes/"
+python3 -B "$verify/check.py" "$quotes"
+
 # Execute the frozen Guard against the checked escrow transitions.
 verify=proofs/verification/guard
 mkdir "$work/guard"

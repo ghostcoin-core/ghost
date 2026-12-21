@@ -14,6 +14,8 @@ through the two deadlines and the final payout or recommit.
 The [bundle fee check](bundle/README.md) covers the gas reservation,
 the two fee windows, skipped entries and the difference between local
 selection and historical replay.
+The [wallet fee proof](quotes/README.md) checks when a finished reveal
+remains covered and compares the browser and native client with the node.
 
 The [recursive bit proof](bits/README.md) checks that asking for even one
 bit still fixes the full input and that recombining the requested bits
