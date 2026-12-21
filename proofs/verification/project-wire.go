@@ -277,6 +277,8 @@ func checkVerifier(v *ast.File) {
 	function(v, "DefaultVerifier").exact("return ghostVerifier{}")
 	check := function(v, "VerifyReveal")
 	sw := check[4].(*ast.SwitchStmt)
+	expect(text(sw.Body.List[0]), "case in.Kind == ghosttree.Coin && in.Purpose == PurposeReveal && in.Version == RevealVersionV1: var err error if statement, err = ghostCoinStatement(in); err != nil { return err } verify = func(p, s, q *C.uint8_t, pl, sl, ql C.size_t) C.int32_t { return C.ghost_verify_coin_reveal(p, pl, s, sl, q, ql) }")
+	expect(text(sw.Body.List[2]), `case in.Kind == ghosttree.Coin && in.Purpose == PurposeReveal: return fmt.Errorf("%w: %w: ordinary reveal version %d", ErrProofStatement, ErrStatementUnsupported, in.Version)`)
 	expect(text(sw.Body.List[1]), "case in.Kind == ghosttree.Coin && in.Purpose == PurposeReveal && in.Version == RevealVersion: statement, version = ghostCoinStatementV2(in), RevealVersion verify = func(p, s, q *C.uint8_t, pl, sl, ql C.size_t) C.int32_t { return C.ghost_verify_coin_reveal_v2(p, pl, s, sl, q, ql) }")
 	expect(text(sw.Body.List[9]), "case in.Kind == ghosttree.Data && (in.Purpose == PurposeReveal || in.Purpose == PurposeRevoke): statement = ghostDataStatement(in) verify = func(p, s, q *C.uint8_t, pl, sl, ql C.size_t) C.int32_t { return C.ghost_verify_data_reveal(p, pl, s, sl, q, ql) }")
 	check.contains("version := Version",
@@ -305,6 +307,30 @@ func emit(b *strings.Builder, name string, fields []span) {
 	fmt.Fprintf(b, "  .missing\n\ndef %sSize : Nat := %d\n", name, at)
 }
 
+// The specification checker requires both ordinary versions and recomputes
+// the two current rows. Check that contract at the node's actual selectors.
+// These checks do not extend the ordinary v2 proof to a v1 witness.
+func checkOrdinaryVersions(r, priv, types *ast.File) {
+	if value(priv, "RevealVersionV1") != 1 || value(priv, "Version") != 1 ||
+		value(priv, "RevealVersion") != 2 || value(priv, "SaltedCommitVersion") != 3 ||
+		value(priv, "RevealNoteSize") != 156 || value(r, "ProofSize") != 1_638_400 {
+		panic("ordinary reveal version or note contract changed")
+	}
+	if value(types, "GhostRevealV1PayloadSize") != 1_638_746 || value(types, "GhostRevealV1Gas") != 26_333_252 ||
+		value(types, "GhostRevealPayloadSize") != 1_638_986 || value(types, "GhostRevealGas") != 26_614_792 {
+		panic("ordinary reveal size or gas contract changed")
+	}
+	expect(text(declaration(r, "EnvelopeSizeV1")), "types.GhostRevealV1EnvelopeSize")
+	expect(text(declaration(types, "GhostRevealV1EnvelopeSize")), "1 + GhostRevealV1PayloadSize")
+	expect(text(declaration(priv, "GasPrivV1")), "types.GhostRevealV1Gas")
+	expect(text(declaration(priv, "GasPriv")), "types.GhostRevealGas")
+	method(r, "*Reveal", "Gas").exact("if r.IsV1() { return GasPrivV1 }", "return GasPriv")
+	function(r, "DecodeReveal").contains(
+		"want := RevealVersion",
+		`switch { case len(envelope) == 0 || envelope[0] != types.GhostRevealTxType: return nil, fmt.Errorf("%w: %d bytes", ErrRevealLength, len(envelope)) case len(envelope) == EnvelopeSize: case len(envelope) == EnvelopeSizeV1: want = RevealVersionV1 default: return nil, fmt.Errorf("%w: %d bytes", ErrRevealLength, len(envelope)) }`,
+		"if !r.IsV1() && r.RemainderTag.IsZero() { return nil, ErrRevealTag }")
+}
+
 func projectWire(dir string, r, tree, markers *ast.File, path string) {
 	priv := read(dir, "core/ghostpriv/ghostpriv.go", "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf")
 	v := read(dir, "core/ghostpriv/verifier_cgo.go", "70c59db3140da3632bf59efa3630ad3bd6630a48762afe2950bc35acbe9d5573")
@@ -316,6 +342,7 @@ func projectWire(dir string, r, tree, markers *ast.File, path string) {
 	function(escrow, "amountOrZero").exact("if v == nil { return new(uint256.Int) }", "return v")
 	method(r, "*Reveal", "IsV1").exact("return r.Version == RevealVersionV1")
 	method(r, "*Reveal", "noteBytes").exact("if r.IsV1() { return r.Note[:RevealNoteSize] }", "return r.Note[:]")
+	checkOrdinaryVersions(r, priv, types)
 	checkInputs(r)
 	checkApply(r, priv)
 	checkVerifier(v)

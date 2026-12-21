@@ -47,6 +47,7 @@ byte. To calculate the fee, multiply the gas units by the gas price.
 | Transaction | Proof field in bytes | Payload in bytes | Envelope in bytes | Gas |
 | --- | ---: | ---: | ---: | ---: |
 | Ordinary | 1,638,400 | 1,638,986 | 1,638,987 | 26,614,792 |
+| Ordinary V1 | 1,638,400 | 1,638,746 | 1,638,747 | 26,333,252 |
 | Policy | 1,638,400 | 1,639,130 | 1,639,131 | 26,847,096 |
 | Action | 1,411,072 | 1,412,220 | 1,412,221 | 23,311,536 |
 | Data | 1,638,400 | 1,638,746 | 1,638,747 | 26,333,252 |
@@ -57,7 +58,7 @@ byte. To calculate the fee, multiply the gas units by the gas price.
 |---|---|---|
 | Rule | Six fixed-width fields hashed under one tag: policy address, policy code hash, parameters hash, override hash, action tag, action salt. The empty rule stays 32 zero bytes | Founder request, 2026-10-30; sixth field **Proposed** (section 3) |
 | Two classes | The ordinary class is the private transaction of spec 07 with one new private switch. The policy class is a separate public statement | Draft version 4; sections 4 and 5 |
-| Ordinary class | Type `0x50`, version `0x0002`. One AIR, one proof layout, one size. The input rule is empty or the opened rule with its override secret. The remainder rule is the prover's choice and stays private | Section 4 |
+| Ordinary class | Type `0x50`. New wallets emit version `0x0002` (Ordinary). The current test network also accepts the legacy version `0x0001` (Ordinary V1) with its own layout. The input rule is empty or the opened rule with its override secret. The remainder rule is the prover's choice and stays private | Section 4 |
 | Policy class | Type `0x53`. Publishes the policy, its code hash, the parameters hash, the action tag and salt and a payout instruction. Opens an escrow slot | Section 5 |
 | Frozen policies | Created only through a native factory. Fixed code, no balance, no value calls, no delegation, a short list of precompiles | Section 6 |
 | Escrow slots | Public, native, per spent coin. Only the slot's own policy moves them, through six native functions | Section 7 |
@@ -174,10 +175,21 @@ reveal keeps its own note slot of 156 bytes (section 10.5).
 
 ## 4. The ordinary class
 
-The class is public: it is the transaction type. Type `0x50` stays, at
-`TX_VERSION = 0x0002`. A version 1 reveal is not accepted by a version 2 node.
-Nothing has launched, so spec 09, question 4 allows this one re-set before
-genesis, and the test networks restart from a new genesis at the change.
+The current test network accepts ordinary type `0x50` reveals in versions
+`0x0001` and `0x0002`. Keep both rules for historical replay and agreement
+between nodes. Changing either rule requires an explicit network upgrade.
+This describes the running protocol and makes no activation decision for
+a future network.
+
+The envelope length selects the layout. The encoded version must match.
+Version 1 has a 156-byte remainder note and no lookup tag. Version 2 has a
+380-byte note and a nonzero 16-byte lookup tag. Each uses its own proof
+statement, binding and gas from the current table above. The coin marker
+set is shared. Changing the version cannot restore a spent marker.
+
+This compatibility rule does not enable old deposits. New deposits still
+require salted commit data version `0x0003`. New wallets use ordinary
+`TX_VERSION = 0x0002`. Sections 4.1 through 4.3 describe that version.
 
 ### 4.1 Payload
 
