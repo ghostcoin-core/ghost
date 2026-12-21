@@ -211,6 +211,9 @@ node "$verify/project.mjs" > "$witness/WebPolicy.lean"
 cmp "$verify/WebPolicy.lean" "$witness/WebPolicy.lean"
 python3 -B "$verify/check.py" "$witness"
 
+# Reproduce marker rows for the ordered traversal in the opening check.
+python3 -B proofs/verification/links/project.py "$node" "$work/links"
+
 # Check arithmetic on public, fixed restore fixtures in the same node snapshot.
 restore="$work/restore"
 verify=proofs/verification/restore

@@ -94,6 +94,13 @@ could still prevent a legitimate use. The stronger claim
 two actual pairs of fingerprint and commitment inputs being compared.
 It also requires a canonical value, a common kind and the same network.
 
+## Can the marker index miss an entry?
+
+[Ordered marker links](links/README.md) prove that the sentinel walk
+covers every record in strict key order and closes at the sentinel.
+The opening check validates the model and the saved coin and data rows.
+The ledger check regenerates those rows from the selected node.
+
 ## What changes hands
 
 | Question | Checked result | Additional premise |
