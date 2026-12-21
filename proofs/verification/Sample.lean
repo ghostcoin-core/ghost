@@ -26,6 +26,17 @@ structure ReceiptBytes where
   input : Nat
   root : Nat
 
+-- Public fields from the transaction and the authenticated deposit
+-- log in the fixed signed fixture. The proof treats the header as given.
+structure DepositBytes where
+  payload : Nat
+  amountWord : Nat
+  emitter : Nat
+  topic : Nat
+  logData : Nat
+  root : Nat
+  entry : Nat
+
 namespace Sample
 
 def byteAt (n i : Nat) : Fin 256 :=

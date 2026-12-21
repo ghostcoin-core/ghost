@@ -158,6 +158,49 @@ fn receipt(text: &mut String, id: &str, name: &str, coin: bool, line: &str) {
 
 // Each row records a node hash and the exact serialized node fetched
 // at that hash. The Lean check verifies the links, key and terminal value.
+// The flat public captures contain the full deposit data and log. The
+// log includes the recorded location, leaf, note, salt and coin amount.
+fn deposits(text: &mut String) {
+    let mut rows = include_str!("node-deposits.txt").lines();
+    for (id, name) in [
+        ("coin", "coinOrigin"),
+        ("data0", "dataPrior"),
+        ("data1", "dataOrigin"),
+    ] {
+        let fields: Vec<_> = rows.next().unwrap().split_whitespace().collect();
+        assert_eq!(fields.len(), 8);
+        assert_eq!(fields[0], id);
+        let coin = id == "coin";
+        let data = parse(fields[1], 446);
+        let value = parse(fields[2], 32);
+        let emitter = parse(fields[3], 20);
+        let topic = parse(fields[4], 32);
+        let log = parse(fields[5], if coin { 468 } else { 436 });
+        let root = parse(fields[6], 32);
+        let entry = parse(fields[7], 20);
+        let f = data[2..34].try_into().unwrap();
+        let (leaf, tag) = if coin {
+            (
+                coin_commitment_v2(&f, value.as_slice().try_into().unwrap()),
+                "ghost/commit-receipt/v1",
+            )
+        } else {
+            (data_commitment_v2(&f), "ghost/data-commit-receipt/v1")
+        };
+        assert_eq!(leaf, &log[8..40]);
+        assert_eq!(keccak256(&tag_bytes(tag)), topic.as_slice());
+        writeln!(text, "\ndef {name} : DepositBytes where").unwrap();
+        emit(text, "payload", &data);
+        emit(text, "amountWord", &value);
+        emit(text, "emitter", &emitter);
+        emit(text, "topic", &topic);
+        emit(text, "logData", &log);
+        emit(text, "root", &root);
+        emit(text, "entry", &entry);
+    }
+    assert!(rows.next().is_none());
+}
+
 fn mixed_path(text: &mut String) {
     let mut lines = include_str!("node-path.txt").lines();
     for (i, width) in [115, 115, 391].into_iter().enumerate() {
@@ -315,6 +358,7 @@ pub(super) fn write(path: &std::path::Path, columns: &KeccakCols<usize>) {
     }
     assert!(lines.next().is_none());
     assert!(logs.next().is_none());
+    deposits(&mut text);
     mixed_path(&mut text);
     text.push_str("\nend Ghost.Opening.Samples\n");
     std::fs::write(path, text).unwrap();

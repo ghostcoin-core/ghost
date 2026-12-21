@@ -130,6 +130,9 @@ purposes. `positiveSpend` exhibits one satisfying trace with positive
 payout, change and fee. `allReachable` uses a finite table of observed
 marker outputs to witness the hypotheses. This table is used only for
 the examples. The general theorem does not depend on those examples.
+The [deposit checks](deposits.md) give a joint witness for the
+member paths, bindings, linked payments and their original deposits.
+
 The independent node tests exercise the complete proof bytes and
 receipts under simulated block seals. To regenerate them in a checkout
 of the test revision run

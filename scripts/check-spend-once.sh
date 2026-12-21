@@ -44,8 +44,8 @@ else
   extract ghost-node "$pin" "$source_dir" \
     core/ghostpriv/testdata/rp24_constants.json \
     core/ghostpriv/{commit,escrow,ghostpriv,reveal,verifier_cgo}.go \
-    core/ghosttree/{depth_32,indexedset,lookup,lookupdigest,markerset,pages,roots,tree}.go \
-    core/{blockchain,state_processor}.go core/rawdb/{accessors_ghosttree,schema}.go \
+    core/ghosttree/{depth_32,history,indexedset,lookup,lookupdigest,markerset,pages,roots,tree}.go \
+    core/{blockchain,state_processor,state_transition}.go core/rawdb/{accessors_ghosttree,schema}.go \
     core/state/{journal,statedb,state_object}.go \
     core/types/{tx_ghost_private,transaction,hashing,receipt,log}.go params/ghost/{treeaccounts,privaccounts,gaslimit}.go \
     consensus/randomx/consensus.go rlp/raw.go trie/{node,encoding,proof}.go \
@@ -63,7 +63,7 @@ cmp "$work/rp24.json" "$source_dir/core/ghostpriv/testdata/rp24_constants.json"
 
 # Require the same file digests and revision in online and offline mode.
 GO111MODULE=off GOPROXY=off GOTOOLCHAIN=local go run \
-  "$verify"/project-{spend,wire,ledger,branch,journal,trie}.go \
+  "$verify"/project-{spend,wire,ledger,branch,journal,trie,deposit}.go \
   "$pin" "$source_dir" "$work/NodeWire.lean" "$work/RootStep.lean" "$work/ExecutionStep.lean" "$work/PositionStep.lean" > "$work/MarkerStep.lean"
 cmp "$work/MarkerStep.lean" "$verify/MarkerStep.lean"
 cmp "$work/NodeWire.lean" "$verify/NodeWire.lean"

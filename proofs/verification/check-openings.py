@@ -14,7 +14,8 @@ MODULES = (
     "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases "
     "ExecutionStep Journal Execution Isolation Calls CallHistory Notices Receipt ReceiptEncoding "
     "JournalCases ReceiptCases PositionStep Position TrieWalk Included TrieDecode TrieCases Presentation "
-        "Funds Money Postings Settled Solvent Reconcile Books BackedInput Withdrawals CashChain CashCases"
+    "Funds Money Postings Settled Solvent Reconcile Books BackedInput Withdrawals CashChain CashCases "
+    "Deposit Origin Observed PackedRows LeafCases PathCases BoundRows DepositCases FundedCases SeriesCases"
 ).split()
 REQUIRED = {
     *("Ghost." + t for t in "amountBytes conservation sequenceConservation emptyCannotPay".split()),
@@ -65,7 +66,9 @@ REQUIRED = {
         "coveredHistory allAccounts commonBook counterStep counterHistory outgoingReceipts hiddenAccount "
         "depositMessage backedOpening fundedBudget openDeposit "
         "retainedUses receivedSeries removedSeries eligibleSeries "
-        "oneWithdrawal linkedSeries fromDeposit paidAccounts"
+        "oneWithdrawal linkedSeries fromDeposit paidAccounts "
+        "depositSizes depositEntry payloadUnique receiptSizeOfDeposit depositUnique "
+        "recordedDeposit depositDispatch originAmount depositWitness"
     ).split()),
     *("Ghost.Opening.Samples." + t for t in (
         "coinFields dataFields checkedPayments checkedData allReachable alternatives charges "
@@ -74,7 +77,15 @@ REQUIRED = {
         "startOK takesPayment takesReplacement observedReorg droppedRoot singlePaid commitThen "
         "checks validCalls trialEntry realTrial ordinaryRetries receiptTrial paymentMatches decisionMatches distinctReceipts "
         "observedDigests firstTwoSteps mixedTerminal mixedProof mixedReached differentPosition "
-        "refundAndRetry coversDeposit coversFirst coversSecond cashCovered cashBacked installmentChecked exampleDepositChecked creditsInjected sameAccount dataNoPayout"
+        "refundAndRetry coversDeposit coversFirst coversSecond cashCovered cashBacked installmentChecked exampleDepositChecked creditsInjected sameAccount dataNoPayout "
+        "markerFits coinObservations dataObservations checkedRows "
+        "unpackOctet blockByte linkWord bodyWord "
+        "leafRecord coinInputs dataInputs coinOutputs "
+        "checkedLevel coinLevels dataLevels coinMembers dataMembers "
+        "compactBinding bindCoins bindData memberPackets "
+        "parsedExamples reportedExamples originPlaces "
+        "digestReported sameFunding paymentOrigin dataFunding saltsMatch openingPosition fundedAlternatives previousSibling "
+        "followsRecord bothLinks attestedSeries recordedLeaf checkedChain fullProjection"
     ).split()),
 }
 LEAN = ["lean", "-j1", "-t0", "-DmaxRecDepth=8192", "-DwarningAsError=true"]
@@ -231,6 +242,24 @@ def balance_drift(work):
     must_reject(bad, "LostPayment.lean", "a tip overwriting the payout to the same account")
 
 
+def position_drift(work):
+    # Move just the leaf position in the recorded deposit from zero to
+    # one. The big-endian position ends at byte seven of the log.
+    bad = work / "relocated"
+    bad.mkdir()
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, bad / obj.name)
+    source = (work / "FundedCases.lean").read_text()
+    check = source[source.index("theorem openingPosition"):source.index("theorem fundedAlternatives")]
+    require(check.count("coinOrigin.loc") == 1, "Review the deposit position equation")
+    (bad / "Moved.lean").write_text(
+        "import FundedCases\nnamespace Ghost.Opening.Samples\n"
+        "def moved := { coinOrigin with logData := coinOrigin.logData + 2^56 }\n" +
+        check.replace("openingPosition", "movedPosition").replace("coinOrigin.loc", "moved.loc") +
+        "\nend Ghost.Opening.Samples\n")
+    must_reject(bad, "Moved.lean", "the correct deposit at a different position")
+
+
 def main(work, node, library):
     current = rust(work, node, HERE.parent, "current")
     pinned = rust(work, node, library, "pinned")
@@ -256,6 +285,7 @@ def main(work, node, library):
     recovery_drift(work)
     decision_drift(work)
     balance_drift(work)
+    position_drift(work)
     print("Checked the retained-use and accounting theorems against both projections.")
 
 
