@@ -31,6 +31,9 @@ examples](deposits.md) link the signed inputs to the full member paths.
 The [frontier proof](frontier.md) follows each retained location across
 later appends, including a rollover to a new tree.
 
+The [private restore arithmetic proof](restore/README.md) checks the
+query sums, division, rounding and machine widths at maximum grid size.
+
 The [issuance proof](emission/README.md) checks the reward schedule and
 its cumulative bounds on both published chains.
 The [supply equation](chain/README.md) combines those rewards with

@@ -191,3 +191,9 @@ cp "$best"/*.olean "$witness/"
 node "$verify/project.mjs" > "$witness/WebPolicy.lean"
 cmp "$verify/WebPolicy.lean" "$witness/WebPolicy.lean"
 python3 -B "$verify/check.py" "$witness"
+
+# Check arithmetic on public, fixed restore fixtures in the same node snapshot.
+restore="$work/restore"
+verify=proofs/verification/restore
+python3 -B "$verify/project.py" "$node" "$restore"
+python3 -B "$verify/check.py" "$restore"
