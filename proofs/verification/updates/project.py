@@ -9,10 +9,10 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PUBLISHERS = {
-    ".github/hosting/check-site.mjs": "c7e275298478820843d0906463288ca4f16b0eb427c148b12c5f99d0dd8868fc",
+    ".github/hosting/check-site.mjs": "fe70dfdeac495f6c67b4da8fb052525d4eb91fd54a670372c0f857ebb0cce083",
     ".github/hosting/check-live.mjs": "c6232ccfba6fe840c1528c7f11eef4829e01b673e7381cb9b84d46d58cfa87bf",
-    ".github/workflows/deploy-wallet.yml": "31517636fc9839f586d1e59339411aaa26aec5131e38e750cb31e5f45f8c9207",
-    ".github/workflows/deploy-webapp.yml": "554b1994b529fc03a95971277aa11d9cc31d752210c8992691d8283d5fbc3569",
+    ".github/workflows/deploy-wallet.yml": "37d2c975d6f9c62e4686fc7a57b0cfc7b9392f399bcbbd25328d8b037c11c9b9",
+    ".github/workflows/deploy-webapp.yml": "2f4397aa27916c61fa073e31f2f08a2401babaeb9042d5b4d0f2e2df9b9177e6",
 }
 PINS = {
     "install/approval_test.go": "e1d40eb93585ff4c87e11d364b181fb9e6678d45a9ca9c0a1bef9af33990d6d1",

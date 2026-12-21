@@ -187,7 +187,7 @@ jobs:
             --source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners \
             --bundle "${bundles[0]}" --format json > "$RUNNER_TEMP/report.json"
           node .github/hosting/check-site.mjs verified wallet candidate "$RUNNER_TEMP/report.json" > "$RUNNER_TEMP/site.json"
-          jq -er '"files=" + .subjects[.manifest] + "." + .subjects["config.json"]' "$RUNNER_TEMP/site.json" >> "$GITHUB_OUTPUT"
+          jq -er '"files=" + (.handoff | select(type == "string"))' "$RUNNER_TEMP/site.json" >> "$GITHUB_OUTPUT"
 
   deploy:
     if: github.ref == 'refs/heads/main'
