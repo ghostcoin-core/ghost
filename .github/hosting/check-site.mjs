@@ -131,15 +131,22 @@ export function checkRun(candidate, verified, env) {
     "attestation must cover both the manifest and the serving configuration");
 }
 
+function handoff(candidate, env) {
+  const { GITHUB_RUN_ID: run, GITHUB_RUN_ATTEMPT: attempt } = env;
+  requireCheck(/^[1-9][0-9]*$/.test(run) && /^[1-9][0-9]*$/.test(attempt), "invalid deployment attempt");
+  return [run, attempt, candidate.subjects[candidate.manifest], candidate.subjects["config.json"]].join(".");
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [, , action, site, path, report] = process.argv;
   const candidate = inspect(site, resolve(path));
   if (action === "verified" && process.argv.length === 6) {
     checkRun(candidate, JSON.parse(readFileSync(report, "utf8")), process.env);
+    candidate.handoff = handoff(candidate, process.env);
   } else if (action === "publish" && process.argv.length === 5) {
     checkPolicy(candidate, process.env.STATIC_SITE_SHA256);
-    const actual = [candidate.subjects[candidate.manifest], candidate.subjects["config.json"]].join(".");
-    requireCheck(actual === process.env.VERIFIED_FILES, "site changed since verification");
+    const actual = handoff(candidate, process.env);
+    requireCheck(actual === process.env.VERIFIED_FILES, "deployment attempt or site changed since verification");
   } else {
     requireCheck(action === "inspect" && process.argv.length === 5, "expected inspect, verified or publish");
   }

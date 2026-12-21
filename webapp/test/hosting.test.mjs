@@ -184,6 +184,7 @@ test("both publishers isolate credentials and deploy the same immutable build th
     assert.ok(verify.includes('--source-ref refs/heads/main --source-digest "$GITHUB_SHA" --deny-self-hosted-runners'));
     assert.match(verify, /--bundle .*--format json/);
     assert.ok(verify.includes("check-site.mjs verified " + id + " candidate"));
+    assert.ok(verify.includes('"files=" + (.handoff |'));
     assert.match(deploy, /STATIC_SITE_SHA256: .*vars\.STATIC_SITE_SHA256/);
     assert.match(deploy, /VERIFIED_FILES: .*needs\.verify\.outputs\.files/);
     const [before, after] = deploy.split("npm ci --prefix");

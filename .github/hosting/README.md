@@ -60,7 +60,7 @@ A separate job attests the full manifest and configuration together.
 Another job verifies the signed bundle for this attempt against the
 hosted runner, workflow, branch and commit. Re-run **all** jobs to get a
 fresh statement for a new attempt. The production job rechecks the
-fetched artifact against both verified digests and the environment pin
+run and attempt, both verified file digests and the environment pin
 before and after installing the locked publisher. It publishes only the
 current head of the protected branch. The post-deploy check fetches the
 root and every file over HTTPS, checks response headers and bytes, and

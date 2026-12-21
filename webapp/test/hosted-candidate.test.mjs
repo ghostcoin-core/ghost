@@ -50,12 +50,17 @@ test("a changing public checkpoint still requires an exact manifest and verified
   const run = (candidate, env = {}) => spawnSync(process.execPath, [cli, "publish", web, changed], {
     env: {
       STATIC_SITE_SHA256: candidate.policy,
-      VERIFIED_FILES: [candidate.subjects.SHA256SUMS, candidate.subjects["config.json"]].join("."),
+      GITHUB_RUN_ID: "123", GITHUB_RUN_ATTEMPT: "2",
+      VERIFIED_FILES: ["123", "2", candidate.subjects.SHA256SUMS, candidate.subjects["config.json"]].join("."),
       ...env,
     },
   });
   assert.equal(run(second).status, 0);
   assert.notEqual(run(first).status, 0);
+  // Retrying only the deploy job can carry the old verified outputs.
+  for (const override of [{ GITHUB_RUN_ID: "456" }, { GITHUB_RUN_ATTEMPT: "3" }, { GITHUB_RUN_ATTEMPT: "" }]) {
+    assert.notEqual(run(second, override).status, 0);
+  }
   for (const name of ["STATIC_SITE_SHA256", "VERIFIED_FILES"]) assert.notEqual(run(second, { [name]: "" }).status, 0);
   for (const pin of [{}, { ...basePin, extra: 1 }, { ...basePin, chainId: "0" },
     { ...basePin, totalWork: "9".repeat(79) }, { ...basePin, keyBlocks: [] }]) {
