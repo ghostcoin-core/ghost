@@ -1,0 +1,54 @@
+// Reconstruct the approved bytes from the local release guide, without
+// trusting data or code from the public web servers.
+import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+import { approvedVersion, guide } from "./build.mjs";
+
+export const origins = ["https://get.specter.cash", "https://get.ghostcoin.com"];
+
+export async function verifyGuide(tag, request = fetch) {
+  if (tag !== await approvedVersion()) throw new Error("release differs from the reviewed version");
+  const files = await guide(tag);
+  const config = JSON.parse(await readFile(new URL("./vercel/config.json", import.meta.url)));
+  const checks = [...files.keys()].map(name => [name, name, "Mozilla/5.0"]);
+  checks.push(["", "index.html", "Mozilla/5.0"], ["", "install.sh", "curl/8.0"],
+    ["", "install.sh", "Wget/1.22"], ["", "install.sh", "PowerShell/7.4"]);
+  for (const base of origins) {
+    for (const [path, name, agent] of checks) {
+      const res = await request(base + "/" + path, {
+        headers: { "User-Agent": agent }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12000),
+      });
+      if (res.status !== 200) throw new Error("unexpected status for " + name);
+      for (const [header, value] of Object.entries(config.routes[0].headers)) {
+        if (res.headers.get(header) !== value) throw new Error("unexpected " + header + " for " + name);
+      }
+      const retired = ["install.sh", "win", "cmd"].includes(name);
+      if ((path === "" || retired) && res.headers.get("cache-control") !== "no-store") {
+        throw new Error("unexpected caching of " + name);
+      }
+      if (retired && !/^text\/plain(?:;|$)/i.test(res.headers.get("content-type"))) {
+        throw new Error("unexpected response type for " + name);
+      }
+      const expected = files.get(name);
+      let at = 0;
+      for await (const chunk of res.body) {
+        if (!expected.subarray(at, at + chunk.length).equals(chunk)) throw new Error("different bytes for " + name);
+        at += chunk.length;
+      }
+      if (at !== expected.length) throw new Error("incomplete " + name);
+    }
+  }
+  return origins.length * checks.length;
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const [, , action, tag] = process.argv;
+  if (action === "manifest" && !tag) {
+    const files = await guide(await approvedVersion());
+    process.stdout.write(files.get("GUIDE.json"));
+  } else if (action === "live" && tag) {
+    console.log("Verified", await verifyGuide(tag), "responses from both production origins");
+  } else {
+    throw new Error("expected manifest or live VERSION");
+  }
+}

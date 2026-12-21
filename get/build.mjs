@@ -1,61 +1,37 @@
-// Builds get.specter.cash into get/dist: the Run a node page and the three
-// install scripts, taken from the latest signed release of
-// ghostcoin-core/ghost-node and checked against get/release-key.pub.
-//
-//   dist/install.sh  the Mac and Linux script (curl -fsSL https://get.specter.cash | sh)
-//   dist/win         the PowerShell script (irm https://get.specter.cash/win | iex)
-//   dist/cmd         the CMD script
-//   dist/favicon.svg the pixel-ghost logo's small cut, copied from get/favicon.svg
-//   dist/fonts/      the self-hosted fonts, copied from get/fonts
-//
-// The release comes from GET_RELEASE_DIR (a local folder) or, when that is
-// unset, from the release's latest/download URLs; never from a branch. Each
-// script X has X.sig beside it: the raw 64-byte ed25519 signature of X's
-// bytes, the way the release signs its archives.
-//
-// Fail closed: install.sh missing, unsigned or failing its check stops the
-// build and leaves no dist. install.ps1 or install.cmd missing (or without a
-// signature) is served as a stub that says the installer is not published
-// yet and fails; a bad signature on any script stops the build.
-//
-// Usage: node get/build.mjs [out]   (out defaults to get/dist)
+// An approved static guide and refusal messages for retired script paths.
+// Read signed release assets as data only. Only the validated version label
+// reaches the site, inside a comment. No release code is published here.
 
-import { createPublicKey, verify } from "node:crypto";
-import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createHash, createPublicKey, verify } from "node:crypto";
+import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-
 export const RELEASE_URL = "https://github.com/ghostcoin-core/ghost-node/releases/latest/download";
+const directory = RELEASE_URL.replace("latest/download", "download/");
+const version = /^v(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})\.(?:0|[1-9]\d{0,2})$/;
 
-// Served when install.ps1 is not in the release. It downloads and runs
-// nothing. It throws rather than calling exit, which would close the
-// PowerShell window `irm | iex` runs in; the throw still fails the command.
-export const WIN_STUB = `Write-Host 'The Ghost installer for Windows is not published yet. See https://get.specter.cash'
-throw 'The Ghost installer for Windows is not published yet.'
-`;
+function validTag(tag) {
+  return typeof tag === "string" && version.test(tag) && tag !== "v0.0.0";
+}
 
-// Served when install.cmd is not in the release. It downloads and runs nothing.
-export const CMD_STUB =
-  "@echo off\r\n" +
-  "echo The Ghost installer for Windows is not published yet. See https://get.specter.cash\r\n" +
-  "exit /b 1\r\n";
+// Even a correctly signed online release cannot enable direct execution.
+// The shell response is also readable by the existing release-tag check.
+export function refusal(tag) {
+  if (!validTag(tag)) throw new Error("invalid release version");
+  return "# " + directory + tag + "/install.sh\n" +
+    "printf '%s\\n' 'Direct installation is disabled. Open https://get.specter.cash in a browser for verification instructions.' >&2\n" +
+    "exit 1\n";
+}
 
-// Each script of the release, the path the site serves it at, and the word
-// for it in the page's data-ready.
-export const SCRIPTS = [
-  { name: "install.sh", serve: "install.sh", ready: "sh", stub: null },
-  { name: "install.ps1", serve: "win", ready: "win", stub: WIN_STUB },
-  { name: "install.cmd", serve: "cmd", ready: "cmd", stub: CMD_STUB },
+export const WIN_STUB = "throw 'Direct installation is disabled. Windows installation is unavailable.'\r\n";
+export const CMD_STUB = "@echo off\r\necho Direct installation is disabled. Windows installation is unavailable.\r\nexit /b 1\r\n";
+export const PAGE_FILES = [
+  "index.html", "style.css", "favicon.svg", "fonts/LICENSE.txt",
+  "fonts/ibm-plex-mono-latin-400-normal.woff2", "fonts/instrument-sans-latin-400-normal.woff2",
+  "fonts/instrument-sans-latin-600-normal.woff2",
 ];
-
-// The page's own files, copied as they are; index.html also gets data-ready.
-export const PAGE_FILES = ["index.html", "style.css", "favicon.svg", "src/page.mjs"];
-// The self-hosted fonts and their licence, every file of fonts/ copied
-// byte for byte.
-export const FONT_DIR = "fonts";
-const READY_PLACEHOLDER = 'data-ready="sh"';
 
 // A release read from a local folder. A file that is not there is null.
 export function releaseFromDir(dir) {
@@ -103,96 +79,97 @@ export function signedBy(key, data, sig) {
   return verify(null, data, key, sig);
 }
 
-// Validates GET_RELEASE_URL when set: must be HTTPS on github.com pointing
-// at a release download path (exact tag or latest), never a branch or raw host.
 export function releaseUrlForEnv(raw) {
   if (!raw) return RELEASE_URL;
-  const trimmed = raw.replace(/\/+$/, "");
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    throw new Error(`invalid release URL: ${raw}`);
-  }
-  if (parsed.protocol !== "https:") throw new Error(`the release URL must be https: ${raw}`);
-  if (parsed.hostname !== "github.com") throw new Error(`the release URL host must be github.com: ${raw}`);
-  const parts = parsed.pathname.split("/").filter(Boolean);
-  const isTagged = parts.length === 5 && parts[2] === "releases" && parts[3] === "download" && !parts.includes("..");
-  const isLatest = parts.length === 4 && parts[2] === "releases" && parts[3] === "latest";
-  const isLatestDownload = parts.length === 5 && parts[2] === "releases" && parts[3] === "latest" && parts[4] === "download";
-  if (!(isTagged || isLatest || isLatestDownload)) {
-    throw new Error(`the release URL must be a GitHub release download URL: ${raw}`);
-  }
-  return trimmed;
+  const url = raw.replace(/\/+$/, "");
+  if (url === RELEASE_URL || (url.startsWith(directory) && validTag(url.slice(directory.length)))) return url;
+  throw new Error("expected the node release URL or an exact numbered version");
 }
 
-// Ensures a passive static file path under `root` is a regular file (never a
-// symlink) before reading it into the build output.
-async function readRegularFile(root, relPath, encoding) {
-  const full = join(root, relPath);
-  const st = await lstat(full);
-  if (st.isSymbolicLink() || !st.isFile()) {
-    throw new Error(`refusing non-regular file in page directory: ${relPath}`);
+// Read only a fixed set of paths. No file in the incoming checkout can
+// modify the locally approved guide or add a route, even with a valid tag.
+async function regular(root, file) {
+  const path = join(root, file);
+  const stat = await lstat(path);
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1024 * 1024) {
+    throw new Error("refusing non-regular file or excessive size for " + file);
   }
-  return readFile(full, encoding);
+  return readFile(path);
 }
 
-// Reads and checks every script, then writes the site. Nothing is written
-// until every script has passed; on any failure out is removed.
-export async function build({ release, publicKey, out, pageDir = here, log = () => {} }) {
-  const staging = `${out}.partial`;
+export async function approvedVersion() {
+  const raw = (await regular(here, "guide-version")).toString("utf8");
+  const tag = raw.trim();
+  if (!validTag(tag) || raw !== tag + "\n") throw new Error("invalid approved guide version");
+  return tag;
+}
+
+export async function guide(tag, pageDir = here) {
+  const files = new Map();
+  for (const base of new Set([here, pageDir])) {
+    for (const part of [base, join(base, "fonts")]) {
+      if (!(await lstat(part)).isDirectory()) throw new Error("refusing linked page directory");
+    }
+  }
+  for (const file of PAGE_FILES) {
+    const approved = await regular(here, file);
+    if (pageDir !== here && !approved.equals(await regular(pageDir, file))) {
+      throw new Error("page differs from the locally approved copy of " + file);
+    }
+    files.set(file, approved);
+  }
+  files.set("install.sh", Buffer.from(refusal(tag)));
+  files.set("win", Buffer.from(WIN_STUB));
+  files.set("cmd", Buffer.from(CMD_STUB));
+  const hash = data => createHash("sha256").update(data).digest("hex");
+  const inventory = {
+    release: tag,
+    config: hash(await regular(here, "vercel/config.json")),
+    files: Object.fromEntries([...files.keys()].sort().map(name => [name, hash(files.get(name))])),
+  };
+  files.set("GUIDE.json", Buffer.from(JSON.stringify(inventory, null, 2) + "\n"));
+  return files;
+}
+
+// Take the version only from the authenticated release URL assignment.
+// Do not interpret shell or allow any other text from the script through.
+function signedVersion(data) {
+  const prefix = "release_url=${GHOST_RELEASE_URL:-" + directory;
+  const matches = Buffer.from(data).toString("utf8").split("\n").filter(line => line.startsWith("release_url="));
+  const [line] = matches;
+  if (matches.length !== 1 || !line.startsWith(prefix) || !line.endsWith("}")) throw new Error("missing exact release URL");
+  const tag = line.slice(prefix.length, -1);
+  if (!validTag(tag)) throw new Error("invalid release version");
+  return tag;
+}
+
+export async function build({ release, publicKey, out, pageDir = here, expectedTag, log = () => {} }) {
+  const staging = out + ".partial";
   try {
     const key = typeof publicKey === "string" ? loadPublicKey(publicKey) : publicKey;
-    const served = [];
-    for (const script of SCRIPTS) {
-      const data = await release.get(script.name);
-      const sig = await release.get(`${script.name}.sig`);
+    const checked = [];
+    let tag;
+    for (const name of ["install.sh", "install.ps1", "install.cmd"]) {
+      const data = await release.get(name);
+      const sig = await release.get(name + ".sig");
       if (data && sig) {
-        if (!signedBy(key, data, sig)) {
-          throw new Error(`${script.name}: the signature does not verify against the release key`);
-        }
-        log(`${script.name}: signature verified, served at /${script.serve === "install.sh" ? "" : script.serve}`);
-        served.push({ ...script, bytes: data, published: true });
-      } else if (script.stub === null) {
-        throw new Error(`${script.name}: ${data ? "no signature" : "not"} in the release at ${release.where}`);
-      } else {
-        log(`${script.name}: ${data ? "no signature" : "not"} in the release, /${script.serve} serves the not-published stub`);
-        served.push({ ...script, bytes: new TextEncoder().encode(script.stub), published: false });
+        if (!signedBy(key, data, sig)) throw new Error(name + ": the signature does not verify against the release key");
+        if (name === "install.sh") tag = signedVersion(data);
+        checked.push(name);
+      } else if (name === "install.sh") {
+        throw new Error(name + ": " + (data ? "no signature" : "not") + " in the release");
       }
     }
-
-    const ready = served.filter((s) => s.published).map((s) => s.ready);
+    if (release.where.startsWith(directory) && release.where !== directory + tag) throw new Error("version does not match requested release");
+    if (expectedTag !== undefined && tag !== expectedTag) throw new Error("release lacks a reviewed guide");
+    const files = await guide(tag, pageDir);
     await rm(staging, { recursive: true, force: true });
-    await mkdir(join(staging, "src"), { recursive: true });
-    const srcStat = await lstat(join(pageDir, "src"));
-    if (srcStat.isSymbolicLink() || !srcStat.isDirectory()) {
-      throw new Error("refusing non-directory src in page directory");
-    }
-    for (const file of PAGE_FILES) {
-      let text = await readRegularFile(pageDir, file, "utf8");
-      if (file === "index.html") {
-        if (text.split(READY_PLACEHOLDER).length !== 2) {
-          throw new Error(`index.html must carry ${READY_PLACEHOLDER} exactly once`);
-        }
-        text = text.replace(READY_PLACEHOLDER, `data-ready="${ready.join(" ")}"`);
-      }
-      await writeFile(join(staging, file), text);
-    }
-    const fontRoot = join(pageDir, FONT_DIR);
-    const fontStat = await lstat(fontRoot);
-    if (fontStat.isSymbolicLink() || !fontStat.isDirectory()) {
-      throw new Error(`refusing non-directory ${FONT_DIR} in page directory`);
-    }
-    await mkdir(join(staging, FONT_DIR));
-    for (const entry of await readdir(fontRoot, { withFileTypes: true })) {
-      if (entry.isSymbolicLink() || !entry.isFile()) continue;
-      await writeFile(join(staging, FONT_DIR, entry.name), await readRegularFile(fontRoot, entry.name));
-    }
-    for (const s of served) await writeFile(join(staging, s.serve), s.bytes);
-
+    await mkdir(join(staging, "fonts"), { recursive: true });
+    for (const [name, data] of files) await writeFile(join(staging, name), data);
     await rm(out, { recursive: true, force: true });
     await rename(staging, out);
-    return { ready };
+    log("Checked release " + tag + " and the locally approved guide");
+    return { tag, checked };
   } catch (err) {
     await rm(staging, { recursive: true, force: true });
     await rm(out, { recursive: true, force: true });
@@ -208,8 +185,8 @@ async function main() {
   try {
     const release = dir ? releaseFromDir(resolve(dir)) : releaseFromUrl(releaseUrlForEnv(process.env.GET_RELEASE_URL));
     const publicKey = await readFile(keyFile, "utf8");
-    const { ready } = await build({ release, publicKey, out, pageDir, log: (line) => console.log(line) });
-    console.log(`built ${out} (published: ${ready.join(" ")})`);
+    await build({ release, publicKey, out, pageDir, expectedTag: await approvedVersion(), log: (line) => console.log(line) });
+    console.log("built verification guide", out);
   } catch (err) {
     await rm(out, { recursive: true, force: true });
     console.error(`get build failed: ${err.message}`);

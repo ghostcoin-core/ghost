@@ -388,15 +388,12 @@ base client and this build pins no chain id to compare with.
 - **Not found.** An HTTP error, a JSON-RPC error, an answer without
   `ghost`, a network or CORS failure, or no answer in time. The page tries
   the public test nodes (below), and Network shows
-  the Run a node block: one sentence, the install line for the visitor's
-  system in a `code` element with one Copy button, and a link to
-  `https://get.specter.cash` (`rel="noopener noreferrer"`). The system is
-  read from the user agent: Windows, macOS (a Mac, not an iPhone or iPad),
-  otherwise Linux. The lines are fixed text:
-  - macOS and Linux: `curl -fsSL https://get.specter.cash/install.sh | bash`
-  - Windows: no install command is shown because Windows node binaries are not
-    published; the block shows a short note and the link to
-    `https://get.specter.cash`.
+  the Run a node block. It links to the verification guide at
+  `https://get.specter.cash` with `rel="noopener noreferrer"`.
+  On macOS and Linux it shows only a local check that requires an
+  authenticated checker, the public key pair and the independently
+  verified build number and digest. The check downloads and runs
+  nothing from the site. Windows has no command.
 
 A failed look shows nothing else: no error line, no message on the console
 from the page, no retry, no polling and no reconnect button; the page looks

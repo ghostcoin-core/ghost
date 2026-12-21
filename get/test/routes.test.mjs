@@ -1,16 +1,13 @@
-// get/vercel/config.json, read as text: curl, Wget and PowerShell at / get
-// the sh script, everyone else gets the page, /win and /cmd serve their
-// scripts whatever the user agent, and scripts are plain text that is
-// neither sniffed nor cached. The routes are walked the way the Build
-// Output API applies them, over a dist built from a signed fixture release.
+// Old command paths return a refusal for every user agent. The guide
+// never serves release code, even for signed test fixtures.
 
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { extname, join } from "node:path";
 import { after, before, test } from "node:test";
 
-import { build, releaseFromDir, WIN_STUB } from "../build.mjs";
-import { FIXTURES, keyPair, makeRelease } from "./support/release.mjs";
+import { build, releaseFromDir, refusal, WIN_STUB, CMD_STUB } from "../build.mjs";
+import { keyPair, makeRelease } from "./support/release.mjs";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const configText = read("../vercel/config.json");
@@ -91,10 +88,10 @@ test("config.json is a version 3 Build Output config whose first route sets head
 });
 
 for (const name of ["curl", "wget", "wget2", "powershell", "windowsPowershell"]) {
-  test(`${name} at / gets the signed install.sh as plain text`, () => {
+  test(`${name} at / gets only the refusal as plain text`, () => {
     const res = serve(full.out, "/", AGENTS[name]);
     assert.equal(res.file, "install.sh");
-    assertScript(res, FIXTURES["install.sh"]);
+    assertScript(res, refusal("v1.2.3"));
   });
 }
 
@@ -109,17 +106,17 @@ for (const name of ["chrome", "firefox", "edge", "none"]) {
   });
 }
 
-test("/win and /cmd serve the signed scripts whatever the user agent", () => {
+test("/win and /cmd refuse installation whatever the user agent", () => {
   for (const ua of Object.values(AGENTS)) {
-    assertScript(serve(full.out, "/win", ua), FIXTURES["install.ps1"]);
-    assertScript(serve(full.out, "/cmd", ua), FIXTURES["install.cmd"]);
-    assertScript(serve(full.out, "/install.sh", ua), FIXTURES["install.sh"]);
+    assertScript(serve(full.out, "/win", ua), WIN_STUB);
+    assertScript(serve(full.out, "/cmd", ua), CMD_STUB);
+    assertScript(serve(full.out, "/install.sh", ua), refusal("v1.2.3"));
   }
 });
 
 test("without the Windows scripts in the release, /win serves the stub as plain text", () => {
   assertScript(serve(shOnly.out, "/win", AGENTS.powershell), WIN_STUB);
-  assert.match(serve(shOnly.out, "/", AGENTS.chrome).body, /data-ready="sh"/);
+  assert.match(serve(shOnly.out, "/", AGENTS.chrome).body, /independently approved release/);
 });
 
 test("the page is served with a strict Content-Security-Policy: the page's own plus frame-ancestors 'none'", () => {
@@ -129,7 +126,8 @@ test("the page is served with a strict Content-Security-Policy: the page's own p
   assert.equal(csp, `${meta}; frame-ancestors 'none'`);
   const directives = csp.split(";").map((d) => d.trim());
   assert.equal(directives[0], "default-src 'none'");
-  assert.ok(directives.includes("script-src 'self'"));
+  assert.ok(directives.includes("script-src 'none'"));
+  assert.ok(directives.includes("connect-src 'none'"));
   assert.doesNotMatch(csp, /unsafe-|\*|data:|http:/);
   assert.equal(res.headers["x-content-type-options"], "nosniff");
   assert.equal(res.headers["referrer-policy"], "no-referrer");

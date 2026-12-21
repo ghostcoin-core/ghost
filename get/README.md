@@ -1,99 +1,71 @@
-# get.specter.cash
+# Node installation guide
 
-The one-line Ghost node install and its Run a node page. A static site in
-the Vercel Build Output layout, like `webapp/`: plain ES modules, no
-framework and no dependencies.
+The installer site serves a static verification guide at both
+`get.specter.cash` and `get.ghostcoin.com`. It has no scripts, clipboard
+buttons, forms or wallet access. Browsers see the guide. Requests to the
+old command endpoints receive plain-text refusals that cannot install
+anything. The site never serves code from a signed node release.
 
-| URL | Serves |
-| --- | --- |
-| `/` from curl, Wget or PowerShell | `install.sh`, the Mac and Linux script |
-| `/` from anything else | the Run a node page |
-| `/win` | the PowerShell script, `install.ps1` |
-| `/cmd` | the CMD script, `install.cmd` |
+## First installation
 
-The lines the page shows:
+Version 0.2.0 lacks the separate approvals. Wait for a co-signed release.
+See the [node release guide](https://github.com/ghostcoin-core/ghost-node/blob/main/docs/emergency-release.md).
+First authenticate a local checker, both public approval keys, a build
+number and the complete installer digest through an independent channel.
+Use a fresh private directory. The checker verifies the release signature
+and both offline approvals over the same saved installer. Stop on failure.
+Only use the exact local output from a successful check. An attestation
+for the guide does not authorize the installer. Windows remains unavailable.
 
-```text
-curl -fsSL https://get.specter.cash | sh
-irm https://get.specter.cash/win | iex
-curl -fsSL https://get.specter.cash/cmd -o ghost-install.cmd && ghost-install.cmd && del ghost-install.cmd
+## Verify the guide
+
+Use an independently reviewed, protected source revision. Run these
+commands from the repository root in Bash. The manifest binds the complete
+file inventory, including the refusal messages, and the hosting configuration.
+The live check compares both domains to locally reconstructed bytes and
+headers, including the different responses at the root URL.
+
+```bash
+set -euo pipefail
+work=$(mktemp -d)
+node get/check-guide.mjs manifest > "$work/GUIDE.json"
+gh attestation verify "$work/GUIDE.json" --repo ghostcoin-core/ghost \
+  --signer-workflow ghostcoin-core/ghost/.github/workflows/ci.yml \
+  --source-ref refs/heads/main --source-digest "$(git rev-parse HEAD)" \
+  --deny-self-hosted-runners
+node get/check-guide.mjs live "$(cat get/guide-version)"
 ```
 
-The page finds the visitor's system from the user agent (Windows, macOS,
-otherwise Linux), shows that system's line with one copy button, and lists
-the other systems below it.
+The signed statement identifies a build. A different account must
+independently control the publishing service and approved files for
+organizational separation. Test fixtures do not establish that separation.
 
-A notice near the top says this is the Ghost public test network: its coins
-are test coins with no value, and the network may be reset, in which case
-nodes move to the new chain on their own. Under the install line, for people
-who use the Ghost web app, the same install mines straight to their Ghost
-wallet with `GHOST_MINE_TO` set to the wallet's address:
+## Publishing
 
-```text
-curl -fsSL https://get.specter.cash | GHOST_MINE_TO=0xYOUR_WALLET_ADDRESS sh
-$env:GHOST_MINE_TO='0xYOUR_WALLET_ADDRESS'; irm https://get.specter.cash/win | iex
-```
+The trusted publisher runs outside the incoming checkout. Install a
+reviewed copy of `get/` in the service directory. Put the two reviewed
+package files from `.github/hosting` in its `publisher/` subdirectory.
+Use `npm ci --prefix publisher --ignore-scripts --no-audit --no-fund` in
+that directory. Restrict write access to the service files, package lock
+and project credentials. Keep the service token scoped to the guide
+project. Never refresh the trusted copy from an unattended clone.
 
-## Look
+The [publisher](scripts/redeploy.sh) expects the latest version to
+match the reviewed `guide-version`. Updating that file is a separate
+review decision. It verifies the release's online signature on the
+installer and checks the exact embedded version, then discards the code.
+Optional Windows assets cannot enable an installer. A bad signature
+stops the build. The site uses only an explicit list of assets identical
+to the local approved files and the local route configuration. The
+publisher checks the manifest attestation against the exact protected
+revision before uploading. A failed live check prevents a success receipt.
 
-One light theme, matching the web app and brand: the palette is the set of
-tokens in `style.css`'s `:root` (white page, `#6B4CFF` violet accent, the
-install line in a dark `#0E0D1A` box), and every text color meets WCAG AA
-on its background. The logo is the pixel ghost: inline in `index.html` the
-full logo (outlined cells on a lavender body, the eyes left empty), and as
-`favicon.svg` its small cut for 16 to 32 px (the body alone in violet).
+Use `scripts/redeploy.sh --check` from the installed guide directory to
+check both origins and the publication receipt without deploying.
+Run `node --test get/test/*.test.mjs` from the repository root for local
+fixtures. The tests use temporary signing keys, simulated requests and
+no running node.
 
-The fonts are self-hosted from `fonts/`: the latin-subset woff2 files of
-the `@fontsource/instrument-sans` (400, 600) and `@fontsource/ibm-plex-mono`
-(400) packages, unmodified, under the SIL Open Font License
-(`fonts/LICENSE.txt`). `test/brand.test.mjs` checks the palette, the
-contrast, the logo's geometry and the fonts.
-
-## Build
-
-```sh
-node get/build.mjs
-```
-
-`build.mjs` takes the scripts from the latest release of
-`ghostcoin-core/ghost-node` (its `releases/latest/download` URLs), or from
-the folder `GET_RELEASE_DIR` names, and never from a branch. Each script
-comes with a `.sig` file, the raw 64-byte ed25519 signature of its bytes,
-checked against `release-key.pub`, a copy of ghost-node's
-`install/release-key.pub`.
-
-It fails closed:
-
-- `install.sh` missing, unsigned or failing its check: the build exits
-  non-zero and leaves no `get/dist`.
-- `install.ps1` or `install.cmd` missing, or without a signature: the build
-  succeeds, `/win` or `/cmd` serves a stub that only says the Windows
-  installer is not published yet and fails, and the page shows that system
-  as coming soon with no copy button.
-- A bad signature on any script: the build fails.
-
-## Deploy
-
-`get/dist` is the site's static folder and `get/vercel/config.json` its
-routes and headers:
-
-```sh
-cp -R get/dist/. .vercel/output/static/
-cp get/vercel/config.json .vercel/output/config.json
-vercel deploy --prebuilt --prod
-```
-
-Scripts are served as `text/plain; charset=utf-8` with
-`X-Content-Type-Options: nosniff` and `Cache-Control: no-store`. The page
-carries a strict Content-Security-Policy and has no inline script; it loads
-only its own script, stylesheet, favicon and fonts.
-
-## Test
-
-```sh
-node --test get/test/
-```
-
-The tests build from a temporary release folder of fixture scripts signed
-with a key pair made in the test, and read `vercel/config.json` as text.
-Nothing touches the network.
+The fonts are self-hosted, unmodified latin-subset files from Instrument
+Sans and IBM Plex Mono, distributed under the
+[SIL Open Font License](fonts/LICENSE.txt).
