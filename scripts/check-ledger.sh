@@ -233,6 +233,9 @@ python3 -B "$verify/project.py" > "$range/RangeTags.lean"
 cmp "$verify/RangeTags.lean" "$range/RangeTags.lean"
 python3 -B "$verify/check.py" "$range"
 
+# Compare both Go encoders with the frames consumed by the opening check.
+python3 -B proofs/verification/rootwire/project.py "$node" "$work/root-frames"
+
 # Compare wallet authorization and single submission with the browser path.
 consent="$work/consent"
 verify=proofs/verification/consent

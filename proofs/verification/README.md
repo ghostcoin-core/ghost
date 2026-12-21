@@ -232,6 +232,9 @@ hash security, proof-system soundness or knowledge of a real secret.
 
 ## Which statement the verifier received
 
+The [root input proof](rootwire/README.md) covers the two aggregate
+paths, from the node's ordered inputs to the proof library's decoder.
+
 `FrameBinding.lean` connects the node's ordinary argument bytes to the
 message used for the proof's final binding digest. The `--openings`
 check above runs this proof with the other statement checks.
