@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Reproduce the slot ledger proof and its node observations in isolation.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "$(lean --version)" in
+  "Lean (version 4.24.0,"*) ;;
+  *) echo "This check uses Lean 4.24.0." >&2; exit 1 ;;
+esac
+pin=$(<webapp/test/e2e/NODE_COMMIT)
+[[ "$pin" =~ ^[0-9a-f]{40}$ ]]
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+work=$(cd "$work" && pwd -P)
+node="$work/node"
+mkdir "$node"
+if (( $# == 0 )); then
+    repo="$work/src.git"
+    git init --quiet --bare "$repo"
+    git -C "$repo" fetch --quiet --no-tags --depth=1 https://github.com/ghostcoin-core/ghost-node.git "$pin"
+    test "$(git -C "$repo" rev-parse FETCH_HEAD)" = "$pin"
+elif (( $# == 1 )); then
+    repo=$1
+else
+    echo "usage: $0 [local-node-repository]" >&2
+    exit 2
+fi
+git -C "$repo" archive "$pin" | tar xf - -C "$node"
+verify=proofs/verification/policy
+export GOTOOLCHAIN=local
+GO111MODULE=off go run "$verify/project.go" "$node" > "$work/Projected.lean"
+cmp "$verify/Projected.lean" "$work/Projected.lean"
+python3 - "$node" "$PWD/proofs/verification/policy" > "$work/overlay.json" <<'PY'
+from pathlib import Path
+import json,sys
+src=Path(sys.argv[2])/"record_test.go"
+dst=Path(sys.argv[1])/"core/ghostpriv/escrow_ledger_record_test.go"
+if dst.exists():
+    raise SystemExit("ledger overlay already present")
+print(json.dumps({"Replace":{str(dst):str(src)}}))
+PY
+(
+    cd "$node"
+    GHOST_LEDGER_RECORD="$work/Recorded.lean" go test -mod=readonly -count=1 -overlay "$work/overlay.json" \
+        -v -run '^TestRecordedLedger$' ./core/ghostpriv
+) | tee "$work/ledger.log"
+grep -Fq -- '--- PASS: TestRecordedLedger (' "$work/ledger.log"
+cmp "$verify/Recorded.lean" "$work/Recorded.lean"
+python3 -B "$verify/check.py" "$work"
