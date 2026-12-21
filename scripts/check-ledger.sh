@@ -174,3 +174,11 @@ cp "$clock"/*.olean "$best/"
 python3 -B "$verify/project.py" > "$best/Replacements.lean"
 cmp "$verify/Replacements.lean" "$best/Replacements.lean"
 python3 -B "$verify/check.py" "$best"
+
+# Project the header tags and width and check the peak stack and paths.
+range="$work/range"
+verify=proofs/verification/range
+mkdir "$range"
+python3 -B "$verify/project.py" > "$range/RangeTags.lean"
+cmp "$verify/RangeTags.lean" "$range/RangeTags.lean"
+python3 -B "$verify/check.py" "$range"
