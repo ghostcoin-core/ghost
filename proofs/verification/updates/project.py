@@ -9,13 +9,20 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "install/install.sh": "5163aa00861ba75dc5d230424f7aabe65ded26fce2c51e9f13864c989cd7af8f",
-    "install/internal/approval/approval.go": "61c888174cf678c32ddda691f1790926f1469be2d9f4aa13e6f2cb4ffd878d3e",
-    "install/verify/approval.go": "362b773a3dee59df29f8b6d1ee41515aaeeab583e3f1c1df449e3747429985b0",
-    "install/verify/main.go": "afe7dc9894687453fdbd264d656ae29cf2c09148f425e63d6f0b5c9b0e3c6b1b",
-    "install/verify/approval_test.go": "7ac56925f330503a93d9d597cd91e732585f10ff52a2f466917ca3cbf41effe1",
-    "install/verify/lock_unix.go": "f8b4ce05574387901401365792b04666a04170ab83b43761632adca8ee6871e5",
+    "install/approval_test.go": "e1d40eb93585ff4c87e11d364b181fb9e6678d45a9ca9c0a1bef9af33990d6d1",
+    "install/check-approval.sh": "dc1189b5fe6cf16d38dc5b6869029b9912567edfbb4f8aeb0cea64444d0458de",
+    "install/check-publication.sh": "c62761aa675510b82ccf00e7c4b4f1670e007e84cb4f506fbb92f65b638fb5d5",
+    "install/checkcandidate/main.go": "bb779afb0733476751cb4287510c0f1447546fe06599af9993c46fcff2a7d414",
+    "install/install.sh": "eb3b56058c62fc22bb0c4e0ea719380ba03a944d8bc17786e91fa3e25b61216c",
+    "install/install_test.go": "b0ea3b2743d5086219e509772026d4d39d2719aca567793378d3845734370c0b",
+    "install/internal/approval/approval.go": "502c53acba88830304d5d4c33dcb232da62eefe1c372ae9903d8aa417f528ee8",
+    "install/pin-verifier-hashes.sh": "e0df7563ea6587f673ff2e47c5537a69b6e322262bb01d2c539acef3961be069",
+    "install/pin_test.go": "ad83a05ed375f8c811eea63ee8bc2333faf8dbbe523aed46d86a2c2943ca9e37",
+    "install/verify/approval.go": "a7b938dba8e7c0cc3148da3993835f7188f5bba745cfcb61cf9a36e9dd174e73",
+    "install/verify/approval_test.go": "aaab679ab04741ca81254db4b016b4d62be088467721f8ca2f3b60916f6d02d2",
     "install/verify/lock_other.go": "7cb4e51722fe74f6a1d5dcfb846186401e5f82cdc715a0f8000157b02683cfdf",
+    "install/verify/lock_unix.go": "f8b4ce05574387901401365792b04666a04170ab83b43761632adca8ee6871e5",
+    "install/verify/main.go": "5791a70c10750547cddf8777659374e2f1f6c0d63420552d998cfc01da589b1c",
 }
 CASES = [(0, 0, 0), (5, 0, 5), (7, 7, 7), (5, 7, 5), (8, 7, 7), (5, 6, 8)]
 
@@ -91,15 +98,20 @@ def project(node, work):
     expected = HERE / rows.name
     if rows.read_bytes() != expected.read_bytes():
         raise SystemExit("Numbered installer decisions changed")
-    result = subprocess.run([
-        "go", "test", "-mod=readonly", "-count=1", "-v", "-run", "^TestOfflineApproval$",
-        "./install/verify"
-    ], cwd=node, stdout=subprocess.PIPE, text=True, check=False)
-    print(result.stdout, end="", flush=True)
-    result.check_returncode()
-    if result.stdout.count("--- PASS: TestOfflineApproval (") != 1:
-        raise SystemExit("Expected one installer approval test")
-    print("Checked 240 installer decisions and the selected approval verifier.")
+    for package, tests in (
+        ("./install/verify", ("TestOfflineApproval",)),
+        ("./install", ("TestOfflinePublication", "TestPublicationReceipts")),
+    ):
+        result = subprocess.run([
+            "go", "test", "-mod=readonly", "-count=1", "-v", "-run",
+            "^(" + "|".join(tests) + ")$", package,
+        ], cwd=node, stdout=subprocess.PIPE, text=True, check=False)
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        for name in tests:
+            if result.stdout.count(f"--- PASS: {name} (") != 1:
+                raise SystemExit(f"Expected one successful {name}")
+    print("Checked 240 installer decisions, approval verification and the publication gates.")
 
 
 if __name__ == "__main__":

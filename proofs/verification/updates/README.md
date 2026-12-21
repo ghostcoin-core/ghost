@@ -2,7 +2,7 @@
 
 This check covers the proposed numbered installer for Linux and macOS.
 It does not enroll an authority, authorize a release or change a node.
-The selected node source still has an unconfigured approval key. Its
+The selected node source still has an unconfigured approval pair. Its
 existing deployed versions may use different update policies.
 
 ## What the results say
@@ -16,9 +16,9 @@ Automatic checks cannot enroll a missing authority.
 
 [ReleaseTrust.lean](ReleaseTrust.lean) checks a model of the two approval
 decisions. Both refer to the same installer and to distinct keys. The
-offline authority must be pinned. All metadata must match the deterministic parse of the installer for
-the selected platform. The release must be within the
-30-day window at the check. The first second is included and the expiry
+offline authority must be pinned. All metadata must match the
+deterministic parse of the installer for the selected platform. The
+release must be within the 30-day window at the check. The first second is included and the expiry
 second is excluded. An activation also requires the running body to
 match, the approved installer to pin the archive and the online signer
 to authenticate it. A former signer is excluded when every installer
@@ -38,24 +38,36 @@ even if the first attempt stopped before execution. Equal builds must
 have equal installer digests. Concluding that the bytes are identical
 requires binding of the digest for the compared installers.
 
+[Hybrid.lean](Hybrid.lean) refines the offline decision into Ed25519
+and SLH-DSA decisions for a single enrolled pair and installer. The
+bootstrap model only returns bytes for the expected build and digest
+while all three signatures are accepted. The trace result carries
+these approvals and archive checks through retries. If the hash-based
+authority has withheld approval for every installer using the old
+signer at or above a saved replacement build, no continuation can
+launch that signer, even if execution stopped after the save.
+
 ## What runs
 
 Run `bash scripts/check-ledger.sh` from the repository root. The
-[projection](project.py) checks source digests, runs the node's existing
-approval verifier test using temporary signing fixtures, and extracts
-only six shell functions for checking local records. No updater, node,
-network request or installation runs in these fixtures.
+[projection](project.py) checks source digests, runs verifier and
+candidate checks with disposable keys, tests publication receipts
+using a local stand-in for the hosting service, and extracts six shell
+functions for checking local records. The approval tests require
+OpenSSL and jq. They run no live release or installation.
 
 The [comparison](UpdateCases.lean) checks 240 shell decisions covering
 six combinations of mirror, receipt and running version. Each exercises
 manual and automatic mode, two authority labels, two sets of installer
 bytes and five build numbers. These shell checks use well-formed
 records and synthetic labels. They isolate the local version and
-identity rules. A separate example proves that a still-authenticated old build is
-below the floor while a replacement signed by a different key can
-complete after an interruption. Changing only the claimed build or key
-leaves the parsed metadata inconsistent and fails. Ten deliberately
-wrong examples must be rejected.
+identity rules. A separate example proves that a still-authenticated
+old build is below the floor while a replacement signed by a
+different key can complete after an interruption. Changing only the
+claimed build or key makes the metadata inconsistent. A valid bootstrap
+must succeed. Fourteen deliberately wrong examples must be rejected,
+including a missing signature from either member of the offline pair
+and a different expected version or digest.
 
 ## What still requires trust
 
