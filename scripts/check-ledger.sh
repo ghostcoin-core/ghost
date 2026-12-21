@@ -46,3 +46,29 @@ PY
 grep -Fq -- '--- PASS: TestRecordedLedger (' "$work/ledger.log"
 cmp "$verify/Recorded.lean" "$work/Recorded.lean"
 python3 -B "$verify/check.py" "$work"
+
+# Bundle gas and fee checks use the same archived node.
+bundle="$work/bundle"
+verify=proofs/verification/bundle
+mkdir "$bundle"
+GO111MODULE=off go run "$verify/project.go" "$node" > "$bundle/Schedule.lean"
+cmp "$verify/Schedule.lean" "$bundle/Schedule.lean"
+python3 - "$node" "$PWD/$verify" > "$bundle/overlay.json" <<'PY'
+from pathlib import Path
+import json,sys
+src=Path(sys.argv[2])/"record_test.go"
+dst=Path(sys.argv[1])/"core/ghostpriv/bundle_ledger_record_test.go"
+if dst.exists():
+    raise SystemExit("bundle overlay already present")
+print(json.dumps({"Replace":{str(dst):str(src)}}))
+PY
+(
+    cd "$node"
+    GHOST_BUNDLE_RECORD="$bundle/Observed.lean" go test -mod=readonly -count=1 -overlay "$bundle/overlay.json" \
+        -v -run '^Test(RecordBundleFees|BundleLocalBurnCoverage|CoverRuleKnownAnswers)$' ./core/ghostpriv
+) | tee "$bundle/bundle.log"
+for test in RecordBundleFees BundleLocalBurnCoverage CoverRuleKnownAnswers; do
+    grep -Fq -- "--- PASS: Test$test (" "$bundle/bundle.log"
+done
+cmp "$verify/Observed.lean" "$bundle/Observed.lean"
+python3 -B "$verify/check.py" "$bundle"

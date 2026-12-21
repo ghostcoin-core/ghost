@@ -4,6 +4,10 @@ For policy reveals, the [escrow ledger proof](policy/README.md) covers
 the locked amount, cancellations, payments, action debits, forfeiture
 and storage across reloads.
 
+The [bundle fee check](bundle/README.md) covers the gas reservation,
+the two fee windows, skipped entries and the difference between local
+selection and historical replay.
+
 [Amount conservation](#what-an-ordinary-coin-reveal-can-pay) and
 [one use per marker](#one-successful-use-per-marker-on-a-branch) address
 different properties of the same spend. The [opening check](openings.md)

@@ -1,0 +1,57 @@
+# What a locally selected bundle pays
+
+A bundle can have skipped entries. A skipped entry makes no payment. The
+node reserves gas for the **whole** declared count and adds burns from
+successful reveals only. `acceptedCoverage` checks this distinction for
+arbitrary lists of outcomes. `committedReceipt` relates the sum to the
+actual increase of the candidate's gas counter. `replayOfPacked` shows
+that removing the local check preserves the selected state for the same
+trace. Historical import does not require coverage. A single success at
+a positive exact base rate followed by a skip separates the two rules.
+
+Run `bash scripts/check-ledger.sh`, optionally with the path to a local
+node repository containing the pinned commit. This runs the slot checks
+and the checks below on the same archived node. It changes no chain rules.
+
+## What is checked
+
+* The declared count selects gas even on a skip. Its inverse is exact up
+  to the wire maximum. The 30,000,000 limit admits 31 bodies at 29,896,072
+  gas. A 32nd requires 30,005,448. One full-rate payment can be short,
+  two covered payments suffice in any fitting bundle, and two nonempty
+  bundles cannot share the block. These are gas inequalities. Neither the
+  232 root slots nor the 1,408-body format says how many reveals a block
+  will actually contain.
+* A positive-gas quote fits exactly when its total fits. All partial sums
+  and the unguarded rounding increment fit. The including base fee has
+  to be covered. The burn and tip add to the matched amount, even when
+  rising prices use up part or all of the tip. A quote can come only from
+  the current window or its immediate predecessor. Those two lookups
+  reach back at most seven parents, independent of chain age.
+* The scan keeps successful effects in order. It ignores tentative writes
+  and charges on state failures. A structural failure, no payer, a short
+  burn or a gas refusal leaves the local candidate unchanged. An accepted
+  receipt accounts for all reserved gas exactly once. No skip reduces
+  its bill. The lookup, fee, width and counter bounds are explicit in
+  `Window`, `Fees`, `Match`, `Reserve`, `Candidate` and `Limits`.
+
+## What still has to be trusted
+
+The small generator pins the reviewed Go source files, checks the relevant
+Go statements and extracts schedule constants. It also reads the root
+dimensions from the local Rust source. The Lean control flow is a reviewed
+translation. `scanMatches` links the loop to sums and the retained state.
+The proof assumes the effect or error classification of each body at the
+state where it runs, the native fee arithmetic and overflow flags, valid
+decoded inputs, the correct ancestor references, and faithful snapshots
+including logs. A successful body must actually debit its stated fee and
+credit its tip. These results do not prove the root verifier, EVM,
+compiler, storage engine, transaction ordering, or a global fee minimum
+for imported blocks.
+
+The gate compares observations from the node with the kernel model,
+including both sides of the cover limit, overflows, and the exact inverse
+at every wire count. The latter exhaustive check runs in Go. The local
+packing test uses the real state database with a test verifier. Two
+deliberately false claims must be rejected by Lean. One counts a skipped
+body as paid. The other allows 32 bodies under the block maximum.
