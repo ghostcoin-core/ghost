@@ -168,6 +168,7 @@ def rust(work, node, lib, mode):
                  "opening_check::rule_check::rule_profile",
                  "opening_check::frame_check::public_frames",
                  "hint_check::hint_equations",
+                 "signed_check::signature_frames",
                  "opening_check::project_openings"):
         require(out.splitlines().count(f"test air::amount_check::{test} ... ok") == 1,
                 f"{mode} did not execute {test}")
@@ -425,6 +426,7 @@ def main(work, node, library):
     check_table(work, current, pinned, "hint", "HintEquations.lean", field)
     check_table(work, current, pinned, "expand", "ExpandEquations.lean", (work / "hint").glob("*.olean"))
     check_table(work, current, pinned, "layers", "LayerEquations.lean", [])
+    check_table(work, current, pinned, "signed", "SignatureLayout.lean", (work / "layers").glob("*.olean"))
     display = work / "display"
     run([sys.executable, "-B", HERE / "display/project.py", display], work)
     for obj in work.glob("*.olean"):

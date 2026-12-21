@@ -103,6 +103,28 @@ pub(crate) fn observed_hint(w: u32, h: bool) -> Option<u32> {
     hint_values(w, h).map(|values| values.4)
 }
 """)
+    # Expose each byte-packing operation and the real message prefix in
+    # the test copy, before the digest absorbs those inputs.
+    for name, digest in [
+        ("mod", "f90451347732e57310cf362b2a2d6adf1b8e53b811bdb9822db94da5b338600b"),
+        ("chunk", "ac623a7ad7afc5c3ec65290a41934fd87075a7c761f6aaa9182ea96b49b7d66e"),
+    ]:
+        require(sha256((src / f"mldsa/{name}.rs").read_bytes()).hexdigest() == digest,
+                f"check the signature input mapping for {name}.rs")
+    chunk = src / "mldsa/chunk.rs"
+    definition = chunk.read_text()
+    start = definition.index("pub(crate) fn verify_slot(")
+    end = definition.index("    let mu = shake(", start)
+    message = definition[start:end].replace("fn verify_slot(", "fn message_inputs(")
+    message = message.replace("content: &[Wire]) {", "content: &[Wire]) -> (Vec<Wire>, Vec<Input>) {")
+    message = message.replace("let c_tilde =", "let _c_tilde =")
+    chunk.write_text(definition + "\n#[cfg(test)]\n" + message +
+                     "    (tr, mu_in)\n}\n\n#[cfg(test)]\n" +
+                     "pub(crate) fn observe_lane(c: &mut Circuit, bytes: &[Byte; 8]) -> Wire {\n" +
+                     "    lane_from_bytes(c, bytes)\n}\n")
+    with (src / "air/amount_check.rs").open("a") as f:
+        f.write('\nmod signed_check { include!("project-signatures.rs"); }\n')
+    shutil.copyfile(HERE / "project-signatures.rs", src / "air/project-signatures.rs")
     shutil.copyfile(HERE / "project-opening.rs", src / "air/project-opening.rs")
     with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod variant_check { include!("project-amounts.rs"); }\n')

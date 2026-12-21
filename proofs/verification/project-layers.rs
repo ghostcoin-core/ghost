@@ -13,7 +13,7 @@ fn same(row: &ArithRow, a: Wire, b: Wire, c: Wire) -> Wire {
     row.out
 }
 
-fn inspect(cap: usize, count: usize) -> (u32, usize) {
+pub(super) fn inspect(cap: usize, count: usize) -> (u32, usize) {
     let mut c = Circuit::new();
     let zero = c.zero();
     let one = c.one();
