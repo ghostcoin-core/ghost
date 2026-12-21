@@ -43,7 +43,7 @@ Directions examined and set aside on 2026-10-17, with reasons in [decision 0002]
 - **Base:** settled on 2026-10-17. A maintained fork of Go Ethereum's proof-of-work code from Core-Geth at a pinned commit, with RandomX replacing Etchash. See [decision 0001](decisions/0001-base-client.md).
 - **Taken off the shelf:**
   - the EVM, networking and storage from the base;
-  - the RandomX reference implementation;
+  - the RandomX reference implementation in the node. The light client uses a Rust port checked against it ([spec 08](spec/08-randomx-seal.md));
   - an existing open-source hash-based prover and verifier;
   - standard hashes and standard encryption;
   - standard EVM wallet interfaces (JSON-RPC), with transactions signed under a quantum-safe scheme ID ([spec 09](spec/09-quantum-safe-accounts.md)).

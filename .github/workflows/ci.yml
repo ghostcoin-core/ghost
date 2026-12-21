@@ -717,6 +717,27 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
         run: scripts/ci-gate.sh "rust-client-$PART"
 
+  seal-agreement:
+    name: seal-agreement
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUST_TOOLCHAIN: 1.99.1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.26.9
+          cache-dependency-path: webapp/test/e2e/NODE_COMMIT
+      - name: Install Rust for the light client
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Compare the client and pinned node on the same seals
+        run: scripts/check-client-seals.sh
+
   guard-compatibility:
     name: guard-compatibility
     runs-on: ubuntu-24.04
@@ -749,15 +770,16 @@ jobs:
   rust-client:
     name: rust-client
     if: always()
-    needs: [rust-client-tests, guard-compatibility]
+    needs: [rust-client-tests, guard-compatibility, seal-agreement]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Client and Guard checks passed
+      - name: Client, seal and Guard checks passed
         env:
           RESULT: ${{ needs.rust-client-tests.result }}
           GUARD: ${{ needs.guard-compatibility.result }}
-        run: test "$RESULT" = success && test "$GUARD" = success
+          SEAL: ${{ needs.seal-agreement.result }}
+        run: test "$RESULT" = success && test "$GUARD" = success && test "$SEAL" = success
 
   # The web app's unit tests, webapp/test/*.test.mjs (the real-node test in
   # webapp/test/e2e is the webapp-real-node job). webapp-wasm builds the two
