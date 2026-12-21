@@ -190,7 +190,7 @@ func checkPublication(t, p, r *ast.File) {
 }
 
 func checkBlock(dir string) {
-	processor := read(dir, "core/state_processor.go", "9ccb89d2a83acd6f3ed85950a8ec31ae82f11555c1823c9db598aef69ba71d3c")
+	processor := read(dir, "core/state_processor.go", "425192e57710ac245158745079d365891af36e5e8e47bbf7789a40cc6ea7845e")
 	apply := function(processor, "applyGhostReveal")
 	cases := apply[4].(*ast.SwitchStmt)
 	expect(text(cases.Tag), "tx.Type()")

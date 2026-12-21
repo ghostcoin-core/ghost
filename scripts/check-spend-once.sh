@@ -63,13 +63,15 @@ cmp "$work/rp24.json" "$source_dir/core/ghostpriv/testdata/rp24_constants.json"
 
 # Require the same file digests and revision in online and offline mode.
 GO111MODULE=off GOPROXY=off GOTOOLCHAIN=local go run \
-  "$verify"/project-{spend,wire,ledger,branch,journal,trie,deposit}.go \
-  "$pin" "$source_dir" "$work/NodeWire.lean" "$work/RootStep.lean" "$work/ExecutionStep.lean" "$work/PositionStep.lean" > "$work/MarkerStep.lean"
+  "$verify"/project-{spend,wire,ledger,branch,journal,trie,deposit,frontier}.go \
+  "$pin" "$source_dir" "$work/NodeWire.lean" "$work/RootStep.lean" "$work/ExecutionStep.lean" "$work/PositionStep.lean" "$work/FrontSelect.lean" > "$work/MarkerStep.lean"
 cmp "$work/MarkerStep.lean" "$verify/MarkerStep.lean"
 cmp "$work/NodeWire.lean" "$verify/NodeWire.lean"
 cmp "$work/RootStep.lean" "$verify/RootStep.lean"
 cmp "$work/ExecutionStep.lean" "$verify/ExecutionStep.lean"
 cmp "$work/PositionStep.lean" "$verify/PositionStep.lean"
+
+cmp "$work/FrontSelect.lean" "$verify/FrontSelect.lean"
 
 if "$opening"; then
   python3 -B "$verify/check-openings.py" "$work" "$source_dir" "$library_dir"

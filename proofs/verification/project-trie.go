@@ -109,7 +109,7 @@ func checkPathSelection(dir string) {
 
 func projectPosition(dir, dest string) {
 	g := read(dir, "params/ghost/gaslimit.go", "f30f16e47b083b8de477922e5837839b28651c104fe08a17154b654fbf43de41")
-	b := read(dir, "consensus/randomx/consensus.go", "4c3ceaeda361e06f4e5259595f96943b5410da6bbb611104a963e8ee7b129c38")
+	b := read(dir, "consensus/randomx/consensus.go", "0d05c15b9ed4ca6e15e95ef163830803c41e908c643a145b19417c5e3beaf045")
 	r := read(dir, "rlp/raw.go", "3523b9b9f24a458e6f2cac148c70ea9e329c0a8c0c320627be9f3649d69a4738")
 	method(b, "*RandomX", "verifyHeader").contains(
 		`if header.GasLimit > ghost.MaxBlockGasLimit { return fmt.Errorf("%w: have %v, max %v", errGasLimitAboveMax, header.GasLimit, ghost.MaxBlockGasLimit) }`,
