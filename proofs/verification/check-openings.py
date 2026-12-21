@@ -162,6 +162,7 @@ def rust(work, node, lib, mode):
     for test in ("ordinary_amount_constraints_match_the_checked_equations",
                  "bit_check::bit_equations",
                  "variant_check::amount_profiles",
+                 "wire_check::root_frames",
                  "expand_check::expand_equations",
                  "opening_check::rule_check::rule_profile",
                  "opening_check::frame_check::public_frames",
@@ -409,6 +410,7 @@ def main(work, node, library):
         output = run([*LEAN, "-o", f"{name}.olean", path.name], work, LEAN_PATH=str(work))
         seen.update(check_axioms(output, name))
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
+    check_table(work, current, pinned, "rootwire", "RootLayout.lean", work.glob("*.olean"))
     links = work / "links"
     links.mkdir()
     for obj in work.glob("*.olean"):

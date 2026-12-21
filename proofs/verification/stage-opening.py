@@ -61,6 +61,14 @@ def stage(node, library, dest, pinned):
         require(library.resolve() == HERE.parent, "expected the current proofs crate")
 
     src = dest / "src"
+    # Only the visibility of the decoder changes in this disposable copy.
+    ffi = src / "ffi.rs"
+    require(sha256(ffi.read_bytes()).hexdigest() ==
+            "c36aae9ade19ad9e829af29c23cf2cc0a525e905addadde5d031c58b832e638f",
+            "review the selected root parser and key path")
+    code = ffi.read_text()
+    require(code.count("fn decode_root_inputs(") == 1, "expected one root decoder")
+    ffi.write_text(code.replace("fn decode_root_inputs(", "pub(crate) fn decode_root_inputs("))
     (src / "air").mkdir(exist_ok=True)
     (dest / "verification").mkdir()
     if pinned:
@@ -70,6 +78,9 @@ def stage(node, library, dest, pinned):
     shutil.copyfile(HERE.parent / "src/air/amount_check.rs", src / "air/amount_check.rs")
     with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod expand_check { include!("project-expand.rs"); }\n')
+        f.write('\nmod wire_check { include!("project-root-wire.rs"); }\n')
+    shutil.copyfile(HERE / "project-root-wire.rs", src / "air/project-root-wire.rs")
+    shutil.copyfile(HERE / "rootwire/frames.txt", src / "air/frames.txt")
     shutil.copyfile(HERE / "project-expand.rs", src / "air/project-expand.rs")
     with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod opening_check { include!("project-opening.rs"); }\n')
