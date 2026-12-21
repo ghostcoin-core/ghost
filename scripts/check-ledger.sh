@@ -197,3 +197,9 @@ restore="$work/restore"
 verify=proofs/verification/restore
 python3 -B "$verify/project.py" "$node" "$restore"
 python3 -B "$verify/check.py" "$restore"
+
+# Check the bounded history reads and the decision to admit a snapshot.
+quota="$work/quota"
+verify=proofs/verification/quota
+python3 -B "$verify/project.py" "$node" "$quota"
+python3 -B "$verify/check.py" "$quota"
