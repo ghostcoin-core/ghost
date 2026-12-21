@@ -1,5 +1,9 @@
 # Ordinary reveal checks
 
+For policy reveals, the [escrow ledger proof](policy/README.md) covers
+the locked amount, cancellations, payments, action debits, forfeiture
+and storage across reloads.
+
 [Amount conservation](#what-an-ordinary-coin-reveal-can-pay) and
 [one use per marker](#one-successful-use-per-marker-on-a-branch) address
 different properties of the same spend. The [opening check](openings.md)
