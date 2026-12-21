@@ -6,6 +6,8 @@ different properties of the same spend. The [opening check](openings.md)
 connects those results to the original bearer input, its successor and
 the different effects of release and revocation. The [journal
 check](journal.md) tracks the marker and event through an error or retry.
+The [inclusion check](inclusion.md) pairs the outcome with the actual
+transaction under the two roots in a selected block header.
 
 ## What an ordinary coin reveal can pay
 

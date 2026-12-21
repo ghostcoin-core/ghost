@@ -11,6 +11,8 @@ right. A holding check leaves that right in place.
 replacement of the accepted history. It also bounds the reads made by
 a successful indexed root check. The [journal proof](journal.md)
 follows errors, nested rollback, retained uses and their receipts.
+[Receipt inclusion](inclusion.md) pairs the transaction and receipt at
+the same position and connects their outcome to the retained history.
 
 ## Run the check
 
