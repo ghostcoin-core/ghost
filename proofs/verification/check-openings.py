@@ -448,6 +448,13 @@ def main(work, node, library):
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, claim / obj.name)
     run([sys.executable, "-B", HERE / "claim/check.py", claim], work)
+    grouped = work / "bundlelink"
+    grouped.mkdir()
+    for source in (work / "rootwire", work / "layers"):
+        for obj in source.glob("*.olean"):
+            require(not (grouped / obj.name).exists(), f"Ambiguous module {obj.name}")
+            shutil.copyfile(obj, grouped / obj.name)
+    run([sys.executable, "-B", HERE / "bundlelink/check.py", grouped], work)
     amount_drift(work)
     rule_drift(work)
     frame_drift(work)

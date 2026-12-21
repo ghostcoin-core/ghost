@@ -33,6 +33,8 @@ to the native call and what remains after it returns.
 The [bundle fee check](bundle/README.md) covers the gas reservation,
 the two fee windows, skipped entries and the difference between local
 selection and historical replay.
+The [group receipt proof](bundlelink/README.md) connects the same
+ordered inputs to the proof, successful payments, change and fees.
 The [wallet fee proof](quotes/README.md) checks when a finished reveal
 remains covered and compares the browser and native client with the node.
 
