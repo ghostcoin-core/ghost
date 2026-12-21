@@ -16,11 +16,20 @@ MODULES = (
     "FrontSelect FrontRead FrontStore FrontBoundary FrontMachine "
     "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases "
     "ExecutionStep Journal Execution Isolation Calls CallHistory Notices Receipt ReceiptEncoding "
+    "RuleLayout RuleCells RuleSelection RuleRange RuleMatch RuleAuthority RuleSample RuleWitnesses RuleCases "
     "JournalCases ReceiptCases PositionStep Position TrieWalk Included TrieDecode TrieCases Presentation "
     "Funds Money Postings Settled Solvent Reconcile Books BackedInput Withdrawals CashChain CashCases "
     "Deposit Origin Observed PackedRows LeafCases PathCases BoundRows DepositCases FundedCases SeriesCases FrontFunding FrontExamples"
 ).split()
 REQUIRED = {
+    *("Ghost.Rule." + t for t in (
+        "layout visibleRows binary mode preserved carriedBit ruleBytes overrideBytes overridePresent "
+        "effectiveInput plain rulePresent packedByte readBound namedBytes chosenBytes digestByte "
+        "enabledRule enabledAuth running requiredSum requiredByte digestPartInjective selection "
+        "emptyDesignated coinRule fundedRule originalRule noOverride differentDigest "
+        "restrictedCannotPay sampleBounds sampleBits sampleStable twoReports offCase onCase "
+        "offReports onReports offPays onPays "
+    ).split()),
     *("Ghost.Variants." + t for t in (
         "positions sourceBound canonical byteBound sameLimb constant sameBit sameOctet movePrivate "
         "outByte feeByte sameAmount privateWord publicWords ordinaryAligned legacyAligned "
@@ -140,6 +149,7 @@ def rust(work, node, lib, mode):
               CARGO_PROFILE_TEST_INCREMENTAL="false")
     for test in ("ordinary_amount_constraints_match_the_checked_equations",
                  "variant_check::amount_profiles",
+                 "opening_check::rule_check::rule_profile",
                  "opening_check::project_openings"):
         require(out.splitlines().count(f"test air::amount_check::{test} ... ok") == 1,
                 f"{mode} did not execute {test}")
@@ -312,32 +322,51 @@ def amount_drift(work):
     must_reject(bad, "Offset.lean", "reading a policy payout at the ordinary offset")
 
 
+def rule_drift(work):
+    bad = work / "wrong-rule"
+    bad.mkdir()
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, bad / obj.name)
+    (bad / "Plain.lean").write_text(
+        "import RuleCases\nopen Ghost.Rule\n"
+        "example : switch plainCase.tr = 1 := by decide\n")
+    must_reject(bad, "Plain.lean", "using the override branch in the plain example")
+    (bad / "NoRule.lean").write_text(
+        "import RuleCases\nopen Ghost.Rule\n"
+        "example : (∀ i, effective activeCase.tr i = 0) := by decide\n")
+    must_reject(bad, "NoRule.lean", "an empty rule in the active example")
+
+
 def main(work, node, library):
     current = rust(work, node, HERE.parent, "current")
     pinned = rust(work, node, library, "pinned")
     require(current.read_bytes() == pinned.read_bytes(), "The two proof libraries disagree")
     shutil.copyfile(pinned, work / pinned.name)
-    for path in (current, pinned):
-        extracted = path.with_name("AmountProfiles.lean")
-        require(extracted.read_bytes() == (HERE / extracted.name).read_bytes(),
-                "AmountProfiles changed in " + path.parent.name)
-    shutil.copyfile(extracted, work / extracted.name)
-    samples = current.with_name("SampleValues.lean")
-    require(samples.read_bytes() == pinned.with_name(samples.name).read_bytes(),
-            "The examples differ between the two proof libraries")
-    shutil.copyfile(samples, work / samples.name)
+    for name in ("AmountProfiles", "RuleLayout"):
+        for path in (current, pinned):
+            extracted = path.with_name(f"{name}.lean")
+            require(extracted.read_bytes() == (HERE / extracted.name).read_bytes(),
+                    f"{name} changed in {path.parent.name}")
+        shutil.copyfile(extracted, work / extracted.name)
+    examples = {"SampleValues", "RuleWitnesses"}
+    for name in sorted(examples):
+        samples = current.with_name(f"{name}.lean")
+        require(samples.read_bytes() == pinned.with_name(samples.name).read_bytes(),
+                f"{name} differs between the two proof libraries")
+        shutil.copyfile(samples, work / samples.name)
     seen = set()
     for name in MODULES:
         path = work / f"{name}.lean"
         if not path.exists():
             shutil.copyfile(HERE / path.name, path)
-        expected = samples if name == "SampleValues" else HERE / path.name
+        expected = current.with_name(path.name) if name in examples else HERE / path.name
         require(path.read_bytes() == expected.read_bytes(), f"{name} disagrees with the source")
         print(f"Checking {name}", flush=True)
         output = run([*LEAN, "-o", f"{name}.olean", path.name], work, LEAN_PATH=str(work))
         seen.update(check_axioms(output, name))
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
     amount_drift(work)
+    rule_drift(work)
     drift(work)
     fork_drift(work)
     recovery_drift(work)

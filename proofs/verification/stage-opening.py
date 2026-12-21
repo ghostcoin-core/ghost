@@ -74,6 +74,11 @@ def stage(node, library, dest, pinned):
     with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod variant_check { include!("project-amounts.rs"); }\n')
     shutil.copyfile(HERE / "project-amounts.rs", src / "air/project-amounts.rs")
+    with (src / "air/project-opening.rs").open("a") as f:
+        f.write('\nmod rule_check { include!("project-rule.rs"); }\n')
+    shutil.copyfile(HERE / "project-rule.rs", src / "air/project-rule.rs")
+    with (src / "reveal_v2.rs").open("a") as f:
+        f.write("\n" + (HERE / "example-rule.rs").read_text())
     (src / "air/adapter.rs").write_text(body)
     # Access the private public-value constructors without changing the
     # code that defines or calls them.
