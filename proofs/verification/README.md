@@ -58,6 +58,8 @@ the fees and the change through the retained calls. The [deposit
 examples](deposits.md) link the signed inputs to the full member paths.
 The [frontier proof](frontier.md) follows each retained location across
 later appends, including a rollover to a new tree.
+The [data holding proof](holding/README.md) checks the request, the
+two selected roots, the answer deadline and single use of a challenge.
 
 The [private restore arithmetic proof](restore/README.md) checks the
 query sums, division, rounding and machine widths at maximum grid size.

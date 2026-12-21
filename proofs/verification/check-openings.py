@@ -413,6 +413,11 @@ def main(work, node, library):
         seen.update(check_axioms(output, name))
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
     check_table(work, current, pinned, "rootwire", "RootLayout.lean", work.glob("*.olean"))
+    holding = work / "holding"
+    run([sys.executable, "-B", HERE / "holding/project.py", holding], work)
+    for obj in work.glob("*.olean"):
+        shutil.copyfile(obj, holding / obj.name)
+    run([sys.executable, "-B", HERE / "holding/check.py", holding], work)
     links = work / "links"
     links.mkdir()
     for obj in work.glob("*.olean"):
