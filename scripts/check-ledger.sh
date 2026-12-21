@@ -99,3 +99,20 @@ for test in RecordBundleFees BundleLocalBurnCoverage CoverRuleKnownAnswers; do
 done
 cmp "$verify/Observed.lean" "$bundle/Observed.lean"
 python3 -B "$verify/check.py" "$bundle"
+
+# Execute the frozen Guard against the checked escrow transitions.
+verify=proofs/verification/guard
+mkdir "$work/guard"
+cp "$work"/{Slot,Projected,Invariant,Transition,History}.olean "$work/guard/"
+GO111MODULE=off go run "$verify/project.go" "$node" > "$work/guard/Runtime.lean"
+cmp "$verify/Runtime.lean" "$work/guard/Runtime.lean"
+(
+    cd "$node"
+    go test -mod=readonly -count=1 -v -run '^TestGuard' ./core/vm
+) | tee "$work/guard.log"
+for test in ConstantsMatchFactory UsesOnlyAllowedOpcodes RP25ReleaseFloors RP25ReleasePaysAfterFloors \
+    RP25ReleaseRefusesDirtyInstr RP26CancelRecommits RP26ReleaseAfterCancelFails CancelAfterReleaseFails \
+    CancelNeedsAction CancelDebitEqualsRemaining; do
+    grep -Fq -- "--- PASS: TestGuard$test (" "$work/guard.log"
+done
+python3 -B "$verify/check.py" "$work/guard"
