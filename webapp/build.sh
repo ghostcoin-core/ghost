@@ -179,6 +179,7 @@ cp -R "$here/fonts" "$dist/fonts"
 # against a node with `node webapp/scripts/make-pin.mjs --check pin.json`.
 if [ -n "${GHOST_PIN_FILE:-}" ]; then
   cp "$GHOST_PIN_FILE" "$dist/pin.json"
+  node "$here/scripts/hosted-policy.mjs" --page "$dist/index.html"
 fi
 
 (

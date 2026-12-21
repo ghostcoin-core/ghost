@@ -1,0 +1,7 @@
+{
+  "name": "static-site-publisher",
+  "private": true,
+  "dependencies": {
+    "vercel": "69.6.1"
+  }
+}

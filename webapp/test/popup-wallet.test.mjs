@@ -155,9 +155,34 @@ test("replies from another origin or another window are ignored", async () => {
 
 });
 
+test("production wallet ignores preview hosts even when they opened it", async () => {
+  const calls = [];
+  const opener = { postMessage: (data, origin) => calls.push({ data, origin }) };
+  const wallet = createWallet({
+    origins: WEBAPP_ORIGINS,
+    opener,
+    ui: { status() {} },
+  });
+  wallet.announce();
+  const [trusted] = WEBAPP_ORIGINS;
+  assert.deepEqual(calls, [{ data: { ready: true }, origin: trusted }]);
+  // A malformed method produces a refusal only for a trusted sender.
+  const data = { id: 1, method: "unknown" };
+  for (const origin of ["https://preview.example", trusted + ".example", "null"]) {
+    wallet.onMessage({ source: opener, origin, data });
+  }
+  wallet.onMessage({ source: {}, origin: trusted, data });
+  await settle();
+  assert.equal(calls.length, 1);
+  wallet.onMessage({ source: opener, origin: trusted, data });
+  await settle();
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].origin, trusted);
+});
+
 test("the page opens the hosted wallet, and the wallet answers the hosted page only", async () => {
   assert.equal(POPUP_WALLET_ORIGIN, "https://wallet.specter.cash");
-  assert.deepEqual(WEBAPP_ORIGINS, ["https://app.specter.cash", "https://ghost-webapp-alpha.vercel.app"]);
+  assert.deepEqual(WEBAPP_ORIGINS, ["https://app.specter.cash"]);
   assert.ok(Object.isFrozen(WEBAPP_ORIGINS));
 
   // With no origin given, the connector opens the hosted wallet and posts

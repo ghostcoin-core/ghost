@@ -5,7 +5,8 @@ name: Deploy web app
 # never on a proposed change, so a failed deploy cannot block a merge. It
 # also runs every two hours to serve a fresh pin of the public test network
 # (pin.json, webapp/scripts/make-pin.mjs): the chain grows about 240 blocks
-# in two hours, so a new visitor's page seal-checks a few hundred headers. Extend a verified checkpoint from a successful
+# in two hours, so a new visitor's page seal-checks a few hundred headers.
+# Extend a verified checkpoint from a successful
 # main build, or the reviewed bootstrap checkpoint on the first run.
 on:
   push:
@@ -25,19 +26,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     if: github.ref == 'refs/heads/main'
-    name: deploy-webapp
+    name: build-webapp
+    outputs:
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
     # GitHub-hosted, like the jobs in ci.yml: this repository is public.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       # The toolchain webapp/build.sh names.
       RUST_TOOLCHAIN: 1.99.1
-      # The Vercel CLI, pinned to an exact version.
-      VERCEL_CLI_VERSION: 65.1.0
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -74,27 +73,71 @@ jobs:
       - name: Build the web app
         run: GHOST_PIN_FILE="$RUNNER_TEMP/pin.json" webapp/build.sh
       # The Build Output API layout: the files build.sh made, unchanged, as
-      # the static site, and webapp/vercel/config.json for the headers.
+      # the static site, with a restricted connection policy for public hosting.
       - name: Lay out the prebuilt site
         run: |
           rm -rf .vercel/output
           mkdir -p .vercel/output/static
           cp -R webapp/dist/. .vercel/output/static/
-          cp webapp/vercel/config.json .vercel/output/config.json
+          node webapp/scripts/hosted-policy.mjs --config > .vercel/output/config.json
           (cd .vercel/output/static && sha256sum -c SHA256SUMS)
-      - name: Install the Vercel CLI
+      - name: Save the static candidate
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webapp-candidate-${{ github.run_attempt }}
+          path: .vercel/output/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  attest:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Fetch this run's exact build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.candidate }}
+          merge-multiple: true
+          path: candidate
+      - name: Attest the file manifest outside the hosting account
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: candidate/static/SHA256SUMS
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, attest]
+    name: deploy-webapp
+    environment: webapp-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERCEL_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/hosting
+      - name: Fetch this run's exact build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.candidate }}
+          merge-multiple: true
+          path: .vercel/output
+      - name: Install the locked publishing tool
         run: |
-          npm install --global --no-fund --no-audit "vercel@$VERCEL_CLI_VERSION"
-          vercel --version
-      # Runs queue in the concurrency group, so an older commit's run can
-      # reach this point after a newer one has already deployed. Deploy only
-      # the commit that is main's head now; any other run skips the deploy and
-      # the live-site check and stays green. A run started by hand on main is
-      # current while main has not moved past it, and so is a scheduled run (it
-      # runs on the head of main); a manual run that waited
-      # behind a newer merge skips like any other. The repository is public,
-      # so ls-remote needs no credentials; if it fails, the job fails instead
-      # of deploying.
+          npm ci --prefix .github/hosting --ignore-scripts --no-fund --no-audit
+          .github/hosting/node_modules/.bin/vercel --version
       - name: Skip if not the head of main
         id: head
         run: |
@@ -110,12 +153,10 @@ jobs:
       - name: Deploy to production
         if: steps.head.outputs.current == 'true'
         env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: vercel deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN"
-      # The live site, fetched the way a browser would: every file in
-      # SHA256SUMS, the page at /, and every module the page and its modules
-      # load. A missing file fails the job instead of leaving a dead page
-      # behind a green run. curl retries while the CDN catches up.
+        run: .github/hosting/node_modules/.bin/vercel deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN"
       - name: Check the live site
         if: steps.head.outputs.current == 'true'
         env:
@@ -129,8 +170,20 @@ jobs:
             echo "200 /$1"
           }
           safe() { [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_./-]*$ && "$1" != *..* ]]; }
+          fetch SHA256SUMS "$live/SHA256SUMS"
+          cmp .vercel/output/static/SHA256SUMS "$live/SHA256SUMS"
+          node -e '
+            const expected = require("./.vercel/output/config.json").routes[0].headers;
+            (async () => {
+              const res = await fetch(process.env.SITE, { redirect: "error", cache: "no-store", signal: AbortSignal.timeout(30000) });
+              if (res.status !== 200) throw new Error("HTTP " + res.status);
+              for (const [name, value] of Object.entries(expected)) {
+                if (res.headers.get(name) !== value) throw new Error("Unexpected live header " + name);
+              }
+            })().catch((err) => { console.error(err.message); process.exit(1); });
+          '
           fetch "" "$live/index"
-          cmp webapp/dist/index.html "$live/index"
+          cmp .vercel/output/static/index.html "$live/index"
           count=0
           while read -r sum path; do
             [ -n "$path" ] || continue
@@ -140,7 +193,7 @@ jobs:
             [[ "$sum" =~ ^[0-9a-f]{64}$ ]]
             printf '%s  %s\n' "$sum" "$live/files/$path" | sha256sum --check --strict
             count=$((count + 1))
-          done < webapp/dist/SHA256SUMS
+          done < .vercel/output/static/SHA256SUMS
           [ "$count" -gt 0 ] || { echo "SHA256SUMS lists no files" >&2; exit 1; }
           # The modules the page at / loads, and the ./x.mjs modules each
           # served src/*.mjs file imports or starts as a worker.
@@ -163,6 +216,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: verified-network-6777972
-          path: ${{ runner.temp }}/pin.json
+          path: .vercel/output/static/pin.json
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14

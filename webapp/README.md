@@ -147,8 +147,17 @@ The hosted page is built from `main` by
 commit of the published deployment. The one network input to a release
 is `pin.json`. It can change between deployments of the same commit.
 Check that pin against the test network before using it for the comparison.
-The pin check compares headers with the nodes. It relies on them to check
-seals before the pin.
+The pin checker verifies the header seals. Each publishing run extends
+a previously verified checkpoint. The commands below independently start
+from genesis, which takes longer than opening the hosted app.
+
+For releases with provenance, the publishing workflow attests the manifest
+before deploying the same static build. Verify the manifest against GitHub
+and a source commit you reviewed independently. A valid attestation connects
+the bytes to a workflow run. It does not certify the workflow or guarantee
+that a hosted page stays unchanged. The hosted app and the wallet use
+separate deployment environments. Access restrictions and independent
+reviewers must be configured on the repository.
 
 Run the following in Bash from the repository root. It compares the published
 list with an independent build, then fetches only the paths in the local
@@ -164,6 +173,10 @@ cargo build --release --locked --manifest-path client/Cargo.toml --features para
 node webapp/scripts/make-pin.mjs --check "$published/pin.json"
 GHOST_PIN_FILE="$published/pin.json" webapp/build.sh
 curl -q -fsS "$site/SHA256SUMS" -o "$published/SHA256SUMS"
+gh attestation verify "$published/SHA256SUMS" --repo ghostcoin-core/ghost \
+  --signer-workflow ghostcoin-core/ghost/.github/workflows/deploy-webapp.yml \
+  --source-ref refs/heads/main --source-digest "$(git rev-parse HEAD)" \
+  --deny-self-hosted-runners
 cmp webapp/dist/SHA256SUMS "$published/SHA256SUMS"
 while read -r _ file; do
   curl -q -fsS --create-dirs "$site/$file" -o "$published/$file"
@@ -210,9 +223,10 @@ drops the key. Claim has no visible control in
 this layout; its code stays. The footer holds the experimental warning and
 two small panels: **About**, on what the app keeps and sends, and
 **Network**. Under **Network**, the endpoint defaults to
-the local internal network at `http://127.0.0.1:8545`; type another JSON-RPC
-URL to use another node. The node must allow requests from the page's origin
-(its CORS setting; the Ghost installer allows the hosted page and wallet).
+the default local node. The hosted copy allows that node and the two
+configured public endpoints. Use a self-hosted copy without a baked-in
+checkpoint to enter another endpoint. The node must allow requests
+from the page's origin.
 On load, while no endpoint is typed, the page asks
 `http://127.0.0.1:8545` once for its `rpc_modules` (no parameters, no
 cookie, nothing else). A node that lists the `ghost` module is used as is,

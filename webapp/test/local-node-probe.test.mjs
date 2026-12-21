@@ -12,6 +12,7 @@ import { test } from "node:test";
 
 import { formatGhost, parseAddress, parseGhost } from "../src/chain.mjs";
 import { WALLET_APPROVAL } from "../src/flow.mjs";
+import { PUBLIC_ENDPOINTS, validateEndpoint } from "../src/rpc.mjs";
 import { INSTALL_LINES, INSTALL_SITE, PROBE_BODY, PROBE_TIMEOUT_MS, probeLocalNode, systemOf } from "../src/local-node.mjs";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
@@ -234,9 +235,10 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 // Starts app.mjs on a stand-in page, with the real probe over `fetch` and a
 // stand-in flow that records any setting written. `endpoint` is the flow's
 // endpoint at load.
-function startPage({ fetch, userAgent = UA.Linux, endpoint = ENDPOINT }) {
+function startPage({ fetch, userAgent = UA.Linux, endpoint = ENDPOINT, hosted = false }) {
   const elements = new Map();
   const document = {
+    documentElement: { hasAttribute: (name) => hosted && name === "data-hosted-rpc" },
     getElementById(id) {
       if (!tags.has(id)) return null;
       if (!elements.has(id)) {
@@ -285,7 +287,7 @@ function startPage({ fetch, userAgent = UA.Linux, endpoint = ENDPOINT }) {
 
   const body = source.replace(/^import .*;$/gm, "");
   const names = ["document", "window", "navigator", "setInterval", "fetch", "formatGhost", "parseGhost", "parseAddress", "createFlow"];
-  const more = ["normalKey", "wrongWords", "DEFAULT_COMMIT_ENTRY", "MAX_COMMIT_FEE", "WALLET_APPROVAL", "DEFAULT_ENDPOINT", "browserProver"];
+  const more = ["normalKey", "wrongWords", "DEFAULT_COMMIT_ENTRY", "MAX_COMMIT_FEE", "WALLET_APPROVAL", "DEFAULT_ENDPOINT", "PUBLIC_ENDPOINTS", "validateEndpoint", "browserProver"];
   const rest = ["downloadKeyImage", "popupConnector", "createHeaderStore", "INSTALL_LINES", "INSTALL_SITE", "probeLocalNode", "systemOf"];
   new Function(...names, ...more, ...rest, body)(
     document,
@@ -303,6 +305,8 @@ function startPage({ fetch, userAgent = UA.Linux, endpoint = ENDPOINT }) {
     10n ** 16n,
     WALLET_APPROVAL,
     ENDPOINT,
+    PUBLIC_ENDPOINTS,
+    validateEndpoint,
     () => ({}),
     async () => {},
     () => assert.fail("no pop-up wallet"),
@@ -488,6 +492,24 @@ test("an endpoint typed before the look ends hides the node lines and is not rep
     assert.deepEqual(page.publicLooks, [], "no public node asked once one is typed");
     assert.equal(page.$("node-in-use").hidden, true);
     assert.equal(page.$("local-node-run").hidden, true);
+  }
+});
+
+test("the public site rejects unlisted endpoints before changing the selected node", async () => {
+  const page = startPage({ hosted: true, fetch: () => reply({ jsonrpc: "2.0", id: 1, result: GHOST_MODULES }) });
+  await settle();
+  for (const text of ["https://example.com/rpc", PUBLIC_ENDPOINTS[0] + "?node=other"]) {
+    page.$("endpoint").value = text;
+    page.$("network-form").fire("submit");
+    await settle();
+    assert.match(page.$("error").textContent, /self-hosted copy/);
+    assert.deepEqual(page.settings, []);
+  }
+  for (const text of [...PUBLIC_ENDPOINTS, ENDPOINT + "/"]) {
+    page.$("endpoint").value = text;
+    page.$("network-form").fire("submit");
+    await settle();
+    assert.deepEqual(page.settings.at(-2), ["endpoint", text]);
   }
 });
 
