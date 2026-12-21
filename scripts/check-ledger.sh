@@ -111,6 +111,13 @@ cp "$work"/{Slot,Projected,Invariant,Transition,History,Storage,Action,Ledger,Po
 cp "$emission"/{Recipe,Rewards,Bounds,Rounding,Monotone,Halving,Order,Supply,MachineReward}.olean "$supply/"
 python3 -B "$verify/check.py" "$supply"
 
+# Refine the same retained supply into outstanding coin and data amounts.
+stock="$work/stock"
+verify=proofs/verification/stock
+python3 -B "$verify/project.py" "$node" "$stock"
+cp "$supply"/*.olean "$stock/"
+python3 -B "$verify/check.py" "$stock"
+
 # Bundle gas and fee checks use the same archived node.
 bundle="$work/bundle"
 verify=proofs/verification/bundle
