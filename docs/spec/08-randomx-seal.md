@@ -234,6 +234,13 @@ does not decode or does not carry that difficulty.
   JIT, no C source, no system library: it builds for
   `wasm32-unknown-unknown`. Keccak-256 comes from the `tiny-keccak` crate the
   library already uses.
+- **Floating point.** The reference uses platform rounding controls.
+  The port implements nearest-even, down, up and toward zero with
+  integer operations. RandomX constrains its register inputs to avoid
+  NaNs and subnormals. Outside that domain the port defines quiet NaN
+  results and gradual underflow. The x86 reference can flush subnormals
+  to zero. The comparison checks complete hashes on test inputs, without
+  assuming identical floating-point behavior for arbitrary operands.
 - **Key.** Building the cache for one key fills 256 MiB and is the expensive
   step; one cache serves every header whose key block is the same. The
   caller finds the key block by following parent hashes over headers it has
@@ -276,11 +283,11 @@ to Ghost's:
 | `test key 000` | `sed do eiusmod tempor incididunt ut labore et dolore magna aliqua` | `c36d4ed4191e617309867ed66a443be4075014e2b061bcdaf9ce7b721d2b77a8` |
 | `test key 001` | `sed do eiusmod tempor incididunt ut labore et dolore magna aliqua` | `e9ff4503201c0c2cca26d285c93ae883f9b1d30c9eb240b820756f2d5a7905fc` |
 
-**Seal hashes.** The header vectors are spec 05's, section 11, in the
-23-item layout of decision 0004: `header-genesis-example` with the four
-lookup fields every Ghost genesis carries, and `header-block-one-example`
-with `55…55`, `66…66`, `77…77` and `88…88` as fields 19 to 22 (the node's
-`vectorGenesisRLP` and `vectorBlockOneRLP`, core/types/header_ghost_test.go).
+**Seal hashes.** The first two examples use the exact encoded bytes of
+`header-genesis-example` and `header-block-one-example` in spec 05,
+section 11. The independent layout fixture keeps an earlier parent hash
+and four synthetic lookup fields. Its seal hash and the sealed example
+below can still be reproduced without changing the current examples.
 
 ```text
 [seal-hash-genesis-example]
@@ -289,6 +296,10 @@ seal-hash = d264783ad6bc9ecb24f05d9b7bff1a20c78daad504f755751f07e19d5ec1bf3d
 
 [seal-hash-block-one-example]
 header = header-block-one-example
+seal-hash = 860d7681ec5d0d5124a4c8696c6dec826682d3cd00c9b47fdf3617920ea6fa5b
+
+[seal-hash-layout-example]
+header = standalone-layout
 seal-hash = e82d40972dc881f323f3735e753179ff94ba8a506ec569c928432776fa95978d
 ```
 
@@ -296,13 +307,15 @@ The genesis example has zero seal fields, so its seal hash is its header hash.
 The block one example's seal hash is the hash of the same header with
 `mixDigest` and `nonce` zero; it does not depend on either.
 
-**A sealed header.** `header-block-one-example` with difficulty 256 (a test
-difficulty: one output in 256 passes), a zero mix digest and the first nonce
-that seals it, under the key of height 1: the genesis example's hash.
+**A sealed header.** This standalone fixture uses the bytes below, with
+the earlier parent, difficulty 256, a zero mix digest and the genesis
+example's hash as the key. Its four lookup fields repeat the bytes
+`55`, `66`, `77` and `88` respectively. It tests the seal in isolation.
+It is not a child of the current example genesis.
 
 ```text
 [sealed-example]
-base = header-block-one-example
+base = standalone-layout
 difficulty = 256
 mixDigest = 0000000000000000000000000000000000000000000000000000000000000000
 nonce = 0000000000000525
@@ -315,8 +328,7 @@ valid = yes
 ```
 
 The output is below `M // 256 = 2^248 - 1` (its first byte is zero). The nonce
-is 1317. The seal hash, output and validity were computed by the client's port
-(section 10); section 13, item 5 asks for the node to reproduce them.
+is 1317. The node and client check these bytes in RS-11.
 
 ## 12. Conformance tests
 
@@ -344,7 +356,7 @@ Each test states its expected result. RS-1 to RS-9 run in the client library
   Expected: each time the seal hash changes, the output is above
   the target and the seal check fails.
 - **RS-7. Wrong key.** The sealed example checked with the cache of another
-  block's hash (the block one example's hash). Expected: the seal check fails.
+  block's hash (the standalone layout fixture's hash). Expected: the seal check fails.
 - **RS-8. Checks before the hash.** The sealed example with a non-zero
   `mixDigest`; checked against a difficulty its header does not carry; with a
   difficulty of zero; with a byte appended, a 31-byte `coinTreeRoot`, a
@@ -364,7 +376,10 @@ Each test states its expected result. RS-1 to RS-9 run in the client library
   fails.
 - **RS-11. Node agreement.** The node's `SealHash` and seal check run on the
   vectors of section 11. Expected: the same seal hashes, the same output and
-  `valid = yes` for the sealed example.
+  `valid = yes` for the sealed example. Run `scripts/check-client-seals.sh`
+  with the Rust tests in `client/tests/seal_check.rs`. The node reads the
+  two spec 05 headers and the sealed example directly. The Rust tests also
+  reproduce the independent layout fixture.
 
 ## 13. Not pinned down
 
@@ -382,21 +397,14 @@ specify. Where it matters to a verifier, the verifier fails closed.
    it does not hold (wait for it, or reject) is not written down. A client
    without the key block on the header's own branch does not accept the
    header.
-4. **The key's bytes with a real block hash.** The only test vector with
-   Ghost's salt uses the 12-byte ASCII key `test key 000`. That the node
-   passes a block hash as its 32 raw bytes, and not as text, is read from the
-   node's code but no vector from the node pins it. Section 11's sealed
-   example uses the 32 raw bytes.
-5. **Vectors from the node.** The seal hashes, the sealed example's output
-   and its validity in section 11 were computed by the client's port; no
-   header sealed by the node has been compared with them. RS-11 is that
-   comparison. Until it runs, the seal-hash rule of section 4 and the vectors
-   of spec 05 are what both sides share.
-6. **Very large difficulty.** The base client refuses a `difficulty` longer
+4. **Key lookup.** The comparison supplies raw block hashes from three
+   epochs. It does not exercise the two implementations' choice of branch
+   for an ancestor during a reorganization.
+5. **Very large difficulty.** The base client refuses a `difficulty` longer
    than 80 bits on a block a peer announces (spec 05, section 10) before any
    seal check. The seal rule itself accepts any positive difficulty below
    `2^256`, and the client checks it that way.
-7. **Cache count and lifetime.** How many caches the node keeps and when it
+6. **Cache count and lifetime.** How many caches the node keeps and when it
    builds the next epoch's cache are local choices (the survey suggests at
    most three); they are not consensus and not specified.
 
@@ -405,8 +413,16 @@ specify. Where it matters to a verifier, the verifier fails closed.
 From the repository root, run
 
 ```sh
-RUSTUP_HOME=/usr/local/rustup cargo test --locked --manifest-path client/Cargo.toml --test seal_check
+cargo test --locked --release --manifest-path client/Cargo.toml --test seal_check
+scripts/check-client-seals.sh
 ```
 
-It runs RS-1 to RS-9 against the client's port and checks that every vector
-in section 11 that the tests compute is written in this document.
+The first command runs RS-1 to RS-9 against the client and checks the
+published example bytes. The second runs RS-11 and compares the Rust
+light-mode hash with the node's vendored reference interpreter on 128
+fixed 40-byte inputs per key, including zero and all-one bytes. It uses
+the three adjacent epoch keys for blocks 0, 8192 and 16384 from the
+verified checkpoint. It builds from the pinned node commit in temporary
+storage. Pass a local node repository containing that commit to avoid a
+fetch. These tests sample agreement. They do not prove equivalence on
+every input.

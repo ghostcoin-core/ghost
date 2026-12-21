@@ -107,9 +107,15 @@ test("progress is not an answer, an answer in time stops the timer, and a late a
   timers[2].fn();
 });
 
-// This build's entry for the public test network started at genesis: the
-// recorded blocks lie below the build's pin.
-const FROM_GENESIS = Object.freeze({ [String(CHAIN_ID)]: Object.freeze({ ...NETWORKS[String(CHAIN_ID)], pin: null }) });
+// Start within the recording at the first nonzero checkpoint. A missing
+// checkpoint must stop a public confirmation before it touches the worker.
+const PIN = {
+  height: 1,
+  hash: BLOCKS[1].hash,
+  keyBlocks: [[0, BLOCKS[0].hash]],
+  totalWork: String(BigInt(BLOCKS[0].difficulty) + BigInt(BLOCKS[1].difficulty)),
+};
+const ANCHORED = Object.freeze({ [CHAIN_ID]: Object.freeze({ ...NETWORKS[CHAIN_ID], pin: PIN }) });
 
 // The public test network's recorded chain as a public endpoint serves it:
 // headers only, every other method refused.
@@ -134,7 +140,7 @@ function publicEndpoint() {
 test("the settle check of a Sent commit ends when the worker never answers, and the commit stays Sent", async () => {
   const { port, posted } = silentPort();
   const prover = createProver(port, { timeoutMs: 50 });
-  const flow = createFlow({ prover, fetch: publicEndpoint(), networks: FROM_GENESIS, clock: () => NOW, sleep: async () => {} });
+  const flow = createFlow({ prover, fetch: publicEndpoint(), networks: ANCHORED, clock: () => NOW, sleep: async () => {} });
   // A commit the node took: shown Sent, with its transaction and new leaf.
   flow.state.vanish = {
     stage: "sent",
@@ -164,7 +170,7 @@ test("the settle check of a Sent commit ends when the worker never answers, and 
 
 test("Check again is refused only when no commit was sent", async () => {
   const { port } = silentPort();
-  const flow = createFlow({ prover: createProver(port, { timeoutMs: 50 }), fetch: publicEndpoint(), networks: FROM_GENESIS, sleep: async () => {} });
+  const flow = createFlow({ prover: createProver(port, { timeoutMs: 50 }), fetch: publicEndpoint(), networks: ANCHORED, sleep: async () => {} });
   await assert.rejects(flow.vanishRecheck(), /no commit is shown Sent or Done/);
   flow.state.vanish = { stage: "check", amount: 1n };
   await assert.rejects(flow.vanishRecheck(), /no commit is shown Sent or Done/);

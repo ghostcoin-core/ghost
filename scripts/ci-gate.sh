@@ -71,6 +71,7 @@ rust_client_part() {
     if (.packages | length) != 1 then error("expected the client package alone") else . end
     | .packages[0].targets[]
     | if .kind == ["test"] then .name
+      elif .kind == ["example"] and .name == "check_pin" then empty
       elif .kind == ["lib"] or .kind == ["custom-build"] then empty
       else error("unassigned client target: " + .name) end
   ')"
@@ -89,7 +90,7 @@ rust_client_part() {
   fi
   echo "client integration tests: ${tests[*]}"
   if [ "$part" = headers ]; then
-    cargo test --release "${manifest[@]}" --features parallel-headers "${tests[@]}"
+    cargo test --release "${manifest[@]}" --features parallel-headers --example check_pin "${tests[@]}"
   else
     cargo test --release "${manifest[@]}" --lib "${tests[@]}"
     cargo test --release "${manifest[@]}" --doc

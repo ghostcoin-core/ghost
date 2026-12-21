@@ -683,7 +683,7 @@ jobs:
       - run: scripts/check-production-root-keys-job.sh
 
   # Keep the header checks separate from the coin and data lifecycle tests.
-  # Each part has its own target cache and both must pass for rust-client.
+  # The cross-language Guard test has its own build cache.
   rust-client-tests:
     name: rust-client-${{ matrix.part }}
     runs-on: ubuntu-24.04
@@ -717,17 +717,69 @@ jobs:
           RUSTUP_TOOLCHAIN: ${{ env.RUST_TOOLCHAIN }}
         run: scripts/ci-gate.sh "rust-client-$PART"
 
+  seal-agreement:
+    name: seal-agreement
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUST_TOOLCHAIN: 1.99.1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.26.9
+          cache-dependency-path: webapp/test/e2e/NODE_COMMIT
+      - name: Install Rust for the light client
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - name: Compare the client and pinned node on the same seals
+        run: scripts/check-client-seals.sh
+
+  guard-compatibility:
+    name: guard-compatibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      RUST_TOOLCHAIN: 1.99.1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.26.9
+          cache-dependency-path: webapp/test/e2e/NODE_COMMIT
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            client/target
+          key: guard-${{ runner.os }}-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('client/Cargo.lock', 'webapp/test/e2e/NODE_COMMIT') }}
+      - name: Verify cancellation from the encoded slot to the replacement coin
+        run: scripts/check-guard-client.sh
+
   rust-client:
     name: rust-client
     if: always()
-    needs: rust-client-tests
+    needs: [rust-client-tests, guard-compatibility, seal-agreement]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Both client checks passed
+      - name: Client, seal and Guard checks passed
         env:
           RESULT: ${{ needs.rust-client-tests.result }}
-        run: test "$RESULT" = success
+          GUARD: ${{ needs.guard-compatibility.result }}
+          SEAL: ${{ needs.seal-agreement.result }}
+        run: test "$RESULT" = success && test "$GUARD" = success && test "$SEAL" = success
 
   # The web app's unit tests, webapp/test/*.test.mjs (the real-node test in
   # webapp/test/e2e is the webapp-real-node job). webapp-wasm builds the two

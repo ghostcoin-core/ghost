@@ -134,7 +134,9 @@ test("a node is used only when eth_chainId names the public test network", async
   assert.equal(await answersChain(net.fetch, SPARK), true);
   assert.equal(net.calls.length, 1);
   const { init } = net.calls[0];
-  assert.deepEqual(Object.keys(init).sort(), ["body", "cache", "credentials", "headers", "method", "signal"]);
+  assert.deepEqual(Object.keys(init).sort(), ["body", "cache", "credentials", "headers", "method", "redirect", "referrerPolicy", "signal"]);
+  assert.equal(init.redirect, "error");
+  assert.equal(init.referrerPolicy, "no-referrer");
   assert.equal(init.body, CHAIN_ID_BODY);
   assert.deepEqual(JSON.parse(init.body), { jsonrpc: "2.0", id: 1, method: "eth_chainId", params: [] });
   assert.equal(init.credentials, "omit");

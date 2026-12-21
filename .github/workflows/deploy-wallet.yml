@@ -1,24 +1,15 @@
 name: Deploy wallet
 
-# Builds the pop-up wallet with wallet/build.mjs and deploys wallet/dist to
-# its own Vercel project as a prebuilt static site, served with exactly the
-# headers in wallet/headers.json. It runs after a merge to main that touches
-# the wallet or what it is built from (or by hand), never on a proposed
-# change, so a failed deploy cannot block a merge.
+# Publish from the head of main. Every new head gets its own run so
+# an intervening merge cannot strand a skipped release.
 on:
   push:
     branches: [main]
-    paths:
-      - "wallet/**"
-      - "webapp/wasm/**"
-      - "webapp/build.sh"
-      - "webapp/src/bytes.mjs"
-      - "webapp/src/wasm.mjs"
-      - ".github/workflows/deploy-wallet.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 # One deploy at a time; a newer run waits instead of cancelling one that is
 # halfway through uploading.
@@ -27,18 +18,17 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    name: deploy-wallet
+  build:
+    if: github.ref == 'refs/heads/main'
+    name: build-wallet
+    outputs:
+      candidate: ${{ steps.candidate.outputs.artifact-id }}
     # GitHub-hosted, like the jobs in ci.yml: this repository is public.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       # The toolchain webapp/build.sh names.
       RUST_TOOLCHAIN: 1.99.1
-      # The Vercel CLI, pinned to an exact version.
-      VERCEL_CLI_VERSION: 65.1.0
-      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_WALLET_PROJECT_ID }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -48,13 +38,30 @@ jobs:
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
           rustup default "$RUST_TOOLCHAIN"
           rustc --version
-      # The wallet builds commits and checks headers in this build's formats,
-      # so it goes out only while the public test network runs this build's
-      # chain: make-pin.mjs fails unless a public node's block 0 is this
-      # build's genesis and its headers re-encode to their hashes, as the web
-      # app's deploy requires. A format change then ships with the node.
-      - name: Check the public test network runs this build's chain
-        run: node webapp/scripts/make-pin.mjs --out "$RUNNER_TEMP/pin.json"
+      - name: Select a previously verified checkpoint
+        id: prior
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node webapp/scripts/checkpoint-source.mjs
+      - name: Read the protected publisher's checkpoint
+        if: steps.prior.outputs.run != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.prior.outputs.run }}
+          name: verified-network-6777972
+          path: ${{ runner.temp }}/verified
+      - name: Take the pin of the public test network
+        env:
+          PRIOR: ${{ steps.prior.outputs.run }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path client/Cargo.toml --features parallel-headers --example check_pin
+          node webapp/scripts/check-pin-fixture.mjs
+          from=webapp/scripts/verified-start.json
+          if [ -n "$PRIOR" ]; then from="$RUNNER_TEMP/verified/pin.json"; fi
+          node webapp/scripts/make-pin.mjs --out "$RUNNER_TEMP/pin.json" --verified-start "$from"
+          cat "$RUNNER_TEMP/pin.json"
       # The WebAssembly module, built exactly as the web app's deploy builds it.
       - name: Build the WebAssembly module
         run: webapp/build.sh
@@ -84,20 +91,86 @@ jobs:
             }
             console.log("RELEASE.json matches", Object.keys(files).length, "files");
           '
-      - name: Install the Vercel CLI
+      - name: Save the static candidate
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wallet-candidate-${{ github.run_attempt }}
+          path: .vercel/output/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+
+  attest:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Fetch this run's exact build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.candidate }}
+          merge-multiple: true
+          path: candidate
+      - name: Attest the file manifest outside the hosting account
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: candidate/static/RELEASE.json
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: [build, attest]
+    name: deploy-wallet
+    environment: wallet-production
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      VERCEL_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/hosting
+            wallet/headers.json
+          sparse-checkout-cone-mode: false
+      - name: Fetch this run's exact build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.candidate }}
+          merge-multiple: true
+          path: .vercel/output
+      - name: Install the locked publishing tool
         run: |
-          npm install --global --no-fund --no-audit "vercel@$VERCEL_CLI_VERSION"
-          vercel --version
-      # The wallet's own project-scoped token: the shared VERCEL_TOKEN is
-      # scoped to the web app's project only, and with it this deploy fails
-      # with "Project not found".
+          npm ci --prefix .github/hosting --ignore-scripts --no-fund --no-audit
+          .github/hosting/node_modules/.bin/vercel --version
+      - name: Skip if not the head of main
+        id: head
+        run: |
+          set -euo pipefail
+          head="$(git ls-remote origin refs/heads/main | cut -f1)"
+          [[ "$head" =~ ^[0-9a-f]{40}$ ]] || { echo "could not read the head of main" >&2; exit 1; }
+          if [ "$GITHUB_REF" = "refs/heads/main" ] && [ "$head" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy skipped::$GITHUB_SHA is not the head of main ($head); a newer run deploys that."
+          fi
       - name: Deploy to production
+        if: steps.head.outputs.current == 'true'
         env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_WALLET_PROJECT_ID }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_WALLET_TOKEN }}
-        run: vercel deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN"
-      # The production URL now serves this commit: every file RELEASE.json
-      # names, byte for byte, with the headers of wallet/headers.json.
+        run: .github/hosting/node_modules/.bin/vercel deploy --prebuilt --prod --yes --token "$VERCEL_TOKEN"
       - name: Check the live wallet
+        if: steps.head.outputs.current == 'true'
         env:
           WALLET_URL: https://wallet.specter.cash
         run: |
@@ -106,10 +179,13 @@ jobs:
             const fs = require("node:fs");
             const base = process.env.WALLET_URL;
             const headers = JSON.parse(fs.readFileSync("wallet/headers.json", "utf8"));
-            const { files } = JSON.parse(fs.readFileSync("wallet/dist/RELEASE.json", "utf8"));
+            const manifest = fs.readFileSync(".vercel/output/static/RELEASE.json");
+            const { files } = JSON.parse(manifest);
+            files["RELEASE.json"] = createHash("sha256").update(manifest).digest("hex");
+            files[""] = files["index.html"];
             const check = async () => {
               for (const [path, hash] of Object.entries(files)) {
-                const res = await fetch(base + "/" + path, { cache: "no-store" });
+                const res = await fetch(base + "/" + path, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30000) });
                 if (!res.ok) throw new Error(path + ": HTTP " + res.status);
                 const got = createHash("sha256").update(Buffer.from(await res.arrayBuffer())).digest("hex");
                 if (got !== hash) throw new Error(path + ": served " + got + ", RELEASE.json has " + hash);

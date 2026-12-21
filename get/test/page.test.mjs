@@ -264,6 +264,14 @@ test("under the install line, both systems' lines mine to the visitor's Ghost wa
   }
 });
 
+test("the page explains independent verification before the quick command", () => {
+  assert.ok(page.indexOf("Check the installer") < page.indexOf('id="primary-command"'));
+  assert.match(page, /openssl pkeyutl -verify -rawin -pubin -inkey release-key\.pub -in install\.sh -sigfile install\.sh\.sig/);
+  assert.match(page, /install\.sh\.root\.sig/);
+  assert.match(page, /independently authenticated/);
+  assert.match(page, /sh \.\/install\.sh/);
+});
+
 test("the page loads nothing from another origin", () => {
   const refs = [...page.matchAll(/\s(?:src|href)="([^"]+)"/g)].map((m) => m[1]);
   for (const ref of refs) {

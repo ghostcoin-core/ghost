@@ -9,7 +9,7 @@ import { createHeaderStore } from "./header.mjs";
 import { INSTALL_LINES, INSTALL_SITE, probeLocalNode, systemOf } from "./local-node.mjs";
 import { browserProver } from "./prover.mjs";
 import { popupConnector } from "./popup-wallet.mjs";
-import { DEFAULT_ENDPOINT } from "./rpc.mjs";
+import { DEFAULT_ENDPOINT, PUBLIC_ENDPOINTS, validateEndpoint } from "./rpc.mjs";
 
 const $ = (id) => document.getElementById(id);
 
@@ -840,6 +840,12 @@ $("network-form").addEventListener(
     // typed from then on.
     const text = $("endpoint").value;
     if (typed || text !== flow.state.endpoint) {
+      if (document.documentElement?.hasAttribute?.("data-hosted-rpc")) {
+        const allowed = [DEFAULT_ENDPOINT, ...PUBLIC_ENDPOINTS].map(validateEndpoint);
+        if (!allowed.includes(validateEndpoint(text))) {
+          throw new Error("This site can use the default local node or either built-in public node. Use a self-hosted copy for another endpoint.");
+        }
+      }
       flow.setEndpoint(text);
       typed = true;
     }

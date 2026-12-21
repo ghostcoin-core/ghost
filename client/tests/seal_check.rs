@@ -79,15 +79,12 @@ fn rlp_list(fields: &[Vec<u8>]) -> Vec<u8> {
 /// hash (the node's `vectorGenesisRLP`, core/types/header_ghost_test.go).
 const GENESIS_RLP: &str = "f90305a00000000000000000000000000000000000000000000000000000000000000000a01dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347940000000000000000000000000000000000000000a056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421a056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421a056e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421b90100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000008401000000808401c9c38080846b3703f0a0000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26fa00000000000000000000000000000000000000000000000000000000000000000880000000000000000843b9aca00a08e66512042388a7863d500c4f96861466ae48b9d64ea1e10ec382c31aa61b5a8a03d5cea4ec4750f6e39c05a6464043afed27b95090a4d93a304d88204e9a3fe03a00ef484d17824d5fefb2533c70af81a3267af1169dd091395ad7607762aeee0a3a0994a8bc5ba72f53f4449d4981c3ea8294d504b148afa58abec873819b143554ba0c0ad355e8462fbe6093fa0ac37c0afc450b36cbe679bb7de3050a9a1b2cddecea084e7c602ab3870f46bf300eff5581ae88029f7c58afb3758a652e0129e9e85cca09217af84b49597c35c570275e095d6a0245cab03c6f0126ce995acaa5023cd7b";
 const GENESIS_HASH: &str = "d264783ad6bc9ecb24f05d9b7bff1a20c78daad504f755751f07e19d5ec1bf3d";
-/// The parent hash of `header-block-one-example`: spec 05's 19-item genesis.
+/// The independent layout fixture predates the change to a 23-item genesis.
 const BLOCK_ONE_PARENT: &str = "039d14f59db29e2e76c8ed76f90b70de42e48f8a67dba060b363501af50e3ba4";
-/// The hash of `header-block-one-example` in the 23-item layout (the node's
-/// `vectorBlockOneRLP`).
+/// Hash of the same standalone layout fixture before clearing the seal fields.
 const BLOCK_ONE_HASH: &str = "68eb471fe6875c480f46165f4648587fe54382aeac9e4ef6d92dbb6e2bd45cc4";
 
-/// Spec 05's `header-block-one-example` fields, with the given difficulty,
-/// mix digest and nonce, and the node's block-one lookup items (fields 19 to
-/// 22).
+/// Independent block-one layout with four synthetic lookup values.
 fn block_one(difficulty: u64, mix: [u8; 32], nonce: u64) -> Vec<Vec<u8>> {
     let mut coinbase = vec![0u8; 20];
     coinbase[18..].copy_from_slice(&[0x04, 0xd2]);
@@ -200,7 +197,7 @@ fn seal_hash_covers_every_field_but_the_seal_fields() {
     assert_eq!(hex(&keccak(&genesis)), GENESIS_HASH);
     assert_eq!(hex(&seal_hash(&genesis).unwrap()), GENESIS_HASH);
 
-    // The test encoder reproduces spec 05's block one example.
+    // Reproduce the separate layout fixture, including its earlier parent.
     let example = rlp_list(&block_one(16_777_216, [0x44; 32], 0x0102030405060708));
     assert_eq!(hex(&keccak(&example)), BLOCK_ONE_HASH);
 
@@ -232,7 +229,7 @@ fn seal_hash_covers_every_field_but_the_seal_fields() {
     assert_eq!(input[32..], [1, 2, 3, 4, 5, 6, 7, 8]);
 }
 
-/// The seal hash of `header-block-one-example` in the 23-item layout.
+/// The standalone layout fixture's seal hash.
 const SEAL_HASH_BLOCK_ONE: &str = "e82d40972dc881f323f3735e753179ff94ba8a506ec569c928432776fa95978d";
 /// The seal hash of the sealed example.
 const SEALED_SEAL_HASH: &str = "cffeca90fc5cb2d050d8f494b33682b03ff33686722947f628d30279a9ecba3d";
@@ -295,7 +292,7 @@ fn th6_one_bit_of_each_lookup_field() {
     }
 }
 
-/// Spec 05's block one example in the 23-item layout decodes, its last item
+/// The standalone example in the 23-item layout decodes, its last item
 /// the 32-byte `lookupDigest`; that item one byte short, long or empty does
 /// not.
 #[test]
@@ -473,6 +470,39 @@ fn key_schedule() {
     for (height, expected) in cases {
         assert_eq!(seed_height(height), expected, "height {height}");
     }
+}
+
+#[test]
+fn published_header_bytes_match_the_named_seal_hashes() {
+    fn field<'a>(doc: &'a str, section: &str, name: &str) -> &'a str {
+        let start = format!("\n[{section}]\n");
+        assert_eq!(doc.matches(&start).count(), 1, "{section}");
+        let (_, fields) = doc.split_once(&start).unwrap();
+        fields
+            .lines()
+            .take_while(|line| line.contains(" ="))
+            .find_map(|line| line.strip_prefix(&format!("{name} = ")))
+            .unwrap()
+    }
+    let headers = include_str!("../../docs/spec/05-trees-and-headers.md");
+    for name in ["genesis", "block-one"] {
+        let header = format!("header-{name}-example");
+        let seal = format!("seal-hash-{name}-example");
+        assert_eq!(field(SPEC, &seal, "header"), header);
+        let raw = unhex(field(headers, &header, "rlp"));
+        assert_eq!(hex(&keccak(&raw)), field(headers, &header, "hash"));
+        assert_eq!(
+            hex(&seal_hash(&raw).unwrap()),
+            field(SPEC, &seal, "seal-hash")
+        );
+    }
+    assert_eq!(field(SPEC, "sealed-example", "rlp"), hex(&sealed_header()));
+    assert_eq!(field(SPEC, "sealed-example", "output"), SEALED_OUTPUT);
+    assert_eq!(field(SPEC, "sealed-example", "key"), GENESIS_HASH);
+    assert_eq!(
+        field(SPEC, "seal-hash-layout-example", "seal-hash"),
+        SEAL_HASH_BLOCK_ONE
+    );
 }
 
 /// Spec 08's vectors are the values these tests check.

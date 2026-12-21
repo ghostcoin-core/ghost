@@ -45,10 +45,10 @@ The design, the node methods it calls and its limits are in
   words or key for it either.
 - It downloads no proving key. The prover needs none: the statement is
   built into the WebAssembly module, which proves in a background worker.
-- It talks to one node at a time (JSON-RPC): the endpoint you type, or with
-  none typed your own Ghost node on this computer, or when none answers
-  there a public test node (see Run it). No
-  request names your key, your commitment, its position or its marker. The
+- Wallet RPCs use the chosen endpoint. For public payments, even with
+  a local node, both configured public nodes must also agree on the
+  recent block. Each sees the visitor's network address. The extra reads
+  name only the network and public blocks. The
   connected wallet signs the coin commit. Before sending it, the page
   verifies the signature against the network and checks the sender, nonce,
   fees, gas limit, destination, amount, empty access list and entire commit
@@ -64,17 +64,13 @@ The design, the node methods it calls and its limits are in
   re-links them to the start, checks everything but their seals again, and
   checks seals only for the new headers; with no storage, or a saved header
   that does not re-link, it checks every header again. The start is a
-  pinned header of the public test network (`webapp/src/header.mjs`), made
-  by `webapp/scripts/make-pin.mjs` from a node's headers; each deploy, and a
-  scheduled one every two hours, also serves a fresh pin as `pin.json`
-  beside the page, which the page takes when it is newer, so a new visitor
-  seal-checks only a few hundred headers. Check a pin against a node with
-  `node webapp/scripts/make-pin.mjs --check [pin.json]`.
-- The public test network accepts a window of at most 1,024 blocks after
-  the start. Beyond that, reload for a fresh checkpoint. A new release
-  needs only genesis and the two most recent earlier epoch keys. The
-  worker checks new seals in bounded groups when threads are available.
-  It admits headers in order and stops at the first failure.
+  mandatory current checkpoint of the public test network. A missing
+  checkpoint stops payments. Each deployment serves an updated one as
+  `pin.json`. See [checkpoint verification](../docs/webapp.md#checkpoint-verification).
+- Both elapsed time and height must stay within a 1,024-block window.
+  The tip must be recent, with enough verified work since the checkpoint.
+  Two nodes must agree before the app can show inclusion. This is still
+  one-block inclusion on a test network. Later reorganisations are possible.
 - For a pending coin payment or reveal, the page checks the approved
   transaction and its successful receipt in one selected block. It reads
   EIP-1186 proofs of the parent’s public coin tree account and 36 storage
@@ -151,8 +147,17 @@ The hosted page is built from `main` by
 commit of the published deployment. The one network input to a release
 is `pin.json`. It can change between deployments of the same commit.
 Check that pin against the test network before using it for the comparison.
-The pin check compares headers with the nodes. It relies on them to check
-seals before the pin.
+The pin checker verifies the header seals. Each publishing run extends
+a previously verified checkpoint. The commands below independently start
+from genesis, which takes longer than opening the hosted app.
+
+For releases with provenance, the publishing workflow attests the manifest
+before deploying the same static build. Verify the manifest against GitHub
+and a source commit you reviewed independently. A valid attestation connects
+the bytes to a workflow run. It does not certify the workflow or guarantee
+that a hosted page stays unchanged. The hosted app and the wallet use
+separate deployment environments. Access restrictions and independent
+reviewers must be configured on the repository.
 
 Run the following in Bash from the repository root. It compares the published
 list with an independent build, then fetches only the paths in the local
@@ -164,9 +169,14 @@ set -euo pipefail
 site=https://app.specter.cash
 published=$(mktemp -d)
 curl -q -fsS "$site/pin.json" -o "$published/pin.json"
+cargo build --release --locked --manifest-path client/Cargo.toml --features parallel-headers --example check_pin
 node webapp/scripts/make-pin.mjs --check "$published/pin.json"
 GHOST_PIN_FILE="$published/pin.json" webapp/build.sh
 curl -q -fsS "$site/SHA256SUMS" -o "$published/SHA256SUMS"
+gh attestation verify "$published/SHA256SUMS" --repo ghostcoin-core/ghost \
+  --signer-workflow ghostcoin-core/ghost/.github/workflows/deploy-webapp.yml \
+  --source-ref refs/heads/main --source-digest "$(git rev-parse HEAD)" \
+  --deny-self-hosted-runners
 cmp webapp/dist/SHA256SUMS "$published/SHA256SUMS"
 while read -r _ file; do
   curl -q -fsS --create-dirs "$site/$file" -o "$published/$file"
@@ -213,9 +223,10 @@ drops the key. Claim has no visible control in
 this layout; its code stays. The footer holds the experimental warning and
 two small panels: **About**, on what the app keeps and sends, and
 **Network**. Under **Network**, the endpoint defaults to
-the local internal network at `http://127.0.0.1:8545`; type another JSON-RPC
-URL to use another node. The node must allow requests from the page's origin
-(its CORS setting; the Ghost installer allows the hosted page and wallet).
+the default local node. The hosted copy allows that node and the two
+configured public endpoints. Use a self-hosted copy without a baked-in
+checkpoint to enter another endpoint. The node must allow requests
+from the page's origin.
 On load, while no endpoint is typed, the page asks
 `http://127.0.0.1:8545` once for its `rpc_modules` (no parameters, no
 cookie, nothing else). A node that lists the `ghost` module is used as is,

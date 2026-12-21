@@ -63,10 +63,9 @@ another against the same four requests.
   `from` that is none of them is refused before any screen, or, in a window
   that has not unlocked yet, once unlocked and before anything is signed.
 - **Origin checks both ways.** The wallet reads a message only from its
-  opener on one of the web app origins in `src/config.mjs` (the hosted web
-  app, `https://app.specter.cash`, and its first address
-  `https://ghost-webapp-alpha.vercel.app`), and answers that origin
-  only; the web app (`webapp/src/popup-wallet.mjs`) reads a reply only from
+  opener on the single production origin in `src/config.mjs` and only
+  answers that origin. Preview hosts receive no wallet messages.
+  The web app (`webapp/src/popup-wallet.mjs`) reads a reply only from
   the wallet's origin (`https://wallet.specter.cash`) and the
   window it opened. Anything else is ignored.
 - **Strict refusal, before any screen.** An unknown method, a chain id not
@@ -81,6 +80,17 @@ another against the same four requests.
   entry in `COMMIT_ENTRIES`, the same address on both networks
   (`0x67686f7374000000000000000000000000000005`, ghost-node
   `params/ghost/privaccounts.go`).
+- **A Guard payout needs an eligible recipient.** On a pinned network,
+  `ghost_guardWordsOnlySpend` requires `recipientProof` alongside
+  `anchorHeaders`. Use the two lists of hex nodes from an EIP-1186 proof
+  at the last anchor. Set `account` to `accountProof` for
+  `0x67686f7374000000000000000000000000000009` and `flag` to the
+  `storageProof[0].proof` for
+  `K("ghost/policy-registry/v1", recipient, 0x00)`. Only an absent flag
+  permits payout at that header. Use a local or trusted node to avoid
+  disclosing the address being checked. The node checks again at release.
+  Unanchored development fixtures only check the reserved ranges and the
+  known Guard policy. No production Guard policy is configured.
 - **The key is never stored in the clear.** Create takes 32 bytes from
   `crypto.getRandomValues` and makes them the wallet's 24 words with the
   module's `ghost_wallet_new`. The words are encrypted with AES-256-GCM
@@ -133,12 +143,27 @@ unchanged.
 
 ## Build and check a release
 
-Build the module, then the release:
+Use the source commit of the deployment, reviewed independently. From
+the repository root, build the same module as the host and compare the
+manifest with both your build and the signed workflow record on GitHub.
 
-```sh
-cargo build --release --locked --target wasm32-unknown-unknown --manifest-path webapp/wasm/Cargo.toml
-node wallet/build.mjs            # or: node wallet/build.mjs <folder>
+```bash
+set -euo pipefail
+webapp/build.sh
+node wallet/build.mjs
+published=$(mktemp -d)
+curl -q -fsS https://wallet.specter.cash/RELEASE.json -o "$published/RELEASE.json"
+gh attestation verify "$published/RELEASE.json" --repo ghostcoin-core/ghost \
+  --signer-workflow ghostcoin-core/ghost/.github/workflows/deploy-wallet.yml \
+  --source-ref refs/heads/main --source-digest "$(git rev-parse HEAD)" \
+  --deny-self-hosted-runners
+cmp wallet/dist/RELEASE.json "$published/RELEASE.json"
 ```
+
+This identifies the publishing workflow for releases with provenance.
+The security of the source and the bytes actually served to each browser
+are separate questions. The workflow retrieves every listed file and
+checks its bytes and response headers after deployment.
 
 `wallet/dist` then holds `index.html` at its root, the files under their
 repository paths (so no import is rewritten), `wallet/src/ghost-wasm.mjs`

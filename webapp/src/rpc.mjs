@@ -1,8 +1,5 @@
-// JSON-RPC over HTTP to the chosen node endpoint. Every request goes to one
-// URL at a time; the app talks to nothing else. With no endpoint typed, that
-// URL is a Ghost node on this computer when one answers (local-node.mjs),
-// otherwise the first of the public test nodes that answers for the public
-// test network.
+// Wallet RPCs go to the chosen endpoint. For public payment confirmations
+// the page also compares public block headers at both configured nodes.
 
 // The local internal network, the built-in default.
 export const DEFAULT_ENDPOINT = "http://127.0.0.1:8545";
@@ -74,7 +71,7 @@ export async function answersChain(fetch, endpoint, { chainId = PUBLIC_CHAIN_ID,
       method: "POST",
       headers: { "content-type": "application/json" },
       body: CHAIN_ID_BODY,
-      credentials: "omit",
+      credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -173,7 +170,7 @@ export function createRpc(
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(payload),
-        credentials: "omit",
+        credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
         cache: "no-store",
         signal: AbortSignal.timeout(timeoutMs),
       });

@@ -38,8 +38,24 @@
         <rect x="104" y="104" width="20" height="20" rx="2" fill="#FFFFFF"/><rect x="106" y="106" width="16" height="16" fill="none" stroke="#0E0D1A" stroke-width="4"/>
       </svg>
       <h1>Run a Ghost node</h1>
-      <p class="lede">Paste one line into a terminal. When it finishes, your node is installed, on the network, syncing and mining. There is nothing else to do.</p>
+      <p class="lede">Verify the installer before running it. The installer starts your node, syncs the chain and enables mining.</p>
       <p class="notice" id="test-network" role="note">This is the Ghost public test network. Its coins are test coins with no value, and the network may be reset; if it is, nodes move to the new chain on their own.</p>
+
+      <details class="verify">
+        <summary>Check the installer before running it</summary>
+        <p>The quick command below runs a download immediately. For an independent check on macOS or Linux, save
+          <strong>install.sh</strong> and <strong>install.sh.sig</strong> from the same
+          <a href="https://github.com/ghostcoin-core/ghost-node/releases/latest">node release</a>.
+          Get <strong>install/release-key.pub</strong> from an independently authenticated checkout of that release.
+          Save it as <strong>release-key.pub</strong> beside the files.</p>
+        <p>Use OpenSSL 3 in that directory to check the signature over the entire file.</p>
+        <code>openssl pkeyutl -verify -rawin -pubin -inkey release-key.pub -in install.sh -sigfile install.sh.sig</code>
+        <p>Stop if verification fails. The online signature alone cannot establish independent approval.
+          For co-signed releases also check <strong>install.sh.root.sig</strong> with the independently
+          enrolled public key and trusted checker, following <strong>docs/emergency-release.md</strong>
+          in the node repository. Check the expected version. Run only the verified local file with
+          <strong>sh ./install.sh</strong>.</p>
+      </details>
 
       <section class="primary" aria-labelledby="primary-label">
         <h2 id="primary-label">macOS and Linux</h2>

@@ -190,7 +190,39 @@ const STATE_BYTES = 3 * 1024 * 1024;
 const COIN_SLOTS = Object.freeze(Array.from({ length: 36 }, (_, n) => "0x" + n.toString(16).padStart(64, "0")));
 // A public release normally trails the tip by 32 to a few hundred blocks.
 // Missing or stale releases cannot silently turn into a sync from genesis.
-const CHECKPOINT_WINDOW = 1024;
+export const CHECKPOINT_WINDOW = 1024;
+// Client policy for public payment confirmations. These thresholds do
+// not change block validity. Bound elapsed time independently of any
+// height reported by a node, even on a previously opened page.
+export const MAX_TIP_AGE = 600;
+const MAX_SOURCE_LEAD = 2;
+const SOURCE_TIMEOUT = 5000;
+const HEADER_LIMIT = 2 * 1024 * 1024;
+const RELOAD_PIN = "a recent verified starting block is unavailable; reload the page to get the latest checkpoint";
+
+function checkStart(start, network, now) {
+  const age = BigInt(now) - start.timestamp;
+  if (age < -BigInt(network.params.futureDrift) || age > BigInt(network.params.blockTime * CHECKPOINT_WINDOW)) {
+    throw new ChainRefused(RELOAD_PIN);
+  }
+}
+
+// Count only work checked by the local header chain above its start.
+// Allow a fourfold slowdown from the pin rate and one drift interval
+// for clock skew. A fresh timestamp alone never buys acceptance.
+export function checkTipWork(start, network, tip, totalWork, now) {
+  checkStart(start, network, now);
+  const time = BigInt(now);
+  const { blockTime, futureDrift } = network.params;
+  if (time - tip.timestamp > BigInt(MAX_TIP_AGE) || tip.timestamp > time + BigInt(futureDrift)) {
+    throw new ChainRefused("the checked tip is out of date or the device clock is wrong; no confirmation");
+  }
+  const periods = (time - start.timestamp - BigInt(futureDrift)) / BigInt(blockTime);
+  const work = totalWork - BigInt(network.pin.totalWork);
+  if (work <= 0n || 4n * work < periods * start.difficulty) {
+    throw new ChainRefused("too little checked work since the checkpoint for the elapsed time; no confirmation");
+  }
+}
 
 async function coinProof(rpc, block) {
   const response = await rpc.call("eth_getProof", [
@@ -1132,6 +1164,7 @@ function parseHeader(raw) {
     receiptsRoot: values.receiptsRoot,
     coinMarkerRoot: values.coinMarkerRoot,
     timestamp: values.timestamp,
+    difficulty: values.difficulty,
   };
   const record = { hash: toHex(header.hash) };
   for (const [name] of HEADER_FIELDS) record[name] = String(raw[name]);
@@ -1281,11 +1314,15 @@ export function createFlow({
     if (!network) throw new ChainRefused(noPinMessage(chainId));
     const { pin } = network;
     const height = pin ? pin.height : 0;
+    if (network.coinProofs && (!pin || !Number.isSafeInteger(height) || height <= 0)) {
+      throw new ChainRefused(RELOAD_PIN);
+    }
     const startHash = String(pin ? pin.hash : network.genesisHash).toLowerCase();
     const { header, rlp } = await fetchHeader(height);
     if (toHex(header.hash) !== startHash) {
       throw powFailed(`its block ${height} is not the start this build pins for network ${chainId}`);
     }
+    if (network.coinProofs) checkStart(header, network, clock());
     const start = pin
       ? {
           header: rlp,
@@ -1310,6 +1347,7 @@ export function createFlow({
         network,
         endpoint: rpc.url,
         startHeight: height,
+        startHeader: header,
         known: new Map([[startHash, { ...header, rlpHex: toHex(rlp) }]]),
         prePinHeaders: null,
         receipts: new Set(),
@@ -1423,6 +1461,52 @@ export function createFlow({
     return chainFor(quantity(await rpc.call("eth_chainId")));
   }
 
+  // No fallbacks here. A request can never count twice by moving to
+  // the other source. Send only a network check and public block reads,
+  // including when a user chose a local node for their wallet requests.
+  async function agreeOnTip(hc, top, tipHash) {
+    const sources = PUBLIC_ENDPOINTS;
+    if (new Set(sources.map((url) => new URL(url).origin)).size < 2) {
+      throw new ChainRefused("two distinct confirmation sources are required");
+    }
+    const refused = () => new ChainRefused("the public nodes cannot confirm the same recent block; try again shortly");
+    await Promise.all(sources.map(async (url) => {
+      const peer = createRpc(url, { fetch, timeoutMs: SOURCE_TIMEOUT });
+      const read = async (number) => {
+        const tag = number === "latest" ? number : toQuantity(number);
+        const raw = await peer.call("eth_getBlockByNumber", [tag, false], HEADER_LIMIT);
+        const { header, rlp } = parseRequestedHeader(raw, number);
+        if (!Number.isSafeInteger(header.number) || !equalBytes(keccak256(rlp), header.hash)) throw refused();
+        return header;
+      };
+      try {
+        const [id, latest] = await Promise.all([peer.call("eth_chainId", [], 4096), read("latest")]);
+        if (quantity(id) !== hc.chainId) throw refused();
+        let head = latest;
+        // Give a newly announced block a short propagation allowance.
+        if (head.number === top - 1) {
+          await sleep(800);
+          head = await read("latest");
+        }
+        if (head.number < top || head.number > top + MAX_SOURCE_LEAD) throw refused();
+        // Link a slightly newer head back to this exact block instead
+        // of trusting a separate height lookup on another branch.
+        while (head.number > top) {
+          if (head.number === top + 1) {
+            if (toHex(head.parentHash) !== tipHash) throw refused();
+            return;
+          }
+          const parent = await read(head.number - 1);
+          if (!equalBytes(head.parentHash, parent.hash)) throw refused();
+          head = parent;
+        }
+        if (toHex(head.hash) !== tipHash) throw refused();
+      } catch {
+        throw refused();
+      }
+    }));
+  }
+
   // The endpoint's tip, adopted through the page's header chain. The
   // endpoint's headers are read from its tip down to the first one the
   // chain holds, then added to the chain from there up: each is adopted
@@ -1436,15 +1520,24 @@ export function createFlow({
   // Headers saved by an earlier session (loadSaved) are held already, so
   // only those above the saved tip are read and sealed-checked; the newly
   // adopted ones are saved after (saveAdopted).
-  async function syncTip(hc = null) {
+  async function syncTip(hc = null, resamples = 0) {
     hc ??= await currentChain();
+    const sampledAt = clock();
     const top = Number(quantity(await rpc.call("eth_blockNumber")));
     if (top < hc.startHeight) {
       throw powFailed(`its tip, block ${top}, is below the start this build pins, block ${hc.startHeight}`);
     }
     if (!Number.isSafeInteger(top)) throw powFailed("the endpoint's height is out of range");
-    if (hc.network.coinProofs && top - hc.startHeight > CHECKPOINT_WINDOW) {
-      throw new Error("a recent verified starting block is unavailable; reload the page to get the latest checkpoint");
+    if (hc.network.coinProofs) {
+      checkStart(hc.startHeader, hc.network, clock());
+      if (top - hc.startHeight > CHECKPOINT_WINDOW) throw new ChainRefused(RELOAD_PIN);
+    }
+    // Sample the public heads before the bulk transfer. A cold download
+    // alone can take several blocks. Check the exact same RLP in the
+    // worker and resample once caught up if this observation has aged.
+    const selected = hc.network.coinProofs ? await fetchHeader(top) : null;
+    if (selected && top > (hc.lastTip ?? hc.startHeight) + 1) {
+      await agreeOnTip(hc, top, toHex(selected.header.hash));
     }
     const pending = [];
     let tipHash = null;
@@ -1452,12 +1545,13 @@ export function createFlow({
     for (let n = top; ; n -= 1) {
       // Read missing public heights in bounded groups. On refresh start
       // above the last known tip. A fork can need another range below it.
-      if (!batch.length && hc.network.coinProofs && n > hc.startHeight) {
+      if (!batch.length && selected && n < top && n > hc.startHeight) {
         const last = hc.lastTip ?? hc.startHeight;
         const from = Math.max(hc.startHeight + 1, n - HEADER_BATCH + 1, n > last ? last + 1 : n);
         if (from < n) batch = await rpc.historicalHeaders(from, n - from + 1);
       }
-      const fetched = batch.length ? parseRequestedHeader(batch.pop(), n) : await fetchHeader(n);
+      const fetched = n === top && selected ? selected :
+        batch.length ? parseRequestedHeader(batch.pop(), n) : await fetchHeader(n);
       const id = toHex(fetched.header.hash);
       tipHash ??= id;
       const held = hc.known.get(id);
@@ -1515,6 +1609,19 @@ export function createFlow({
     // An ancestor of the selected tip also has positive confirmations.
     // It cannot replace that tip for a balance scan or a drop decision.
     if (toHex(view.best.hash) !== tipHash) throw new Error("the endpoint is behind the checked chain; refresh later");
+    if (hc.network.coinProofs) {
+      // A cold verification can take several intervals. Catch up from
+      // the just-verified branch instead of comparing a now old height
+      // with the public heads or asking the user to retry manually.
+      if (clock() - sampledAt >= hc.network.params.blockTime) {
+        if (resamples >= 2) throw new ChainRefused("the checked tip is no longer current; refresh to catch up");
+        hc.lastTip = top;
+        return syncTip(hc, resamples + 1);
+      }
+      await agreeOnTip(hc, top, tipHash);
+      checkTipWork(hc.startHeader, hc.network, hc.known.get(tipHash), view.best.work, clock());
+      hc.confirmedView = { top, tipHash, work: view.best.work };
+    }
     state.chainRefused = null;
     hc.lastTip = top;
     await saveAdopted(hc, view.best);
@@ -2021,6 +2128,12 @@ export function createFlow({
         !equalBytes(added.tree.leaves.subarray(position * 32, (position + 1) * 32), commitment))) {
       throw new Error("the checked receipt does not identify the transaction's coin in the checked tree");
     }
+    if (headerChain.network.coinProofs) {
+      // Receipt and state evidence may themselves have taken time.
+      const { top, tipHash, work } = headerChain.confirmedView;
+      await agreeOnTip(headerChain, top, tipHash);
+      checkTipWork(headerChain.startHeader, headerChain.network, headerChain.known.get(tipHash), work, clock());
+    }
     return { blockNumber: block.number, blockHash: block.hash, position };
   }
 
@@ -2104,7 +2217,20 @@ export function createFlow({
   async function recheckDone(record, what) {
     if (!record || !["sent", "done", "dropped"].includes(record.stage) || !record.commitment) return null;
     const was = record.stage;
-    const tip = await syncTip();
+    let tip;
+    try {
+      tip = await syncTip();
+    } catch (err) {
+      // Do not keep displaying a previous inclusion as current when the
+      // public confirmation check has lost agreement. Keep the original
+      // payment identity for a retry, never send it again here.
+      if (was === "done" && headerChain?.network.coinProofs) {
+        record.stage = "sent";
+        const s = state.summon;
+        if (s && (s.lastReveal === record || s.claim === record)) s.pinned ??= record.coin;
+      }
+      throw err;
+    }
     const top = tip.number;
     if (headerChain.chainId !== record.chainId) {
       if (was === "done") record.stage = "sent";
@@ -2900,21 +3026,23 @@ export function createFlow({
         };
         const chainId = quantity(await rpc.call("eth_chainId"));
         progress("building the commit");
-        // The endpoint's tip as it says, unchecked: no header is checked
-        // before the send, so the first Vanish of a session does not wait
-        // for the whole header chain. It is only the floor below which a
-        // receipt is refused as old; the commit is confirmed afterwards
-        // through the verified header chain (waitSettled), so an endpoint
-        // that lies here cannot make the page take a commit that chain does
-        // not hold. Only when the page has already refused this endpoint's
-        // chain is it checked again first: nothing is sent onto a chain
-        // known to fail until it passes.
-        if (state.chainRefused) await syncTip();
-        const sentAfter = Number(quantity(await rpc.call("eth_blockNumber")));
+        // A public payment must still have a usable confirmation path.
+        // Check it before asking a wallet to sign. Warm sessions verify
+        // only headers above the locally saved tip.
         const active = networkOf(await networks, chainId);
-        if (active?.coinProofs && (!Number.isSafeInteger(sentAfter) ||
-            sentAfter - (active.pin?.height ?? 0) >= CHECKPOINT_WINDOW || sentAfter < (active.pin?.height ?? 0))) {
-          throw new Error("reload the page for a recent checkpoint before paying; nothing was sent");
+        let sentAfter;
+        if (active?.coinProofs) {
+          try {
+            const tip = await syncTip(await chainFor(chainId));
+            sentAfter = tip.number;
+            if (sentAfter - active.pin.height >= CHECKPOINT_WINDOW) throw new ChainRefused(RELOAD_PIN);
+          } catch (err) {
+            if (err instanceof ChainRefused) throw new ChainRefused(`${err.message}; nothing was sent`);
+            throw err;
+          }
+        } else {
+          if (state.chainRefused) await syncTip();
+          sentAfter = Number(quantity(await rpc.call("eth_blockNumber")));
         }
         // Version 0x0003: the worker draws the coin's salt from its secure
         // random source and the payload carries it beside F, then the

@@ -404,8 +404,7 @@ again only when it is reloaded. Both lines stay hidden until the look ends,
 and both hide once an endpoint is typed. The link's address and the
 lines are set by `app.mjs`, so `index.html` still names no external URL.
 For the look to succeed from the hosted page, the node's CORS setting must
-allow `https://ghost-webapp-alpha.vercel.app` and
-`https://ghost-wallet-nine.vercel.app`; the installer sets that.
+allow the production app origin as listed in `wallet/src/config.mjs`.
 
 ### Public test nodes
 
@@ -436,7 +435,7 @@ Chrome may hold the request behind its local network access prompt; the
 time limits make that a failure that falls through to the next node.
 
 A public node is not trusted more than any endpoint. The header chain's
-seal and difficulty checks from the pinned genesis and the receipt checks
+seal and difficulty checks from the verified checkpoint and the receipt checks
 apply to it unchanged; they are what make a node the page does not run
 safe to read from. A typed endpoint overrides all of this: it is used as
 typed, never replaced and never moved from. An endpoint box saved unchanged
@@ -543,35 +542,12 @@ does not check their seals again. The app adopts a header only through it:
   `webapp/src/header.mjs`, keyed by chain identifier. An entry has the chain
   constants of [spec 06](spec/06-consensus-and-emission.md), section 4.2
   (block time, half-life, start and minimum difficulty, future drift), the
-  genesis timestamp, the genesis hash and the start: genesis for a network
-  with no pin, or a pinned header (its hash, height, total work and the key
-  blocks below it). The page fetches the start header from the endpoint and
-  keeps it only if its hash is the pinned one. The pin's total work is an
-  assumption, not a check (see "The pinned start is the one assumption
-  left"). The table holds the public test network, 6777972, at its genesis
-  with the lookup fields of decision 0004 and no built-in pin (none can be
-  taken before that chain is public); a pin is made by
-  `webapp/scripts/make-pin.mjs`: it walks a node's headers
-  from genesis to the pin (each re-encoded header must hash to the hash the
-  node returned, follow the one before it and carry a difficulty, summed
-  into the total work and matched against the node's own totalDifficulty),
-  takes every key block below the pin, and requires every other public node
-  that holds the pin's height to agree. It does not check seals; the pin
-  rests on the nodes it is taken from. `--check` checks a pin against the
-  nodes instead. The deploy (`.github/workflows/deploy-webapp.yml`) takes a
-  fresh pin 32 blocks below a public node's tip on every run (and fails
-  without deploying while the public nodes serve another genesis, so the
-  page never moves to a chain format before the network does), and runs every
-  two hours on a schedule for that alone; `build.sh` serves it as
-  `pin.json` beside the page (`GHOST_PIN_FILE`), the one file of the build
-  taken from the network rather than the commit. The page reads `pin.json`
-  from its own origin, the origin that serves its code, and starts from it
-  when it is well formed and newer than the build's pin
-  (`withServedPin`); otherwise it starts from the build's. A network with
-  no entry shows no confirmations and the page says, in plain words, that it
-  has no pinned start for the network. `createFlow` takes another table; the
-  stand-in tests and the real-node test add their own entry (the real-node
-  test reads the genesis hash from the node it started).
+  genesis timestamp and genesis hash. Public payments require a recent
+  checkpoint, with height, header hash, total work and epoch keys, from
+  the same origin as the code. The worker checks the start header against
+  this hash. Missing, slow, malformed or stale checkpoints stop payment
+  confirmation and signing. Stand-in networks without coin proofs may
+  start at their own genesis. See [checkpoint verification](#checkpoint-verification).
 - **Every header after it.** The endpoint's headers are read from its tip
   down to the first one the chain holds, then added from there up, with the
   page's clock in Unix seconds. A header is adopted only if keccak256 of its
@@ -648,9 +624,52 @@ stale pin), the sync reads and checks them in batches of 32 and its
 progress says how many (`reading headers: N`, then `checking headers: N of
 M`); a Vanish card waiting on its block shows that count in fixed words.
 
-Querying more than one endpoint and refusing on conflict is not built
-(front-desk decision, 2026-10-20): agreement between endpoints would be extra
-evidence, never a substitute for the checks above.
+### Checkpoint verification
+
+For the public test network the publisher targets a block 32 below the
+tip and runs every two hours. The committed bootstrap checkpoint in
+`webapp/scripts/verified-start.json` is for publication only. Reproduce it
+from genesis with the following commands.
+
+```bash
+cargo build --release --locked --manifest-path client/Cargo.toml --features parallel-headers --example check_pin
+node webapp/scripts/check-pin-fixture.mjs
+node webapp/scripts/make-pin.mjs --check webapp/scripts/verified-start.json
+```
+
+The publisher uses the higher of the reviewed bootstrap and a checkpoint
+artifact from a successful main-branch push or scheduled web deployment.
+Conflicting data at equal heights halts the build. If no artifact exists
+the reviewed bootstrap is used. Both endpoints must agree on the
+resulting checkpoint and required key blocks. The native client checks
+every new header, parent, difficulty, timestamp, seal and cumulative work.
+A mismatch, absent verifier or gap over 8,192 blocks stops publication.
+After a prolonged outage, regenerate and review a new bootstrap from
+genesis. Never use a node's assertion or the hosted site as input to
+`--verified-start`. The ordinary `--prior` flag checks continuity only.
+Checkpoint trust still depends on the release and hosting accounts.
+
+The browser checks at most 1,024 blocks after its start. Independently,
+its own clock allows at most 1,024 target intervals since that start and
+600 seconds since the selected tip. For a 30-second block interval and
+30 seconds of permitted clock drift, let `n` be the number of whole
+intervals elapsed since the checkpoint after subtracting that drift.
+Require positive verified work above the checkpoint and at least
+`n × checkpoint difficulty / 4`. This client policy allows a fourfold
+slowdown. It can stop confirmation on a stalled network or an inaccurate
+device clock. It does not change consensus.
+
+The page queries both configured public origins without redirects,
+cookies or failover, even when the selected endpoint is local. It checks
+their network IDs, re-encodes their headers and compares the exact
+selected block hash. A peer may be up to two blocks ahead. A peer one
+block behind gets one short retry. A conflict or outage leaves a payment
+unconfirmed. These extra requests identify only public blocks, and
+disclose the visitor's network address to both services. Both are run
+by the project, so agreement is no protection against joint control.
+The public test network still reports the first verified inclusion.
+It may be reversed. Mainnet confirmation depth requires a separate
+decision based on measured network conditions.
 
 ## Block receipts
 
@@ -724,10 +743,10 @@ so a wallet that signs only with an elliptic curve cannot sign a Ghost
 transaction and the page never offers one. "Connect wallet" lists only
 wallets that hold a Ghost account key; today that is the Ghost pop-up
 wallet (`wallet/` in this repository, with its own README), a small static
-site hosted on its own origin, `https://ghost-wallet-nine.vercel.app`, that
+site hosted on its own origin, that
 creates and keeps the Ghost account key there and signs the account's
 transactions once the user approves them in its window. The wallet answers
-only the hosted web app, `https://ghost-webapp-alpha.vercel.app`
+only the production web app origin
 (`wallet/src/config.mjs`). The address is the account's as spec 09 gives
 it:
 
@@ -1054,24 +1073,9 @@ app makes no data commitments.
 - **Commit entry address.** It is a setting next to the endpoint, with the
   internal network's coin commit entry as its default; another network
   needs its own.
-- **The pinned start is the one assumption left.** Every header after it
-  is checked in the page, seal and difficulty included (see Headers), so an
-  endpoint cannot show confirmations no miner sealed; it can still withhold
-  blocks, or serve a chain that real miners sealed and outworked. What the
-  chain rests on is the start header in this build's table (genesis, or a
-  pinned header with its total work and key blocks): a build with a wrong
-  pin would follow the wrong chain. **The pin's total work is assumed, not
-  checked**: the page cannot recompute the work of the headers below the pin,
-  so it takes `totalWork` from the table as given and adds each later
-  header's difficulty to it. Every branch the page holds descends from the
-  pin, so the same assumed value lies under all of them and the choice of the
-  heaviest is exact; a total work the page reports is that assumed value plus
-  the work it checked above the pin, and a chain that forks below the pin is
-  never followed (Before a pinned start). The headers below the pin are not
-  authenticated: the page does not walk back from it by parent hashes. The table is empty today, so
-  the released build shows no confirmations on any network until a launch
-  network and its start are added; the value of each release's pin is a host
-  step taken from the launch network.
+- **Checkpoint trust.** The page trusts the publisher for the start and
+  its cumulative work. It independently verifies the headers above it.
+  The hosting origin delivers both the client and its checkpoint.
 - **Saved headers trust the page's own storage.** A header read back from
   the page's IndexedDB skips only its RandomX seal (Saved headers); every
   other check, the parent link to the pin and the total work included, is
@@ -1079,13 +1083,8 @@ app makes no data commitments.
   for its origin was written only by this page in an earlier session. It
   holds public header fields only, never a key; whoever can write the page's
   storage can already run code on its origin and read the wallet in it.
-- **One endpoint.** The page asks one endpoint at a time (with none typed,
-  each public test node it tries is asked only `eth_chainId` before it is
-  used, and a move to the next one happens only after a failure). A public
-  test node sees the page's requests and the visitor's network address, as
-  any endpoint does. Asking several and refusing
-  on conflict is not built; agreement between endpoints would be extra
-  evidence, never a substitute for the checks of Headers.
+- **Public service availability.** Both public nodes must agree before
+  the page can confirm a payment. Either can withhold service.
 - **The chain lives as long as the page; its headers outlive it.** The
   header chain is held in the worker's memory, and its best chain's headers
   are saved in the page's IndexedDB (Saved headers). A new page session

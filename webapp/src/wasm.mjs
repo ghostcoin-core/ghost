@@ -734,6 +734,17 @@ export class Ghost {
     return { pristine: bytes.length === 1 && bytes[0] === 1 };
   }
 
+  guardRecipient({ policy, recipient, anchor, proof }) {
+    const input = new Input().bytes(policy.address, 20).bytes(recipient, 20);
+    if (anchor) {
+      input.bytes(anchor, 32);
+      byteStrings(input, proof.account);
+      byteStrings(input, proof.flag);
+    }
+    const result = this.call("ghost_guard_recipient", input);
+    if (result.length !== 1 || result[0] !== 1) throw new Error("unverified Guard recipient");
+  }
+
   coinState({ height, blockHash, proof }) {
     const input = coinPaths(new Input().u64(height).bytes(blockHash, 32), proof);
     const out = new Output(this.call("ghost_coin_state", input));

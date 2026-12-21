@@ -417,6 +417,14 @@ class CheckerTest(unittest.TestCase):
         for name in (*checker.CURRENT_STARK, "ACTION_PROOF_BYTES"):
             self.assertTrue(any(f"sets {name} " in e for e in errors), errors)
 
+    def test_current_reveal_versions(self):
+        self.assert_gap(self.damaged("`0x0001` and `0x0002`.", "`0x0002` only."),
+                        "expected dual ordinary reveal acceptance")
+        self.assert_gap(self.damaged("| Ordinary V1 | 1,638,400 |", "| Ordinary V1 | 1,310,720 |"),
+                        "current Ordinary V1 row")
+        self.assertEqual(checker.current_sizes()["ORD_V1_ENVELOPE_BYTES"], 1_638_747)
+        self.assertEqual(checker.current_sizes()["V1_G_PRIV"], 26_333_252)
+
     def test_ambiguous_current_sizes_fail(self):
         row, = [line for line in self.text.splitlines() if line.startswith("| Ordinary | 1,638,400")]
         self.assert_gap(self.damaged(row, row + "\n" + row.replace("1,638,400", "1")),

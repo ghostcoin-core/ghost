@@ -11,19 +11,18 @@
 // the network's constants.
 //
 // The recorded headers are fed through the module's header chain at the
-// entry's params, and through the flow itself with this build's entry
-// started from genesis and a stand-in endpoint that serves the fixture: the
-// start is genesis, every hash recomputes, every difficulty and RandomX seal
-// checks, and the page adopts the chain to its tip. A header altered after the fact
-// is refused.
+// entry's params from genesis. A second check uses the page with a trusted
+// first block and a separate view for each endpoint.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { fromHex, toHex } from "../src/bytes.mjs";
-import { POW_FAILED, createFlow } from "../src/flow.mjs";
+import { POW_FAILED, checkTipWork, createFlow } from "../src/flow.mjs";
 import { NETWORKS, networkOf, readHeader } from "../src/header.mjs";
+import { PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
+import { requireFreshPublisher, requiredDifficulty } from "../scripts/make-pin.mjs";
 import { buildModuleIfMissing, loadModule, nodeProver, wasmPath } from "./support/env.mjs";
 
 // The module is built as webapp/README.md's "Test it" builds it, when no
@@ -38,12 +37,13 @@ const GENESIS_TIMESTAMP = 1_797_256_800;
 // (2^12).
 const GHOST_NODE_PARAMS = { blockTime: 30, halfLife: 3600, startDifficulty: 16384, minDifficulty: 4096, futureDrift: 30 };
 
-// This build's entry with its chain started at genesis, as the recorded
-// blocks need (this build has no pin for the network, so this is the entry
-// itself).
-const FROM_GENESIS = Object.freeze({ [String(CHAIN_ID)]: Object.freeze({ ...networkOf(NETWORKS, CHAIN_ID), pin: null }) });
 const BLOCKS = JSON.parse(readFileSync(new URL("./fixtures/public-testnet-headers.json", import.meta.url), "utf8"));
 const TIP = BLOCKS.length - 1;
+const PIN = {
+  hash: BLOCKS[1].hash, height: 1, keyBlocks: [[0, GENESIS_HASH]],
+  totalWork: String(BigInt(BLOCKS[0].difficulty) + BigInt(BLOCKS[1].difficulty)),
+};
+const ANCHORED = { [CHAIN_ID]: { ...NETWORKS[CHAIN_ID], pin: PIN } };
 // A clock a minute past the recorded tip.
 const NOW = Number(BigInt(BLOCKS[TIP].timestamp)) + 60;
 
@@ -54,7 +54,7 @@ test("this build lists the public test network: chain id, genesis and the chain 
   assert.deepEqual({ ...entry.params }, GHOST_NODE_PARAMS);
   assert.equal(entry.genesisTimestamp, GENESIS_TIMESTAMP);
   assert.equal(entry.genesisHash, GENESIS_HASH);
-  assert.equal(entry.pin, null, "the chain is checked from its genesis until a deploy serves a pin");
+  assert.equal(entry.pin, null, "the release must supply a checkpoint");
   assert.ok(Object.isFrozen(NETWORKS));
 });
 
@@ -119,8 +119,8 @@ function fixtureEndpoint(blocks, calls) {
   return fetch;
 }
 
-// The flow with this build's table (no `networks` given), its saves kept.
-function flowOn(blocks) {
+// A trusted start drawn from the real chain, with both public reads local.
+function flowOn(blocks, { other = blocks, clock = () => NOW, networks = ANCHORED } = {}) {
   const saves = [];
   const calls = [];
   const headerStore = {
@@ -133,15 +133,26 @@ function flowOn(blocks) {
     async clear() {},
   };
   const prover = nodeProver();
-  const flow = createFlow({ prover, fetch: fixtureEndpoint(blocks, calls), networks: FROM_GENESIS, headerStore, clock: () => NOW, sleep: async () => {} });
-  return { flow, prover, saves, calls };
+  const primary = fixtureEndpoint(blocks, calls);
+  const second = fixtureEndpoint(other, calls);
+  const checks = [];
+  const fetch = async (url, init) => {
+    if (!PUBLIC_ENDPOINTS.includes(url)) return primary(url, init);
+    const { method, params } = JSON.parse(init.body);
+    checks.push({ url, method, params, redirect: init.redirect, credentials: init.credentials });
+    if (url !== PUBLIC_ENDPOINTS[1]) return primary(url, init);
+    if (!other) throw new Error("unavailable");
+    return second(url, init);
+  };
+  const flow = createFlow({ prover, fetch, networks, headerStore, clock, sleep: async () => {} });
+  return { flow, prover, saves, calls, checks };
 }
 
-test("the page adopts the public test network's chain from its genesis", async () => {
-  const { flow, prover, saves, calls } = flowOn(BLOCKS);
+test("the page checks from a real checkpoint and requires both public nodes", async () => {
+  const { flow, prover, saves, calls, checks } = flowOn(BLOCKS);
   try {
     const { key } = await prover.request("newKey");
-    // The checked genesis has pristine coin roots. All 24 subsequent
+    // The checked pin has pristine coin roots. All 23 subsequent
     // headers have empty receipt roots, so this is a complete balance
     // check even though the stand-in serves no historical tree pages.
     const balance = await flow.summonOpen(key);
@@ -150,11 +161,18 @@ test("the page adopts the public test network's chain from its genesis", async (
     assert.ok(!calls.some((method) => method.startsWith("ghost_")), "no historical tree requests");
     assert.equal(flow.state.chainRefused, null);
     assert.equal(saves.length, 1, "the adopted headers are saved once");
-    assert.equal(saves[0].key, `${CHAIN_ID}:${GENESIS_HASH}`, "kept for this network from its genesis");
+    assert.equal(saves[0].key, `${CHAIN_ID}:${PIN.hash}`, "kept for this network from its checkpoint");
+    assert.deepEqual(new Set(checks.map((c) => c.url)), new Set(PUBLIC_ENDPOINTS));
+    for (const { method, params, redirect, credentials } of checks) {
+      assert.equal(redirect, "error");
+      assert.equal(credentials, "omit");
+      assert.ok(["eth_chainId", "eth_getBlockByNumber"].includes(method));
+      assert.deepEqual(params, method === "eth_chainId" ? [] : ["latest", false]);
+    }
     assert.deepEqual(
       saves[0].records.map((r) => r.hash),
-      BLOCKS.slice(1).map((b) => b.hash),
-      "blocks 1 to the tip, all adopted",
+      BLOCKS.slice(2).map((b) => b.hash),
+      "blocks 2 to the tip, all adopted",
     );
   } finally {
     prover.terminate();
@@ -200,3 +218,57 @@ function rehashed(blocks, n, ghost) {
   }
   return out;
 }
+
+test("elapsed time and verified work bound acceptance even at a plausible height", () => {
+  const net = ANCHORED[CHAIN_ID];
+  const start = readHeader(BLOCKS[1]).values;
+  const work = BigInt(net.pin.totalWork);
+  const timestamp = start.timestamp + BigInt(net.params.halfLife * 2);
+  const discounted = requiredDifficulty(net.params, net.genesisTimestamp, 2, timestamp);
+  assert.ok(discounted < start.difficulty / 2n);
+  assert.throws(() => checkTipWork(start, net, { timestamp }, work + discounted, timestamp), /too little checked work/);
+  const periods = (timestamp - start.timestamp - BigInt(net.params.futureDrift)) / BigInt(net.params.blockTime);
+  const floor = (start.difficulty * periods + 3n) / 4n;
+  assert.throws(() => checkTipWork(start, net, { timestamp }, work + floor - 1n, timestamp), /too little/);
+  checkTipWork(start, net, { timestamp }, work + floor, timestamp);
+  assert.throws(() => checkTipWork(start, net, { timestamp: timestamp - 601n }, work + floor, timestamp), /out of date/);
+  assert.throws(() => checkTipWork(start, net, { timestamp }, work + floor, timestamp + 86400n), /checkpoint/);
+});
+
+test("no single endpoint can supply a confirmation, even with a saved checkpoint", async (t) => {
+  const other = structuredClone(BLOCKS);
+  other.at(-1).gasUsed = "0x123";
+  for (const peer of [null, other, BLOCKS.slice(0, -1)]) {
+    const { flow, prover, saves, checks } = flowOn(BLOCKS, { other: peer });
+    t.after(() => prover.terminate());
+    const { key } = await prover.request("newKey");
+    await assert.rejects(flow.summonOpen(key), /cannot confirm the same recent block/);
+    assert.ok(flow.state.chainRefused);
+    assert.ok(checks.some((c) => c.url === PUBLIC_ENDPOINTS[1]));
+    assert.equal(saves.length, 0);
+  }
+});
+
+test("a stale checkpoint is refused before a node can offer a short history", async (t) => {
+  const { flow, prover, saves, calls } = flowOn(BLOCKS, { clock: () => NOW + 86400 });
+  t.after(() => prover.terminate());
+  const { key } = await prover.request("newKey");
+  await assert.rejects(flow.summonOpen(key), /latest checkpoint/);
+  assert.equal(calls.filter((m) => m === "eth_getBlockByNumber").length, 1);
+  assert.equal(saves.length, 0);
+});
+
+test("the publisher refuses stale starts and stalled networks before deployment", async () => {
+  const at = BigInt(BLOCKS[1].timestamp);
+  const now = BigInt(NOW);
+  const fetch = async (_url, { body }) => {
+    const [{ id, method, params }] = JSON.parse(body);
+    assert.equal(method, "eth_getBlockByNumber");
+    assert.deepEqual(params, ["latest", false]);
+    return Response.json([{ id, result: BLOCKS.at(-1) }]);
+  };
+  const check = (time) => requireFreshPublisher(fetch, PUBLIC_ENDPOINTS, ANCHORED[CHAIN_ID], PIN, at, time);
+  await check(now);
+  await assert.rejects(check(now + 601n), /no recent tip/);
+  await assert.rejects(check(now + 32000n), /stale publisher checkpoint/);
+});
