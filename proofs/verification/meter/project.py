@@ -10,6 +10,11 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PINS = {
+    "core/vm/operations_acl.go": "73c8c8012af563845332169536aec08f3375b6be3048d888e754854508a44faa",
+    "core/vm/frozen_policy_test.go": "feacd9438ebe26110c77f262a7c8a90382e7db7897513703d707c8a737ebe388",
+    "core/vm/escrow_natives_test.go": "abcfc633bd64945e0063c7d82180dd338d850e427c661da8b70817d4a3f32a1c",
+    "core/state/statedb.go": "b47ac31dc6cc43484ada78c052a8e2fe39531b74cc949ec6437de995271fa5a7",
+    "params/ghost/policy.go": "04c49d7dd0ec2dfd82eb4f0c818ae761353ffa787b7147852a6aeed7a34ca334",
     "consensus/misc/eip1559/eip1559.go": "0537368902405137ce0a08c3b96ed07e03c3a9ac581e775896cd2d548635f908",
     "params/types/internal/vars_configurator.go": "e2377fbd2fcc2288258aafaf52d546d0d0c8db7476e0046236414b2826cdaee9",
     "core/state_transition.go": "6255657bf74863885670a4217d1cd266d642a20076c617f056f6ff77cf707032",
@@ -45,7 +50,8 @@ def project(node, work):
         shutil.copyfile(work.parent / obj, work / obj)
     vm = node / "core/vm"
     test = vm / "meter_record_test.go"
-    if test.exists():
+    storage = vm / "guard_charge_test.go"
+    if test.exists() or storage.exists():
         raise SystemExit("Guard meter overlay already present")
     original = vm / "escrow_natives.go"
     text = original.read_text()
@@ -53,15 +59,29 @@ def project(node, work):
     if text.count(current) != 1:
         raise SystemExit("Expected the current escrow charge")
     overlay = work / "overlay.json"
-    for charge in (31_000, 238_256, 240_000, 242_489, 253_000):
+    for charge in (31_000, 238_256, 240_000, 242_489, 253_000, 260_000):
+        meter = work / "NativeCosts.lean"
         tests = ["GuardMeterBound", "ReturnNativeGas"]
         files = {str(test): str(HERE / "record_test.go")}
         if charge == 31_000:
-            tests.append("GuardMeterRows")
+            tests.extend(("GuardMeterRows", "GuardStoragePricing"))
+            files[str(storage)] = str(HERE / "storage_test.go")
         else:
             # Only the disposable test build sees the proposed or boundary rate.
             copy = work / f"charge_{charge}.go"
-            copy.write_text(text.replace(current, current.replace("31_000", f"{charge:_}")))
+            code = text.replace(current, current.replace("31_000", f"{charge:_}"))
+            if charge == 260_000:
+                # Only the ordinary invocation is repriced here. Compare
+                # the complete Guard traces against the unchanged budget.
+                old = "cost := escrowNativeGas(input)"
+                if code.count(old) != 1:
+                    raise SystemExit("Revisit the return charge lookup")
+                code = code.replace(old, old + (
+                    "\n\tif evm.RunningAction() != nil && len(input) >= 4 && "
+                    "[4]byte(input[:4]) == EscrowRecommitSelector { cost = 31_000 }"))
+                tests = ["GuardMeterRows", "ReturnNativeGas"]
+                meter = work / "SplitCosts.lean"
+            copy.write_text(code)
             files[str(original)] = str(copy)
         if charge == 253_000:
             for path, old, new in (
@@ -79,13 +99,23 @@ def project(node, work):
         data = subprocess.check_output(
             ["go", "test", "-mod=readonly", "-count=1", "-v", "-overlay", str(overlay),
              "-run", "^Test(" + "|".join(tests) + ")$", "./core/vm"], cwd=node, text=True,
-            env=dict(os.environ, GHOST_GUARD_METER=str(work / "NativeCosts.lean"),
-                     GHOST_GUARD_TRIAL=str(work / "Resources.lean")))
+            env=dict(os.environ, GHOST_GUARD_METER=str(meter),
+                     GHOST_GUARD_TRIAL=str(work / "Resources.lean"),
+                     GHOST_GUARD_STORAGE=str(work / "AccessRates.lean")))
         print(data, end="")
         for name in tests:
             if f"--- PASS: Test{name} (" not in data:
                 raise SystemExit(f"Missing Guard result for {name}")
-    for name in ("NativeCosts.lean", "Resources.lean"):
+    split = (work / "SplitCosts.lean").read_text()
+    normal = (work / "NativeCosts.lean").read_text()
+    previous = "def recommit : Nat := 31000"
+    trial = "def recommit : Nat := 260000"
+    if normal.count(previous) != 1 or normal.replace(previous, trial) != split:
+        raise SystemExit("A separate ordinary rate changed the Guard traces or action cost")
+    storage_rates = work / "AccessRates.lean"
+    full = trial.replace("recommit", "fullCharge")
+    storage_rates.write_text(storage_rates.read_text().replace("end Ghost.Meter", f"{full}\n\nend Ghost.Meter"))
+    for name in ("NativeCosts.lean", "Resources.lean", "AccessRates.lean"):
         if (work / name).read_bytes() != (HERE / name).read_bytes():
             raise SystemExit(f"Guard observations changed in {name}")
 

@@ -10,13 +10,14 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "NativeCosts Resources Forward CostTrace ActualCalls MaxRate Reserve "
+    "NativeCosts Resources Forward CostTrace ActualCalls MaxRate Reserve AccessRates Capacity "
 ).split()
 REQUIRED = {"Ghost.Meter." + name for name in (
     "exactCap exactCall ceiling maximum oneMore tight least monotone afterRefund noWrap retained "
     "lowerBound sufficient exactRun unique refund minimum joinExpense joinNeed actualCancel "
     "actualRelease splitCosts totals fitsClose unspent cancelRate payRate anyRecommit anyRelease "
     "actual startingGas components candidate lastRate priceRange returnBound trialTrace trialBudget blockBound debitWindow minimumDebit repeatedWrites originalAllowance "
+    "debitBound storageComparison actionCapacity blockCapacity "
 ).split()}
 
 
@@ -69,6 +70,10 @@ def main(work):
         "example : limit allowance (expense beforePay) = 242489 := by decide\n")
     bridge["must_reject"](bad, "Transfer.lean", "confusing the two successful paths")
     for name, statement, reason in (
+        ("AsWarm", "coldRepeat = warmRepeat", "assuming a native debit warms the access list"),
+        ("Creation", "firstDebitWord = changeGas", "overlooking a first debit into an empty word"),
+        ("MissingReserve", "actionReserve + 5000000 ≤ blockLimit",
+         "fitting ordinary work into capacity set aside for an action"),
         ("NewWord", "wordWork 0 1 = changeGas", "treating a new storage word as populated"),
         ("MissingLog", "closingWork ≤ estimate", "covering a full return with the earlier estimate"),
         ("LowCall", "trialCharge ≤ limit allowance (expense beforeCancel)",
@@ -80,7 +85,7 @@ def main(work):
     ):
         test = name + ".lean"
         (bad / test).write_text(
-            "import Reserve\nopen Ghost.Meter\n"
+            "import Capacity\nopen Ghost.Meter\n"
             f"example : {statement} := by decide\n")
         bridge["must_reject"](bad, test, reason)
     print(f"Checked {len(seen)} Guard gas results.")
