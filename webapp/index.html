@@ -130,10 +130,13 @@
             <p id="vanish-waiting-text" role="status"></p>
           </div>
           <div id="vanish-done" class="screen done" hidden>
-            <p class="ok">Committed</p>
-            <h2><span id="vanish-done-amount"></span> SPECTER vanished.</h2>
-            <p class="lead">Your Phantom Key now holds it. It is burned and no longer exists on the chain; to use it, open Summon and paste your key.</p>
-            <button id="vanish-done-button" class="primary wide big" type="button">Done</button>
+            <p class="ok">Included · provisional</p>
+            <h2><span id="vanish-done-amount"></span> SPECTER committed</h2>
+            <p id="vanish-inclusion" class="status" role="status"></p>
+            <p class="lead">Keep your Phantom Key safe. Use it in Summon to spend this coin.</p>
+            <p class="note">A fork can undo this commit. The two public nodes share an operator. This app cannot verify settlement.</p>
+            <p><button id="vanish-inclusion-recheck" class="link" type="button">Check again</button></p>
+            <button id="vanish-done-button" class="primary wide big" type="button">Close</button>
           </div>
           <div id="vanish-after" class="screen" hidden>
             <p id="vanish-status" class="status" role="status"></p>
@@ -193,25 +196,27 @@
             <ol class="step-list" aria-label="Summon steps">
               <li id="summon-step-proof">Making your proof</li>
               <li id="summon-step-send">Sending to the network</li>
-              <li id="summon-step-confirm">Confirming</li>
+              <li id="summon-step-confirm">Checking inclusion</li>
             </ol>
             <p id="summon-waiting-step" role="status"></p>
             <p class="note">Keep this page open.</p>
           </div>
           <div id="summon-done" class="screen done" hidden>
-            <p class="ok">Summoned</p>
-            <h2><span id="summon-done-amount"></span> SPECTER summoned</h2>
+            <p class="ok">Included · provisional</p>
+            <h2><span id="summon-done-amount"></span> SPECTER</h2>
             <p class="lead">Sent to <span id="summon-done-address"></span>.</p>
+            <p id="summon-inclusion" class="status" role="status"></p>
+            <p class="note">A fork can undo this payment. The two public nodes share an operator. This app cannot verify settlement.</p>
             <p id="summon-done-rest"></p>
             <p><button id="summon-recheck" class="link" type="button">Check the summon is still in the chain</button></p>
             <p id="summon-recheck-status" class="status" role="status"></p>
-            <button id="summon-done-button" class="primary wide big" type="button">Done</button>
+            <button id="summon-done-button" class="primary wide big" type="button">Close</button>
           </div>
           <p id="summon-error" class="error-line" role="alert"></p>
           <div id="claim-container" hidden>
             <div id="claim">
               <h3>Claim</h3>
-              <p>Move the remaining value, minus the fee, to a new key. The claim shows Sent as soon as the node takes it and Done when the page verifies its first inclusion and both public nodes agree on a recent block; from that block on the received key shows claimed. If the chain is later reorganised and drops that block, Refresh says so and you can claim again. Confirmation comes only from blocks this page checked itself, proof-of-work seal and difficulty included.</p>
+              <p>Move the remaining value, minus the fee, to a new key. A sent claim is pending until the page verifies its inclusion in a checked block. A fork can undo it. Keep both keys and check again before another payment. The public nodes share an operator. This app cannot verify settlement.</p>
               <button id="claim-start" class="outline" type="button">Claim to a new key</button>
               <div id="claim-key" class="key-panel" hidden>
                 <p>Your new Phantom Key: 24 words. Write them down in order: after the claim it is the only authority over the coin. Copying it is a convenience, not a backup on its own: the clipboard is cleared 60 seconds after a copy.</p>
@@ -265,7 +270,7 @@
     </form>
     <div id="node-in-use" class="node-in-use" role="status" hidden>
       <p>Node in use: <strong id="node-name"></strong></p>
-      <p id="public-node-note" class="note" hidden>No Specter node answered on this computer, so the page uses a public test node of the test network. That node sees the page's requests and your network address, as any node would; none of them names your key or your coin, and the page still checks every block itself. Run your own node to keep your requests to yourself.</p>
+      <p id="public-node-note" class="note" hidden>No Specter node answered on this computer, so the page uses a public test node of the test network. That node sees your network address and the page’s requests. Even with a local node, public payment checks ask both project nodes for network and header information. Those checks never send your key or coin.</p>
     </div>
     <div id="local-node-run" class="local-node" hidden>
       <h3>Run a node</h3>

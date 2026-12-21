@@ -179,6 +179,29 @@ test("public source loss stops signing and moves checked payments to pending wit
   assert.equal(node.accountTxs.length, 1);
 });
 
+test("a different public read losing its witness also retires a visible inclusion", async (t) => {
+  let available = true;
+  const { flow, node, key } = await setup(t, 0, 0, (views) => {
+    const read = views.fetch;
+    views.fetch = async (url, init) => {
+      if (url === PUBLIC_ENDPOINTS[1] && !available) throw new Error("offline");
+      return read(url, init);
+    };
+  });
+  const { txHash } = await flow.vanishCheck(answers(key, flow));
+  assert.equal(flow.state.vanish.stage, "done");
+  available = false;
+  await assert.rejects(flow.summonOpen(key), /cannot confirm/);
+  assert.equal(flow.state.summon.status, "refused");
+  assert.equal(flow.state.vanish.stage, "sent");
+  assert.equal(flow.state.vanish.txHash, txHash);
+  available = true;
+  await flow.summonRefresh();
+  assert.equal(flow.state.vanish.stage, "sent", "a separate read cannot restore the inclusion");
+  assert.equal((await flow.vanishRecheck()).stage, "done");
+  assert.equal(node.accountTxs.length, 1);
+});
+
 test("loss of agreement during receipt checking cannot create a Done payment", async (t) => {
   let unavailable = false;
   const { flow, node, key } = await setup(t, 0, 0, (views) => {

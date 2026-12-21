@@ -165,7 +165,9 @@ test("the rules use the palette: page, tile, switch, wells, buttons, wallet, war
   assert.equal(upper(rule(".box-head", base).color), "#8A5A00");
   assert.equal(upper(rule(".bottom .warn", base).color), "#6A6973");
   assert.equal(upper(rule(".bottom .warn::before", base).background), "#8A5A00");
-  assert.equal(upper(rule(".ok", base).color), "#0B7A4B");
+  // Provisional inclusion uses the warning colour, including after rechecks.
+  assert.equal(upper(rule(".ok", base).color), "#8A5A00");
+  assert.equal(upper(rule(".ok::before", base).background), "#8A5A00");
 });
 
 test("the foil is used sparingly, and the only shadows are under the card", () => {

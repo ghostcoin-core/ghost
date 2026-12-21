@@ -354,17 +354,14 @@ test("Check your key: three typed words, Show key again and the Vanish button", 
   assert.ok(source.includes(`"${WRONG}"`), "app.mjs has the wrong-answer sentence");
 });
 
-test("Done: a Committed line, the amount vanished, that it is burned, how to use the key and Done", () => {
+test("a checked commit shows a provisional inclusion, limits and a read-only recheck", () => {
   const screen = element("vanish-done");
-  assert.match(screen, /<p class="ok">Committed<\/p>/);
-  assert.ok(words(screen).includes("<amount> SPECTER vanished."));
-  assert.ok(
-    words(screen).includes(
-      "Your Phantom Key now holds it. It is burned and no longer exists on the chain; to use it, open Summon and paste your key.",
-    ),
-    words(screen),
-  );
-  assert.match(element("vanish-done-button"), /class="primary[^"]*"[^>]*>Done</);
+  assert.match(screen, /<p class="ok">Included · provisional<\/p>/);
+  assert.ok(words(screen).includes("<amount> SPECTER committed"));
+  assert.match(screen, /Keep your Phantom Key safe.*Summon/);
+  assert.match(screen, /fork can undo.*share an operator.*cannot verify settlement/);
+  assert.ok(screen.includes('id="vanish-inclusion-recheck"'));
+  assert.match(element("vanish-done-button"), /class="primary[^"]*"[^>]*>Close</);
   assert.match(element("vanish-waiting"), /class="bar"/);
 });
 
@@ -430,6 +427,11 @@ test("the right words send, with the waiting bar until the check returns, then D
   assert.equal(page.log.sent, 1);
   assert.deepEqual(page.visible(), ["done"]);
   assert.equal(page.$("vanish-done-amount").textContent, "1.5");
+  assert.equal(page.$("vanish-inclusion").textContent, "Last seen in block 7.");
+  page.$("vanish-inclusion-recheck").fire("click");
+  await settle();
+  assert.equal(page.log.rechecks, 1);
+  assert.equal(page.log.sent, 1);
   assert.equal(page.$("vanish-error").textContent, "");
 });
 

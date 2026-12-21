@@ -69,8 +69,11 @@ The design, the node methods it calls and its limits are in
   `pin.json`. See [checkpoint verification](../docs/webapp.md#checkpoint-verification).
 - Both elapsed time and height must stay within a 1,024-block window.
   The tip must be recent, with enough verified work since the checkpoint.
-  Two nodes must agree before the app can show inclusion. This is still
-  one-block inclusion on a test network. Later reorganisations are possible.
+  The public readings must agree at every shared height, including up to
+  two blocks above the selected tip. They expire after 30 seconds and
+  require a selected tip at most 330 seconds old. The additional blocks
+  confer no depth. The two services share an operator. A verified inclusion
+  is provisional and can be reversed. The page cannot establish settlement.
 - For a pending coin payment or reveal, the page checks the approved
   transaction and its successful receipt in one selected block. It reads
   EIP-1186 proofs of the parent’s public coin tree account and 36 storage
@@ -209,20 +212,20 @@ connected, the button shows the account's short address, and its popover
 the full address, the balance, Refresh and Disconnect. While no wallet is
 connected the main buttons read "Connect wallet" and open that list.
 Vanish then steps through three
-screens in the card: **Save your Phantom Key** (the 24 words in a numbered
-grid, Copy, Download and "I saved it"), **Check your key** (three of the
-words typed back; a wrong one sends nothing, and "Vanish *amount* SPECTER"
-asks the connected wallet to approve the commit, then sends it with a thin
-waiting bar; turned down in the wallet, nothing is sent) and **Done** ("*amount* SPECTER
-vanished"; Done drops the key). The key also leaves memory when you switch
-to Summon or close the page. Summon opens the pasted key once it holds 24
-words (or the digit form), or when you leave the box, shows what the key
-holds with Max, and pays only the connected wallet's address ("Connect
-wallet" with none connected). While the reveal goes out the card shows three steps that
-tick off as the app reaches them (Making your proof, Sending to the network,
-Confirming), then **Done** ("*amount* SPECTER summoned", what is still in the
-key, or "This key is now empty."). Done, a tab switch or closing the page
-drops the key. Claim has no visible control in
+screens in the card. **Save your Phantom Key** shows the 24 words.
+**Check your key** asks for three words. A wrong answer sends nothing.
+Vanish asks the connected wallet to approve the commit. A rejection
+sends nothing. **Included · provisional** identifies the last checked
+block. Check again reads the same transaction. Close, switching tabs
+or closing the page clears the key.
+
+Summon opens the pasted key, asks the user to confirm the amount and
+payout address and shows three steps during submission. Making your
+proof, Sending to the network and Checking inclusion follow the actual
+work. **Included · provisional** shows the last checked payment and
+the remaining balance if available. A fork can change that result.
+Check again rechecks it without paying twice. Close, switching tabs or
+closing the page clears the key. Claim has no visible control in
 this layout; its code stays. The footer holds the experimental warning and
 two small panels: **About**, on what the app keeps and sends, and
 **Network**. Under **Network**, the endpoint defaults to

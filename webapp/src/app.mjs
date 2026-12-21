@@ -17,12 +17,11 @@ const $ = (id) => document.getElementById(id);
 // difficulty and its proof-of-work seal, on the chain with the most work
 // from the start this build pins.
 const SEAL_TRUST =
-  "Confirmation comes only from blocks this page checked itself, proof-of-work seal and difficulty included, on the heaviest chain from the start this build pins for the network.";
+  "The page checks the block and its proof of work. A fork can undo it. The two public nodes share an operator. This app cannot verify settlement.";
 
-// A sent transaction is marked Done when a block holds it. That block is
-// neither final settlement nor privacy, and the text says so.
+// The internal done stage records a checked inclusion at a particular time.
 const IN_A_BLOCK =
-  "Marked Done when a block holds it. One block is not final: each block after it makes it harder to undo, and blocks add no privacy.";
+  "Pending a checked block. A fork can undo an inclusion. Blocks add no privacy. Check again before sending anything else.";
 
 // The node the page found for itself while no endpoint is typed: null until
 // the look ends, then "local" (a Ghost node on this computer), "public" (a
@@ -94,7 +93,7 @@ function vanishErrorText(err, step) {
   }
   const v = flow.state.vanish;
   if ((step === "send" || step === "recheck") && v?.stage === "sent") return MAYBE_IN_CHAIN;
-  if (step === "send" && v?.stage === "done") return "The commit was confirmed. The wallet balance could not be updated.";
+  if (step === "send" && v?.stage === "done") return "The last check found the commit in a block. The wallet balance could not be updated.";
   const said = String((err && err.message) || "");
   if (/^enter an amount|largest amount a coin can hold/.test(said)) return "Enter an amount of SPECTER, for example 1.5.";
   if (/less than the amount/.test(said)) return "Your balance is too low for this amount and the network fee.";
@@ -219,7 +218,7 @@ function summonErrorText(err, step) {
   const r = s && s.lastReveal;
   if (r && r !== summonBefore && r.stage === "dropped") return DROPPED;
   if (r && r !== summonBefore && r.stage === "sent") {
-    return "The summon was sent, but no checked block holds it yet. Press Check again in a minute.";
+    return "Payment pending. Check again before sending anything else.";
   }
   if (/^enter an amount/.test(said)) return NO_AMOUNT;
   if (s && s.current && /^the coin holds/.test(said)) return holdsText(s, 0n);
@@ -253,7 +252,7 @@ function summonWaitingLine(state, step) {
   if (settling(state.progress)) return ""; // The settlement note is already visible.
   if (step === 3) {
     const r = state.summon?.lastReveal;
-    if (r && r !== summonBefore && r.stage === "done") return "Payment confirmed. Checking the remaining balance…";
+    if (r && r !== summonBefore && r.stage === "done") return "Payment included provisionally. Checking the remaining balance…";
     if (p === "waiting for a block") return "Sent. Waiting for a block…";
     if (/^(reading|checking) headers:/.test(p)) return sentCheckingLine(p);
     return "Sent. Checking the payment against the block…";
@@ -369,7 +368,8 @@ function renderSummon(state) {
   $("summon-confirm-address").textContent = c ? c.address : "";
   $("summon-confirm-warning").textContent = c ? c.warnings.join(" ") : "";
 
-  const coin = Boolean(s && s.status === "unclaimed" && s.current && s.current.amount > 0n && !summonOpening);
+  const pending = s?.lastReveal?.stage === "sent" || s?.claim?.stage === "sent";
+  const coin = Boolean(s && !pending && s.status === "unclaimed" && s.current && s.current.amount > 0n && !summonOpening);
   $("summon-amount-area").hidden = !coin;
   // The payout field: a fresh address of the connected wallet once a coin
   // shows, empty with no wallet.
@@ -385,13 +385,12 @@ function renderSummon(state) {
   $("summon-amount-warning").textContent = onForm ? [amountWarning(s, typed), remainderWarning(s, typed)].filter(Boolean).join(" ") : "";
   $("summon-in-key").textContent = coin ? `${formatGhost(s.current.amount)} SPECTER` : "—";
   $("summon-note").textContent = summonNote(s);
-  const pending = Boolean(s && s.lastReveal && s.lastReveal.stage === "sent");
   $("summon-refresh").hidden = !pending;
   const connected = Boolean(state.wallet);
-  $("summon-submit").textContent = !coin ? "Paste a key" : connected ? "Summon" : "Connect wallet";
+  $("summon-submit").textContent = pending ? "Payment pending" : !coin ? "Paste a key" : connected ? "Summon" : "Connect wallet";
   // A coin whose block is not yet 2 deep can still be summoned: the flow
   // waits for that block itself.
-  $("summon-submit").disabled = !coin || (connected && pending);
+  $("summon-submit").disabled = !coin;
 
   const step = screen === "waiting" ? summonStepOf(state) : 0;
   $("summon-waiting-amount").textContent = screen === "waiting" ? summonAmount : "";
@@ -403,6 +402,7 @@ function renderSummon(state) {
   const line = step ? summonWaitingLine(state, step) : "";
   if (status.textContent !== line) status.textContent = line;
 
+  $("summon-inclusion").textContent = d ? `Last seen in block ${s.lastReveal.block}.` : "";
   $("summon-done-amount").textContent = d ? d.amount : "";
   $("summon-done-address").textContent = d ? shortAddress(d.address) : "";
   $("summon-done-address").title = d ? d.address : "";
@@ -515,7 +515,7 @@ function describeSummon(s) {
   if (r && r.stage === "sent") {
     lines.push(`Sent: ${formatGhost(r.out)} SPECTER to ${r.recipient}, transaction ${r.txHash}. ${IN_A_BLOCK}`);
   }
-  if (r && r.stage === "done") lines.push(`Done: revealed ${formatGhost(r.out)} SPECTER to ${r.recipient} in block ${r.block}.`);
+  if (r && r.stage === "done") lines.push(`Provisional reveal of ${formatGhost(r.out)} SPECTER to ${r.recipient} in block ${r.block}.`);
   if (r && r.stage === "dropped") lines.push(`Reveal dropped: ${r.dropped}.`);
   lines.push(
     `Chain tip: block ${s.tip ?? "?"}. The coin tree's leaves and notes and the spent markers were checked against the block receipts of every block from the start this build pins.`,
@@ -664,6 +664,7 @@ function renderVanish(v, approving, progress = null) {
   $("vanish-check").hidden = screen !== "check";
   $("vanish-waiting").hidden = screen !== "waiting";
   $("vanish-done").hidden = screen !== "done";
+  $("vanish-inclusion").textContent = screen === "done" ? `Last seen in block ${v.block}.` : "";
   $("vanish-after").hidden = screen !== "after";
 
   const amount = v ? formatGhost(v.amount) : "";
@@ -688,7 +689,7 @@ function renderVanish(v, approving, progress = null) {
 }
 
 function vanishWaitingLine(v, approving, stage) {
-  if (v?.stage === "done") return "Commit confirmed. Checking your wallet balance…";
+  if (v?.stage === "done") return "Commit included provisionally. Checking your wallet balance…";
   if (approving) return "Approve the Vanish in the Specter wallet window. Can't see it? Show wallet.";
   if (stage === "checking the signed commit") return "Checking the signed commit…";
   if (stage === "sending the commit") return "Sending your commit…";
@@ -723,7 +724,7 @@ function render(state) {
   const vanishStatus = {
     sent: () => `Sent: a commit of ${formatGhost(v.amount)} SPECTER, transaction ${v.txHash}. ${IN_A_BLOCK}`,
     done: () =>
-      `Done: committed ${formatGhost(v.amount)} SPECTER in block ${v.block}. Keep your key safe; the app has forgotten it. ${SEAL_TRUST}`,
+      `Provisional commit of ${formatGhost(v.amount)} SPECTER in block ${v.block}. Keep your key safe. ${SEAL_TRUST}`,
     dropped: () =>
       `Commit dropped: ${v.dropped}. Start Vanish again. The key you saved still holds the coin if the commit comes back.`,
   };
@@ -739,11 +740,12 @@ function render(state) {
     const c = s.claim;
     const claimStatus = {
       sent: () => `Sent: a claim of ${formatGhost(c.amount)} SPECTER to the new key, transaction ${c.txHash}. ${IN_A_BLOCK}`,
-      done: () => `Done: claimed ${formatGhost(c.amount)} SPECTER to the new key in block ${c.block}. ${SEAL_TRUST}`,
+      done: () => `Provisional claim of ${formatGhost(c.amount)} SPECTER to the new key in block ${c.block}. ${SEAL_TRUST}`,
       dropped: () => `Claim dropped: ${c.dropped}. Press Refresh, then Claim again.`,
     };
     $("claim-status").textContent = c && claimStatus[c.stage] ? claimStatus[c.stage]() : "";
-    $("claim-start").disabled = Boolean((c && c.stage !== "done" && c.stage !== "dropped") || s.wait);
+    $("claim-start").disabled = Boolean(s.lastReveal?.stage === "sent" ||
+      (c && c.stage !== "done" && c.stage !== "dropped") || s.wait);
   }
 
   renderNode(state);
@@ -969,14 +971,13 @@ $("vanish-check").addEventListener(
     }
   }),
 );
-// A commit still Sent after the check is said again with the card's line.
-$("vanish-recheck").addEventListener(
-  "click",
-  vanishAct("recheck", async () => {
-    const v = await flow.vanishRecheck();
-    if (v && v.stage === "sent") throw new Error("the commit is still shown Sent");
-  }),
-);
+// Both screens can reread the original payment. Neither handler sends it.
+const checkCommit = vanishAct("recheck", async () => {
+  const v = await flow.vanishRecheck();
+  if (v && v.stage === "sent") throw new Error("the commit is still shown Sent");
+});
+$("vanish-recheck").addEventListener("click", checkCommit);
+$("vanish-inclusion-recheck").addEventListener("click", checkCommit);
 for (const id of ["vanish-done-button", "vanish-after-done"]) {
   $(id).addEventListener("click", () => {
     forgetVanish();
@@ -1065,7 +1066,7 @@ function summonDoneOf(r) {
 // If the scan fails, keep the receipt and leave the previous balance off.
 function confirmedWithoutBalance(r) {
   summonDone = { ...summonDoneOf(r), rest: null };
-  summonRecheck = "The payment was confirmed. The remaining balance could not be updated. Check again.";
+  summonRecheck = "Payment included provisionally. The remaining balance could not be updated. Check again.";
   summonPending = null;
   summonError = null;
 }
@@ -1080,7 +1081,8 @@ function confirmedWithoutBalance(r) {
 $("summon-form").addEventListener("submit", (event) => {
   if (event) event.preventDefault();
   const s = flow.state.summon;
-  if (!s || !s.current || summonOpening || summonSending || summonConfirm) return;
+  if (!s || !s.current || summonOpening || summonSending || summonConfirm ||
+      s.lastReveal?.stage === "sent" || s.claim?.stage === "sent") return;
   if (!flow.state.wallet) {
     openPanel("wallet-panel");
     return;
@@ -1147,7 +1149,7 @@ $("summon-confirm-button").addEventListener("click", async () => {
   errorOwner = "summon";
   summonError = null;
   const s = flow.state.summon;
-  if (!s || !s.current) {
+  if (!s || !s.current || s.lastReveal?.stage === "sent" || s.claim?.stage === "sent") {
     render(flow.state);
     return;
   }
@@ -1213,7 +1215,7 @@ $("summon-recheck").addEventListener("click", async () => {
     } else if (r && r.stage === "sent") {
       summonError = "The previous block changed. The payment is unconfirmed. Check again before sending anything else.";
     } else if (r && r.stage === "done" && summonDone) {
-      summonRecheck = `Still in the chain at block ${r.block}.`;
+      summonRecheck = `Checked again in block ${r.block}. A fork can still undo it.`;
       const rest = restOf(s);
       if (rest !== null) summonDone.rest = rest;
     }
@@ -1221,7 +1223,7 @@ $("summon-recheck").addEventListener("click", async () => {
     const r = flow.state.summon?.lastReveal;
     if (r?.stage === "done" && summonDone) {
       summonDone.rest = null;
-      summonRecheck = "The payment was previously confirmed. The latest status could not be checked.";
+      summonRecheck = "The last check found the payment in a block. Its current status is unknown. Check again.";
     } else summonError = summonErrorText(err, "recheck");
   }
   const latest = flow.state.summon?.lastReveal;
