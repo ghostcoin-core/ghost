@@ -232,6 +232,9 @@ node "$verify/project.mjs" > "$witness/WebPolicy.lean"
 cmp "$verify/WebPolicy.lean" "$witness/WebPolicy.lean"
 python3 -B "$verify/check.py" "$witness"
 
+# Compare root-index publication across all ordered pairs of selected tips.
+python3 -B proofs/verification/rootbatch/project.py "$node" "$work/rootbatch"
+
 # Reproduce marker rows for the ordered traversal in the opening check.
 python3 -B proofs/verification/links/project.py "$node" "$work/links"
 

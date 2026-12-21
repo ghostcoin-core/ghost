@@ -42,6 +42,11 @@ verification. It adds no scans to a running node.
    choices. `droppedRoot` checks that the old payout root disappears
    while the transfer's change root is available.
 
+[Root-index publication](rootbatch/README.md) checks how individual key
+edits become visible with the selected head. It covers abandoned batches,
+invalidated partial entries, recovery and the decision to use a root on
+either branch.
+
 ## Work on an indexed lookup
 
 After the parent is available, the projected successful call to
