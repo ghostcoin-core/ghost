@@ -257,6 +257,9 @@ python3 -B proofs/verification/rootbatch/project.py "$node" "$work/rootbatch"
 # Reproduce marker rows for the ordered traversal in the opening check.
 python3 -B proofs/verification/links/project.py "$node" "$work/links"
 
+# Rebuild the wallet's lookup roots and all first, member and absence witnesses.
+python3 -B proofs/verification/lookup/project.py "$node" "$work/lookup"
+
 # Check arithmetic on public, fixed restore fixtures in the same node snapshot.
 restore="$work/restore"
 verify=proofs/verification/restore

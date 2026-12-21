@@ -928,3 +928,53 @@ fn a_spend_only_on_a_disconnected_block_is_absent_from_the_new_chains_marker_roo
         })
     );
 }
+
+/// Each line commits to the root and all ordered witnesses emitted by the
+/// selected node for one prefix. Include absent tags and distant copies.
+#[test]
+fn all_lookup_positions_match_the_node_in_order() {
+    use sha2::{Digest, Sha256};
+
+    let tags = [5u8, 3, 5, 255, 1, 128, 5, 3, 4, 5, 128, 9];
+    let queries = [1u8, 2, 3, 4, 5, 6, 8, 9, 127, 128, 129, 254, 255];
+    let mut expected = include_str!("../../proofs/verification/lookup/observations.txt").lines();
+    for tree in [LookupTree::Coin, LookupTree::Data] {
+        let mut index = LookupIndex::new(tree);
+        for n in 0..=tags.len() {
+            if n > 0 {
+                let slot = index.insert([tags[n - 1]; 16], (n - 1) as u64).unwrap();
+                assert_eq!(slot, n as u64);
+            }
+            let root = index.root();
+            let mut summary = Sha256::new();
+            summary.update(root);
+            for q in queries {
+                let tag = [q; 16];
+                let low = index.lookup_witness(&tag).unwrap().to_bytes();
+                summary.update(&low);
+                let mut current = match verify_lookup(tree, &root, &low, &tag).unwrap() {
+                    LookupAnswer::Absent => None,
+                    LookupAnswer::First { position, index_position } => {
+                        assert_eq!(index_position, position + 1);
+                        Some(position)
+                    }
+                };
+                for (j, &stored) in tags[..n].iter().enumerate() {
+                    if stored != q {
+                        continue;
+                    }
+                    let p = j as u64;
+                    assert_eq!(current, Some(p));
+                    let bytes = index.membership_witness(&tag, p).unwrap().to_bytes();
+                    summary.update(&bytes);
+                    let checked = verify_lookup_membership(tree, &root, &bytes, &tag, p).unwrap();
+                    assert_eq!(checked.index_position, p + 1);
+                    current = checked.next_with_same_tag;
+                }
+                assert!(current.is_none());
+            }
+            assert_eq!(hex(&summary.finalize()), expected.next().unwrap());
+        }
+    }
+    assert!(expected.next().is_none());
+}
