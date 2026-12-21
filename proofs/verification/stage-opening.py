@@ -60,6 +60,16 @@ def stage(node, library, dest, pinned):
     else:
         require(library.resolve() == HERE.parent, "expected the current proofs crate")
 
+    # The reviewed mapping includes the parent loop, slot indices, binding
+    # offsets and shrink capacity. Require a fresh review if those move.
+    for name, digest in [
+        ("bundle", "04d18612761d511c9d5a420c06acf96168bfe67dc4c2348e87eda660b4ba8e25"),
+        ("circuit", "d28e1faafd990bf14bfc3175ff3ed5eae8b433d4319abee89ebc53dc44b4d913"),
+        ("mod", "97b1efb262e6687f9ca2dd61be25f9cb02f1bb39572adb01ca045b20eedb123e"),
+    ]:
+        require(sha256((dest / f"src/layers/{name}.rs").read_bytes()).hexdigest() == digest,
+                f"check the recursive layer projection against {name}.rs")
+
     src = dest / "src"
     (src / "air").mkdir(exist_ok=True)
     (dest / "verification").mkdir()
@@ -86,6 +96,8 @@ pub(crate) fn observed_hint(w: u32, h: bool) -> Option<u32> {
     with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod variant_check { include!("project-amounts.rs"); }\n')
         f.write('\nmod bit_check { include!("project-bits.rs"); }\n')
+        f.write('\nmod layer_check { include!("project-layers.rs"); }\n')
+    shutil.copyfile(HERE / "project-layers.rs", src / "air/project-layers.rs")
     shutil.copyfile(HERE / "project-bits.rs", src / "air/project-bits.rs")
     shutil.copyfile(HERE / "project-amounts.rs", src / "air/project-amounts.rs")
     with (src / "air/project-opening.rs").open("a") as f:
