@@ -12,7 +12,7 @@ PINS = {
     "client/src/reveal.rs": "873843d9e86271827bf6ff51ed151f9d5f37679bf8a09c766c5215a0d67ac867",
     "client/src/restore.rs": "465cf4b427556ad69a02fea020aded8e480c83bb4a01e2bf585ba4876db0ef7f",
     "client/src/derive.rs": "7d8e5bdf68fa3c017918daf9d5f8d88c19cfbff7bf9e2218c26fe32873dba670",
-    "webapp/src/flow.mjs": "0a810d61e44ed1aa09bf8688b3dbf61be419a983fd732d3ab9cc3ac6bf8985be",
+    "webapp/src/flow.mjs": "c2757002650fb46ad9a11e115ddeefaefe7bae5c14483bdeac9fd207392519fc",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
     "webapp/src/wasm.mjs": "acfb3f99364878b12ed1c80a9835d222f3e48363d0669d2c374c1eb072fe9daf",

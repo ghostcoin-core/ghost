@@ -8,7 +8,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
-    "webapp/src/flow.mjs": "0a810d61e44ed1aa09bf8688b3dbf61be419a983fd732d3ab9cc3ac6bf8985be",
+    "webapp/src/flow.mjs": "c2757002650fb46ad9a11e115ddeefaefe7bae5c14483bdeac9fd207392519fc",
     "webapp/src/wasm.mjs": "acfb3f99364878b12ed1c80a9835d222f3e48363d0669d2c374c1eb072fe9daf",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
     "webapp/wasm/src/lib.rs": "89bb884d95496e0594447528a23b79405be974eb73ac3b597065042cbb098ee2",

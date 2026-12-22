@@ -7,7 +7,7 @@
 // - the chosen node endpoint, by JSON-RPC: headers, which the worker's header
 //   chain adopts only once their difficulty and proof-of-work seal check,
 //   from the start this build pins for the network; the coin tree in whole
-//   pages, the block receipts of every block of the page's header chain
+//   pages (unchanged pages can come from earlier checked receipts), the block receipts of every block of the page's header chain
 //   (eth_getBlockReceipts by block hash), and raw transactions by
 //   block hash and transaction index for checking an action the page
 //   sent. It also reads transaction receipts and sends the transaction. No request names a key, a commitment, a position or
@@ -75,6 +75,8 @@ export const DEFAULT_COMMIT_ENTRY = "0x67686f7374000000000000000000000000000005"
 export const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 // Leaves (or markers) per page of wallet tree data (spec 05, section 8).
 export const PAGE_LEAVES = 4096;
+// Bound the session index to at most 1,048,576 references to public logs.
+const MAX_SAVED_PAGES = 256;
 // Leaves of one coin tree (spec 05, section 3): 2^32. A full tree is final
 // and the next leaf goes to position 0 of the next tree index. createFlow
 // takes another count, and another depth (treeDepth, TREE_DEPTH below), only
@@ -476,6 +478,24 @@ export async function fetchTree(rpc, prover, anchor, treeIndex = 0, { treeDepth 
   return { count: tree.count, leaves: tree.leaves, records: tree.records, salts: tree.salts };
 }
 
+// Decode both a complete receipt tree and reused pages in exact append
+// order. Copy the bytes so no worker input aliases the saved logs.
+function packRecords(records, treeIndex, start, keepNotes) {
+  const leaves = new Uint8Array(records.length * 32);
+  const bytes = keepNotes ? new Uint8Array(records.length * (32 + NOTE_BYTES)) : null;
+  const salts = [];
+  records.forEach((record, i) => {
+    if (record.treeIndex !== treeIndex || record.position !== start + i) throw new Error("coin receipts are out of order");
+    leaves.set(record.leaf, i * 32);
+    if (keepNotes) {
+      bytes.set(record.leaf, i * (32 + NOTE_BYTES));
+      bytes.set(record.note, i * (32 + NOTE_BYTES) + 32);
+      salts.push(record.salt);
+    }
+  });
+  return { leaves, records: bytes, salts };
+}
+
 // Coin tree `treeIndex` as of `anchor`, read but not yet checked against a
 // root, in the node's shape: the page roots as an array, then every page in
 // order as `{ kind, treeIndex, page, filled, entries: [{ leaf, note, salt? }] }`.
@@ -487,7 +507,7 @@ export async function fetchTree(rpc, prover, anchor, treeIndex = 0, { treeDepth 
 // `salts` holds each leaf's salt or null. The notes and salts are checked
 // against the block receipts by the scan (scanKey), not here.
 // Confirmation checks the same formats but needs only the leaves.
-async function readTree(rpc, anchor, treeIndex, keepNotes = true) {
+async function readTree(rpc, anchor, treeIndex, keepNotes = true, reuse) {
   const anchorHash = toHex(anchor.hash);
   const index = toQuantity(treeIndex);
   const list = await rpc.call("ghost_getPageRoots", ["coin", index, anchorHash]);
@@ -498,6 +518,19 @@ async function readTree(rpc, anchor, treeIndex, keepNotes = true) {
   const salts = [];
   for (let p = 0; p < pageRoots.length; p += 1) {
     const which = `page ${p}${ofTree(treeIndex)}`;
+    const prior = reuse?.(treeIndex, p, pageRoots[p]);
+    if (prior) {
+      if (p < pageRoots.length - 1 && prior.length !== PAGE_LEAVES) {
+        throw new Error(`${which} from the endpoint is not a whole page`);
+      }
+      const packed = packRecords(prior, treeIndex, p * PAGE_LEAVES, keepNotes);
+      leaves.push(packed.leaves);
+      if (keepNotes) {
+        records.push(packed.records);
+        salts.push(...packed.salts);
+      }
+      continue;
+    }
     const page = await rpc.call("ghost_getTreePage", ["coin", index, toQuantity(p), anchorHash]);
     const filled = Number(quantity(page?.filled));
     const whole = p === pageRoots.length - 1 ? filled >= 1 && filled <= PAGE_LEAVES : filled === PAGE_LEAVES;
@@ -558,12 +591,16 @@ function ofTree(treeIndex) {
 // trees are smaller), each holding at most 2^treeDepth leaves.
 // With keepNotes false, records and salts are omitted from the returned trees.
 export async function fetchTrees(rpc, prover, anchor, options) {
+  return readAllTrees(rpc, prover, anchor, options);
+}
+
+async function readAllTrees(rpc, prover, anchor, options, reuse) {
   const { headerWithRoot, treeDepth = TREE_DEPTH, treeLeaves = 2 ** treeDepth, keepNotes = true } = options;
   checkDepth(treeDepth);
   if (!(treeLeaves >= 1 && treeLeaves <= 2 ** treeDepth)) throw new Error(`a tree of ${treeDepth} levels cannot hold ${treeLeaves} leaves`);
   const trees = [];
   for (let k = 0; ; k += 1) {
-    const tree = await readTree(rpc, anchor, k, keepNotes);
+    const tree = await readTree(rpc, anchor, k, keepNotes, reuse);
     if (tree.count > treeLeaves) {
       throw new Error(`coin tree ${k} from the endpoint holds ${tree.count} leaves, more than a tree holds (${treeLeaves})`);
     }
@@ -1690,7 +1727,22 @@ export function createFlow({
       if (block) finalAt.set(toHex(root), block.number);
       return Boolean(block);
     };
-    const trees = await fetchTrees(rpc, prover, tip, { headerWithRoot, treeDepth, treeLeaves, keepNotes });
+    // Page roots bind leaves only. Reuse public receipt logs only on a
+    // verified extension of their original branch. The usual receipt,
+    // marker, prefix and tree checks still run before opening any note.
+    const hc = headerChain;
+    const previous = hc.checkedPages;
+    let reuse;
+    if (previous && previous.endpoint === rpc.url && previous.height <= tip.number &&
+        equalBytes((await headerAt(previous.height)).hash, previous.hash)) {
+      reuse = (index, page, root) => {
+        const saved = previous.pages.get(`${index}:${page}`);
+        if (saved?.root && equalBytes(saved.root, root)) return saved.logs.map((log) => coinRecord(log, topicsHere()));
+      };
+    } else {
+      hc.checkedPages = null;
+    }
+    const trees = await readAllTrees(rpc, prover, tip, { headerWithRoot, treeDepth, treeLeaves, keepNotes }, reuse);
     for (const tree of trees) tree.finalHeight = tree === trees.at(-1) ? null : finalAt.get(toHex(tree.root));
     return trees;
   }
@@ -1835,17 +1887,7 @@ export function createFlow({
   // directly, then check its boundaries and the worker's own independent
   // decoding before trying a key. Never use an untrusted count to allocate.
   function receiptTree(records, tip) {
-    const leaves = new Uint8Array(records.length * 32);
-    const bytes = new Uint8Array(records.length * (32 + NOTE_BYTES));
-    const salts = [];
-    records.forEach((record, i) => {
-      if (record.treeIndex !== 0 || record.position !== i) throw new Error("coin receipts are out of order");
-      leaves.set(record.leaf, i * 32);
-      bytes.set(record.leaf, i * (32 + NOTE_BYTES));
-      bytes.set(record.note, i * (32 + NOTE_BYTES) + 32);
-      salts.push(record.salt);
-    });
-    return { treeIndex: 0, count: records.length, root: tip.coinTreeRoot, leaves, records: bytes, salts, finalHeight: null };
+    return { treeIndex: 0, count: records.length, root: tip.coinTreeRoot, ...packRecords(records, 0, 0, true), finalHeight: null };
   }
 
   // Hold and check receipts from a verified empty starting state. Every
@@ -1879,6 +1921,9 @@ export function createFlow({
     // The worker checks tree 0. For a rolled-over chain keep the records
     // for the same comparison over all trees here. In the single-tree
     // case discard each decoded record immediately.
+    // Hold at most 256 pages of references to public logs already in
+    // hc.coinLogs. No second copy of the notes, keys or restore results.
+    const pages = new Map();
     const fromReceipts = reconstruct ? [] : null;
     const blockRecords = trees?.length > 1 ? [] : null;
     const topics = blockRecords ? await coinLogTopics() : topicsHere();
@@ -1893,6 +1938,16 @@ export function createFlow({
           if (record.v !== null) commitsByAmount.set(record.v, (commitsByAmount.get(record.v) ?? 0) + 1);
           records?.push(record);
           fromReceipts?.push(record);
+          if (!reconstruct) {
+            const page = Math.floor(record.position / PAGE_LEAVES);
+            const name = `${record.treeIndex}:${page}`;
+            if (!pages.has(name) && pages.size < MAX_SAVED_PAGES) {
+              const root = trees[record.treeIndex]?.pageRoots.slice(page * 32, (page + 1) * 32);
+              pages.set(name, { root, logs: [] });
+            }
+            const saved = pages.get(name);
+            if (saved && saved.logs.length < PAGE_LEAVES) saved.logs.push(log);
+          }
         }
         blockRecords?.push(records);
       }
@@ -1920,6 +1975,9 @@ export function createFlow({
         });
       }
       const places = await checkCoinBlockRoots(prover, trees, allBlocks, appends, { treeDepth, treeLeaves, startHeight });
+      if (!reconstruct && hc.endpoint === rpc.url) {
+        hc.checkedPages = { endpoint: rpc.url, height: tip.number, hash: tip.hash, pages };
+      }
       return { commitsByAmount, spent, blocks: allBlocks, places, trees };
     } catch (err) {
       if (isWorkerTimeout(err)) throw err;
@@ -2892,6 +2950,7 @@ export function createFlow({
     setEndpoint(text) {
       if (state.busy) throw new Error("wait until the current step is done");
       rpc = createRpc(text, { fetch });
+      if (headerChain) headerChain.checkedPages = null;
       state.endpoint = rpc.url;
       // The page's header chain stays: a new endpoint's chain is checked
       // against it, and the heavier one is kept.
@@ -2923,12 +2982,14 @@ export function createFlow({
           // header chain as a new endpoint's is.
           onMove: (url) => {
             if (rpc !== chosen) return;
+            if (headerChain) headerChain.checkedPages = null;
             state.endpoint = url;
             state.chainRefused = null;
             emit();
           },
         });
         rpc = chosen;
+        if (headerChain) headerChain.checkedPages = null;
         state.endpoint = rpc.url;
         state.chainRefused = null;
         emit();
