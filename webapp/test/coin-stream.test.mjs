@@ -72,7 +72,7 @@ async function captured(t) {
     assert.equal(ghost.sealCoins().ok, true);
   };
   const read = (frames, id = chainId) => ghost.openCoins({ chainId: id, key, frames });
-  return { ghost, first, next, read, begin, check, seal, select, coin };
+  return { ghost, first, next, read, begin, check, seal, select, coin, node, key, chainId, raw };
 }
 
 test("an earlier match gets its path only at the settled block of a later batch", async t => {
@@ -164,4 +164,66 @@ test("only the latest unspent match gets a path after several batches and a quie
     Array.from({ length: 6 }, (_, i) => [i, false]));
   assert.equal(opened[8].found.length, 0);
   assert.deepEqual(opened.flatMap((r, i) => r.paths.map(p => [i + 2, p.treeIndex, p.position])), [[10, 0, 5]]);
+});
+
+test("resume consumes exactly one checked boundary of the selected chain", async t => {
+  const { ghost, node, key, chainId, raw, select } = await captured(t);
+  const start = () => {
+    ghost.chainStart({ params: TEST_CHAIN_PARAMS, start: {
+      height: 2, header: raw(2), totalWork: 3, genesisTimestamp: 1_500_000_000, keyBlocks: [[0, node.blocks[0].hash]],
+    } });
+    const headers = node.blocks.slice(3).map((b) => ({ hash: b.hash, rlp: readHeader(b.json).rlp }));
+    assert.equal(ghost.chainAdd({ now: 1_500_000_600, headers }).adopted, 4);
+    return ghost.coinFrames({ blocks: node.blocks.slice(2).map(b => ({
+      header: readHeader(b.json).rlp, receipts: b.receipts.map(receiptBytes),
+    })) }).frames;
+  };
+  const frames = start();
+  const anchor = {
+    chainId, oldTip: 6, oldHash: node.blocks[6].hash, height: 4,
+    blockHash: node.blocks[4].hash, treeIndex: 0, count: 2,
+  };
+  const read = () => {
+    ghost.beginCoins({ height: 2, blockHash: node.blocks[2].hash });
+    ghost.verifyCoins({ frames });
+    ghost.sealCoins();
+    const { found, paths } = ghost.openCoins({ chainId, key, frames });
+    assert.equal(ghost.finishCoins().ok, true);
+    return { position: found[0].position, commitment: found[0].commitment, path: paths[0].path };
+  };
+  assert.equal(ghost.resumeCoins(anchor).resumed, false);
+  for (const change of [
+    { oldTip: 5 }, { oldHash: node.blocks[5].hash }, { height: 5 }, { blockHash: node.blocks[3].hash },
+    { treeIndex: 1 }, { chainId: 0n }, { count: 1 }, { count: 2 ** 32 },
+  ]) {
+    read();
+    assert.equal(ghost.resumeCoins({ ...anchor, ...change }).resumed, false);
+    assert.equal(ghost.resumeCoins(anchor).resumed, false);
+    assert.throws(() => ghost.verifyCoins({ frames }), /no active/);
+  }
+  const suffix = frames.slice(-2);
+  read();
+  assert.equal(ghost.resumeCoins(anchor).resumed, true);
+  assert.throws(() => ghost.verifyCoins({ frames: suffix.slice(1) }), /continuous chain/);
+  read();
+  assert.equal(ghost.resumeCoins(anchor).resumed, true);
+  ghost.verifyCoins({ frames: suffix.slice(0, 1) });
+  assert.throws(() => ghost.sealCoins(), /selected tip/);
+  for (const field of ["commitment", "path", null]) {
+    const prior = read();
+    assert.equal(ghost.resumeCoins(anchor).resumed, true);
+    ghost.verifyCoins({ frames: suffix });
+    ghost.sealCoins();
+    const open = () => ghost.openCoins({ chainId, key, frames: suffix, prior });
+    if (field) {
+      prior[field][0] ^= 1;
+      assert.throws(open, /path does not match/);
+      assert.throws(() => ghost.finishCoins(), /no active/);
+    } else {
+      assert.deepEqual(open(), { found: [], paths: [] });
+      assert.equal(ghost.finishCoins().ok, true);
+    }
+  }
+  select();
+  assert.equal(ghost.resumeCoins(anchor).resumed, false);
 });

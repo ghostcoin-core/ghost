@@ -284,6 +284,7 @@ const CHAIN_BATCH = 256;
 // Flush before reading the next block once the worker has this many
 // receipt bytes waiting. A single block still has its own transport cap.
 const RECEIPT_BATCH_BYTES = 8 * 1024 * 1024;
+const STREAM_BATCH_BYTES = 1024 * 1024;
 // A checked block frame from the worker: height, block and parent hashes,
 // coin and marker roots, then a count of (tree, position, commitment, note,
 // salt record, amount or marker) entries. Both integers in an entry are u32.
@@ -1351,6 +1352,9 @@ export function createFlow({
   // it again.
   let headerChain = null;
   let preparation = null;
+  // One private, in-memory snapshot for the open key only. Never part
+  // of page state, the header store, a public request or a worker cache.
+  let previousScan = null;
   // The records of the transactions this page sent that a block held: its
   // Vanish commits, reveals and claims, each kept up to date by its recheck
   // (a reorganisation can make one dropped). settleFirst waits on them.
@@ -1398,6 +1402,7 @@ export function createFlow({
     try {
       return await task();
     } catch (err) {
+      previousScan = null;
       state.error = err.message;
       if (err instanceof ChainRefused) {
         state.chainRefused = err.message;
@@ -1512,6 +1517,7 @@ export function createFlow({
       }
       hc = await startChain();
     }
+    previousScan = null;
     headerChain = hc;
     return headerChain;
   }
@@ -1977,13 +1983,14 @@ export function createFlow({
   // already held is not asked for again. Anything the endpoint does not
   // return, returns malformed or returns against the header is refused.
   async function holdReceipts(hc, blocks, { skipEmpty = false } = {}) {
+    const limit = hc.stream ? STREAM_BATCH_BYTES : RECEIPT_BATCH_BYTES;
     const missing = blocks.filter((block) => !hc.receipts.has(toHex(block.hash)));
     for (let i = 0; i < missing.length; ) {
       const first = i;
       const fetched = [];
       const logs = [];
       let bytes = 0;
-      while (i < missing.length && fetched.length < CHAIN_BATCH && bytes < RECEIPT_BATCH_BYTES) {
+      while (i < missing.length && fetched.length < CHAIN_BATCH && bytes < limit) {
         const block = missing[i++];
         if (skipEmpty && block.receiptsRoot && toHex(block.receiptsRoot) === EMPTY_RECEIPTS_ROOT) {
           fetched.push({ header: block.rlp ?? fromHex(block.rlpHex), receipts: [] });
@@ -2048,7 +2055,7 @@ export function createFlow({
       if (!blob) throw new Error("missing checked coin frame");
       batch.push(blob.arrayBuffer().then((buffer) => new Uint8Array(buffer)));
       bytes += blob.size;
-      if (batch.length === CHAIN_BATCH || bytes >= RECEIPT_BATCH_BYTES) {
+      if (batch.length === CHAIN_BATCH || bytes >= STREAM_BATCH_BYTES) {
         yield await Promise.all(batch);
         batch = [];
         bytes = 0;
@@ -2060,17 +2067,44 @@ export function createFlow({
   // Check the empty boundary, all block roots and the selected end before
   // supplying a key. Keep one summary per tree and just the anchors the
   // reveal rule needs. Counts must represent a full 2^32 leaves exactly.
-  async function verifyStream(chain, prePin, blocks, markerAnchor) {
+  // The worker separately checks the boundary, prior tip and tree
+  // against its selected branch. A miss always starts at the original
+  // empty boundary. The network work is complete before this choice.
+  async function resumePrefix(chain, blocks, saved) {
+    if (!saved || saved.hc !== chain.hc || chain.settled === null) return null;
+    const { height, blockHash, oldTip, oldHash } = saved.anchor;
+    const at = (n) => blocks[n - chain.hc.startHeight];
+    if (height > chain.settled || !at(height) || !at(oldTip) ||
+        !equalBytes(at(height).hash, blockHash) || !equalBytes(at(oldTip).hash, oldHash)) return null;
+    const reply = await prover.request("resumeCoins", saved.anchor);
+    if (reply?.resumed === false) return null;
+    if (reply?.resumed !== true) throw new Error("missing checked coin boundary");
+    return saved;
+  }
+
+  async function verifyStream(chain, prePin, blocks, markerAnchor, saved = null) {
     try {
       if (!equalBytes(markerAnchor.hash, chain.tip.hash)) throw new Error("the marker anchor is not the checked tip");
       const first = prePin?.first ?? blocks[0];
-      const batches = () => frameBatches(chain.hc, prePin?.prefix, blocks);
-      const begin = await prover.request("beginCoins", { height: first.number, blockHash: first.hash });
-      if (begin?.ok !== true) throw new Error("the worker did not check the empty coin tree");
+      const prior = await resumePrefix(chain, blocks, saved);
+      const restart = () => verifyStream(chain, prePin, blocks, markerAnchor);
+      const tail = prior ? blocks.slice(prior.anchor.height + 1 - chain.hc.startHeight) : blocks;
+      const batches = () => frameBatches(chain.hc, prior ? null : prePin?.prefix, tail);
       const trees = [];
       const rootHeaders = [first];
       const rootCounts = [0];
       let tree;
+      if (prior) {
+        tree = { treeIndex: 0, count: prior.anchor.count, finalHeight: null };
+        trees.push(tree);
+        if (prior.anchor.height === chain.settled) {
+          rootHeaders.push(chain.at(chain.settled));
+          rootCounts.push(tree.count);
+        }
+      } else {
+        const begin = await prover.request("beginCoins", { height: first.number, blockHash: first.hash });
+        if (begin?.ok !== true) throw new Error("the worker did not check the empty coin tree");
+      }
       for await (const frames of batches()) {
         const { places } = await prover.request("verifyCoins", { frames });
         if (!Array.isArray(places) || places.length !== frames.length) throw new Error("missing coin tree counts");
@@ -2099,7 +2133,9 @@ export function createFlow({
       if ((await prover.request("sealCoins", {}))?.ok !== true) throw new Error("the worker did not check the coin history");
       const settledAt = chain.settled === null ? null : 1;
       if (settledAt !== null && !rootHeaders[settledAt]) throw new Error("the checked window does not reach the settled block");
-      return { batches, trees, rootHeaders, rootCounts, settledAt };
+      // On rollover the older final roots require the full tree list.
+      if (prior && trees.length !== 1) return await restart();
+      return { batches, trees, rootHeaders, rootCounts, settledAt, prior, restart };
     } catch (err) {
       if (isWorkerTimeout(err)) throw err;
       throw receiptsRefused(err.message);
@@ -2108,20 +2144,39 @@ export function createFlow({
 
   // The worker checks each batch against the sealed history. Only the
   // wallet's own results and the current coin's path survive a batch.
-  async function openStream(chain, fee, key, { batches, trees, rootHeaders, rootCounts, settledAt }) {
-    const found = [];
-    const stream = { birth: null, path: null };
-    let current = null;
+  async function openStream(chain, fee, key, checked) {
+    const { batches, trees, rootHeaders, rootCounts, settledAt, prior, restart } = checked;
+    // A changed selection can require an earlier coin's path and the
+    // count for another amount. Replay the same immutable bytes locally.
+    // No extra public request may depend on what the key opened.
+    const replay = async () => openStream(chain, fee, key, await restart());
+    if (prior && !prior.local) return replay();
+    const old = prior?.local;
+    const found = old ? old.found.slice() : [];
+    const stream = { birth: old?.birth ?? null, path: old && prior.anchor.height === chain.settled ? old.path : null };
+    let current = old?.current ?? null;
+    const eligible = settledAt !== null && chain.settled >= chain.hc.startHeight &&
+      trees.length === 1 && trees[0].count < LEAVES_PER_TREE;
+    let complete = eligible;
+    let starting = !!old;
+    let changed = false;
     let finished = false;
     try {
       for await (const frames of batches()) {
-        const opened = await prover.request("openCoins", { frames, chainId: chain.chainId, key });
+        const args = { frames, chainId: chain.chainId, key };
+        if (starting) {
+          args.prior = current ? { position: current.position, commitment: current.commitment, path: old.path } : null;
+          starting = false;
+        }
+        const opened = await prover.request("openCoins", args);
+        if (old && opened.found.length) changed = true;
         for (const { coin, height, root } of checkedBirths(frames, opened.found)) {
           const previous = found.at(-1);
           if (previous && (previous.treeIndex > coin.treeIndex ||
               (previous.treeIndex === coin.treeIndex && previous.position >= coin.position))) {
             throw new Error("a recovered coin is repeated or out of order");
           }
+          if (height > chain.settled) complete = false;
           found.push(coin);
           if (!coin.spent) {
             current = coin;
@@ -2139,6 +2194,7 @@ export function createFlow({
       }
       if ((await prover.request("finishCoins", {}))?.ok !== true) throw new Error("incomplete coin recovery");
       finished = true;
+      if (changed) return replay();
       if (current && !stream.path && (current.treeIndex < trees.length - 1 ||
           (chain.settled !== null && stream.birth.height <= chain.settled))) {
         throw new Error("the recovered coin path is missing");
@@ -2146,17 +2202,40 @@ export function createFlow({
       // Count exact public amounts locally, even for a missing key. Never
       // build an index of every amount or ask the network about this one.
       const amount = word(current?.amount ?? 0n);
-      let matches = 0;
+      const live = new Set(old ? old.found.filter((coin) => !coin.spent).map((coin) => toHex(coin.marker)) : []);
+      // Carry only the amount count through the old boundary. The two
+      // following blocks must be replayed and counted exactly once.
+      let matches = old?.matches ?? 0;
+      let settledMatches = matches;
       for await (const frames of batches()) {
         for (const frame of frames) {
           for (let at = FRAME_HEADER; at < frame.length; at += FRAME_RECORD) {
-            if (frame[at + FRAME_SALT] === 1 &&
-                equalBytes(frame.subarray(at + FRAME_AMOUNT, at + FRAME_RECORD), amount)) matches += 1;
+            const field = frame.subarray(at + FRAME_AMOUNT, at + FRAME_RECORD);
+            if (frame[at + FRAME_SALT] === 1) {
+              if (equalBytes(field, amount)) matches += 1;
+            } else if (live.size && live.has(toHex(field))) {
+              changed = true;
+            }
           }
+          if (Number(frameView(frame).getBigUint64(0)) === chain.settled) settledMatches = matches;
         }
       }
+      if (changed) return replay();
       const commitsByAmount = new Map(current ? [[current.amount, matches]] : []);
-      return { chain, fee, found, stream, trees, rootHeaders, rootCounts, settledAt, commitsByAmount };
+      const result = { chain, fee, found, stream, trees, rootHeaders, rootCounts, settledAt, commitsByAmount };
+      if (eligible && state.summon?.key === key && chain.hc === headerChain) {
+        previousScan = {
+          key, hc: chain.hc,
+          anchor: {
+            chainId: chain.chainId, oldTip: chain.tip.number, oldHash: chain.tip.hash,
+            height: chain.settled, blockHash: chain.at(chain.settled).hash, treeIndex: 0, count: rootCounts[settledAt],
+          },
+          // A recent match can change the path on settlement. Preserve
+          // the same public checks but repeat the private scan in full.
+          local: complete ? { found, current, ...stream, matches: settledMatches } : null,
+        };
+      }
+      return result;
     } catch (err) {
       if (isWorkerTimeout(err)) throw err;
       throw new ChainRefused(`coin recovery failed (${err.message}), refresh to check again`);
@@ -2196,7 +2275,7 @@ export function createFlow({
 
   // Hold and check receipts from a verified empty starting state. Every
   // block from there through the selected tip must link in order.
-  async function checkReceipts(chain, trees, markerAnchor) {
+  async function checkReceipts(chain, trees, markerAnchor, saved) {
     const { hc, tip } = chain;
     progress("checking the coin tree against the block receipts");
     const blocks = await chainRange(hc.startHeight, tip.number, hc);
@@ -2213,7 +2292,7 @@ export function createFlow({
     const prePin = reconstruct ? await recoveryHeaders(hc, blocks[0]) : await ensurePrePinHeaders(hc, blocks[0]);
     if (!reconstruct && prePin.length > 0) await holdReceipts(hc, prePin, { skipEmpty: true });
     await holdReceipts(hc, blocks, { skipEmpty: reconstruct });
-    if (hc.stream) return verifyStream(chain, prePin, blocks, markerAnchor);
+    if (hc.stream) return verifyStream(chain, prePin, blocks, markerAnchor, saved);
     const allBlocks = prePin.length > 0 ? [...prePin, ...blocks] : blocks;
     const startHeight = allBlocks[0].number;
     const markerBlocks = markerAnchor.number - startHeight + 1;
@@ -2385,6 +2464,8 @@ export function createFlow({
   // tree's checked final root. For the tip's tree, rootCounts gives the
   // number of its leaves in every header, zero before that tree started.
   async function scanKey(key, resamples = 0, expectedChain = null) {
+    const saved = previousScan?.key === key && state.summon?.key === key ? previousScan : null;
+    previousScan = null;
     const chain = await readChain();
     if (expectedChain && chain.hc !== expectedChain) {
       throw new ChainRefused("the selected network changed during recovery; refresh before sending");
@@ -2395,7 +2476,7 @@ export function createFlow({
     const markerAnchor = chain.at(Math.max(0, chain.tip.number - (CONFIRMATIONS - 1)));
     const fee = (await feeForNextBlock(chain.tip, async (n) => chain.at(n))).fee;
     const held = hc.receipts.size;
-    const checked = await checkReceipts(chain, pages, markerAnchor);
+    const checked = await checkReceipts(chain, pages, markerAnchor, saved);
     // A cold history read can span several blocks. Recheck the selected
     // public branch and both witnesses before trying the key. Only an
     // exact tip match permits using this history for the balance.
@@ -3437,6 +3518,7 @@ export function createFlow({
       if (state.busy) throw new Error("wait until the current step is done");
       stopPreparation();
       rpc = createRpc(text, { fetch });
+      previousScan = null;
       if (headerChain) headerChain.checkedPages = null;
       state.endpoint = rpc.url;
       // The page's header chain stays: a new endpoint's chain is checked
@@ -3470,6 +3552,7 @@ export function createFlow({
           onMove: (url) => {
             if (rpc !== chosen) return;
             stopPreparation();
+            previousScan = null;
             if (headerChain) headerChain.checkedPages = null;
             state.endpoint = url;
             state.chainRefused = null;
@@ -3478,6 +3561,7 @@ export function createFlow({
         });
         stopPreparation();
         rpc = chosen;
+        previousScan = null;
         if (headerChain) headerChain.checkedPages = null;
         state.endpoint = rpc.url;
         state.chainRefused = null;
@@ -3697,6 +3781,7 @@ export function createFlow({
       return run("opening the key", async () => {
         const key = normalKey(keyText);
         const { format, groups } = await prover.request("checkKey", { key });
+        previousScan = null;
         state.summon = {
           key,
           format,
@@ -3836,6 +3921,7 @@ export function createFlow({
     },
 
     summonClose() {
+      previousScan = null;
       state.summon = null;
       emit();
     },

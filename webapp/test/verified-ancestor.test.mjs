@@ -489,12 +489,141 @@ test("an older key survives a retry, a partial reveal, a new funded pin, a claim
   assert.deepEqual(opened.coins.map((c) => [c.number, c.spent]), [[0n, true], [1n, false]]);
   const remainder = GHOST - reveal.out - reveal.fee;
   assert.equal(opened.current.amount, remainder);
+  // A second open page sees only the receipts. It must retire the
+  // previously live marker without the sending page's transaction data.
+  const watcher = page(pin);
+  assert.equal((await watcher.flow.summonOpen(key)).current.amount, remainder);
+  watcher.ops.length = watcher.reads.length = 0;
   const next = await b.flow.claimStart();
   assert.ok((await b.flow.claimCheck(answersFor(next, b.flow.claimSaved()))).ok);
   assert.equal(b.flow.state.summon.status, "claimed");
   assert.equal(node.spent.length, 2);
+  const spent = await watcher.flow.summonRefresh();
+  assert.equal(spent.status, "claimed");
+  assert.equal(spent.current, null);
+  assert.ok(watcher.ops.includes("resumeCoins") && watcher.ops.includes("beginCoins"));
+  assert.ok(!watcher.reads.some(([, method]) => method.startsWith("ghost_") || method === "eth_sendRawTransaction"));
   node.reorg();
+  assert.equal((await watcher.flow.summonRefresh()).current.amount, remainder);
   assert.equal((await b.flow.summonRefresh()).current.amount, remainder);
   assert.equal(node.spent.length, 1);
   assert.ok([...a.reads, ...b.reads].every(([, method]) => !method.startsWith("ghost_")));
+});
+
+// A fresh page is the reference even when the old tip was two blocks
+// ahead of the saved root. Both readings must include those blocks once.
+test("refresh checks only the suffix, with identical public reads for present and missing keys", async (t) => {
+  const { node, page, append, make } = await fixture(t);
+  const key = freshKey();
+  node.mineTo(2);
+  await append(make(key));
+  node.mineTo(12);
+  node.foreignCommits(2);
+  const checked = [];
+  const opened = [];
+  const resumes = [];
+  const a = page(8, {
+    worker(op, args) {
+      if (op === "resumeCoins") {
+        assert.deepEqual(Object.keys(args).sort(), ["blockHash", "chainId", "count", "height", "oldHash", "oldTip", "treeIndex"]);
+        resumes.push(args);
+      }
+      if (op === "verifyCoins" || op === "openCoins") {
+        const into = op === "verifyCoins" ? checked : opened;
+        if (op === "verifyCoins") assert.deepEqual(Object.keys(args), ["frames"]);
+        for (const row of args.frames) into.push(Number(new DataView(row.buffer, row.byteOffset).getBigUint64(0)));
+      }
+    },
+  });
+  const b = page(8);
+  assert.equal((await a.flow.summonOpen(key)).amountMatches, 3);
+  assert.equal((await b.flow.summonOpen(freshKey())).status, "not-found");
+  const view = ({ status, current, coins, amountMatches, cover, wait, available, tip }) =>
+    ({ status, current, coins, amountMatches, cover, wait, available, tip });
+  for (const add of [0, 1, 2, 0]) {
+    const old = node.tip();
+    checked.length = opened.length = a.ops.length = b.ops.length = a.reads.length = b.reads.length = 0;
+    node.foreignCommits(add);
+    const actual = await a.flow.summonRefresh();
+    assert.equal((await b.flow.summonRefresh()).status, "not-found");
+    assert.deepEqual(a.reads, b.reads);
+    assert.equal(a.reads.filter(([, m]) => m === "eth_getBlockReceipts").length, add);
+    assert.ok(a.ops.includes("resumeCoins") && b.ops.includes("resumeCoins"));
+    assert.ok(!a.ops.includes("beginCoins") && !b.ops.includes("beginCoins"));
+    assert.equal(resumes.at(-1).oldTip, old);
+    assert.equal(resumes.at(-1).height, old - 2);
+    assert.deepEqual(checked, Array.from({ length: 2 + add }, (_, n) => old - 1 + n));
+    assert.deepEqual(opened, checked);
+    assert.equal(actual.amountMatches, node.tip() - 11);
+    assert.deepEqual(actual.cover, { height: node.tip() - 2, covers: node.tip() - 13, total: node.tip() - 11 });
+    const cold = page(8);
+    assert.deepEqual(view(actual), view(await cold.flow.summonOpen(key)));
+    cold.close();
+  }
+  // A different note for the same owner needs a different amount count.
+  await append(make(key, 2n * GHOST));
+  node.mineTo(node.tip() + 2);
+  a.ops.length = b.ops.length = a.reads.length = b.reads.length = 0;
+  const changed = await a.flow.summonRefresh();
+  await b.flow.summonRefresh();
+  assert.equal(changed.current.amount, 2n * GHOST);
+  assert.equal(changed.amountMatches, 1);
+  assert.equal(changed.coins.length, 2);
+  assert.ok(a.ops.includes("resumeCoins") && a.ops.includes("beginCoins"));
+  assert.deepEqual(a.reads, b.reads, "local fallback must not reveal a match");
+  assert.equal(a.reads.filter(([, m]) => m === "eth_getBlockReceipts").length, 1);
+  const after = await a.flow.summonRefresh();
+  assert.deepEqual(view(after), view(changed));
+});
+
+test("a changed branch, key, endpoint or worker cannot carry over a prior opening", async (t) => {
+  const { node, page, append, make } = await fixture(t);
+  node.mineTo(2);
+  node.foreignCommits(1);
+  node.mineTo(9);
+  const key = freshKey();
+  await append(make(key));
+  node.mineTo(13);
+  let fault = null;
+  const { flow, ops, reads } = page(7, {
+    worker(op, args) {
+      if (op === "resumeCoins" && fault === "count") args.count += 1;
+      if (op === "openCoins" && fault === "path") args.prior.path[0] ^= 1;
+      if (op === "openCoins" && fault === "interrupt") throw new Error("interrupted suffix");
+    },
+  });
+  await flow.summonOpen(key);
+  for (const [kind, reason] of [["path", /path does not match/], ["interrupt", /interrupted suffix/]]) {
+    fault = kind;
+    ops.length = 0;
+    await assert.rejects(flow.summonRefresh(), reason);
+    assert.equal(flow.state.summon.status, "refused");
+    assert.equal(flow.state.summon.current, null);
+    assert.ok(ops.includes("resumeCoins") && ops.includes("discardCoins"));
+    fault = null;
+    ops.length = 0;
+    assert.equal((await flow.summonRefresh()).current.amount, GHOST);
+    assert.ok(ops.includes("beginCoins") && !ops.includes("resumeCoins"));
+  }
+  fault = "count";
+  ops.length = 0;
+  assert.equal((await flow.summonRefresh()).current.amount, GHOST);
+  assert.ok(ops.includes("resumeCoins") && ops.includes("beginCoins"));
+  fault = null;
+  const full = async (action, status) => {
+    ops.length = 0;
+    assert.equal((await action()).status, status);
+    assert.ok(ops.includes("beginCoins") && !ops.includes("resumeCoins"));
+  };
+  flow.setEndpoint(PUBLIC_ENDPOINTS[1]);
+  await full(() => flow.summonRefresh(), "unclaimed");
+  await full(() => flow.summonOpen(freshKey()), "not-found");
+  flow.summonClose();
+  await full(() => flow.summonOpen(key), "unclaimed");
+  node.reorg(1);
+  await full(() => flow.summonRefresh(), "unclaimed");
+  node.reorg(5);
+  await full(() => flow.summonRefresh(), "not-found");
+  assert.equal(flow.state.summon.current, null);
+  assert.ok(!reads.some(([, m]) => m.startsWith("ghost_") || m === "eth_sendRawTransaction"));
 });

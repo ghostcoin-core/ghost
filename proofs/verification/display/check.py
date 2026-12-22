@@ -10,11 +10,13 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "PaymentBatch BatchRows BatchCases CheckedPages CoinHistory CoinStream "
+    "PaymentBatch BatchRows BatchCases CheckedPages CoinHistory CoinStream CoinResume "
     "CurrentBlock ConfirmHistory DisplayPayment HintWindow DisplayRows DisplayCases "
 ).split()
 REQUIRED = {"Ghost.Display." + name for name in (
-    "uniqueCoinAncestor receiptHistory streamPositions sealedCoinHistory latestCoinPath checkedSlice kept renewed lostView sources selected stable moved retired fork shortened missing noEvidence "
+    "uniqueCoinAncestor receiptHistory streamPositions sealedCoinHistory latestCoinPath "
+    "checkedCoinResume resumedCoinHistory holderRowsStable amountCountOnce "
+    "checkedSlice kept renewed lostView sources selected stable moved retired fork shortened missing noEvidence "
     "beforeStart joined keeps heldThrough origin afterLoss newProof afterDisagreement "
     "afterReplacement grounded backed inclusion success retained paidOnce positionAndSize "
     "exactWindow width limited inRange newestFirst unique hit absent allRows replacement declined "
@@ -81,6 +83,55 @@ def main(work):
     ):
         file = f"{label}.lean"
         (bad / file).write_text(samples + f"\nexample : {statement} := by decide\n")
+        bridge["must_reject"](bad, file, reason)
+    resume = "import CoinResume\n" + samples + """
+def again := atSlot 0 2
+def priorTip : CoinHeader := ⟨14,13,3,(11,12,10),3⟩
+def newTip : CoinHeader := ⟨15,14,4,(11,12,10),0⟩
+def bestAt (n : Nat) := [start,paid,spent,priorTip,newTip][n]?
+def branchView : CoinEvidence :=
+  {view with header := fun k => if k = 15 then newTip else if k = 14 then priorTip else view.header k
+             entries := fun r => if r = 3 then [again] else view.entries r
+             markerRoot := fun xs => if remainder ∈ xs then 10 else 5}
+def branchHistory (h : CoinHeader) :=
+  if h = priorTip ∨ h = newTip then [original,remainder,again] else history h
+example : ValidCoins branchView
+    (fun h => h = start ∨ h = paid ∨ h = spent ∨ h = priorTip ∨ h = newTip) branchHistory := by
+  constructor <;> intro h present <;> rcases present with rfl | rfl | rfl | rfl | rfl <;> decide
+def tailBlocks := [spent,priorTip,newTip]
+def continued (best : Nat → Option CoinHeader) (hs : List CoinHeader) :=
+  resumeCoins branchView best paid priorTip [original] ⟨0,1⟩ hs
+def values (r : Nat) := if r = 1 ∨ r = 3 then [40] else []
+example : replayCoins branchView start [paid] = some (paid,[original],⟨0,1⟩) := by decide
+example : continued bestAt tailBlocks =
+    some (newTip,[original,remainder,again],⟨0,3⟩) := by decide
+example : continued bestAt tailBlocks =
+    replayCoins branchView start (paid :: tailBlocks) := by decide
+example : amountCount values 40 [start,paid] + amountCount values 40 tailBlocks = 2 := by decide
+"""
+    (work / "ResumeCases.lean").write_text(resume)
+    run([*bridge["LEAN"], "ResumeCases.lean"], work, LEAN_PATH=str(work))
+    for label, statement, reason in (
+        ("OtherBoundary", "(continued (fun n => if n = 1 then some {paid with id := 71} else bestAt n) tailBlocks).isSome",
+         "resuming past a replaced settled block"),
+        ("OtherOldTip", "(continued (fun n => if n = 3 then some {priorTip with id := 72} else bestAt n) tailBlocks).isSome",
+         "resuming past a replaced prior tip"),
+        ("MissingOverlap", "(continued bestAt [priorTip,newTip]).isSome",
+         "skipping the first previously unsettled block"),
+        ("TipCursor", "(resumeCoins branchView bestAt paid priorTip [original] ⟨0,3⟩ tailBlocks).isSome",
+         "resuming from the tip position instead of the settled position"),
+        ("ResumedRoot", "(resumeCoins {branchView with markerRoot := fun xs => if xs = [original,remainder] "
+         "then 0 else branchView.markerRoot xs} bestAt paid priorTip [original] ⟨0,1⟩ tailBlocks).isSome",
+         "ignoring a wrong intermediate spent root during a resume"),
+        ("OldMatchSpent", "holderRows (fun x => x == original) (fun _ => 17) [original,remainder] = [(original,false)]",
+         "keeping an old match unspent after its marker appears"),
+        ("NewMatch", "holderRows (fun _ => true) (fun _ => 19) [original,again] = [(original,false)]",
+         "omitting a new match from the holder's results"),
+        ("CountOverlap", "amountCount values 40 [start,paid,spent,priorTip] + amountCount values 40 tailBlocks = 2",
+         "counting through the old tip and then counting its last two blocks again"),
+    ):
+        file = f"{label}.lean"
+        (bad / file).write_text(resume + f"\nexample : {statement} := by decide\n")
         bridge["must_reject"](bad, file, reason)
     (bad / "OldSalt.lean").write_text(
         "import CheckedPages\nopen Ghost.Display\n"

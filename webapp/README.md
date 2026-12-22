@@ -95,15 +95,26 @@ The design, the node methods it calls and its limits are in
   unknown. A changed tip requires fresh checks before sending or retrying.
 - For full-size trees the page keeps immutable public block records for
   the session. Each worker call covers at most 256 blocks. A batch closes
-  after crossing 8 MiB, so the last block can take it over that threshold.
+  at 1 MiB of accumulated data, so the last block can take it over that threshold.
   The worker verifies the full sequence before opening notes. It checks the
   same batches in order during opening. It tracks a single local path
   for the newest unspent match and checks it against the chosen root
   before proving.
 - Batching limits individual requests. The first read, public record
   storage and marker state still grow with history since the first coin.
-  This can reach genesis. A refresh tries the key locally on all notes.
-  A browser with insufficient storage may be unable to recover a balance.
+  This can reach genesis. A browser with insufficient storage may be
+  unable to recover a balance.
+- On refresh, the page can reuse a checked prefix for the same open key.
+  It checks that both the previous tip and the block two heights below
+  it are still on the selected branch. It checks the last two blocks
+  again, followed by every new block. It also repeats the public
+  agreement check before opening any notes. The worker keeps public
+  tree and marker state. The page keeps the matching records and one
+  path in memory until the holder closes or replaces the key.
+- A branch change or a missing prefix requires fresh reconstruction.
+  Recent matches, new matches, spends of previously live coins and
+  rollover can require another local pass over the saved public records.
+  The network reads stay independent of which notes opened.
 
 ## Build it yourself
 

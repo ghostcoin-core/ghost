@@ -143,3 +143,35 @@ selecting the last unspent match from the entire sequence and then
 requiring its tree state to be eligible. If the newest match is still
 waiting, an older eligible match cannot take its place. The worker
 checks the resulting Merkle path separately before proving.
+
+## Continuing from the settled block
+
+[CoinResume](CoinResume.lean) models a previously verified prefix through
+the block two heights below the old tip. Both that block and the old tip
+must still be on the selected branch. Replay starts with the next block,
+so it covers both formerly unsettled blocks even on an unchanged tip.
+
+Given the exact receipt history and position at that boundary,
+`checkedCoinResume` proves equality with a full replay, including
+refusals. For a successful replay ending at a valid selected tip,
+`resumedCoinHistory` applies the earlier history and position results.
+It identifies every ordered event, its global position, the final count
+and each intermediate spent root. The history list in this model denotes
+the events represented by the state. It does not prescribe storing them.
+
+`holderRowsStable` preserves the holder's ordered matches and spent bits
+when newly added events neither open for the holder nor spend a previous
+match. A new match or spend requires reconsidering those results. Even
+with unchanged matches, eligibility and the path at the new settled
+root need separate checks. `amountCountOnce` shows how to extend the
+public commit count for one amount. Save the count through the settled
+block. Of the two rechecked blocks and any new blocks, all but the last
+two contribute to the next saved count. Including the last two once
+gives the count at the new tip.
+
+The proofs assume the same network, checked header identities, complete
+authenticated receipt decoding, correct local note and marker matching,
+and exact public commit amounts. The caller must verify the final tip
+and tree roots and handle rollover. These results do not verify the
+implementation, hash functions, branch selection or the initial cost
+of discovering a funded key.
