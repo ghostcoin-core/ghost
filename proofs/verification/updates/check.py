@@ -10,7 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid Independent Inventory Site RecordRows UpdateCases "
+    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid Independent Inventory Rebuild Site RecordRows UpdateCases "
 ).split()
 REQUIRED = {"Ghost.Updates." + name for name in (
     "floorMirror floorSigned conditions noDowngrade automatic sameAuthority sameApproval legacy "
@@ -21,6 +21,7 @@ REQUIRED = {"Ghost.Updates." + name for name in (
     "newReceipt highMirror lateReader interruptedExample rotate atExpiry needsBoth legacyBlocked "
     "heldThroughHandoff acrossRefreshes "
     "versionOrder singleChallenge independentRebuild publishedInventory publishedByName onlyCurrentDraft "
+    "completeBuilds rebuiltPublication "
     "exactBootstrap enrolledTrace withdrawnAfterSave "
     "advanceDespiteLoss signedContents olderBelow authorizedRotation cannotRelabel "
 ).split()}
@@ -136,6 +137,28 @@ def main(work):
     ):
         path = f"Altered{name}.lean"
         (bad / path).write_text(sites + f"example : check {args} := by unfold check; decide\n")
+        bridge["must_reject"](bad, path, why)
+    rebuilding = (HERE / "RebuildCases.lean").read_text()
+    (work / "RebuildCases.lean").write_text(rebuilding)
+    run([*bridge["LEAN"], "RebuildCases.lean"], work, LEAN_PATH=str(work))
+    for name, change, why in (
+        ("Source", "source := {spec with revision := 32}", "another node revision"),
+        ("Companion", "source := {spec with companion := 49}", "an incorrect dashboard pin"),
+        ("Platform", "source := {spec with target := 12}", "another release target"),
+        ("Host", "host := 12", "a different native platform"),
+        ("GoTarget", "goTarget := 12", "a different Go target"),
+        ("NodeTool", "nodeCompiler := 1", "a node built with a different Go version"),
+        ("DashTool", "dashboardCompiler := 1", "a dashboard built with the module minimum"),
+        ("Node", "node := some 3", "a changed node digest"),
+        ("Dash", "dashboard := some 3", "a changed dashboard digest"),
+        ("MissingDash", "dashboard := none", "an absent dashboard result"),
+    ):
+        path = f"ChangedBuild{name}.lean"
+        # An agreeing last build must not repair a disagreement in the middle.
+        (bad / path).write_text(
+            rebuilding + "\nexample : compareBuilds spec firstRead "
+            + "{firstRead with " + change + "} [firstRead] = some programs := by decide\n"
+        )
         bridge["must_reject"](bad, path, why)
     publication = (HERE / "InventoryCases.lean").read_text()
     (work / "InventoryCases.lean").write_text(publication)

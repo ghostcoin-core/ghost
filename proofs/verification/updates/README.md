@@ -141,6 +141,41 @@ failed receipt after publication can report a discrepancy but cannot
 undo the publication. Distinct account identifiers alone do not
 establish separate human control.
 
+## Rebuilding the node and dashboard
+
+[Rebuild](Rebuild.lean) compares named results for both programs at
+one node revision, dashboard pin and native target. A read describes
+the host, Go target and exact Go version read from each executable. A missing result is
+represented by `none`. The model requires at least two observations.
+
+`completeBuilds` proves that the fold accepts exactly when every
+observation reports the selected inputs and both chosen digests.
+An additional matching run cannot erase a disagreement. The
+[comparison cases](RebuildCases.lean) check the two-job Linux amd64
+workflow on 81 combinations of the four named files. Each file is
+missing or holds one of two valid labels. The projection runs the
+pinned comparison commands in a fresh directory for each case. The
+kernel checks the full decision table. Separate negative examples put
+a different revision, dashboard pin, platform, host, Go target, compiler
+or program result between two otherwise matching builds.
+
+`rebuiltPublication` relates that comparison to the checked inventory.
+Fix a version, target and canonical packing procedure. Assume the
+reconstructed archive belongs to the expected local inventory for
+the same revision. Every accepted build then identifies the same
+archive under that procedure, with a unique live upload of that name,
+the same draft upload and a signed subject for its digest.
+
+That last step requires the actual reconstruction and inventory check.
+A successful comparison by itself gives no publication authority. The
+model assumes binding of the compared digests, correct observation of
+the build inputs and metadata, and deterministic packing. It does not
+verify compilation, platform support, builder independence or the
+provider. The modeled comparison covers Linux amd64. The macOS and
+Windows checks run separate builds and compare actual binaries. Their
+build scripts and filename helper are pinned here. The model does not
+establish their reproducibility.
+
 ## What still requires trust
 
 The model starts after parsing and assumes a trusted initial checker

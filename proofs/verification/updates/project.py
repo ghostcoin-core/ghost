@@ -16,11 +16,29 @@ PUBLISHERS = {
     ".github/workflows/deploy-webapp.yml": "2f4397aa27916c61fa073e31f2f08a2401babaeb9042d5b4d0f2e2df9b9177e6",
 }
 PINS = {
-    ".github/workflows/publish.yml": "97ee8788d25a8d5bc89ddac6112b5b8f429e5698306e6022036673efe44b1922",
+    ".github/workflows/publish.yml": "b12a7e8c636efad55a61aff200efc5e33cb318bea7987f5069db1a14cc27b3cc",
     "install/publish-checked.sh": "9a3bc0680c5460e8a7b5077437d84864d6c62abdb84ebc1a8295bbad052adffa",
     "install/publish_test.go": "2112546ccb341e0823af6e3f9ae5951d641d1be0181da7997c546f1dd6addb5c",
     "install/testdata/publish.sh": "e0e16c819be74bc15c136e587fe8db40a9c20f6f20d9c3397fadcc9b8b606bb2",
-    ".github/workflows/release.yml": "a7d2b5c9ed2d4920e32444ffd7b9a27dbef18d2be346fe4ecdf971bc53e89fe4",
+    ".github/workflows/release.yml": "5e8ad42aeb6ddd1d27872f5ac85be9c89ff7d9fc1f274d999b54510f561df23b",
+    ".github/workflows/ci.yml": "dd5698cf5d1a17b2df9a3421411c1e39f7c8ae1274c90939c1315168faf32599",
+    "build/check-reproducible.sh": "0d77c171472a604f8a220d6fccdf937b967825c361e3f09432c1d44248b2c595",
+    "build/dashboard.sh": "8bcd0b0a7f2ea56890343e806489a73474f6bae0448713b01a9640ef4e373ba8",
+    "build/native-release.sh": "d50d2ee1b7c42fbd1c648a2de920ad256f455bc1a65563eb9d38452aba2a7674",
+    "build/asmtrim/main.go": "95e9e21eb31b128fb457c8132d0ac9041007d8abff744b01505f56fdad159da0",
+    "build/asmtrim/main_test.go": "62b4d9ec5937dbdea82d5d2651a0b946ba53c638644f1b8630082b5e80823bb0",
+    "build/release-go.sh": "d80b8955afb13e4dcc3cc1131b8df4d978fc39fd7c0cae0831959a2850402886",
+    "build/dashboard-commit": "0f4889ba433b34b641fad3a500a82072f3f2e77b0cfe9449ccde1ab0fe7a437f",
+    "build/dashboard_test.sh": "9c48e5351d35cdf93c9e0a1f96a585b08a0a665dc0119671acda91a95e84c590",
+    "build/linux-release.dockerfile": "025707471fa896d8f64875e992483f251d0b6e0d3ac695b5030c725edb52a4c8",
+    "build/linux-release.sh": "51eb5a7af58123d00712daf4ac60984427606c17d413be1570070caf08800239",
+    "build/ci.go": "f2c3b9ea12726ebef434e83a3d98e2f73404648f918c70adb0d76bcc6de81261",
+    "build/ci-gate.sh": "8320dcac878b360a92ccb971a4d2b434794dc3c5c7a79b93084a5b622c13f36b",
+    "go.mod": "ecd356a8aab3ef33326a0e010c43ced92b594b6e92c820f7a11ef480f1ea3ca1",
+    "go.sum": "b70cea1473f16a0aff690a2740d5428be08d1f6d02f0eea30e47c0bad14db490",
+    "rust-toolchain.toml": "20730b26d9f030a90c5e7485983ec9b4ac40b10673f73a9123caf2d7fd3eaf86",
+    "ghostverifier/Cargo.toml": "6f8ca3aeb8ca86b03f3a55a2caaee8ca1df7cb7a9d72040e5933aefe1dc5cb73",
+    "ghostverifier/Cargo.lock": "fff6b283ec040474a93581e5c52e09d4186ae4c20842dc1dd0e96ea6dafac6f7",
     "install/internal/releasearchive/archive.go": "69a178661bf1bab65e74aa9f931f317c9ffa25a391ea077281e7357bacba5bb0",
     "install/internal/releasearchive/archive_test.go": "7f92b28a2f40fd032d1ee155f607d76e94d6d69ba6307c76bf95cfae04e6c0e0",
     "install/pack/main.go": "9753e2a03ca57df85c886da06021298db324d2e1302c9835654ef4f442411e3f",
@@ -94,6 +112,46 @@ def observe(work, script, index, state):
     return out
 
 
+def rebuild_decisions(node, work):
+    """Compare the pinned CI block with Lean on named digest files."""
+    selector = ["bash", str(node / "build/release-go.sh")]
+    pin = subprocess.check_output([*selector, "version"], cwd=node, text=True)
+    if pin != "version=1.26.9\n":
+        raise SystemExit("Review the release compiler against the pinned workflows")
+    subprocess.run([*selector, "check"], cwd=node, check=True)
+    source = (node / ".github/workflows/ci.yml").read_text()
+    marker = "      - name: Two machines built the same linux-amd64 node and dashboard\n        run: |\n"
+    if source.count(marker) != 1:
+        raise SystemExit("Review the Linux rebuild comparison")
+    script = source.split(marker)[1]
+    if not all(line.startswith("          ") for line in script.splitlines()):
+        raise SystemExit("Unexpected workflow step after the comparison")
+    names = ("geth-linux-amd64", "ghost-dash-linux-amd64")
+    files = [name + suffix + ".sha256" for suffix in ("", "-build") for name in names]
+    rows = []
+    for i, case in enumerate(product((None, 1, 2), repeat=4)):
+        directory = work / f"rebuild-{i}"
+        directory.mkdir()
+        for j, name in enumerate(files):
+            value = case[j]
+            if value is not None:
+                (directory / name).write_bytes(f"{value:064x}\n".encode("ascii"))
+        result = subprocess.run(
+            ["bash", "-e", "-o", "pipefail", "-c", script], cwd=directory,
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+        if result.returncode not in (0, 1, 2):
+            raise SystemExit(f"Could not run the comparison for {case}")
+        rows.append("true" if result.returncode == 0 else "false")
+    expected = (HERE / "RebuildCases.lean").read_text()
+    if expected.count("\ndef observed : List Bool := [\n") != 1:
+        raise SystemExit("Missing Lean comparison record")
+    body = expected.split("\ndef observed : List Bool := [\n")[1].split("]\n", 1)[0]
+    if rows != [word.strip() for word in body.split(",")]:
+        raise SystemExit("Linux two-program digest decisions changed")
+    print("Compared 81 pairs of build results against the recorded CI decisions.")
+
+
 def project(node, work):
     root = HERE.parents[2]
     for name, digest in PUBLISHERS.items():
@@ -106,6 +164,7 @@ def project(node, work):
         if sha256((node / name).read_bytes()).hexdigest() != digest:
             raise SystemExit(f"Review the updated installer mapping for {name}")
     work.mkdir()
+    rebuild_decisions(node, work)
     source = (node / "install/install.sh").read_text()
     script = functions(source)
     verifier = (node / "install/internal/approval/approval.go").read_text()
