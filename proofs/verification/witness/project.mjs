@@ -9,7 +9,8 @@ import { PUBLIC_ENDPOINTS, PUBLIC_CHAIN_ID } from "../../../webapp/src/rpc.mjs";
 
 const read = (file) => readFileSync(new URL("../../../" + file, import.meta.url), "utf8");
 const fileHash = {
-  "webapp/src/flow.mjs": "029327ef17d170ad07247b1993a927d1e7e13319cafcc29315357a55b4fb3e41",
+  "webapp/src/app.mjs": "e23bf64ce7a8ff4dd6fb8104f7067bbb9ee581926311645ef7a09d5738f90392",
+  "webapp/src/flow.mjs": "d77dc3c588c0c94acaafbfdeb7964d9eccba92ea62e277dcb2f6a76ef696056b",
   "webapp/src/header.mjs": "20d3273d529c424b0ba08a9e3f4feb56e6278bcbf20110933176ea78bac87e80",
   "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
   "webapp/src/rpc.mjs": "8436a0b7932c3eb20edeb005d2f1dc539e7c26cf644aa7205fd62535330a2f5d",
@@ -47,6 +48,7 @@ const params = {
   blockTime: entry.params.blockTime,
   drift: entry.params.futureDrift,
   window: CHECKPOINT_WINDOW,
+  prepareLimit: single(flow, /const PREPARE_HEADERS = (\d+);/g),
   maxAge: MAX_TIP_AGE,
   multiplier: single(checkTipWork.toString(), /(\d+)n \* work < periods \* start\.difficulty/g),
   lead: single(flow, /const MAX_SOURCE_LEAD = (\d+);/g),

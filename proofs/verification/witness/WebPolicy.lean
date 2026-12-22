@@ -4,6 +4,7 @@ def chainId : Nat := 6777972
 def blockTime : Nat := 30
 def drift : Nat := 30
 def window : Nat := 1024
+def prepareLimit : Nat := 64
 def maxAge : Nat := 600
 def multiplier : Nat := 4
 def lead : Nat := 2

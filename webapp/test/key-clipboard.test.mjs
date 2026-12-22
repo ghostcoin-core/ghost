@@ -167,6 +167,7 @@ function startPage({ refuseClear = false } = {}) {
       async minVanish() {
         return 10n ** 15n;
       },
+      prepareVanishHeaders() {},
       async vanishStart(amountText) {
         state.vanish = { stage: "shown", key: KEY, view: "words", digits: null, amount: parseGhost(amountText), groups: null, wrong: [] };
         emit();

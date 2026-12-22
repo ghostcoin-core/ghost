@@ -915,6 +915,7 @@ $("vanish-form").addEventListener(
     await flow.vanishStart($("vanish-amount").value);
     // The tab was left while the key was made: it goes at once.
     if ($("card").dataset.tab !== "vanish") forgetVanish();
+    else flow.prepareVanishHeaders();
     return null;
   }),
 );

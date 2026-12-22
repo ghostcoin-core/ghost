@@ -156,7 +156,7 @@ function startPage({ refuse = null, stuck = null } = {}) {
     addEventListener() {},
   };
   const window = new Element("window");
-  const log = { sent: 0, cancels: 0, checks: [], screenWhileChecking: [], waitingText: [] };
+  const log = { prepared: [], sent: 0, cancels: 0, checks: [], screenWhileChecking: [], waitingText: [] };
   const $ = (id) => document.getElementById(id);
   const visible = () => ["form", "key", "check", "waiting", "done", "after"].filter((s) => !$(`vanish-${s}`).hidden);
 
@@ -191,6 +191,9 @@ function startPage({ refuse = null, stuck = null } = {}) {
         state.vanish = { stage: "shown", key: KEY, view: "words", digits: null, amount, groups: null, wrong: [] };
         emit();
         return KEY;
+      },
+      prepareVanishHeaders() {
+        log.prepared.push(visible());
       },
       vanishSaved() {
         state.vanish.stage = "check";
@@ -374,6 +377,8 @@ test("Vanish shows the key as a numbered grid of its 24 words, put in as text", 
   page.$("vanish-form").fire("submit");
   await settle();
   assert.deepEqual(page.visible(), ["key"]);
+  assert.deepEqual(page.log.prepared, [["key"]]);
+  assert.equal(page.log.sent, 0);
   assert.equal(page.$("vanish-key-amount").textContent, "1.5");
   for (const id of ["vanish-keystep-amount", "vanish-checkstep-amount", "vanish-waitstep-amount"]) {
     assert.equal(page.$(id).textContent, "1.5", `the step line ${id} names the amount`);
