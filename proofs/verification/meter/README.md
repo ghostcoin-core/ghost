@@ -118,6 +118,31 @@ gas pool and compares the capacity calculation with Lean. These checks
 do not install a block selection rule, change transaction fees or
 establish compatibility for every policy.
 
+## Refunds in a signed payment block
+
+The [execution test](selection_test.go) runs ordinary calls that clear
+bookkeeping entries before forwarding the payment to the same registered
+policy. It measures gross gas, the refund counter and paid gas during
+both assembly and import. The node checks the signatures, balances, slot
+state, new commitments and receipts. The proof comparison uses the
+measured values for each transaction separately.
+
+In a group of 83 full and partial returns, each caller clears seven
+entries. Counting paid gas plus 229,000 per return gives 29,842,956.
+Keeping the measured refunds for the callers while protecting the full
+return allowance requires 30,357,556. Against a 30 million limit, the
+first 82 fit. Replaying the same signed bytes with the last payment in
+the next block preserves the measured gas and the returns. A different
+base fee can still change the actual amount paid.
+
+[Selection](Selection.lean) proves that for a fixed ordered list of valid
+measurements, a running check accepts the longest prefix allowed by the
+signed gas limits and the sum of the gross reservations after permitted
+credits. It assumes the measured execution and the original gas pool
+rules. It proves neither that changing the order preserves execution nor
+that delaying a transaction preserves its eligibility. This comparison
+does not change transaction selection or the network rules.
+
 ## How the check works
 
 Run `bash scripts/check-ledger.sh`. The [VM test](record_test.go)

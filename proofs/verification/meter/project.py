@@ -59,7 +59,8 @@ def project(node, work):
     storage = vm / "guard_charge_test.go"
     refund = node / "core" / "meter_refund_test.go"
     signed = node / "core" / "ghostpriv" / "meter_authorization_test.go"
-    if any(p.exists() for p in (test, storage, refund, signed)):
+    selection = signed.with_name("meter_selection_test.go")
+    if any(p.exists() for p in (test, storage, refund, signed, selection)):
         raise SystemExit("Guard meter overlay already present")
     original = vm / "escrow_natives.go"
     text = original.read_text()
@@ -108,7 +109,8 @@ def project(node, work):
         if charge == 31_000:
             files[str(refund)] = str(HERE / "refund_test.go")
             packages.append("./core")
-            tests.append("ReturnRefund")
+            files[str(selection)] = str(HERE / "selection_test.go")
+            tests.extend(("ReturnRefund", "RefundedPayments"))
         if charge in (31_000, 260_000):
             files[str(signed)] = str(HERE / "authorization_test.go")
             packages.append("./core/ghostpriv")
@@ -122,6 +124,7 @@ def project(node, work):
                      GHOST_GUARD_STORAGE=str(work / "AccessRates.lean"),
                      GHOST_RETURN_ROWS=str(work),
                      GHOST_RETURN_CHARGE=str(charge),
+                     GHOST_PAYMENT_ROWS=str(work / "PaymentRows.lean"),
                      GHOST_REFUND_ROWS=str(work / "RefundRows.lean")))
         print(data, end="")
         for name in tests:
