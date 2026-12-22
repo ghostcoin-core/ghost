@@ -31,6 +31,33 @@ fn pristine(roots: &crate::HeaderRoots) -> bool {
         && roots.coin_marker_root == CoinMarkerSet::genesis_root()
 }
 
+/// The last checked parent of a backwards walk from a selected start.
+/// Only the chain can create one. A caller can keep this public cursor
+/// while reading the next batch, without retaining a second header chain.
+pub struct CoinAncestor {
+    start: [u8; 32],
+    fields: seal::HeaderFields,
+    pristine: bool,
+}
+
+impl CoinAncestor {
+    /// Maximum number of parent links per batch.
+    pub const MAX_HEADERS: usize = 256;
+
+    pub fn height(&self) -> u64 {
+        self.fields.number
+    }
+
+    pub fn hash(&self) -> [u8; 32] {
+        self.fields.hash
+    }
+
+    /// All three cumulative roots are initial at this exact ancestor.
+    pub fn pristine(&self) -> bool {
+        self.pristine
+    }
+}
+
 impl HeaderChain {
     /// Do all three cumulative coin roots at this selected header equal
     /// their initial values? On an append-only chain this permits starting
@@ -43,6 +70,47 @@ impl HeaderChain {
         Ok(pristine(
             &seal::recovery_roots(header).map_err(|_| ConfirmationError::Block)?,
         ))
+    }
+
+    /// Link a bounded batch of parents to the selected start or its
+    /// previously checked ancestor. Supply consecutive RLP headers,
+    /// parent first. This relies on the hash of the trusted start and
+    /// adds no work to it. Only a pristine result permits omitting the
+    /// earlier coin history. Still verify the receipts through the tip.
+    pub fn coin_ancestor(
+        &self,
+        height: u64,
+        hash: [u8; 32],
+        previous: Option<&CoinAncestor>,
+        ancestors: &[&[u8]],
+    ) -> Result<CoinAncestor, ConfirmationError> {
+        use ConfirmationError::Block;
+        if ancestors.is_empty() || ancestors.len() > CoinAncestor::MAX_HEADERS {
+            return Err(Block);
+        }
+        let start = self.start_hash();
+        let mut child = if hash == start {
+            seal::header_fields(self.header(&hash).ok_or(Block)?).map_err(|_| Block)?
+        } else {
+            let cursor = previous.ok_or(Block)?;
+            if cursor.start != start || cursor.pristine || cursor.hash() != hash {
+                return Err(Block);
+            }
+            cursor.fields.clone()
+        };
+        if child.number != height {
+            return Err(Block);
+        }
+        for header in ancestors {
+            let parent = seal::header_fields(header).map_err(|_| Block)?;
+            if child.number.checked_sub(1) != Some(parent.number) || child.parent_hash != parent.hash {
+                return Err(Block);
+            }
+            child = parent;
+        }
+        let candidate = ancestors.last().ok_or(Block)?;
+        let roots = seal::recovery_roots(candidate).map_err(|_| Block)?;
+        Ok(CoinAncestor { start, fields: child, pristine: pristine(&roots) })
     }
 }
 

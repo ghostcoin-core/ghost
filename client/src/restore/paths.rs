@@ -140,13 +140,72 @@ impl<T> Paths<T> {
     }
 }
 
+/// A coin tree frontier with at most one path, for the latest selected leaf.
+/// The caller checks the receipt order, block roots and tree index before
+/// using a path, and starts a new frontier at each verified rollover.
+pub struct CoinStreamTree(Paths<u32>);
+
+impl CoinStreamTree {
+    /// Start before the first leaf of an empty coin tree.
+    pub fn new() -> Self {
+        Self(Paths::new(Tree::Coin))
+    }
+
+    /// The number of leaves, including the full count of 2^32.
+    pub fn count(&self) -> u64 {
+        self.0.count()
+    }
+
+    /// The current root, leaving the selected path open for later appends.
+    pub fn root(&mut self) -> Hash {
+        self.0.root()
+    }
+
+    /// Append the next leaf. A gap, duplicate position, empty leaf or
+    /// append to a full tree leaves both the frontier and paths unchanged.
+    pub fn push(&mut self, position: u32, leaf: Hash, track: bool) -> Result<(), &'static str> {
+        if self.count() >= MAX_TREE_LEAVES {
+            return Err("the coin tree is full");
+        }
+        let next = self.0.next_position(&leaf).ok_or("cannot append the empty coin leaf")?;
+        if position != next {
+            return Err("the coin leaf is out of sequence");
+        }
+        // The page selects the last unspent coin in append order. The
+        // next match replaces its predecessor, even across batches.
+        // Reset only opening offsets, preserving every subtree hash.
+        if track && !self.0.openings.is_empty() {
+            self.0.openings.clear();
+            for slot in &mut self.0.left {
+                slot.first = 0;
+            }
+        }
+        self.0.push(leaf, track.then_some(position));
+        Ok(())
+    }
+
+    /// Freeze the selected path at this exact root. Later appends
+    /// extend the same tree without changing the returned path.
+    pub fn take_path(&mut self) -> Option<(u32, Box<[Hash; TREE_DEPTH]>)> {
+        let (_, mut openings) = self.0.take_paths();
+        debug_assert!(openings.len() <= 1);
+        openings.pop().map(|o| (o.item, o.path))
+    }
+}
+
+impl Default for CoinStreamTree {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::restore::CoinPrefixes;
     use ghost_proofs::merkle_root;
 
-    #[test]
-    fn the_last_leaf_uses_all_32_siblings_and_finishes_this_tree() {
+    fn before_last_leaf() -> (Paths<u32>, [Hash; TREE_DEPTH]) {
         // A prefix of 2^32 - 1 copies of the same nonempty leaf has one
         // complete left subtree of each height. Build that edge directly.
         let mut paths = Paths::new(Tree::Coin);
@@ -158,6 +217,12 @@ mod tests {
             paths.left[level] = Subtree { hash, first: 0 };
             hash = tree_node(Tree::Coin, level as u8, &hash, &hash);
         }
+        (paths, siblings)
+    }
+
+    #[test]
+    fn the_last_leaf_uses_all_32_siblings_and_finishes_this_tree() {
+        let (mut paths, siblings) = before_last_leaf();
         let last = [12; 32];
         let before = paths.root();
         assert_eq!(paths.next_position(&last), Some(u32::MAX));
@@ -174,6 +239,85 @@ mod tests {
         assert_eq!(*openings[0].path, siblings);
         assert_eq!(paths.root(), root);
         assert!(paths.take_paths().1.is_empty());
+    }
+
+    #[test]
+    fn coin_stream_fills_the_last_position_once_and_never_wraps() {
+        let (edge, siblings) = before_last_leaf();
+        let mut stream = CoinStreamTree(edge);
+        let last = [37; 32];
+        let before = merkle_root(Tree::Coin, &empty_leaf(), u32::MAX, &siblings);
+        assert_eq!(stream.root(), before);
+        assert!(stream.push(0, last, true).is_err());
+        assert!(stream.push(u32::MAX, empty_leaf(), true).is_err());
+        assert_eq!(stream.count(), u64::from(u32::MAX));
+        assert_eq!(stream.root(), before);
+
+        stream.push(u32::MAX, last, true).unwrap();
+        let full = merkle_root(Tree::Coin, &last, u32::MAX, &siblings);
+        assert_eq!(stream.count(), 1u64 << 32);
+        assert_eq!(stream.root(), full);
+        for position in [0, 1, u32::MAX] {
+            assert!(stream.push(position, last, true).is_err());
+        }
+        assert_eq!(stream.take_path(), Some((u32::MAX, Box::new(siblings))));
+        assert!(stream.push(0, last, false).is_err());
+        assert_eq!(stream.count(), 1u64 << 32);
+        assert_eq!(stream.root(), full);
+        assert!(stream.take_path().is_none());
+    }
+
+    #[test]
+    fn coin_stream_tracks_only_the_last_selection_across_batches_and_freezes_its_path() {
+        let leaves: Vec<Hash> = (0..385u32)
+            .map(|i| {
+                let mut leaf = [0; 32];
+                leaf[..4].copy_from_slice(&i.to_be_bytes());
+                leaf
+            })
+            .collect();
+        let mut reference = CoinPrefixes::new(&leaves);
+        let mut stream = CoinStreamTree::new();
+        let tracked = [0, 2, 7, 16, 31, 32, 93, 127, 241];
+        for end in [0, 3, 8, 31, 32, 65, 129, 257] {
+            for position in u32::try_from(stream.count()).unwrap()..end {
+                stream
+                    .push(position, leaves[position as usize], tracked.contains(&position))
+                    .unwrap();
+            }
+            let expected = reference.root_at(end as usize).unwrap();
+            let last = tracked.iter().copied().filter(|&i| i < end).next_back();
+            assert_eq!(stream.0.openings.len(), usize::from(last.is_some()));
+            let mut probe = CoinStreamTree(stream.0.clone());
+            let saved = probe.take_path();
+            assert_eq!(saved.as_ref().map(|p| p.0), last);
+            if let Some((position, path)) = saved {
+                assert_eq!(merkle_root(Tree::Coin, &leaves[position as usize], position, &path), expected);
+            }
+            assert_eq!(stream.root(), expected);
+            assert!(stream.push(end + 1, [1; 32], true).is_err());
+            if end > 0 {
+                assert!(stream.push(end - 1, [1; 32], true).is_err());
+            }
+            assert!(stream.push(end, empty_leaf(), true).is_err());
+            assert_eq!(stream.count(), u64::from(end));
+            assert_eq!(stream.root(), expected);
+        }
+        let frozen = stream.root();
+        let (position, path) = stream.take_path().unwrap();
+        assert_eq!(position, 241);
+        for position in 257..384 {
+            stream.push(position, leaves[position as usize], false).unwrap();
+        }
+        assert_eq!(Some(stream.root()), reference.root_at(384));
+        assert!(stream.take_path().is_none());
+        assert_eq!(merkle_root(Tree::Coin, &leaves[position as usize], position, &path), frozen);
+        stream.push(384, leaves[384], true).unwrap();
+        let current = reference.root_at(385).unwrap();
+        assert_eq!(stream.root(), current);
+        let next = stream.take_path().unwrap();
+        assert_eq!(next.0, 384);
+        assert_eq!(merkle_root(Tree::Coin, &leaves[384], 384, &next.1), current);
     }
 
     #[test]

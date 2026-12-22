@@ -6,9 +6,10 @@
 //
 // - the chosen node endpoint, by JSON-RPC: headers, which the worker's header
 //   chain adopts only once their difficulty and proof-of-work seal check,
-//   from the start this build pins for the network; the coin tree in whole
-//   pages (unchanged pages can come from earlier checked receipts), the block receipts of every block of the page's header chain
-//   (eth_getBlockReceipts by block hash), and raw transactions by
+//   from the start this build pins for the network; the coin tree from
+//   authenticated receipts on the public network, otherwise in whole
+//   pages (unchanged pages can come from earlier checked receipts),
+//   block receipts by block hash and raw transactions by
 //   block hash and transaction index for checking an action the page
 //   sent. It also reads transaction receipts and sends the transaction. No request names a key, a commitment, a position or
 //   a marker; the reveal itself carries only public fields. Every leaf, note
@@ -45,7 +46,7 @@
 // as the step that needs it is done. The connection is not remembered
 // either.
 
-import { checkedHex, concat, equalBytes, fromHex, quantity, toHex, toQuantity } from "./bytes.mjs";
+import { checkedHex, concat, equalBytes, fromHex, quantity, toHex, toQuantity, word } from "./bytes.mjs";
 import {
   CONFIRMATIONS,
   MIN_VANISH_FEES,
@@ -277,6 +278,16 @@ async function coinProof(rpc, block) {
 
 // Headers the worker's chain is given in one request at most.
 const CHAIN_BATCH = 256;
+// Flush before reading the next block once the worker has this many
+// receipt bytes waiting. A single block still has its own transport cap.
+const RECEIPT_BATCH_BYTES = 8 * 1024 * 1024;
+// A checked block frame from the worker: height, block and parent hashes,
+// coin and marker roots, then a count of (tree, position, commitment, note,
+// salt record, amount or marker) entries. Both integers in an entry are u32.
+const FRAME_HEADER = 8 + 4 * 32 + 4;
+const FRAME_SALT = 4 + 4 + 32 + NOTE_BYTES;
+const FRAME_AMOUNT = FRAME_SALT + 1 + SALT_BYTES;
+const FRAME_RECORD = FRAME_AMOUNT + 32;
 // More headers than this to seal-check (about 330 ms each in a browser) and
 // the page is far behind its pin: they are then given to the worker in
 // batches of FAR_BATCH, and the progress names how many are checked
@@ -675,7 +686,7 @@ export async function planReveal(prover, scan, coin, progress = () => {}) {
     const full = trees[treeIndex];
     return {
       root: full.root,
-      leaves: full.leaves,
+      ...(scan.stream ? { path: scan.stream.path } : { leaves: full.leaves }),
       fee: scan.fee,
       domain: chain.genesis.hash,
       height: full.finalHeight,
@@ -689,7 +700,7 @@ export async function planReveal(prover, scan, coin, progress = () => {}) {
   }
   progress("choosing the tree state");
   const settled = headers[settledAt];
-  const leaf = leafBlock(scan, coin.position);
+  const leaf = scan.stream ? scan.stream.birth : leafBlock(scan, coin.position);
   if (!leaf) throw new Error("the coin is not in the tip's coin tree; refresh");
   scan.askedRule = true;
   const { chosen } = await prover.request("chooseTreeState", {
@@ -702,7 +713,7 @@ export async function planReveal(prover, scan, coin, progress = () => {}) {
   if (!chosen) throw new WaitError(settleWait(leaf.height), { from: leaf.height + SETTLE_DEPTH });
   return {
     root: settled.coinTreeRoot,
-    leaves: scan.settledLeaves,
+    ...(scan.stream ? { path: scan.stream.path } : { leaves: scan.settledLeaves }),
     fee: scan.fee,
     domain: chain.genesis.hash,
     height: settled.number,
@@ -1210,6 +1221,55 @@ function findLeaf(leaves, commitment, before, after) {
   return -1;
 }
 
+function frameView(frame) {
+  return new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+}
+
+// Do not associate an answer with a different block even transiently.
+// Only these verified bytes may be cached, before the key is in use.
+function checkFrame(frame, block) {
+  if (!(frame instanceof Uint8Array) || frame.length < FRAME_HEADER ||
+      frame.length !== FRAME_HEADER + FRAME_RECORD * frameView(frame).getUint32(FRAME_HEADER - 4) ||
+      frameView(frame).getBigUint64(0) !== BigInt(block.number) || !equalBytes(frame.subarray(8, 40), block.hash) ||
+      !equalBytes(frame.subarray(40, 72), block.parentHash) || !equalBytes(frame.subarray(72, 104), block.coinTreeRoot) ||
+      !equalBytes(frame.subarray(104, 136), block.coinMarkerRoot)) {
+    throw new Error(`the checked coin frame differs from block ${block.number}`);
+  }
+}
+
+// The batch a coin was opened in must itself contain its birth record.
+// Check every result, including the highest-numbered one. The worker
+// authenticated and opened the note from this exact frame, with its salt.
+function* checkedBirths(frames, coins) {
+  let next = 0;
+  for (const frame of frames) {
+    if (next === coins.length) break;
+    const view = frameView(frame);
+    const count = view.getUint32(FRAME_HEADER - 4);
+    if (!count) continue;
+    const treeIndex = view.getUint32(FRAME_HEADER);
+    const first = view.getUint32(FRAME_HEADER + 4);
+    while (next < coins.length) {
+      const coin = coins[next];
+      if (coin.treeIndex !== treeIndex || coin.position >= first + count) break;
+      const at = FRAME_HEADER + (coin.position - first) * FRAME_RECORD;
+      const salt = at + FRAME_SALT;
+      // Only a commit publishes the salt alongside the leaf. The
+      // remainder's salt comes from its authenticated note alone.
+      if (!Number.isInteger(coin.position) || coin.position < first ||
+          view.getUint32(at) !== treeIndex || view.getUint32(at + 4) !== coin.position ||
+          !equalBytes(frame.subarray(at + 8, at + 40), coin.commitment) ||
+          !(coin.salt instanceof Uint8Array) || coin.salt.length !== SALT_BYTES || frame[salt] > 1 ||
+          (frame[salt] === 1 && !equalBytes(frame.subarray(salt + 1, salt + 1 + SALT_BYTES), coin.salt))) {
+        throw new Error("a recovered coin differs from its receipt");
+      }
+      yield { coin, height: Number(view.getBigUint64(0)), root: frame.slice(72, 104) };
+      next += 1;
+    }
+  }
+  if (next !== coins.length) throw new Error("a recovered coin is missing from its block receipts");
+}
+
 // A block header as the endpoint's JSON gives it (or as the page saved it):
 // its fields, its 23-field RLP (spec 05, section 10), the hash it claims,
 // and its record, the fields of HEADER_FIELDS and the hash only, which is
@@ -1338,6 +1398,7 @@ export function createFlow({
       if (err instanceof ChainRefused) {
         state.chainRefused = err.message;
         withdrawPublicInclusions();
+        if (headerChain?.network.coinProofs && state.summon) refuseBalance(state.summon, err);
       }
       throw err;
     } finally {
@@ -1416,10 +1477,10 @@ export function createFlow({
         startHeader: header,
         known: new Map([[startHash, { ...header, rlpHex: toHex(rlp) }]]),
         prePinHeaders: null,
-        receipts: new Set(),
-        // The coin tree logs of those blocks' receipts, by block hash
-        // (coinLogsOf), read when a scan's coin tree has rolled over.
-        coinLogs: new Map(),
+        // Immutable public frames by block hash for production recovery.
+        // Test-sized trees and page-based networks use the original logs.
+        stream: network.coinProofs && treeDepth === TREE_DEPTH && treeLeaves === LEAVES_PER_TREE,
+        receipts: new Map(),
         // The page's header store: its entry for this chain and start, the
         // record of each header adopted (what a save writes), and the hash
         // the store holds at each height.
@@ -1683,9 +1744,10 @@ export function createFlow({
         hc.lastTip = top;
         return syncTip(hc, resamples + 1);
       }
+      const observedAt = clock();
       await agreeOnTip(hc, hc.known.get(tipHash));
       checkTipWork(hc.startHeader, hc.network, hc.known.get(tipHash), view.best.work, clock());
-      hc.confirmedView = { top, tipHash, work: view.best.work };
+      hc.confirmedView = { top, tipHash, work: view.best.work, observedAt };
     }
     state.chainRefused = null;
     hc.lastTip = top;
@@ -1831,24 +1893,89 @@ export function createFlow({
     return prePin;
   }
 
+  // Search backwards from the exact checkpoint. The empty coin root is
+  // only a hint. The worker hashes and links every RLP to its selected
+  // start and checks all three roots at the boundary. Only a complete
+  // public path is cached here. Each batch is bounded, but the number
+  // of batches still depends on how long the chain has held coins.
+  async function recoveryHeaders(hc, startBlock) {
+    if (hc.recovery && equalBytes(hc.recovery.start, startBlock.hash)) return hc.recovery.headers;
+    const start = { height: hc.startHeight, blockHash: startBlock.hash };
+    const save = (headers) => {
+      hc.recovery = { start: startBlock.hash, headers };
+      return headers;
+    };
+    try {
+      if ((await prover.request("pristineCoins", start)).pristine === true) return save(hc.stream ? null : []);
+      const empty = zerosOf(TREE_DEPTH)[TREE_DEPTH];
+      if (equalBytes(startBlock.coinTreeRoot, empty)) throw new Error("the checkpoint's empty coin roots disagree");
+      const descending = [];
+      let prefix = null;
+      let child = startBlock;
+      while (child.number > 0) {
+        // Do not include genesis in a speculative batch. Read it only
+        // when its immediate child is already known to contain coins.
+        const count = Math.min(HEADER_BATCH, Math.max(1, child.number - 1), Math.max(8, hc.startHeight - child.number));
+        const batch = await rpc.historicalHeaders(child.number - count, count);
+        const path = { height: child.number, blockHash: child.hash, headers: [] };
+        const part = [];
+        while (batch.length) {
+          const { header, rlp } = parseRequestedHeader(batch.pop(), child.number - 1);
+          if (!equalBytes(header.hash, child.parentHash)) {
+            throw new Error(`block ${header.number} is not the checked parent of block ${child.number}`);
+          }
+          if (header.number === 0 && toHex(header.hash) !== hc.network.genesisHash.toLowerCase()) {
+            throw new Error("block 0 does not match this network's genesis hash");
+          }
+          path.headers.push(rlp);
+          const { number, hash, coinTreeRoot } = header;
+          part.push({ ...header, rlp });
+          if (!hc.stream) descending.push({ number, hash, coinTreeRoot });
+          child = header;
+          if (equalBytes(coinTreeRoot, empty)) break;
+        }
+        const checked = await prover.request("coinAncestor", path);
+        if (checked.height !== BigInt(child.number) || !equalBytes(checked.hash, child.hash)) {
+          throw new Error("the checked ancestor differs from the requested one");
+        }
+        if (checked.pristine !== equalBytes(child.coinTreeRoot, empty)) {
+          throw new Error("the earlier empty coin roots disagree");
+        }
+        // Check each authenticated batch before discarding its raw
+        // headers. The worker checks the entire forward chain later,
+        // before the wallet opens a note, including on a partial retry.
+        await holdReceipts(hc, part.reverse(), { skipEmpty: true });
+        // Keep only bounded groups of public frame references, linked
+        // in forward order. Never flatten the production history.
+        if (hc.stream) prefix = { ids: part.map((block) => toHex(block.hash)), next: prefix };
+        if (checked.pristine) return save(hc.stream ? { first: child, prefix } : descending.reverse());
+      }
+      throw new Error("the initial coin tree is not empty");
+    } catch (err) {
+      if (isWorkerTimeout(err) || err instanceof ChainRefused) throw err;
+      throw receiptsRefused(err.message);
+    }
+  }
+
   // Holds the receipts of `blocks` (headers of the page's chain `hc`, in
   // block order): those of each block the worker does not hold yet are asked
   // for by the block's hash, one after another in block order, checked by the
   // worker against the receiptsRoot of the header the chain holds for that
-  // hash (receiptsAdd) and kept for the page session, the hash in
-  // `hc.receipts` and the block's coin tree logs in `hc.coinLogs`. A block
+  // hash and kept for the page session in `hc.receipts`. A block
   // already held is not asked for again. Anything the endpoint does not
   // return, returns malformed or returns against the header is refused.
   async function holdReceipts(hc, blocks, { skipEmpty = false } = {}) {
     const missing = blocks.filter((block) => !hc.receipts.has(toHex(block.hash)));
-    for (let i = 0; i < missing.length; i += CHAIN_BATCH) {
-      const part = missing.slice(i, i + CHAIN_BATCH);
+    for (let i = 0; i < missing.length; ) {
+      const first = i;
       const fetched = [];
       const logs = [];
-      for (const block of part) {
+      let bytes = 0;
+      while (i < missing.length && fetched.length < CHAIN_BATCH && bytes < RECEIPT_BATCH_BYTES) {
+        const block = missing[i++];
         if (skipEmpty && block.receiptsRoot && toHex(block.receiptsRoot) === EMPTY_RECEIPTS_ROOT) {
-          fetched.push({ header: fromHex(block.rlpHex), receipts: [] });
-          logs.push([]);
+          fetched.push({ header: block.rlp ?? fromHex(block.rlpHex), receipts: [] });
+          if (!hc.stream) logs.push([]);
           continue;
         }
         let list;
@@ -1866,28 +1993,193 @@ export function createFlow({
         } catch (err) {
           throw receiptsRefused(`a receipt of block ${block.number} is malformed: ${err.message}`);
         }
-        fetched.push({ header: fromHex(block.rlpHex), receipts });
-        logs.push(coinLogsOf(list));
+        fetched.push({ header: block.rlp ?? fromHex(block.rlpHex), receipts });
+        for (const receipt of receipts) bytes += receipt.length;
+        if (!hc.stream) logs.push(coinLogsOf(list));
       }
       try {
-        await prover.request("receiptsAdd", { blocks: fetched });
+        if (hc.stream) {
+          const { frames } = await prover.request("coinFrames", { blocks: fetched });
+          if (!Array.isArray(frames) || frames.length !== fetched.length) throw new Error("missing checked coin frames");
+          for (const [j, frame] of frames.entries()) {
+            const block = missing[first + j];
+            checkFrame(frame, block);
+            hc.receipts.set(toHex(block.hash), new Blob([frame]));
+          }
+          continue;
+        }
+        const checked = await prover.request("receiptsAdd", { blocks: fetched });
+        if (hc.network.coinProofs && checked?.ok !== true) throw new Error("the worker did not check the block receipts");
       } catch (err) {
         if (isWorkerTimeout(err)) throw err;
         throw receiptsRefused(err.message);
       }
-      part.forEach((block, j) => {
-        hc.receipts.add(toHex(block.hash));
-        hc.coinLogs.set(toHex(block.hash), logs[j]);
+      logs.forEach((entries, j) => {
+        const block = missing[first + j];
+        const id = toHex(block.hash);
+        hc.receipts.set(id, entries);
       });
     }
   }
 
-  // With a pristine checkpoint all leaves, salts and notes are already
-  // covered by the checked receipts in our window. Reconstruct the tree
-  // directly, then check its boundaries and the worker's own independent
-  // decoding before trying a key. Never use an untrusted count to allocate.
-  function receiptTree(records, tip) {
-    return { treeIndex: 0, count: records.length, root: tip.coinTreeRoot, ...packRecords(records, 0, 0, true), finalHeight: null };
+  // Use the same public block order and byte limits for both worker
+  // passes. Re-read immutable bytes, never a response from the endpoint.
+  async function* frameBatches(hc, prefix, blocks) {
+    function* ids() {
+      for (let part = prefix; part; part = part.next) yield* part.ids;
+      for (const block of blocks) yield toHex(block.hash);
+    }
+    let batch = [];
+    let bytes = 0;
+    for (const id of ids()) {
+      const blob = hc.receipts.get(id);
+      if (!blob) throw new Error("missing checked coin frame");
+      batch.push(blob.arrayBuffer().then((buffer) => new Uint8Array(buffer)));
+      bytes += blob.size;
+      if (batch.length === CHAIN_BATCH || bytes >= RECEIPT_BATCH_BYTES) {
+        yield await Promise.all(batch);
+        batch = [];
+        bytes = 0;
+      }
+    }
+    if (batch.length) yield await Promise.all(batch);
+  }
+
+  // Check the empty boundary, all block roots and the selected end before
+  // supplying a key. Keep one summary per tree and just the anchors the
+  // reveal rule needs. Counts must represent a full 2^32 leaves exactly.
+  async function verifyStream(chain, prePin, blocks, markerAnchor) {
+    try {
+      if (!equalBytes(markerAnchor.hash, chain.tip.hash)) throw new Error("the marker anchor is not the checked tip");
+      const first = prePin?.first ?? blocks[0];
+      const batches = () => frameBatches(chain.hc, prePin?.prefix, blocks);
+      const begin = await prover.request("beginCoins", { height: first.number, blockHash: first.hash });
+      if (begin?.ok !== true) throw new Error("the worker did not check the empty coin tree");
+      const trees = [];
+      const rootHeaders = [first];
+      const rootCounts = [0];
+      let tree;
+      for await (const frames of batches()) {
+        const { places } = await prover.request("verifyCoins", { frames });
+        if (!Array.isArray(places) || places.length !== frames.length) throw new Error("missing coin tree counts");
+        for (const [i, frame] of frames.entries()) {
+          const view = frameView(frame);
+          const number = Number(view.getBigUint64(0));
+          const added = view.getUint32(FRAME_HEADER - 4);
+          if (!tree || (tree.count === LEAVES_PER_TREE && added)) {
+            tree = { treeIndex: trees.length, count: 0, finalHeight: null };
+            trees.push(tree);
+          }
+          tree.count += added;
+          if (tree.count > LEAVES_PER_TREE || places[i].count !== tree.count || places[i].treeIndex !== tree.treeIndex) {
+            throw new Error(`the checked coin tree count differs from block ${number}`);
+          }
+          if (tree.count === LEAVES_PER_TREE && tree.finalHeight === null) {
+            tree.finalHeight = number;
+            tree.root = frame.slice(72, 104);
+          }
+          if (number === chain.settled) {
+            rootHeaders.push({ number, coinTreeRoot: frame.slice(72, 104) });
+            rootCounts.push(tree.count);
+          }
+        }
+      }
+      if ((await prover.request("sealCoins", {}))?.ok !== true) throw new Error("the worker did not check the coin history");
+      const settledAt = chain.settled === null ? null : 1;
+      if (settledAt !== null && !rootHeaders[settledAt]) throw new Error("the checked window does not reach the settled block");
+      return { batches, trees, rootHeaders, rootCounts, settledAt };
+    } catch (err) {
+      if (isWorkerTimeout(err)) throw err;
+      throw receiptsRefused(err.message);
+    }
+  }
+
+  // The worker checks each batch against the sealed history. Only the
+  // wallet's own results and the current coin's path survive a batch.
+  async function openStream(chain, fee, key, { batches, trees, rootHeaders, rootCounts, settledAt }) {
+    const found = [];
+    const stream = { birth: null, path: null };
+    let current = null;
+    let finished = false;
+    try {
+      for await (const frames of batches()) {
+        const opened = await prover.request("openCoins", { frames, chainId: chain.chainId, key });
+        for (const { coin, height, root } of checkedBirths(frames, opened.found)) {
+          const previous = found.at(-1);
+          if (previous && (previous.treeIndex > coin.treeIndex ||
+              (previous.treeIndex === coin.treeIndex && previous.position >= coin.position))) {
+            throw new Error("a recovered coin is repeated or out of order");
+          }
+          found.push(coin);
+          if (!coin.spent) {
+            current = coin;
+            stream.birth = { height, root };
+            stream.path = null;
+          }
+        }
+        for (const { treeIndex, position, path } of opened.paths) {
+          if (!current || treeIndex !== current.treeIndex || position !== current.position) continue;
+          if (stream.path || !(path instanceof Uint8Array) || path.length !== TREE_DEPTH * 32) {
+            throw new Error("the recovered coin path is invalid");
+          }
+          stream.path = path;
+        }
+      }
+      if ((await prover.request("finishCoins", {}))?.ok !== true) throw new Error("incomplete coin recovery");
+      finished = true;
+      if (current && !stream.path && (current.treeIndex < trees.length - 1 ||
+          (chain.settled !== null && stream.birth.height <= chain.settled))) {
+        throw new Error("the recovered coin path is missing");
+      }
+      // Count exact public amounts locally, even for a missing key. Never
+      // build an index of every amount or ask the network about this one.
+      const amount = word(current?.amount ?? 0n);
+      let matches = 0;
+      for await (const frames of batches()) {
+        for (const frame of frames) {
+          for (let at = FRAME_HEADER; at < frame.length; at += FRAME_RECORD) {
+            if (frame[at + FRAME_SALT] === 1 &&
+                equalBytes(frame.subarray(at + FRAME_AMOUNT, at + FRAME_RECORD), amount)) matches += 1;
+          }
+        }
+      }
+      const commitsByAmount = new Map(current ? [[current.amount, matches]] : []);
+      return { chain, fee, found, stream, trees, rootHeaders, rootCounts, settledAt, commitsByAmount };
+    } catch (err) {
+      if (isWorkerTimeout(err)) throw err;
+      throw new ChainRefused(`coin recovery failed (${err.message}), refresh to check again`);
+    } finally {
+      if (!finished) await prover.request("discardCoins", {});
+    }
+  }
+
+  // From a proved empty boundary, every record comes from the checked
+  // receipts. Split only after a block fills a tree. Derive all positions
+  // from append order and never allocate from a claimed index or count.
+  function receiptTrees(blockRecords, blocks) {
+    const trees = [];
+    let records = [];
+    let last;
+    function finish(final) {
+      const treeIndex = trees.length;
+      const root = final ? last.coinTreeRoot : blocks.at(-1).coinTreeRoot;
+      if (trees.some((tree) => equalBytes(tree.root, root))) throw new Error("a coin tree root was repeated");
+      trees.push({ treeIndex, count: records.length, root, ...packRecords(records, treeIndex, 0, true),
+        finalHeight: final ? last.number : null });
+    }
+    for (let i = 0; i < blocks.length; i += 1) {
+      const added = blockRecords[i];
+      if (!added.length) continue;
+      if (records.length === treeLeaves) {
+        finish(true);
+        records = [];
+      }
+      if (records.length + added.length > treeLeaves) throw new Error("a block appended across coin trees");
+      for (const record of added) records.push(record);
+      last = blocks[i];
+    }
+    finish(false);
+    return trees;
   }
 
   // Hold and check receipts from a verified empty starting state. Every
@@ -1906,9 +2198,10 @@ export function createFlow({
     }
     if (toHex(blocks.at(-1).hash) !== toHex(tip.hash)) throw receiptsRefused("the page's chain does not end at the tip read");
     const reconstruct = trees === null;
-    const prePin = reconstruct ? [] : await ensurePrePinHeaders(hc, blocks[0]);
-    if (prePin.length > 0) await holdReceipts(hc, prePin, { skipEmpty: true });
+    const prePin = reconstruct ? await recoveryHeaders(hc, blocks[0]) : await ensurePrePinHeaders(hc, blocks[0]);
+    if (!reconstruct && prePin.length > 0) await holdReceipts(hc, prePin, { skipEmpty: true });
     await holdReceipts(hc, blocks, { skipEmpty: reconstruct });
+    if (hc.stream) return verifyStream(chain, prePin, blocks, markerAnchor);
     const allBlocks = prePin.length > 0 ? [...prePin, ...blocks] : blocks;
     const startHeight = allBlocks[0].number;
     const markerBlocks = markerAnchor.number - startHeight + 1;
@@ -1918,18 +2211,17 @@ export function createFlow({
     const appends = new Uint32Array(allBlocks.length);
     const commitsByAmount = new Map();
     const markers = [];
-    // The worker checks tree 0. For a rolled-over chain keep the records
-    // for the same comparison over all trees here. In the single-tree
-    // case discard each decoded record immediately.
+    // The worker checks tree 0. Keep the records to reconstruct the trees
+    // or for the same comparison over all trees on a rolled-over chain.
     // Hold at most 256 pages of references to public logs already in
-    // hc.coinLogs. No second copy of the notes, keys or restore results.
+    // hc.receipts. No second copy of the notes, keys or restore results.
     const pages = new Map();
-    const fromReceipts = reconstruct ? [] : null;
-    const blockRecords = trees?.length > 1 ? [] : null;
-    const topics = blockRecords ? await coinLogTopics() : topicsHere();
+    const rolled = trees?.length > 1;
+    const blockRecords = reconstruct || rolled ? [] : null;
+    const topics = rolled ? await coinLogTopics() : topicsHere();
     try {
       for (let i = 0; i < allBlocks.length; i += 1) {
-        const logs = hc.coinLogs.get(toHex(allBlocks[i].hash));
+        const logs = hc.receipts.get(toHex(allBlocks[i].hash));
         appends[i] = logs.length;
         const records = blockRecords ? [] : null;
         for (const log of logs) {
@@ -1937,7 +2229,6 @@ export function createFlow({
           if (record.marker && i < markerBlocks) markers.push(record.marker);
           if (record.v !== null) commitsByAmount.set(record.v, (commitsByAmount.get(record.v) ?? 0) + 1);
           records?.push(record);
-          fromReceipts?.push(record);
           if (!reconstruct) {
             const page = Math.floor(record.position / PAGE_LEAVES);
             const name = `${record.treeIndex}:${page}`;
@@ -1952,8 +2243,14 @@ export function createFlow({
         blockRecords?.push(records);
       }
       const spent = concat(markers);
-      if (reconstruct) trees = [receiptTree(fromReceipts, tip)];
-      if (blockRecords) {
+      const hashes = allBlocks.map((block) => block.hash);
+      if (reconstruct) {
+        if ((await prover.request("checkCoinSpends", { hashes })).ok !== true) {
+          throw new Error("the worker did not check the spent markers");
+        }
+        trees = receiptTrees(blockRecords, allBlocks);
+      }
+      if (trees.length > 1) {
         checkTreesAgainstReceipts({
           trees,
           blockRecords,
@@ -1963,9 +2260,31 @@ export function createFlow({
           fromGenesis: true,
           markers: spent,
         });
+        if (reconstruct) {
+          // A block cannot cross the rollover. Compare each tree with
+          // its exact span of independently decoded worker receipts,
+          // including every note, salt and marker in that span.
+          let first = 0;
+          for (const tree of trees) {
+            const end = tree.finalHeight === null ? hashes.length : tree.finalHeight - startHeight + 1;
+            const span = blockRecords.slice(first, end);
+            const checked = await prover.request("receiptsCheck", {
+              hashes: hashes.slice(first, end),
+              treeIndex: tree.treeIndex,
+              fromGenesis: true,
+              start: 0,
+              records: tree.records,
+              salts: tree.salts,
+              markerBlocks: span.length,
+              markers: heldMarkers(span, span.length),
+            });
+            if (checked?.ok !== true) throw new Error("the worker did not check the coin tree");
+            first = end;
+          }
+        }
       } else {
-        await prover.request("receiptsCheck", {
-          hashes: allBlocks.map((block) => block.hash),
+        const checked = await prover.request("receiptsCheck", {
+          hashes,
           fromGenesis: true,
           start: 0,
           records: trees[0].records,
@@ -1973,6 +2292,7 @@ export function createFlow({
           markerBlocks,
           markers: spent,
         });
+        if (reconstruct && checked?.ok !== true) throw new Error("the worker did not check the coin tree");
       }
       const places = await checkCoinBlockRoots(prover, trees, allBlocks, appends, { treeDepth, treeLeaves, startHeight });
       if (!reconstruct && hc.endpoint === rpc.url) {
@@ -1990,7 +2310,8 @@ export function createFlow({
   // (spec 05, section 8, item 5): every block of
   // the page's chain from its start to the tip (`blocks`, checkReceipts) is
   // placed at its verified leaf count. The coin's block is the first
-  // whose place is past the coin's position (blockOfPosition), and its
+  // whose place is past the coin's position (blockOfPosition). On the
+  // public network the check is entirely local. On other networks its
   // receipts are asked for with those of decoys, RECEIPT_BLOCKS blocks of the
   // chain in all, the same ones on every scan of the coin (blockSets), by
   // holdReceipts. The one coin tree record of those receipts at the coin's
@@ -2009,16 +2330,18 @@ export function createFlow({
       if (at === null) throw receiptsRefused(`no block of the page's chain holds position ${coin.position} of coin tree ${treeIndex}`);
       real = { treeIndex, position: coin.position, block: blocks[at] };
     }
-    const firstHeight = blocks[0].number;
-    const numbers = blockSets.blocksFor(id, { first: firstHeight, last: tip.number, real: real && real.block.number });
-    await holdReceipts(hc, numbers.map((n) => blocks[n - firstHeight]));
+    if (!hc.network.coinProofs) {
+      const firstHeight = blocks[0].number;
+      const numbers = blockSets.blocksFor(id, { first: firstHeight, last: tip.number, real: real && real.block.number });
+      await holdReceipts(hc, numbers.map((n) => blocks[n - firstHeight]));
+    }
     if (real === null) return;
     const { treeIndex, position, block } = real;
     try {
       const tree = trees.find((t) => t.treeIndex === treeIndex);
       if (!tree || position >= tree.count) throw new Error(`the leaf at position ${position} of coin tree ${treeIndex} is missing`);
       const at = position * (32 + NOTE_BYTES);
-      const records = hc.coinLogs.get(toHex(block.hash)).map((log) => coinRecord(log, topicsHere()));
+      const records = hc.receipts.get(toHex(block.hash)).map((log) => coinRecord(log, topicsHere()));
       checkRecord(findRecord(records, treeIndex, position), {
         leaf: tree.records.slice(at, at + 32),
         note: tree.records.slice(at + 32, at + 32 + NOTE_BYTES),
@@ -2030,11 +2353,11 @@ export function createFlow({
   }
 
   // Everything the endpoint is asked for a key is asked before the key is
-  // tried on a note: the headers, the tree and the block receipts, in that
-  // order, all fixed by the tip and by what the page already holds, never by
-  // the key. The page roots and leaves are checked against the tip's coin
-  // root; no header root covers the notes and salts, so the leaves, notes and
-  // salts from the chain's start on are checked against the block receipts
+  // tried on a note. The public headers and receipts, and any pages on
+  // networks that require them, are fixed by the tip and by what the page
+  // already holds, never by the key. The leaves are checked against the
+  // coin roots. Since those roots do not cover notes or salts, the leaves,
+  // notes and salts are also checked against the block receipts
   // (checkReceipts). An endpoint that altered, dropped, reordered, hid or
   // invented any of them is refused there, before restore, so nothing it sees
   // depends on the key; on every path after restore, found or not, the
@@ -2049,17 +2372,32 @@ export function createFlow({
   // restore is asked about any key. A coin of an earlier tree uses that
   // tree's checked final root. For the tip's tree, rootCounts gives the
   // number of its leaves in every header, zero before that tree started.
-  async function scanKey(key) {
+  async function scanKey(key, resamples = 0, expectedChain = null) {
     const chain = await readChain();
+    if (expectedChain && chain.hc !== expectedChain) {
+      throw new ChainRefused("the selected network changed during recovery; refresh before sending");
+    }
     progress("reading the coin tree");
     const { hc } = chain;
-    const pristine = hc.network.coinProofs && (await prover.request("pristineCoins", {
-      height: hc.startHeight, blockHash: (await headerAt(hc.startHeight)).hash,
-    })).pristine === true;
-    const pages = pristine ? null : await readTrees(chain.tip);
+    const pages = hc.network.coinProofs ? null : await readTrees(chain.tip);
     const markerAnchor = chain.at(Math.max(0, chain.tip.number - (CONFIRMATIONS - 1)));
     const fee = (await feeForNextBlock(chain.tip, async (n) => chain.at(n))).fee;
-    const { commitsByAmount, spent, blocks, places, trees } = await checkReceipts(chain, pages, markerAnchor);
+    const held = hc.receipts.size;
+    const checked = await checkReceipts(chain, pages, markerAnchor);
+    // A cold history read can span several blocks. Recheck the selected
+    // public branch and both witnesses before trying the key. Only an
+    // exact tip match permits using this history for the balance.
+    const elapsed = hc.network.coinProofs ? clock() - hc.confirmedView.observedAt : 0;
+    if (hc.network.coinProofs && (hc.stream || held !== hc.receipts.size || elapsed < 0 || elapsed >= MAX_OBSERVATION) &&
+        !equalBytes((await syncTip(hc)).hash, chain.tip.hash)) {
+      if (resamples >= 2) throw new ChainRefused("the coin history changed during recovery; refresh to catch up");
+      return scanKey(key, resamples + 1, hc);
+    }
+    if (hc.stream) {
+      progress("looking for the key's coins");
+      return openStream(chain, fee, key, checked);
+    }
+    const { commitsByAmount, spent, blocks, places, trees } = checked;
     const tree = trees.at(-1);
     const rootCounts = places.map((place) => (place.treeIndex === tree.treeIndex ? place.count : 0));
     const settledAt = chain.settled === null ? null : chain.settled - blocks[0].number;
@@ -2399,7 +2737,7 @@ export function createFlow({
       // The coin's salt as restore found it: the prover opens the coin with
       // it and salts the remainder too; it refuses a coin without one.
       salt: current.salt ?? null,
-      leaves: plan.leaves,
+      ...(plan.path ? { path: plan.path } : { leaves: plan.leaves }),
       key,
       newKey,
     };
@@ -2515,7 +2853,29 @@ export function createFlow({
           failure = err;
         }
       }
-      let tip = await syncTip();
+      // The proof may have taken long enough for another spend or a
+      // fork. Recheck every new receipt on the public network before a
+      // send or retry. Keep the exact input and the branch it was proved
+      // on, even if the same key can now open a different remainder.
+      let reviewed = scan.chain.tip;
+      const beforeSend = async () => {
+        const tip = await syncTip();
+        if (!scan.chain.hc.network.coinProofs) return tip;
+        if (headerChain !== scan.chain.hc) throw new ChainRefused("the selected network changed; refresh before sending");
+        if (equalBytes(tip.hash, reviewed.hash)) return tip;
+        const next = await scanKey(request.key, 0, scan.chain.hc);
+        if (next.chain.tip.number < reviewed.number ||
+            !equalBytes((await headerAt(reviewed.number)).hash, reviewed.hash)) {
+          throw new ChainRefused("the block used for this reveal was replaced; refresh before sending");
+        }
+        const current = keyStatus(next.found).current;
+        if (pinned && (!current || !sameCoin(pinned, current))) {
+          throw new ChainRefused("the input to this reveal changed or was spent; refresh before sending");
+        }
+        reviewed = next.chain.tip;
+        return reviewed;
+      };
+      let tip = await beforeSend();
       if (!(await feeStillAccepted(scan.fee, tip, headerAt))) {
         feeChanges += 1;
         continue;
@@ -2570,7 +2930,7 @@ export function createFlow({
         }
         progress(refusal ? "the node's chain moved on; sending again" : "the node let the reveal go; sending again");
         await sleep(resendMs);
-        tip = await syncTip();
+        tip = await beforeSend();
         if (!(await feeStillAccepted(scan.fee, tip, headerAt))) {
           feeChanges += 1;
           continue attempts;
@@ -2778,29 +3138,33 @@ export function createFlow({
     });
   }
 
+  function refuseBalance(s, err) {
+    Object.assign(s, {
+      status: "refused",
+      refusal: err.message,
+      coins: [],
+      current: null,
+      amountMatches: null,
+      cover: null,
+      wait: null,
+      tip: null,
+      fee: null,
+      smallestCoin: null,
+      available: 0n,
+    });
+  }
+
   async function refreshSummon() {
     const s = state.summon;
     let scan;
     try {
       scan = await scanKey(s.key);
     } catch (err) {
-      // A chain the page refused shows nothing of the key: no coin, no
-      // status, no tip.
-      if (err instanceof ChainRefused) {
-        withdrawPublicInclusions();
-        Object.assign(s, {
-          status: "refused",
-          refusal: err.message,
-          coins: [],
-          current: null,
-          amountMatches: null,
-          cover: null,
-          wait: null,
-          tip: null,
-          fee: null,
-          smallestCoin: null,
-          available: 0n,
-        });
+      // A public scan with missing evidence cannot retain an earlier
+      // balance. A transport failure alone says nothing about the chain.
+      if (err instanceof ChainRefused || headerChain?.network.coinProofs) {
+        if (err instanceof ChainRefused) withdrawPublicInclusions();
+        refuseBalance(s, err);
         emit();
       }
       throw err;

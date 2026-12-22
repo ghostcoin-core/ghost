@@ -43,6 +43,7 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 
 import { concat, fromHex, quantity, toHex, word } from "../../src/bytes.mjs";
+import { markerRoot } from "./coin-state.mjs";
 
 const PAGE = 4096;
 // Every note in the tree (note version 3, spec 10, section 3.2), the
@@ -64,8 +65,8 @@ const EMPTY_DATA_ROOT = "0x3d5cea4ec4750f6e39c05a6464043afed27b95090a4d93a304d88
 const EMPTY_DATA_MARKER_ROOT = "0x0ef484d17824d5fefb2533c70af81a3267af1169dd091395ad7607762aeee0a3";
 // The four lookup fields of decision 0004 (header fields 19 to 22) as every
 // Ghost genesis carries them (ghost-node core/types/header_ghost_test.go,
-// genesisLookup). The fake node keeps no lookup trees, so every block
-// serves these; nothing in the app reads them yet.
+// genesisLookup). The public-state fixture replaces the marker root
+// once a spend is included.
 const GENESIS_LOOKUP_FIELDS = Object.freeze({
   coinLookupRoot: "0x994a8bc5ba72f53f4449d4981c3ea8294d504b148afa58abec873819b143554b",
   dataLookupRoot: "0xc0ad355e8462fbe6093fa0ac37c0afc450b36cbe679bb7de3050a9a1b2cddece",
@@ -290,7 +291,7 @@ export async function startFakeNode({
   const scheduled = 1n << BigInt(earlyHalfLives);
   let difficultyOverride = null;
   const leaves = []; // { commitment, note, salt, block }; salt null but for a commit
-  const spent = []; // { marker, block }
+  const spent = []; // { marker, block, appended }
   const blocks = [];
   const receipts = new Map();
   const balances = new Map();
@@ -493,6 +494,7 @@ export async function startFakeNode({
     const json = headerFields(number, parentHash, coinTreeRoot, receiptsRoot);
     const state = coinState?.(ghost, COIN_TREE_ACCOUNT, leaves);
     if (state) json.stateRoot = state.root;
+    if (coinState && spent.length) json.coinMarkerRoot = markerRoot(ghost, spent);
     // The test's stranger transactions have no signer. Use distinct
     // opaque bodies for those entries and the submitted bytes for ours.
     const transactions = txReceipts.map((r) => r.raw ?? fromHex(r.hash, 32));
@@ -718,8 +720,9 @@ export async function startFakeNode({
         // A remainder's salt, if any, is only in its note: none is served.
         // Its 380-byte note is stored as the reveal binds it.
         leaves.push({ commitment: reveal.remainder, note: reveal.note, salt: null, block: n });
-        spent.push({ marker: reveal.marker, block: n });
         position = leaves.length - 1;
+        const appended = treeOf(position) * 2 ** 32 + positionOf(position);
+        spent.push({ marker: reveal.marker, block: n, appended });
         blockReceipts.push({ hash, raw, type: 0x50, logs: [revealLog(position, reveal)] });
       },
       after: (number) => {

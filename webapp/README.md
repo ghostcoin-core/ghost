@@ -82,10 +82,28 @@ The design, the node methods it calls and its limits are in
   to obtain the child’s coin root. Missing evidence leaves the payment
   unconfirmed. A displaced payment can remain pending while the page
   cannot establish its inclusion on the new branch.
-- When the checkpoint’s coin tree, lookup index and marker set all have
-  their initial roots, every coin is newer than the checkpoint. The page
-  reconstructs these coins directly from the checked receipts. A
-  checkpoint that already contains coins still needs earlier evidence.
+- On the public network, recovery starts at the checkpoint if the coin
+  tree, lookup index and marker set all have their initial roots. Otherwise
+  the worker follows parent hashes back to such a header in batches of
+  up to 256. It checks each height and header hash against the child.
+  This adds no work or confirmations to the checkpoint.
+- From that header through the selected tip the page checks the receipts
+  of each block against its header. It rebuilds the coin trees and spent
+  markers in order, checks each coin and marker root and verifies notes and
+  salts before trying a key. It requests no tree pages, tags, markers or
+  coin positions. Missing or inconsistent evidence leaves the balance
+  unknown. A changed tip requires fresh checks before sending or retrying.
+- For full-size trees the page keeps immutable public block records for
+  the session. Each worker call covers at most 256 blocks. A batch closes
+  after crossing 8 MiB, so the last block can take it over that threshold.
+  The worker verifies the full sequence before opening notes. It checks the
+  same batches in order during opening. It tracks a single local path
+  for the newest unspent match and checks it against the chosen root
+  before proving.
+- Batching limits individual requests. The first read, public record
+  storage and marker state still grow with history since the first coin.
+  This can reach genesis. A refresh tries the key locally on all notes.
+  A browser with insufficient storage may be unable to recover a balance.
 
 ## Build it yourself
 

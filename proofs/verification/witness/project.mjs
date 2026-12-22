@@ -9,7 +9,7 @@ import { PUBLIC_ENDPOINTS, PUBLIC_CHAIN_ID } from "../../../webapp/src/rpc.mjs";
 
 const read = (file) => readFileSync(new URL("../../../" + file, import.meta.url), "utf8");
 const fileHash = {
-  "webapp/src/flow.mjs": "c2757002650fb46ad9a11e115ddeefaefe7bae5c14483bdeac9fd207392519fc",
+  "webapp/src/flow.mjs": "029327ef17d170ad07247b1993a927d1e7e13319cafcc29315357a55b4fb3e41",
   "webapp/src/header.mjs": "20d3273d529c424b0ba08a9e3f4feb56e6278bcbf20110933176ea78bac87e80",
   "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
   "webapp/src/rpc.mjs": "8436a0b7932c3eb20edeb005d2f1dc539e7c26cf644aa7205fd62535330a2f5d",
@@ -33,6 +33,15 @@ if (!entry.coinProofs || entry.pin !== null ||
   throw new Error("Check the public confirmation network");
 }
 
+// The tip check and the coin scan have separate loops. Keep the
+// projected retry count bound to the tip and check the scan separately.
+const tipLoop = flow.slice(flow.indexOf("  async function syncTip("),
+  flow.indexOf("\n  }", flow.indexOf("  async function syncTip(")));
+const scanLoop = flow.slice(flow.indexOf("  async function scanKey("),
+  flow.indexOf("\n  }", flow.indexOf("  async function scanKey(")));
+const retryPattern = /if \(resamples >= (\d+)\)/g;
+if (single(scanLoop, retryPattern) !== 2) throw new Error("Review recovery resampling");
+
 const params = {
   chainId: Number(PUBLIC_CHAIN_ID),
   blockTime: entry.params.blockTime,
@@ -41,7 +50,7 @@ const params = {
   maxAge: MAX_TIP_AGE,
   multiplier: single(checkTipWork.toString(), /(\d+)n \* work < periods \* start\.difficulty/g),
   lead: single(flow, /const MAX_SOURCE_LEAD = (\d+);/g),
-  attemptsAfterFirst: single(flow, /if \(resamples >= (\d+)\)/g),
+  attemptsAfterFirst: single(tipLoop, retryPattern),
   publicAge: single(flow, /const MAX_PUBLIC_AGE = (\d+);/g),
   readSpan: single(flow, /const MAX_OBSERVATION = (\d+);/g),
   origins: new Set(PUBLIC_ENDPOINTS.map((s) => new URL(s).origin)).size,

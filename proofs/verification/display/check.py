@@ -10,11 +10,11 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "PaymentBatch BatchRows BatchCases CheckedPages "
+    "PaymentBatch BatchRows BatchCases CheckedPages CoinHistory CoinStream "
     "CurrentBlock ConfirmHistory DisplayPayment HintWindow DisplayRows DisplayCases "
 ).split()
 REQUIRED = {"Ghost.Display." + name for name in (
-    "checkedSlice kept renewed lostView sources selected stable moved retired fork shortened missing noEvidence "
+    "uniqueCoinAncestor receiptHistory streamPositions sealedCoinHistory latestCoinPath checkedSlice kept renewed lostView sources selected stable moved retired fork shortened missing noEvidence "
     "beforeStart joined keeps heldThrough origin afterLoss newProof afterDisagreement "
     "afterReplacement grounded backed inclusion success retained paidOnce positionAndSize "
     "exactWindow width limited inRange newestFirst unique hit absent allRows replacement declined "
@@ -38,6 +38,50 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
+    samples = (HERE / "CoinSamples.lean").read_text()
+    (work / "CoinSamples.lean").write_text(samples)
+    run([*bridge["LEAN"], "CoinSamples.lean"], work, LEAN_PATH=str(work))
+    for label, statement, reason in (
+        ("WrappedCounter", "readBlocks ⟨0,2^32-1⟩ [[last]] = some ⟨0,0⟩",
+         "a wrapped full-tree count"),
+        ("RolloverMidBlock", "(readBlocks ⟨0,2^32-1⟩ [[last,nextTree]]).isSome",
+         "a rollover inside a block"),
+        ("EarlyAdvance", "(readBlocks ⟨0,2^32-1⟩ [[nextTree]]).isSome",
+         "an early change of tree"),
+        ("ReservedSlot", "(readBlocks ⟨255,2^32-1⟩ [[atSlot 255 (2^32-1)]]).isSome",
+         "use of the reserved final global slot"),
+        ("DoubleOpen", "(consumeFrames code [2] [[start,paid],[spent]]).isSome",
+         "opening the same batch twice"),
+        ("AbsentFinal", "consumeFrames code [1,2] [[start,paid]] = some []",
+         "finishing without the last checked batch"),
+        ("ChangedBoundaries", "(consumeFrames code [1,2] [[start],[paid,spent]]).isSome",
+         "changed batch boundaries during local opening"),
+        ("FirstMatch", "selectedPath [[earlier],[],[newest,paidOut],[]] = some 7",
+         "keeping an earlier match across batches"),
+        ("ExpiredSelection", "selectedPath [[earlier,newest],[paidOut,waiting]] = some 19",
+         "falling back to an earlier coin while a newer one waits"),
+        ("SpentSelection", "selectedPath [[earlier],[newest],[paidOut]] = some 29",
+         "using a spent match for a path"),
+        ("ParentSkip", "earlierCoins view spent [[start]] = some start",
+         "skipping the immediate parent"),
+        ("OtherCursor", "earlierCoins view spent [[{paid with receipts := 3}]] = some {paid with receipts := 3}",
+         "altering a committed receipt under the same ancestor label"),
+        ("EmptyBatch", "earlierCoins view spent [[],[paid,start]] = some start",
+         "an empty ancestor batch"),
+        ("LookupNotEmpty", "(restoreCoins view {start with roots := (3,8,5)} []).isSome",
+         "a nonempty lookup root at the recovery boundary"),
+        ("MarkerNotEmpty", "(restoreCoins view {start with roots := (3,4,10)} []).isSome",
+         "a nonempty marker root at the recovery boundary"),
+        ("SkippedBlock", "(restoreCoins view start [spent]).isSome",
+         "an incomplete forward receipt path"),
+        ("IntermediateSpend", "(restoreCoins {view with markerRoot := fun xs => if xs = [original] then 0 else view.markerRoot xs} start [paid,spent]).isSome",
+         "an intermediate marker mismatch despite a correct final root"),
+        ("SaltOmitted", "restoreCoins view start [paid,spent] = some (spent,[original,{remainder with appended := {remainder.appended with salt := none}}])",
+         "dropping a receipt salt from the remainder"),
+    ):
+        file = f"{label}.lean"
+        (bad / file).write_text(samples + f"\nexample : {statement} := by decide\n")
+        bridge["must_reject"](bad, file, reason)
     (bad / "OldSalt.lean").write_text(
         "import CheckedPages\nopen Ghost.Display\n"
         "example : matchesReceipts [⟨0,0,[1],[2],some [3]⟩] [⟨0,0,[1],[2],none⟩] = true := by decide\n")

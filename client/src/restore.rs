@@ -88,7 +88,8 @@ mod paths;
 
 pub use coins::{CoinHistory, CoinHistoryError, CoinRecovery, CoinStatus, RecoveredCoin};
 pub use data::{DataHistoryError, DataRecovery, DataRestoreError, FoundData};
-pub use edge::CoinStateProof;
+pub use edge::{CoinAncestor, CoinStateProof};
+pub use paths::CoinStreamTree;
 
 use std::collections::{BTreeSet, VecDeque, vec_deque};
 use std::sync::OnceLock;
@@ -437,6 +438,14 @@ pub struct HeaderRoots {
     pub coin_marker_root: [u8; 32],
     /// `lookupDigest`, field 22.
     pub lookup_digest: [u8; 32],
+}
+
+impl HeaderRoots {
+    /// Decode the recovery commitments from a canonical header. The caller
+    /// must authenticate the hash of these same bytes on the chosen chain.
+    pub fn from_header(header: &[u8]) -> Result<Self, crate::HeaderError> {
+        crate::seal::recovery_roots(header)
+    }
 }
 
 impl ProvenChain {

@@ -8,10 +8,10 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
-    "webapp/src/flow.mjs": "c2757002650fb46ad9a11e115ddeefaefe7bae5c14483bdeac9fd207392519fc",
-    "webapp/src/wasm.mjs": "acfb3f99364878b12ed1c80a9835d222f3e48363d0669d2c374c1eb072fe9daf",
+    "webapp/src/flow.mjs": "029327ef17d170ad07247b1993a927d1e7e13319cafcc29315357a55b4fb3e41",
+    "webapp/src/wasm.mjs": "dbcd012597cf709af6c3e82a3df48ddfcecece6834d11e6a3e84cbbd7c565f02",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
-    "webapp/wasm/src/lib.rs": "89bb884d95496e0594447528a23b79405be974eb73ac3b597065042cbb098ee2",
+    "webapp/wasm/src/lib.rs": "a0b4761c3154fd23511fb75c4554c74a092a6b084c9bd2b7b0924d1214ada693",
     "client/src/account.rs": "1a293d78457206a2977cfd20b558971b174dc5fa6c506765fe20adb87b151227",
     "client/src/commit.rs": "c991cec46833ec008739aa9ff03dc1fed3eb96e994723f87ea95a7e12447bb6b",
 }
