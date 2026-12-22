@@ -47,6 +47,24 @@ authority has withheld approval for every installer using the old
 signer at or above a saved replacement build, no continuation can
 launch that signer, even if execution stopped after the save.
 
+[Independent.lean](Independent.lean) checks ordering of all canonical
+three-component release numbers. Two verified responses accepted for
+the same witness session cannot serve a different pair or challenge.
+The witness checks both within a half-open 30-minute window. Recovery
+alone gives neither installer approval. For an enrolled node, every
+activation across interruptions and retries uses bytes reconstructed by
+both roles. The build exceeds the previous release recorded independently
+by each and respects the node's own floor. The two signer histories need
+not arrive together or even agree.
+
+This model assumes that verified statements identify the correct key,
+role, subject and complete bytes, and that the signing record faithfully
+describes the review. It does not prove that different people or devices
+were used, that a receipt came from a backup, or that an operator knew
+the latest published tag. The candidate supplies an issue time, which
+still needs independent comparison with the run record. The model checks
+the declared policy, with the Go implementation exercised separately.
+
 [Site.lean](Site.lean) covers the publishing decision separately. Under
 binding of the compared file, configuration and policy digests, a checked
 handoff binds both signed subjects for the same run. Filtering the one
@@ -70,6 +88,15 @@ using a local stand-in for the hosting service, and extracts six shell
 functions for checking local records. The approval tests require
 OpenSSL and jq. They run no live release or installation.
 
+The [offline projection](offline_test.go) compares the Go tag encoding,
+time boundaries and exact tag and digest confirmation with Lean at
+selected inputs. The pinned approval tests also recover both roles
+with disposable keys, compare the reconstructed candidate with the
+release pinning procedure, check the archive layout and run the actual
+publication verifier. The negative checks include a replayed challenge,
+a response at expiry, a different key pair, recovery offered as approval,
+a different rebuild and a stale version.
+
 The [comparison](UpdateCases.lean) checks 240 shell decisions covering
 six combinations of mirror, receipt and running version. Each exercises
 manual and automatic mode, two authority labels, two sets of installer
@@ -79,7 +106,7 @@ identity rules. A separate example proves that a still-authenticated
 old build is below the floor while a replacement signed by a
 different key can complete after an interruption. Changing only the
 claimed build or key makes the metadata inconsistent. A valid bootstrap
-must succeed. Fourteen deliberately wrong examples must be rejected,
+must succeed. Twenty negative cases for numbered releases must be rejected,
 including a missing signature from either member of the offline pair
 and a different expected version or digest.
 

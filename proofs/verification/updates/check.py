@@ -10,7 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid Site RecordRows UpdateCases "
+    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid Independent Site RecordRows UpdateCases "
 ).split()
 REQUIRED = {"Ghost.Updates." + name for name in (
     "floorMirror floorSigned conditions noDowngrade automatic sameAuthority sameApproval legacy "
@@ -20,6 +20,7 @@ REQUIRED = {"Ghost.Updates." + name for name in (
     "located authenticRun anchored afterFirst interruptedFloor initial previous enrolledState "
     "newReceipt highMirror lateReader interruptedExample rotate atExpiry needsBoth legacyBlocked "
     "heldThroughHandoff acrossRefreshes "
+    "versionOrder singleChallenge independentRebuild "
     "exactBootstrap enrolledTrace withdrawnAfterSave "
     "advanceDespiteLoss signedContents olderBelow authorizedRotation cannotRelabel "
 ).split()}
@@ -96,6 +97,27 @@ def main(work):
         path = name + ".lean"
         (bad / path).write_text(bootstrap +
             f"example : bootstrap fixture ({keys}) (some 1) 200 {number} {digest} first = some 1 := by decide\n")
+        bridge["must_reject"](bad, path, why)
+    offline = (
+        "import Independent\nimport UpdateCases\nopen Ghost.Updates\n"
+        "def ticket : Recovery := ⟨1,42⟩\n"
+        "def record : Review := ⟨1,ticket,ticket,ticket,⟨0,0,6⟩,⟨0,0,7⟩,1,1,(⟨0,0,7⟩,1)⟩\n")
+    (work / "Offline.lean").write_text(offline + (work / "offline-rows.txt").read_text() +
+        "example : witnessed ticket ticket ticket 10 1809 = true := by decide\n")
+    run([*bridge["LEAN"], "Offline.lean"], work, LEAN_PATH=str(work))
+    for name, term, why in (
+        ("Replayed", "witnessed ⟨1,43⟩ ticket ticket 10 11", "a reused recovery challenge"),
+        ("Late", "witnessed ticket ticket ticket 10 1810", "the recovery deadline"),
+        ("RecoveryOnly", "permits fixture 1 1 (.recover ticket)", "recovery as installer approval"),
+        ("OtherPair", "permits fixture 1 1 (.install {record with second := ⟨2,42⟩})",
+         "a recovery response from a different pair"),
+        ("Rebuild", "permits fixture 1 1 (.install {record with rebuilt := 2})",
+         "different rebuilt bytes despite the same displayed confirmation"),
+        ("StaleTag", "permits fixture 1 1 (.install {record with previous := ⟨0,0,7⟩})",
+         "an independently recorded floor equal to the candidate"),
+    ):
+        path = f"Offline{name}.lean"
+        (bad / path).write_text(offline + f"example : {term} = true := by decide\n")
         bridge["must_reject"](bad, path, why)
     sites = (
         "import Site\nopen Ghost.Updates\n"
