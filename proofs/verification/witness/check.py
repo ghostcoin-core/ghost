@@ -11,7 +11,7 @@ require = bridge["require"]
 run = bridge["run"]
 MODULES = (
     "WebPolicy PublicWindow WorkThreshold WorkExpiry CheckpointKeys ReadSource PublicAgreement "
-    "SelectedView ShowChecked ConfirmationCases ConsistentHeads "
+    "SelectedView ShowChecked ConfirmationCases ConsistentHeads PreparedHeaders "
 ).split()
 REQUIRED = {"Ghost.Witness." + name for name in (
     "constants exactTime pastClock nearClock signedBound required accept positiveWork rate "
@@ -23,7 +23,7 @@ REQUIRED = {"Ghost.Witness." + name for name in (
     "staleDuringCheck actualInclusion sameHeight retired depthForUse browserTimes linkedExample "
     "acknowledged onlyDisplayed requireLinked differentSources laterExpiry tooFar limitedRetry "
     "networkRequired exactExtension sameExtensions freshExtension checkedOverlap provisionalBound "
-    "projectedReadings "
+    "projectedReadings sameHandover earlyBound freshHandover "
 ).split()}
 
 
@@ -82,6 +82,19 @@ def main(work):
         ("IgnoredAge", "coherent [] [] observedTime 101 460 461", "an expired common tip"),
     ]:
         (bad / f"{name}.lean").write_text(example + f"example : {claim} = true := by decide\n")
+        bridge["must_reject"](bad, f"{name}.lean", reason)
+    prefix = (HERE / "PrepareCases.lean").read_text()
+    (bad / "PrepareCases.lean").write_text(prefix)
+    run([*bridge["LEAN"], "PrepareCases.lean"], bad, LEAN_PATH=str(bad))
+    for name, claim, reason in [
+        ("Excess", "warmCount 65 = 65", "preparing a sixty-fifth header"),
+        ("NoRoom", "warmCount window > 0", "using the slot reserved for a new commit"),
+        ("OldReading", "admitNow pair 129 160 160 = true", "reusing the observation from key backup"),
+        ("ChangedTip", "admitNow ⟨direct,different⟩ 158 160 160 = true", "a conflicting current head"),
+        ("NoPeer", "admitNow ⟨direct,direct⟩ 158 160 160 = true", "one source after a valid preparation"),
+        ("LostWork", "admitNow pair 208 210 210 = true", "ignoring additional work required after backup"),
+    ]:
+        (bad / f"{name}.lean").write_text(prefix + f"\nexample : {claim} := by decide\n")
         bridge["must_reject"](bad, f"{name}.lean", reason)
     print(f"Checked {len(seen)} public confirmation results.")
 

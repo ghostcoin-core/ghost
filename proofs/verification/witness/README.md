@@ -98,3 +98,27 @@ With Lean 4.24.0, Node 24 and the normal ledger prerequisites, run
 scripts/check-ledger.sh
 node --test webapp/test/public-testnet.test.mjs
 ```
+
+## Checking headers during key backup
+
+[PreparedHeaders](PreparedHeaders.lean) treats only headers that the
+worker actually admitted as events. For the same ordered admissions,
+stopping after any prefix, or dropping the preparation and starting
+again, gives exactly the same branch selection as foreground replay.
+A later event may replace that branch. The projection reads the 64-header
+limit from the page. The calculation reserves at least one position in
+the checkpoint window for the new transaction.
+
+A successful modeled check leaves the fresh pair of readings in
+agreement with the selected tip. That tip covers all admitted work.
+The observation interval, age and work limits apply when checking
+the transaction, regardless of how long the user spent saving the key.
+[Executable cases](PrepareCases.lean) and rejected variants cover the
+size limit, cancellation, a full window, conflicting current heads,
+source independence by origin, an old observation and expired work.
+
+This result assumes a valid local worker store and matching ordered
+inputs. It makes no equivalence claim for a different order of arrivals,
+a different view of the chain or different clocks. The browser tests
+exercise interruption and asynchronous cancellation. Different origins
+do not establish independent operators.

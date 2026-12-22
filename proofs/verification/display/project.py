@@ -17,7 +17,7 @@ PINS = {
     "client/src/restore/edge.rs": "cf6e275f9fded9dad59399d447fade0e7236d0284236d6d3a1c181f9ec0a4b55",
     "client/src/restore.rs": "3dc5b8ec82fd377e1fa22dc33d3fa9de789f7953bc47f925f1fec5b11706c0ef",
     "webapp/src/rpc.mjs": "8436a0b7932c3eb20edeb005d2f1dc539e7c26cf644aa7205fd62535330a2f5d",
-    "webapp/src/flow.mjs": "029327ef17d170ad07247b1993a927d1e7e13319cafcc29315357a55b4fb3e41",
+    "webapp/src/flow.mjs": "d77dc3c588c0c94acaafbfdeb7964d9eccba92ea62e277dcb2f6a76ef696056b",
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
 }

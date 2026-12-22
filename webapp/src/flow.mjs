@@ -64,7 +64,7 @@ import { HEADER_FIELDS, NETWORKS, loadNetworks, networkOf, readHeader, rlpList, 
 import { isWorkerTimeout } from "./prover.mjs";
 import { blockOfPosition, checkRecord, createBlockSets, findRecord } from "./receipts-at.mjs";
 import {
-  DEFAULT_ENDPOINT, EVIDENCE_BYTES, HEADER_BATCH, HEADER_LIMIT, MAX_TRANSACTIONS, PUBLIC_ENDPOINTS, SERVER_ERROR,
+  DEFAULT_ENDPOINT, EVIDENCE_BYTES, HEADER_BATCH, HEADER_LIMIT, MAX_TRANSACTIONS, PUBLIC_CHAIN_ID, PUBLIC_ENDPOINTS, SERVER_ERROR,
   answersChain, blockTransactions, createRpc, validateEndpoint,
 } from "./rpc.mjs";
 import { MAX_SIGNED_COMMIT_BYTES, WalletRejected, WalletSignFailed, isWalletRejection } from "./wallet-connect.mjs";
@@ -205,6 +205,9 @@ const MAX_OBSERVATION = 30;
 // This is never a timer for releasing money or accepting a proof.
 const MAX_PUBLIC_AGE = 330;
 const SOURCE_TIMEOUT = 5000;
+// One short prefix while the user backs up a new key. Leave the rest to
+// the normal foreground sync. Yield the worker after each seal.
+const PREPARE_HEADERS = 64;
 const RELOAD_PIN = "a recent verified starting block is unavailable; reload the page to get the latest checkpoint";
 
 function checkStart(start, network, now) {
@@ -1347,6 +1350,7 @@ export function createFlow({
   // worker checked and keeps. One per page session; another network starts
   // it again.
   let headerChain = null;
+  let preparation = null;
   // The records of the transactions this page sent that a block held: its
   // Vanish commits, reveals and claims, each kept up to date by its recheck
   // (a reorganisation can make one dropped). settleFirst waits on them.
@@ -1414,8 +1418,8 @@ export function createFlow({
   // (spec 05, section 10) and the hash it claims. Nothing here is trusted
   // yet: the worker's chain checks the hash, the difficulty and the seal.
   // `number` "latest" is the endpoint's tip, whatever its number.
-  async function fetchHeader(number) {
-    const raw = await rpc.call("eth_getBlockByNumber", [number === "latest" ? "latest" : toQuantity(number), false], HEADER_LIMIT);
+  async function fetchHeader(number, source = rpc) {
+    const raw = await source.call("eth_getBlockByNumber", [number === "latest" ? "latest" : toQuantity(number), false], HEADER_LIMIT);
     return parseRequestedHeader(raw, number);
   }
 
@@ -1432,7 +1436,9 @@ export function createFlow({
   // build's start for it the first time: the start header is fetched from
   // the endpoint and kept only if its hash is the pinned one (genesis on a
   // network with no pin). A network with no entry is refused.
-  async function chainFor(chainId) {
+  async function chainFor(chainId, preparing = null) {
+    if (preparing) preparing.check();
+    else stopPreparation();
     if (headerChain && headerChain.chainId === chainId) {
       headerChain.endpoint = rpc.url;
       return headerChain;
@@ -1445,7 +1451,7 @@ export function createFlow({
       throw new ChainRefused(RELOAD_PIN);
     }
     const startHash = String(pin ? pin.hash : network.genesisHash).toLowerCase();
-    const { header, rlp } = await fetchHeader(height);
+    const { header, rlp } = await fetchHeader(height, preparing?.reader);
     if (toHex(header.hash) !== startHash) {
       throw powFailed(`its block ${height} is not the start this build pins for network ${chainId}`);
     }
@@ -1489,6 +1495,12 @@ export function createFlow({
         saved: new Map(),
       };
     };
+    // A speculative cold start owns no visible or persisted chain. A
+    // cancelled read must never reset a worker the foreground now owns.
+    if (preparing) {
+      preparing.check();
+      return startChain();
+    }
     let hc = await startChain();
     if (headerStore && !(await loadSaved(hc))) {
       // The entry is dropped and the chain started again: the headers are
@@ -3301,6 +3313,114 @@ export function createFlow({
     return view === "digits" ? holder.digits : holder.key;
   }
 
+  // Only the first public commit in a cold session can borrow the
+  // worker this way. Never replace an existing checked chain, expose a
+  // confirmation, touch the wallet, or write to storage during backup.
+  function stopPreparation() {
+    const work = preparation;
+    preparation = null;
+    work?.controller.abort();
+  }
+
+  async function prepareHeaders(work) {
+    const network = networkOf(await networks, PUBLIC_CHAIN_ID);
+    if (!network?.coinProofs || !network.pin) return;
+    const { height, hash } = network.pin;
+    // A returning visitor already has a path that avoids old seals.
+    work.check();
+    if (headerStore && (await headerStore.load(`${PUBLIC_CHAIN_ID}:${hash.toLowerCase()}`))?.length) return;
+    work.check();
+    const read = (url, init) => {
+      work.check();
+      const signal = AbortSignal.any([init.signal, work.controller.signal]);
+      return fetch(url, { ...init, signal });
+    };
+    const readers = PUBLIC_ENDPOINTS.map((url) => createRpc(url, { fetch: read, timeoutMs: SOURCE_TIMEOUT }));
+    const reader = readers[PUBLIC_ENDPOINTS.indexOf(work.url)];
+    work.reader = reader;
+    const ids = await Promise.all(readers.map((r) => r.call("eth_chainId", [], 4096)));
+    if (ids.some((id) => quantity(id) !== PUBLIC_CHAIN_ID)) return;
+    const top = Number(quantity(await reader.call("eth_blockNumber", [], 4096)));
+    if (!Number.isSafeInteger(top) || top <= height || top - height >= CHECKPOINT_WINDOW) return;
+    const last = Math.min(top, height + PREPARE_HEADERS);
+
+    // This is only permission to spend work checking a bounded, linked
+    // prefix. Both built-in sources must serve the same end header. The
+    // ordinary current-head and work checks still run on submission.
+    const ends = await Promise.all(readers.map((r) => fetchHeader(last, r)));
+    if (new Set(readers.map((r) => new URL(r.url).origin)).size < 2 ||
+        ends.some(({ header, rlp }) => !equalBytes(keccak256(rlp), header.hash) ||
+          !equalBytes(header.hash, ends[0].header.hash))) return;
+    const hc = await chainFor(PUBLIC_CHAIN_ID, work);
+    work.check();
+    const earlier = last === height + 1 ? [] : await reader.historicalHeaders(height + 1, last - height - 1);
+    work.check();
+    const prefix = earlier.map((raw, i) => parseRequestedHeader(raw, height + i + 1));
+    prefix.push(ends[0]);
+    let parent = hc.startHeader;
+    for (const { header, rlp } of prefix) {
+      if (!equalBytes(header.parentHash, parent.hash) || !equalBytes(keccak256(rlp), header.hash)) return;
+      parent = header;
+    }
+
+    // Only a completed seal can advance this private prefix. With the
+    // original worker there is no second proof engine or copied cache.
+    for (const { header, rlp, record } of prefix) {
+      work.check();
+      work.checking = true;
+      const added = await prover.request("chainAdd", { now: clock(), headers: [{ hash: header.hash, rlp }] });
+      work.checking = false;
+      work.check();
+      if (added.refused || added.adopted !== 1 || added.removed > 0n) return;
+      hc.known.set(record.hash, { ...header, rlpHex: toHex(rlp) });
+      hc.records.set(record.hash, record);
+      // As with loadSaved, bound the next download by the checked prefix.
+      // Only syncTip can establish a confirmed view.
+      hc.lastTip = header.number;
+      if (work.finish) break;
+    }
+    work.chain = hc;
+  }
+
+  function prepareVanishHeaders() {
+    if (preparation) return preparation.done;
+    if (state.busy || state.vanish?.stage !== "shown" || !connector || headerChain || state.chainRefused ||
+        !PUBLIC_ENDPOINTS.includes(rpc.url) || !globalThis.AbortSignal?.any) return;
+    const source = rpc;
+    const work = {
+      controller: new AbortController(),
+      url: rpc.url,
+      check() {
+        if (preparation !== work || headerChain || source !== rpc || rpc.url !== work.url) throw new Error("cancelled");
+      },
+    };
+    preparation = work;
+    // Failure only discards this optimization. Never treat it as evidence
+    // for or against the chain. Approval always has its own fresh sync.
+    work.done = prepareHeaders(work).catch(() => {}).finally(() => {
+      work.checking = false;
+      work.controller.abort();
+    });
+    return work.done;
+  }
+
+  async function takePreparation(network, chainId) {
+    const work = preparation;
+    if (!work) return;
+    if (work.checking) {
+      work.finish = true;
+      // Either completion or cancellation releases the foreground.
+      await new Promise((resolve) => work.controller.signal.addEventListener("abort", resolve, { once: true }));
+    }
+    if (preparation !== work) return;
+    const hc = work.chain;
+    if (!headerChain && hc && hc.network === network && hc.chainId === chainId && hc.endpoint === rpc.url &&
+        hc.startHeight === network.pin?.height && toHex(hc.startHeader.hash) === network.pin.hash.toLowerCase()) {
+      headerChain = hc;
+    }
+    stopPreparation();
+  }
+
   // The key leaves the holder: its words and its digit view.
   function dropKey(holder) {
     holder.key = null;
@@ -3311,8 +3431,11 @@ export function createFlow({
   return {
     state,
 
+    prepareVanishHeaders,
+
     setEndpoint(text) {
       if (state.busy) throw new Error("wait until the current step is done");
+      stopPreparation();
       rpc = createRpc(text, { fetch });
       if (headerChain) headerChain.checkedPages = null;
       state.endpoint = rpc.url;
@@ -3346,12 +3469,14 @@ export function createFlow({
           // header chain as a new endpoint's is.
           onMove: (url) => {
             if (rpc !== chosen) return;
+            stopPreparation();
             if (headerChain) headerChain.checkedPages = null;
             state.endpoint = url;
             state.chainRefused = null;
             emit();
           },
         });
+        stopPreparation();
         rpc = chosen;
         if (headerChain) headerChain.checkedPages = null;
         state.endpoint = rpc.url;
@@ -3365,6 +3490,7 @@ export function createFlow({
     setCommitEntry(text) {
       const address = parseAddress(text);
       if (address === ZERO_ADDRESS) throw new Error("the commit entry cannot be the zero address: the value would be burned");
+      stopPreparation();
       state.commitEntry = address;
       emit();
       return state.commitEntry;
@@ -3373,6 +3499,7 @@ export function createFlow({
     // Connects the wallet of `c`, a connector of wallet-connect.mjs, in
     // place of any connected before. Returns its account's address.
     walletConnect(c) {
+      stopPreparation();
       return run("connecting the wallet", async () => (await connectWallet(c)).address);
     },
 
@@ -3392,6 +3519,7 @@ export function createFlow({
     // Lets the connected wallet go; the next Vanish needs a wallet again.
     walletDisconnect() {
       if (state.busy) throw new Error(`wait until "${state.busy}" is done`);
+      stopPreparation();
       const c = connector;
       connector = null;
       state.wallet = null;
@@ -3429,6 +3557,7 @@ export function createFlow({
     // convenience beside that, never the only backup.
     vanishStart(amountText) {
       return run("creating a key", async () => {
+        stopPreparation();
         if (!connector) throw new Error("connect a wallet first");
         const amount = parseGhost(amountText);
         if (amount === 0n) throw new Error("enter an amount above zero");
@@ -3491,6 +3620,8 @@ export function createFlow({
         // Check it before asking a wallet to sign. Warm sessions verify
         // only headers above the locally saved tip.
         const active = networkOf(await networks, chainId);
+        if (preparation) await takePreparation(active, chainId);
+        requireCurrent();
         let sentAfter;
         if (active?.coinProofs) {
           try {
@@ -3551,6 +3682,7 @@ export function createFlow({
     },
 
     vanishCancel() {
+      stopPreparation();
       state.vanish = null;
       emit();
     },

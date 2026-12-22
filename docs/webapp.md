@@ -93,6 +93,14 @@ text is large bold text (AA 3:1), and 4.5:1 or more where it sits.
      columns, put in as text only; Copy, with a line under it once copied:
      "Copied. The clipboard is cleared in 60 seconds: paste it now, and
      write the words down."; the main button "I saved it".
+     While the user backs up a new key on a built-in public node, a page
+     without a checked chain or cached headers can check up to 64 headers
+     above its checkpoint. Both public nodes can see these reads and their
+     timing. The requests contain only network and block queries. The
+     worker checks every seal, one at a time, without writing to storage
+     or asking the wallet to sign. Cancelling or changing nodes discards
+     the preparation. After the words match, the page checks the current
+     tip, both sources and the accumulated work again before approval.
   2. **Check your key.** "Type these three words from your saved key."
      Three inputs, each labelled with its word's position. A wrong word
      shows "Those words don't match your key. Check what you saved and try
