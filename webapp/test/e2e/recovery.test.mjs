@@ -571,15 +571,15 @@ if (!GETH || !NETNS) {
         const cHead = await C.head();
         console.log(`A's branch ends at block ${aBranch.number}, C's at block ${cHead.number}`);
         // C rejoins while the clean device scans K2: the scan is held at its
-        // first tree page, after it has adopted A's tip, until B has
+        // first page root request, after it has adopted A's tip, until B has
         // switched to C's branch.
-        const held = cleanFetch.hold("ghost_getTreePage");
+        const held = cleanFetch.hold("ghost_getPageRoots");
         const scan = clean.summonOpen(K2.digits).then(
           (v) => ({ v }),
           (err) => ({ err }),
         );
         const reached = await Promise.race([held.reached.then(() => true), scan.then(() => false)]);
-        assert.ok(reached, "the scan reached its first tree page");
+        assert.ok(reached, "the scan reached its first page root request");
         assert.equal((await B.head()).hash, aBranch.hash, "the scan is held while B is still on A's branch");
         await B.rpc("admin_addPeer", [enode.C]);
         await C.rpc("admin_addPeer", [enode.A]);
@@ -616,7 +616,7 @@ if (!GETH || !NETNS) {
         pacers.push(pacerA);
         return (
           `fork at block ${fork.number}; A's branch to ${aBranch.number} with K4's commit, C's to ${cHead.number}; ` +
-          `a scan held at its first tree page on A's tip while B switched to C's branch ` +
+          `a scan held at its first page root request on A's tip while B switched to C's branch ` +
           `${interrupted ? `stopped (${interrupted.slice(0, 200)}) and ` : ""}ended at block ${scanTip}` +
           `${rescans ? ` after ${rescans} restart(s)` : ""}; ` +
           `on refresh B and the clean device are on C's branch`
