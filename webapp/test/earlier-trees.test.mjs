@@ -651,6 +651,12 @@ test("a scan of a rolled-over chain refuses a note or salt the receipts do not s
       const honest = await flow.summonOpen(key);
       assert.deepEqual([honest.current.treeIndex, honest.current.position], [1, 1], "the honest chain restores the coin at tree 1, position 1");
 
+      // No page is requested on an unchanged scan across a rollover.
+      const cursor = node.requests.length;
+      assert.equal((await flow.summonRefresh()).status, "unclaimed");
+      assert.ok(!node.requests.slice(cursor).some((r) => r.method === "ghost_getTreePage"));
+      // Replace the tip so the following refusals exercise fresh pages.
+      node.reorg(1);
       // Each change the endpoint makes, by the leaf's index in every tree's
       // leaves in order (tree 1 starts at index 3).
       const changes = [

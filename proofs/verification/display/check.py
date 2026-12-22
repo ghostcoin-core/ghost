@@ -10,11 +10,11 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "PaymentBatch BatchRows BatchCases "
+    "PaymentBatch BatchRows BatchCases CheckedPages "
     "CurrentBlock ConfirmHistory DisplayPayment HintWindow DisplayRows DisplayCases "
 ).split()
 REQUIRED = {"Ghost.Display." + name for name in (
-    "kept renewed lostView sources selected stable moved retired fork shortened missing noEvidence "
+    "checkedSlice kept renewed lostView sources selected stable moved retired fork shortened missing noEvidence "
     "beforeStart joined keeps heldThrough origin afterLoss newProof afterDisagreement "
     "afterReplacement grounded backed inclusion success retained paidOnce positionAndSize "
     "exactWindow width limited inRange newestFirst unique hit absent allRows replacement declined "
@@ -38,6 +38,10 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
+    (bad / "OldSalt.lean").write_text(
+        "import CheckedPages\nopen Ghost.Display\n"
+        "example : matchesReceipts [⟨0,0,[1],[2],some [3]⟩] [⟨0,0,[1],[2],none⟩] = true := by decide\n")
+    bridge["must_reject"](bad, "OldSalt.lean", "reusing an old salt for a matching leaf")
     (bad / "Stale.lean").write_text(
         "import DisplayCases\nopen Ghost.Display\n"
         "example : recheck (some first) (movedHint false) = some first := by decide\n")

@@ -163,6 +163,7 @@ test("restore reads the salt beside the leaf", async () => {
     // the one the commit's receipt holds, so the scan is refused before the
     // key is tried, and restore (which would not trust the coin either) is
     // not asked.
+    node.foreignCommits(1); // Fetch the changed tail, including the earlier salt.
     node.dishonest.salt = (at, real) => {
       if (at !== position) return real;
       const altered = Uint8Array.from(real);

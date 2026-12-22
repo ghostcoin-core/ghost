@@ -71,3 +71,22 @@ decisions, including the modeled refusals. They do not establish
 cryptographic soundness, worker correctness, every asynchronous
 interleaving or interruption, independent witnesses, permanent finality
 or delivery within a time limit.
+
+## Reusing coin pages
+
+[CheckedPages](CheckedPages.lean) models the exact comparison of the
+ordered tree index, position, leaf, note and optional salt with current
+receipt records. It proves that any page inside an accepted scan equals
+the corresponding slice of the receipt stream, regardless of how the
+surrounding pages were obtained. This assumes authenticated receipt
+decoding. The theorem does not establish that a header is canonical or
+that the browser implements the model.
+
+The browser retains references to existing public receipt logs for up
+to 256 pages in the current session. It reuses a page only for the same
+endpoint, a checked continuation of the previous tip, the same tree and
+page number, and an unchanged page root. The first read and changed
+pages still use the ordinary page interface. The browser tests exercise
+these conditions and recheck receipts, markers and tree roots before
+using a key. No decrypted notes or key-specific query results are stored
+in this index.

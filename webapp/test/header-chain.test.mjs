@@ -298,6 +298,7 @@ test("from a pinned start, the receipts of every block from the pin to the tip a
     );
     // An altered note after the pin is refused before restore.
     const position = node.leaves.length - 2;
+    node.foreignCommits(1); // Force a fresh read of the changed page.
     node.dishonest.note = (at, note) => (at === position ? new Uint8Array(note.length) : note);
     await assert.rejects(flow.summonRefresh(), new RegExp(`the note at position ${position} differs from its receipt`));
     assert.equal(flow.state.summon.status, "refused");

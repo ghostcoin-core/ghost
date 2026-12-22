@@ -264,3 +264,50 @@ test("receipts that do not give the header's receiptsRoot, or a block whose rece
     await node.close();
   }
 });
+
+test("repeat scans reuse checked public pages only on the selected branch and endpoint", async () => {
+  const { node, key } = await chainWithCoin();
+  const { flow, ops, close } = freshFlow(node);
+  let cursor = node.requests.length;
+  function pages() {
+    const calls = node.requests.slice(cursor);
+    cursor = node.requests.length;
+    assert.ok(calls.some((r) => r.method === "ghost_getPageRoots"));
+    return calls.filter((r) => r.method === "ghost_getTreePage").map((r) => r.params[2]);
+  }
+  try {
+    node.foreignCommitsInOneBlock(4096);
+    assert.equal((await flow.summonOpen(key)).status, "unclaimed");
+    assert.deepEqual(pages(), ["0x0", "0x1"]);
+    ops.length = 0;
+    assert.equal((await flow.summonRefresh()).status, "unclaimed");
+    assert.deepEqual(pages(), []);
+    for (const op of ["treeCheck", "receiptsCheck", "restore"]) assert.ok(ops.includes(op), op);
+
+    // A bad tail never enters the next read, even when its leaves hash correctly.
+    node.foreignCommits(1);
+    const last = node.leaves.length - 1;
+    node.dishonest.salt = (at, real) => at === last ? null : real;
+    ops.length = 0;
+    await assert.rejects(flow.summonRefresh(), /salt .* differs from its receipt/);
+    assert.ok(!ops.some((op) => KEY_STEPS.has(op)));
+    assert.deepEqual(pages(), ["0x1"]);
+    node.dishonest.salt = null;
+    assert.equal((await flow.summonRefresh()).status, "unclaimed");
+    assert.deepEqual(pages(), ["0x1"]);
+
+    // Even a fork that preserves the coin tree must be checked anew.
+    node.mineTo(node.tip() + 1);
+    await flow.summonRefresh();
+    assert.deepEqual(pages(), []);
+    node.reorg(1);
+    assert.equal((await flow.summonRefresh()).status, "unclaimed");
+    assert.deepEqual(pages(), ["0x0", "0x1"]);
+    flow.setEndpoint(node.url + "another");
+    assert.equal((await flow.summonRefresh()).status, "unclaimed");
+    assert.deepEqual(pages(), ["0x0", "0x1"]);
+  } finally {
+    close();
+    await node.close();
+  }
+});
