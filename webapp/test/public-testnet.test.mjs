@@ -296,7 +296,18 @@ test("an overlapping pair with different lengths does not count unchecked extens
     assert.equal(saves.at(-1).records.at(-1).hash, selected.at(-1).hash);
     const before = checks.length;
     await flow.summonRefresh();
-    assert.equal(checks.length - before, 5, "two networks, two heads and one intermediate header");
+    // Refresh must agree both before checking the history and again
+    // before opening notes. Neither reading may adopt an unchecked lead.
+    const reads = checks.slice(before);
+    assert.equal(reads.length, 10);
+    for (const round of [reads.slice(0, 5), reads.slice(5)]) {
+      for (const [i, url] of PUBLIC_ENDPOINTS.entries()) {
+        const expected = [["eth_chainId", []], ["eth_getBlockByNumber", ["latest", false]]];
+        if (i === 0) expected.push(["eth_getBlockByNumber", [BLOCKS.at(-2).number, false]]);
+        assert.deepEqual(round.filter((r) => r.url === url).map((r) => [r.method, r.params]), expected);
+      }
+    }
+    assert.equal(saves.at(-1).records.at(-1).hash, selected.at(-1).hash);
   } finally {
     prover.terminate();
   }
