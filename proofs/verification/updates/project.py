@@ -3,6 +3,7 @@
 from hashlib import sha256
 from itertools import product
 from pathlib import Path
+import json
 import os
 import subprocess
 import sys
@@ -15,6 +16,17 @@ PUBLISHERS = {
     ".github/workflows/deploy-webapp.yml": "2f4397aa27916c61fa073e31f2f08a2401babaeb9042d5b4d0f2e2df9b9177e6",
 }
 PINS = {
+    ".github/workflows/release.yml": "257f09d2e07c0e58ecde1e7ddd14fed1bc98b6ffeaf67cceb367db8f1451d927",
+    "install/internal/releasearchive/archive.go": "69a178661bf1bab65e74aa9f931f317c9ffa25a391ea077281e7357bacba5bb0",
+    "install/internal/releasearchive/archive_test.go": "7f92b28a2f40fd032d1ee155f607d76e94d6d69ba6307c76bf95cfae04e6c0e0",
+    "install/pack/main.go": "9753e2a03ca57df85c886da06021298db324d2e1302c9835654ef4f442411e3f",
+    "install/recovery/authority/approval_test.go": "9bea9d19692a2818f111ba3e43266a9a94588fbfb056cb63c9bdb4523a551ad9",
+    "install/recovery/authority/candidate.go": "a47b6a378d1bf0305e3ac404d32f4380794e15cdfc577b1361839aa55f994d4a",
+    "install/recovery/authority/keys.go": "c41a2478b6299b4aad4c7d69831e56819af2fe0fc5495b50299aac0d46970ab3",
+    "install/recovery/authority/main.go": "ff0b29609cc4bd5db21bf2dd74902c2a745309cf61d12b68c27db7cdc7bb6c72",
+    "install/recovery/go.mod": "617dc6f5ae40cf1acf8e1baacd64e6bfc3cbe1b0a0dce1a0ab9843c9a691d276",
+    "install/recovery/go.sum": "8ad79e3e175c994911116b9ab2ce0902b4d0e67c4ccb51be5db4302e1eb09ae9",
+    "install/recovery/internal/local/local.go": "e19f95c271dd2f94dd5739d4998017b51e7a447d0db9f01b3f15c9a26bea9aeb",
     "install/approval_test.go": "e1d40eb93585ff4c87e11d364b181fb9e6678d45a9ca9c0a1bef9af33990d6d1",
     "install/check-approval.sh": "dc1189b5fe6cf16d38dc5b6869029b9912567edfbb4f8aeb0cea64444d0458de",
     "install/check-publication.sh": "c62761aa675510b82ccf00e7c4b4f1670e007e84cb4f506fbb92f65b638fb5d5",
@@ -111,7 +123,30 @@ def project(node, work):
     expected = HERE / rows.name
     if rows.read_bytes() != expected.read_bytes():
         raise SystemExit("Numbered installer decisions changed")
+    # Use an overlay so the package's own checks and the Lean projection
+    # exercise the same unmodified Go sources.
+    authority = node / "install/recovery/authority"
+    target = authority / "offline_observations_test.go"
+    if target.exists():
+        raise SystemExit("Unexpected release observations in the node")
+    overlay = work / "offline.json"
+    output = work / "offline-rows.txt"
+    overlay.write_text(json.dumps({"Replace": {str(target): str(HERE / "offline_test.go")}}))
+    tests = ("TestReleaseObservations", "TestGuardrails", "TestIndependentApproval")
+    result = subprocess.run([
+        "go", "test", "-mod=readonly", "-count=1", "-v", "-overlay", str(overlay),
+        "-run", "^(" + "|".join(tests) + ")$", ".",
+    ], cwd=authority, env=dict(os.environ, OFFLINE_OBSERVATIONS=str(output)),
+        stdout=subprocess.PIPE, text=True, check=False)
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    for name in tests:
+        if result.stdout.count(f"--- PASS: {name} (") != 1:
+            raise SystemExit(f"Expected one successful {name}")
+    if len(output.read_text().splitlines()) != 17:
+        raise SystemExit("Incomplete offline approval observations")
     for package, tests in (
+        ("./install/internal/releasearchive", ("TestArchiveContents", "TestRejectInvalidStage")),
         ("./install/verify", ("TestOfflineApproval",)),
         ("./install", ("TestOfflinePublication", "TestPublicationReceipts")),
     ):
