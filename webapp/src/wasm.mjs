@@ -471,16 +471,25 @@ export class Ghost {
     return this.call("ghost_choose_tree_state", input)[0] === 1;
   }
 
-  // kind: "partial" or "claim". `leaves`: the tree under `root`. `salt`: the
-  // coin's salt from restore; a coin without one (null) is refused. With
-  // `decoy`, the same work for a throwaway salted coin of a throwaway key
-  // (lib.rs, ghost_prove).
+  // The tree under `root` is supplied as `leaves` or as a locally recovered
+  // `path` of 32 sibling hashes, leaf first. A missing salt is refused.
+  // A decoy does the same work for a throwaway coin (lib.rs, ghost_prove).
   prove(a) {
+    const hasPath = a.path !== undefined;
+    if (hasPath) {
+      if (a.leaves !== undefined) throw new Error("supply either leaves or a coin path");
+      if (!(a.path instanceof Uint8Array) || a.path.length !== 32 * 32) throw new Error("a coin path must be 32 sibling hashes");
+      // DataView would silently reduce these values modulo 2^32 and 2^64.
+      if (!Number.isInteger(a.position) || a.position < 0 || a.position > 0xffffffff) throw new Error("invalid coin position");
+      if ((typeof a.number !== "bigint" && !Number.isSafeInteger(a.number)) || a.number < 0 || a.number > 0xffffffffffffffffn) {
+        throw new Error("invalid commitment number");
+      }
+    }
     const salt = a.decoy ? new Uint8Array(SALT_BYTES) : (a.salt ?? null);
     const input = new Input()
       .u64(a.chainId)
       .bytes(a.domain, 32)
-      .u8((a.kind === "claim" ? 1 : 0) + (a.decoy ? 2 : 0))
+      .u8((a.kind === "claim" ? 1 : 0) + (a.decoy ? 2 : 0) + (hasPath ? 4 : 0))
       .bytes(a.root, 32)
       .bytes(a.recipient, 20)
       .bytes(word(a.out))
@@ -488,11 +497,10 @@ export class Ghost {
       .u64(a.number)
       .bytes(word(a.amount))
       .u32(a.position)
-      .bytes(saltRecord(salt))
-      .records(a.leaves, 32)
-      .bytes(a.seed, 32)
-      .bytes(a.zk, 32)
-      .text(a.key);
+      .bytes(saltRecord(salt));
+    if (hasPath) input.bytes(a.path, 32 * 32);
+    else input.records(a.leaves, 32);
+    input.bytes(a.seed, 32).bytes(a.zk, 32).text(a.key);
     if (a.kind === "claim") input.text(a.newKey);
     const out = new Output(this.call("ghost_prove", input.build()));
     return {
@@ -734,6 +742,12 @@ export class Ghost {
     return { pristine: bytes.length === 1 && bytes[0] === 1 };
   }
 
+  coinAncestor({ height, blockHash, headers }) {
+    const input = new Input().u64(height).bytes(blockHash, 32);
+    const out = new Output(this.call("ghost_coin_ancestor", byteStrings(input, headers)));
+    return { height: out.u64(), hash: out.take(32), pristine: out.take(1)[0] === 1 };
+  }
+
   guardRecipient({ policy, recipient, anchor, proof }) {
     const input = new Input().bytes(policy.address, 20).bytes(recipient, 20);
     if (anchor) {
@@ -757,6 +771,66 @@ export class Ghost {
     return this.call("ghost_receipts_root", byteStrings(new Input(), receipts).build());
   }
 
+  // Only public data leaves this step. Each frame's digest stays in
+  // the worker until a chain reset. No note key is needed here.
+  coinFrames({ blocks }) {
+    const input = new Input().u32(blocks.length);
+    for (const { header, receipts } of blocks) byteStrings(input.u32(header.length).bytes(header), receipts);
+    const out = new Output(this.call("ghost_coin_frames", input));
+    if (out.u32() !== blocks.length) throw new Error("missing coin history frames");
+    const frames = blocks.map(() => out.take(out.u32()));
+    if (out.at !== out.bytes.length) throw new Error("extra coin history frames");
+    return { frames };
+  }
+
+  beginCoins({ height, blockHash }) {
+    this.call("ghost_begin_coins", new Input().u64(height).bytes(blockHash, 32));
+    return { ok: true };
+  }
+
+  verifyCoins({ frames }) {
+    const out = new Output(this.call("ghost_verify_coins", byteStrings(new Input(), frames)));
+    if (out.u32() !== frames.length) throw new Error("missing coin tree counts");
+    const places = frames.map(() => {
+      const treeIndex = out.u32();
+      // Positions fit in a u32. The count after the last position does not.
+      const count = out.u64();
+      if (count > (1n << 32n)) throw new Error("too many coins in one tree");
+      return { treeIndex, count: Number(count) };
+    });
+    if (out.at !== out.bytes.length) throw new Error("extra coin tree counts");
+    return { places };
+  }
+
+  sealCoins() {
+    this.call("ghost_seal_coins", new Input());
+    return { ok: true };
+  }
+
+  openCoins({ frames, chainId, key }) {
+    const input = new Input().u64(chainId).text(key);
+    const out = new Output(this.call("ghost_open_coins", byteStrings(input, frames)));
+    const found = readFound(out);
+    const paths = [];
+    const count = out.u32();
+    if (count > 1) throw new Error("more than one recovery path");
+    if (count === 1) {
+      paths.push({ treeIndex: out.u32(), position: out.u32(), path: out.take(32 * 32) });
+    }
+    if (out.at !== out.bytes.length) throw new Error("extra coin recovery data");
+    return { found, paths };
+  }
+
+  finishCoins() {
+    this.call("ghost_finish_coins", new Input());
+    return { ok: true };
+  }
+
+  discardCoins() {
+    this.call("ghost_discard_coins", new Input());
+    return { ok: true };
+  }
+
   // Checks each of `blocks` ([{ header, receipts }]: a header's RLP and its
   // block's receipts, each its consensus encoding) against the header's
   // receiptsRoot and keeps its coin tree records; stops at the first one
@@ -767,30 +841,37 @@ export class Ghost {
     this.call("ghost_receipts_add", input.build());
   }
 
+  checkCoinSpends(hashes) {
+    if (hashes.some((hash) => hash.length !== 32)) throw new Error("a block hash is 32 bytes");
+    this.call("ghost_check_coin_spends", new Input().records(concat(hashes), 32));
+  }
+
   // Checks a scan's tree and markers against the receipts receiptsAdd kept:
   // `hashes`, the blocks from the chain's start to the tip (32 bytes each);
   // `fromGenesis`, whether that start is genesis; `start`, its leaf count;
   // `records` and `salts`, the leaves with their notes from that position on
   // and the salt (or null) beside each; `markerBlocks`, how many of the
   // blocks reach the block the markers were read at; `markers`, those
-  // markers (32 bytes each).
-  receiptsCheck({ hashes, fromGenesis, start, records, salts, markerBlocks, markers }) {
-    for (const n of [start, markerBlocks]) {
+  // markers (32 bytes each). When a tree index is supplied the hashes
+  // and markers cover the contiguous span of that tree.
+  receiptsCheck({ hashes, fromGenesis, start, records, salts, markerBlocks, markers, treeIndex = 0 }) {
+    for (const n of [start, markerBlocks, treeIndex]) {
       if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) throw new Error("expected a 32-bit unsigned integer");
     }
     for (const hash of hashes) {
       if (hash.length !== 32) throw new Error("a block hash is 32 bytes");
     }
     const saltRecords = packSalts(records, salts);
-    const input = new Input()
-      .records(concat(hashes), 32)
+    const input = new Input();
+    if (treeIndex > 0) input.u32(treeIndex);
+    input.records(concat(hashes), 32)
       .u8(fromGenesis ? 1 : 0)
       .u32(start)
       .records(records, LEAF_RECORD_BYTES)
       .records(saltRecords, SALT_RECORD_BYTES)
       .u32(markerBlocks)
       .records(markers, 32);
-    this.call("ghost_receipts_check", input);
+    this.call(treeIndex > 0 ? "ghost_receipts_check_tree" : "ghost_receipts_check", input);
   }
 
   // The chain seen from header `hash`: the best tip, whether `hash` is held,

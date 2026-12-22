@@ -12,7 +12,7 @@ import test from "node:test";
 
 import { toHex } from "../src/bytes.mjs";
 import { SETTLE_DEPTH } from "../src/chain.mjs";
-import { LEAF_WINDOW, WaitError, leafBlock, planReveal, settleWait } from "../src/flow.mjs";
+import { LEAF_WINDOW, LEAVES_PER_TREE, WaitError, leafBlock, planReveal, settleWait } from "../src/flow.mjs";
 
 const rootOf = (count) => new Uint8Array(32).fill(count);
 
@@ -99,6 +99,37 @@ test("a coin nobody committed after is revealed once its own block is 2 deep", a
   await planReveal(prover, scanAt(52, quiet), COIN);
   assert.equal(prover.asked[0].height, 50);
   assert.equal(toHex(prover.asked[0].root), toHex(prover.asked[0].leafRoot));
+});
+
+test("a streamed opening uses the last position and full count across a tree rollover", async () => {
+  const path = new Uint8Array(32 * 32).fill(7);
+  const finalRoot = rootOf(9);
+  const scan = {
+    chain: { tip: { number: 56 }, genesis: { hash: rootOf(1) } },
+    trees: [{ treeIndex: 0, root: finalRoot, finalHeight: 51, count: LEAVES_PER_TREE }, { treeIndex: 1, count: 3 }],
+    stream: { birth: { height: 51, root: finalRoot }, path },
+    rootHeaders: [{ number: 1, coinTreeRoot: rootOf(0) }, { number: 54, coinTreeRoot: rootOf(2) }],
+    rootCounts: [0, 2],
+    settledAt: 1,
+    fee: 7n,
+  };
+  const prover = stubProver();
+  const full = await planReveal(prover, scan, { treeIndex: 0, position: 0xffff_ffff });
+  assert.equal(full.root, finalRoot);
+  assert.equal(full.height, 51);
+  assert.equal(full.covers, 2 ** 32);
+  assert.equal(full.path, path);
+  assert.ok(!("leaves" in full));
+  assert.equal(prover.asked.length, 1);
+
+  scan.stream = { birth: { height: 52, root: rootOf(1) }, path: path.slice() };
+  const settled = await planReveal(prover, scan, { treeIndex: 1, position: 0 });
+  assert.equal(settled.root, scan.rootHeaders[1].coinTreeRoot);
+  assert.equal(settled.height, 54);
+  assert.equal(settled.covers, 2);
+  assert.equal(settled.path, scan.stream.path);
+  assert.ok(!("leaves" in settled));
+  assert.equal(prover.asked.at(-1).leafHeight, 52);
 });
 
 test("a coin whose block is not yet 2 deep waits with one plain line naming the block it goes on at", async () => {

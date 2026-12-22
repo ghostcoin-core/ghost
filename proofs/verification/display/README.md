@@ -60,7 +60,7 @@ wrong roots, unconfirmed state, missing replies, short windows and height
 2^48. The driver checks identity, pin retention on pending outcomes and
 the expected errors. [DisplayCases](DisplayCases.lean) computes the
 display result and fallback read bound on the regenerated observations.
-Eight intentionally false claims must fail. Run the opening check as in
+The kernel must reject the false claims in the tests. Run the opening check as in
 [the guide](../openings.md).
 
 The driver controls the tip, headers, replies, time, proof worker and
@@ -82,7 +82,7 @@ surrounding pages were obtained. This assumes authenticated receipt
 decoding. The theorem does not establish that a header is canonical or
 that the browser implements the model.
 
-The browser retains references to existing public receipt logs for up
+On networks using coin pages, the browser retains references to logs for up
 to 256 pages in the current session. It reuses a page only for the same
 endpoint, a checked continuation of the previous tip, the same tree and
 page number, and an unchanged page root. The first read and changed
@@ -90,3 +90,56 @@ pages still use the ordinary page interface. The browser tests exercise
 these conditions and recheck receipts, markers and tree roots before
 using a key. No decrypted notes or key-specific query results are stored
 in this index.
+
+## Recovering earlier coins
+
+On the public network the browser reads receipts instead of downloading
+the same notes and salts a second time in tree pages. The wallet can
+omit the prefix only at a checked ancestor with all three initial roots.
+The boundary block itself is checked. A funded first block still needs
+genesis. The batch size limits one request. The total work and memory
+can still grow with the history after that boundary.
+
+[CoinHistory](CoinHistory.lean) shows that two successful backwards
+walks from the same start to the same height reach the identical header,
+even across different batch boundaries. This models the parent and
+height checks in `HeaderChain::coin_ancestor`. It allows arbitrary
+nonempty batches of up to 256 links. The browser can stop earlier.
+
+For the forward path, `receiptHistory` proves that a successful scan
+ending at the selected tip yields its full ordered coin event history,
+including the note, salt and optional spend marker. It also checks the
+marker root at every retained height. This models the complete chain in
+`coin_history::Scan::verify` and `ghost_check_coin_spends`. Receipt authentication and tree comparisons
+are separate checks in the worker. The theorem assumes a valid selected
+chain, binding header and receipt identifiers, accurate decoding and
+append-only history with no prior events at an all-initial boundary.
+It gives no extra work or finality to the checkpoint and does not prove
+those assumptions or the browser implementation.
+
+[An executable example](CoinSamples.lean) satisfies the chain premises
+with an append and a spend. The tests require the kernel to reject
+skipped links, a changed ancestor, empty batches, noninitial roots,
+missing events, an intermediate marker mismatch and an omitted salt.
+
+[CoinStream](CoinStream.lean) checks the cursor used by the public
+worker. Starting from an in-range cursor, a successful scan assigns
+consecutive, distinct global positions. Completing a tree advances the
+count to 2^32. Quiet blocks leave this value unchanged. A later nonempty
+block starts the next tree, and the reserved 40-bit sentinel is never
+appended. The regressions check both sides of these boundaries.
+
+Given binding batch identifiers for the frames actually encountered,
+`sealedCoinHistory` shows that a completed replay after any pause has
+the same batch boundaries, headers and ordered history as the verified
+input. The verifier and opener consume the same public data. This assumes
+faithful frame encoding and decoding and the premises of `receiptHistory`.
+It does not prove collision resistance, storage capacity, note opening,
+privacy or the correctness of a compiled program.
+
+For matches in verified append order, `latestCoinPath` proves that one
+slot suffices across arbitrary batches. The result is the same as first
+selecting the last unspent match from the entire sequence and then
+requiring its tree state to be eligible. If the newest match is still
+waiting, an older eligible match cannot take its place. The worker
+checks the resulting Merkle path separately before proving.

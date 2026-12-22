@@ -123,6 +123,10 @@ const OPS = {
     return ghost.pristineCoins(args);
   },
 
+  coinAncestor(ghost, args) {
+    return ghost.coinAncestor(args);
+  },
+
   coinState(ghost, args) {
     return ghost.coinState(args);
   },
@@ -139,9 +143,42 @@ const OPS = {
     return { root: ghost.receiptsRoot(receipts) };
   },
 
+  coinFrames(ghost, args) {
+    return ghost.coinFrames(args);
+  },
+
+  beginCoins(ghost, args) {
+    return ghost.beginCoins(args);
+  },
+
+  verifyCoins(ghost, args) {
+    return ghost.verifyCoins(args);
+  },
+
+  sealCoins(ghost, args) {
+    return ghost.sealCoins(args);
+  },
+
+  openCoins(ghost, args) {
+    return ghost.openCoins(args);
+  },
+
+  finishCoins(ghost, args) {
+    return ghost.finishCoins(args);
+  },
+
+  discardCoins(ghost, args) {
+    return ghost.discardCoins(args);
+  },
+
   receiptsAdd(ghost, { blocks }, progress) {
     progress("checking the block receipts");
     ghost.receiptsAdd(blocks);
+    return { ok: true };
+  },
+
+  checkCoinSpends(ghost, { hashes }) {
+    ghost.checkCoinSpends(hashes);
     return { ok: true };
   },
 

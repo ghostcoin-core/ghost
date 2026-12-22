@@ -65,16 +65,18 @@
 //!
 //! # Secrets
 //!
-//! Nothing here is stored: a key or a wallet seed exists in memory only
+//! A key or a wallet seed is used only
 //! during the call that received its words or digits, and the result buffer is overwritten with zeros
 //! before it is replaced and when [`ghost_clear`] is called. Random bytes
 //! come from the caller (`crypto.getRandomValues` in the worker), as a seed
 //! for the generator the proofs crate already uses; its state is not wiped.
 //!
-//! The header chain, and the coin tree records of the blocks whose receipts
-//! were checked, are the only state kept between calls. They hold public
-//! data only, never a key or a seed, and live as long as the module (the
-//! records until the chain is started again).
+//! The header chain, checked ancestors and receipt records or digests are
+//! public data. A chain reset clears them. During streamed recovery the
+//! worker also tracks the positions and paths of matching unspent notes
+//! across batches. These can reveal which coins belong together. They
+//! stay local and the worker drops the scan on finish, discard or reset.
+//! Dropping a scan does not guarantee erasure of allocator memory.
 //!
 //! Only the page's worker calls the exports that access `static mut`.
 //! Other pool threads work on proofs or on read-only header bytes and
@@ -83,6 +85,8 @@
 
 #![allow(static_mut_refs)]
 
+mod coin_history;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ghost_client::account::{AccountTx, WalletSeed, verify_envelope};
@@ -90,7 +94,7 @@ use ghost_client::header_chain::{
     Added, ChainError, ChainParams as ChainConstants, HeaderChain, ParsedHeader, PinnedStart, U256,
 };
 use ghost_client::receipts::{check_leaves_iter, check_markers_iter};
-use ghost_client::restore::{CoinPrefixes, scan_coin_notes};
+use ghost_client::restore::{CoinAncestor, CoinPrefixes, scan_coin_notes};
 use ghost_client::seal::receipt_header;
 use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, TREE_DEPTH};
 use ghost_client::{
@@ -101,7 +105,7 @@ use ghost_client::{
     restore_coins_at, reveal_params, salted_commit_data,
 };
 use ghost_client::note_tag::{LOOKUP_TAG_BYTES, bucket_bits, lookup_tag};
-use ghost_proofs::{Tree, empty_leaf, keccak256, tree_node, verify_coin_reveal_v2, verify_coin_reveal_v2_framed};
+use ghost_proofs::{Tree, empty_leaf, keccak256, merkle_root, tree_node, verify_coin_reveal_v2, verify_coin_reveal_v2_framed};
 use rand::SeedableRng;
 use rand::rngs::StdRng;
 
@@ -155,15 +159,19 @@ static mut OUT: Vec<u8> = Vec::new();
 static mut ERROR: String = String::new();
 /// The page's header chain, from [`ghost_chain_start`] on.
 static mut CHAIN: Option<HeaderChain> = None;
+/// Only the last verified parent, used to check a further backwards
+/// batch against the same start. Cleared on every new chain.
+static mut COIN_ANCESTOR: Option<CoinAncestor> = None;
 /// The blocks whose receipts matched their header's `receiptsRoot`, by block
 /// hash, from [`ghost_receipts_add`]; emptied when the chain is started.
 static mut RECEIPTS: BTreeMap<[u8; 32], ReceiptBlock> = BTreeMap::new();
 
-/// A block whose receipts were checked: its number, its parent's hash and
-/// the coin tree records its receipts hold.
+/// A block whose receipts were checked: its number, its parent's hash,
+/// its marker root and the coin tree records its receipts hold.
 struct ReceiptBlock {
     number: u64,
     parent: [u8; 32],
+    marker_root: [u8; 32],
     checked: CheckedBlock,
 }
 
@@ -833,13 +841,21 @@ pub extern "C" fn ghost_choose_tree_state(ptr: *const u8, len: usize) -> u32 {
     })
 }
 
+/// A recovered path is borrowed from the private input buffer only for
+/// this operation. Even the last position of a full tree fits in a u32.
+enum ProofTree<'a> {
+    Leaves(Vec<[u8; 32]>),
+    Path(&'a [[u8; 32]; TREE_DEPTH]),
+}
+
 /// Builds, proves and checks a partial reveal or a claim to a new key.
 ///
 /// Input: chain identifier (8), domain (32), kind (1: 0 partial, 1 claim,
-/// 2 decoy partial, 3 decoy claim), root (32), recipient (20), amount out
+/// 2 decoy partial, 3 decoy claim, add 4 for a path), root (32), recipient (20), amount out
 /// (32), fee (32), the coin's number (8), amount word (32), position (4) and
 /// salt (1 + 16: 1 and the salt), the leaves of the tree under the root
-/// (count, 32 each), seed (32), zero-knowledge randomness (32), the key text,
+/// (count, 32 each) or exactly 32 siblings (32 each, leaf first),
+/// seed (32), zero-knowledge randomness (32), the key text,
 /// then for a claim the new key's text.
 ///
 /// The coin is proved as salted and its remainder is salted under a fresh
@@ -865,8 +881,8 @@ pub extern "C" fn ghost_prove(ptr: *const u8, len: usize) -> u32 {
     run(ptr, len, |input| {
         let chain_id = input.u64()?;
         let params = params(chain_id, input.array()?);
-        let (claim, decoy) = match input.u8()? {
-            kind @ 0..=3 => (kind & 1 == 1, kind & 2 == 2),
+        let (claim, decoy, has_path) = match input.u8()? {
+            kind @ 0..=7 => (kind & 1 == 1, kind & 2 == 2, kind & 4 == 4),
             _ => return Err(String::from("unknown reveal kind")),
         };
         let root = input.array()?;
@@ -877,11 +893,17 @@ pub extern "C" fn ghost_prove(ptr: *const u8, len: usize) -> u32 {
         let value = amount(input.array()?)?;
         let position = input.u32()?;
         let salt = salt_of(&input.array()?)?;
-        let mut leaves = input.records::<32>()?;
+        let mut tree = if has_path {
+            let siblings = input.take(TREE_DEPTH * 32)?.as_chunks::<32>().0;
+            ProofTree::Path(siblings.try_into().expect("one sibling for each level"))
+        } else {
+            ProofTree::Leaves(input.records::<32>()?)
+        };
         let mut rng = rng(input.array()?);
         let zk: [u8; 32] = input.array()?;
         let key_text = input.text()?;
         let new_key_text = if claim { Some(input.text()?) } else { None };
+        input.end()?;
         let salt = salt.ok_or_else(|| String::from(NO_SALT))?;
 
         let z = zeros();
@@ -892,7 +914,7 @@ pub extern "C" fn ghost_prove(ptr: *const u8, len: usize) -> u32 {
         let mut refused = None;
         let mut built = None;
         if !decoy {
-            match real_coin(key_text, new_key_text, number, value, position, salt, &leaves, &terms, &z) {
+            match real_coin(key_text, new_key_text, number, value, position, salt, &tree, &terms, &z) {
                 Ok((key, new_key, coin)) => match prove_coin(&params, &key, &coin, new_key.as_ref(), &terms, out, &mut rng, zk) {
                     Ok(made) => built = Some(made),
                     Err(e) => refused = Some(e),
@@ -915,7 +937,7 @@ pub extern "C" fn ghost_prove(ptr: *const u8, len: usize) -> u32 {
                 let made = Amount::new(value).and_then(|value| Ok((value, Amount::new(out)?))).map_err(|e| e.to_string()).and_then(
                     |(value, out)| {
                         let (key, new_key, coin) =
-                            decoy_coin(claim, number, value, position, &mut leaves, &mut terms, &mut rng, &z)?;
+                            decoy_coin(claim, number, value, position, &mut tree, &mut terms, &mut rng, &z)?;
                         prove_coin(&params, &key, &coin, new_key.as_ref(), &terms, out, &mut rng, zk)
                     },
                 );
@@ -953,21 +975,31 @@ fn real_coin(
     value: Amount,
     position: u32,
     salt: Salt,
-    leaves: &[[u8; 32]],
+    tree: &ProofTree<'_>,
     terms: &RevealTerms,
     z: &[[u8; 32]],
 ) -> Result<(PhantomKey, Option<PhantomKey>, OwnedCoin), String> {
     let key = key(key_text)?;
     let new_key = new_key_text.map(key_for_claim).transpose()?;
-    let index = position as usize;
-    if index >= leaves.len() {
-        return Err(String::from("the coin is not in the tree under the chosen root"));
-    }
     let commit = key.coin_commit_with_salt(number, value, Rule::EMPTY, salt).map_err(|e| e.to_string())?;
-    if &leaves[index] != commit.commitment.as_bytes() || tree_root(leaves, z) != terms.root {
-        return Err(String::from("the coin is not in the tree under the chosen root"));
-    }
-    let coin = OwnedCoin { number, amount: value, rule: Rule::EMPTY, salt, position, path: witness(leaves, index, z) };
+    let leaf = commit.commitment.as_bytes();
+    let missing = || String::from("the coin is not in the tree under the chosen root");
+    let path = match tree {
+        ProofTree::Leaves(leaves) => {
+            let index = position as usize;
+            if leaves.get(index) != Some(leaf) || tree_root(leaves, z) != terms.root {
+                return Err(missing());
+            }
+            witness(leaves, index, z)
+        }
+        ProofTree::Path(path) => {
+            if merkle_root(Tree::Coin, leaf, position, path) != terms.root {
+                return Err(missing());
+            }
+            **path
+        }
+    };
+    let coin = OwnedCoin { number, amount: value, rule: Rule::EMPTY, salt, position, path };
     Ok((key, new_key, coin))
 }
 
@@ -980,23 +1012,31 @@ fn decoy_coin(
     number: u64,
     value: Amount,
     position: u32,
-    leaves: &mut Vec<[u8; 32]>,
+    tree: &mut ProofTree<'_>,
     terms: &mut RevealTerms,
     rng: &mut StdRng,
     z: &[[u8; 32]],
 ) -> Result<(PhantomKey, Option<PhantomKey>, OwnedCoin), String> {
-    if leaves.is_empty() {
-        leaves.push(z[0]);
-    }
     let key = PhantomKey::generate_default(rng);
     let new_key = claim.then(|| PhantomKey::generate_default(rng));
-    let index = (position as usize).min(leaves.len() - 1);
     let commit = key.salted_coin_commit(number, value, Rule::EMPTY, rng).map_err(|e| e.to_string())?;
-    leaves[index] = *commit.commitment.as_bytes();
-    terms.root = tree_root(leaves, z);
-    let position = index as u32;
-    let salt = commit.salt;
-    let coin = OwnedCoin { number, amount: value, rule: Rule::EMPTY, salt, position, path: witness(leaves, index, z) };
+    let leaf = commit.commitment.as_bytes();
+    let (position, path) = match tree {
+        ProofTree::Leaves(leaves) => {
+            if leaves.is_empty() {
+                leaves.push(z[0]);
+            }
+            let index = (position as usize).min(leaves.len() - 1);
+            leaves[index] = *leaf;
+            terms.root = tree_root(leaves, z);
+            (index as u32, witness(leaves, index, z))
+        }
+        ProofTree::Path(path) => {
+            terms.root = merkle_root(Tree::Coin, leaf, position, path);
+            (position, **path)
+        }
+    };
+    let coin = OwnedCoin { number, amount: value, rule: Rule::EMPTY, salt: commit.salt, position, path };
     Ok((key, new_key, coin))
 }
 
@@ -1345,6 +1385,8 @@ pub extern "C" fn ghost_chain_start(ptr: *const u8, len: usize) -> u32 {
         // starts with no checked receipts.
         unsafe {
             CHAIN = Some(chain);
+            COIN_ANCESTOR = None;
+            coin_history::clear();
             RECEIPTS.clear();
         }
         Ok(hash)
@@ -1557,6 +1599,30 @@ pub extern "C" fn ghost_pristine_coins(ptr: *const u8, len: usize) -> u32 {
     })
 }
 
+/// A backwards path from the selected start or a checked parent.
+/// Input is its height, hash and a bounded list of descending headers.
+/// Output is the final ancestor's height and hash, then whether its
+/// three coin roots are all initial.
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_coin_ancestor(ptr: *const u8, len: usize) -> u32 {
+    run(ptr, len, |input| {
+        let height = input.u64()?;
+        let hash = input.array()?;
+        let headers = byte_strings_up_to(input, CoinAncestor::MAX_HEADERS)?;
+        input.end()?;
+        // SAFETY: only the main worker touches this cursor. No reference
+        // survives the check or is held when replacing the cursor.
+        let previous = unsafe { COIN_ANCESTOR.as_ref() };
+        let checked = chain()?.coin_ancestor(height, hash, previous, &headers).map_err(|e| e.to_string())?;
+        let mut out = checked.height().to_be_bytes().to_vec();
+        out.extend_from_slice(&checked.hash());
+        out.push(u8::from(checked.pristine()));
+        // SAFETY: the exclusive caller has finished reading the old one.
+        unsafe { COIN_ANCESTOR = Some(checked) };
+        Ok(out)
+    })
+}
+
 /// Authenticate the public coin frontier against the indicated selected
 /// header. Input is height (8), block hash (32) and coin account and slot
 /// paths. Output is the checked tree index and count (8 each).
@@ -1637,9 +1703,68 @@ pub extern "C" fn ghost_receipts_add(ptr: *const u8, len: usize) -> u32 {
             let (fields, root) = receipt_header(header).map_err(|e| format!("a block header does not decode: {e:?}"))?;
             let checked = check_block_receipts(&receipts, &root)
                 .map_err(|e| format!("the receipts of block {}: {e}", fields.number))?;
-            let block = ReceiptBlock { number: fields.number, parent: fields.parent_hash, checked };
+            let roots = ghost_client::HeaderRoots::from_header(header)
+                .map_err(|e| format!("a block header does not decode: {e:?}"))?;
+            let block = ReceiptBlock {
+                number: fields.number,
+                parent: fields.parent_hash,
+                marker_root: roots.coin_marker_root,
+                checked,
+            };
             // SAFETY: one thread; see the module documentation.
             unsafe { RECEIPTS.insert(fields.hash, block) };
+        }
+        Ok(Vec::new())
+    })
+}
+
+/// Check a complete spend history before opening any note. Input is
+/// a counted list of hashes from the proved empty boundary through the
+/// selected tip. Each header and receipt set comes from the same checked
+/// block, including through the checkpoint and across tree rollovers.
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_check_coin_spends(ptr: *const u8, len: usize) -> u32 {
+    run(ptr, len, |input| {
+        let hashes = input.record_slice::<32>()?;
+        let chain = chain()?;
+        let start = chain.start_hash();
+        let first = hashes.first().ok_or("missing coin history")?;
+        if hashes.last() != Some(&chain.best_hash()) || !hashes.contains(&start) {
+            return Err(String::from("the coin history is not on the selected chain"));
+        }
+        // SAFETY: the exclusive worker does not change the public receipts
+        // or the ancestor cursor during the check.
+        let (receipts, ancestor) = unsafe { (&RECEIPTS, COIN_ANCESTOR.as_ref()) };
+        let at = receipts.get(first).ok_or("missing initial coin receipts")?.number;
+        let empty = if *first == start {
+            chain.pristine_coins(at, start).map_err(|e| e.to_string())?
+        } else {
+            ancestor.is_some_and(|a| a.height() == at && a.hash() == *first && a.pristine())
+        };
+        if !empty {
+            return Err(String::from("the coin history lacks a checked empty start"));
+        }
+        let mut markers = ghost_client::CoinMarkerSet::new();
+        let mut last: Option<(u64, [u8; 32])> = None;
+        for hash in hashes {
+            let block = receipts.get(hash).ok_or("missing coin receipts")?;
+            if let Some((height, parent)) = last {
+                if height.checked_add(1) != Some(block.number) || parent != block.parent {
+                    return Err(String::from("the coin receipts do not form a continuous chain"));
+                }
+            }
+            last = Some((block.number, *hash));
+            for record in block.checked.records() {
+                if let Some(marker) = record.marker() {
+                    let leaf = record.appended();
+                    let index = ghost_client::global_position(u64::from(leaf.tree_index), leaf.position)
+                        .ok_or("the spent marker names an invalid coin position")?;
+                    markers.insert(*marker.as_bytes(), Some(index)).map_err(|e| e.to_string())?;
+                }
+            }
+            if markers.root() != block.marker_root {
+                return Err(format!("the spent markers differ from the header of block {}", block.number));
+            }
         }
         Ok(Vec::new())
     })
@@ -1668,7 +1793,20 @@ pub extern "C" fn ghost_receipts_add(ptr: *const u8, len: usize) -> u32 {
 /// Output: nothing.
 #[unsafe(no_mangle)]
 pub extern "C" fn ghost_receipts_check(ptr: *const u8, len: usize) -> u32 {
+    receipts_check(ptr, len, false)
+}
+
+/// As [`ghost_receipts_check`], preceded by a four-byte tree index. After
+/// rollover the caller supplies the contiguous span for each tree. The
+/// complete history is linked and checked by [`ghost_check_coin_spends`].
+#[unsafe(no_mangle)]
+pub extern "C" fn ghost_receipts_check_tree(ptr: *const u8, len: usize) -> u32 {
+    receipts_check(ptr, len, true)
+}
+
+fn receipts_check(ptr: *const u8, len: usize, indexed: bool) -> u32 {
     run(ptr, len, |input| {
+        let tree_index = if indexed { input.u32()? } else { 0 };
         let hashes = input.record_slice::<32>()?;
         let from_genesis = match input.u8()? {
             0 => false,
@@ -1698,7 +1836,7 @@ pub extern "C" fn ghost_receipts_check(ptr: *const u8, len: usize) -> u32 {
             last = Some((block.number, *hash));
             blocks.push(&block.checked);
         }
-        check_leaves_iter(&blocks, 0, start, run.leaves()?).map_err(|e| e.to_string())?;
+        check_leaves_iter(&blocks, tree_index, start, run.leaves()?).map_err(|e| e.to_string())?;
         let up_to = &blocks[..marker_blocks];
         let listed = if from_genesis {
             markers

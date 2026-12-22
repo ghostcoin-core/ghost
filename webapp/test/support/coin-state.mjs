@@ -3,6 +3,31 @@
 import { concat, fromHex, toHex, word } from "../../src/bytes.mjs";
 import { rlpList, rlpString } from "../../src/header.mjs";
 
+// Reconstruct the indexed set independently from the test node's
+// append order and sorted marker order. Its sentinel has no appended
+// coin, written as five 0xff bytes.
+export function markerRoot(ghost, spent) {
+  const hash = (tag, ...parts) =>
+    ghost.keccak256(concat([Uint8Array.of(tag.length), new TextEncoder().encode(tag), ...parts]));
+  const be5 = (n) => word(n).slice(-5);
+  const leaves = [{ marker: word(0), appended: (1n << 40n) - 1n }, ...spent];
+  const order = leaves.map(({ marker }, i) => ({ i, value: toHex(marker) }))
+    .sort((a, b) => a.value < b.value ? -1 : a.value > b.value ? 1 : 0);
+  const next = [];
+  order.forEach(({ i }, j) => { next[i] = order[j + 1]?.i ?? 0; });
+  let nodes = leaves.map(({ marker, appended }, i) => hash("ghost/coin-marker-set-leaf/v1",
+    marker, leaves[next[i]].marker, be5(next[i]), be5(appended)));
+  let empty = hash("ghost/empty-leaf/v1");
+  for (let level = 0; level < 40; level += 1) {
+    const combine = (l, r) => hash("ghost/coin-marker-set-node/v1", Uint8Array.of(level), l, r);
+    const parents = [];
+    for (let i = 0; i < nodes.length; i += 2) parents.push(combine(nodes[i], nodes[i + 1] ?? empty));
+    nodes = parents;
+    empty = combine(empty, empty);
+  }
+  return toHex(nodes[0]);
+}
+
 const empty = new Uint8Array(0);
 const zero = rlpString(empty);
 function compact(path, leaf) {

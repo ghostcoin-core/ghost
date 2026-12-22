@@ -3,11 +3,11 @@
 import assert from "node:assert/strict";
 import { writeFileSync } from "node:fs";
 import {
-  keyStatus, HEAD_MOVED, WINDOW_FEE_REFUSED, HEAD_MOVED_PROOFS, HEAD_MOVED_MS, HEAD_MOVED_SENDS,
+  ChainRefused, keyStatus, HEAD_MOVED, WINDOW_FEE_REFUSED, HEAD_MOVED_PROOFS, HEAD_MOVED_MS, HEAD_MOVED_SENDS,
   STALE_ROOT_DEPTH, CHECKPOINT_WINDOW, isHeadMoved, isWindowFeeRefused, TREE_DEPTH, ZERO_ADDRESS,
 } from "./flow.mjs";
 import { SERVER_ERROR } from "./rpc.mjs";
-import { toHex, fromHex } from "./bytes.mjs";
+import { equalBytes, toHex, fromHex } from "./bytes.mjs";
 import { nextBaseFee, formatGhost } from "./chain.mjs";
 
 // FEE CONSTANT
@@ -57,22 +57,37 @@ async function trial(label, schedule, expected) {
   const sleep = async () => {};
   let tick = 0, scans = 0, made = 0, rechecks = 0;
   const now = () => tick;
-  const syncTip = async () => ({ number: 2048 });
-  const headerAt = async () => assert.fail("unexpected header request");
+  const startHeight = is("oldPin") ? 1024 : is("advanceDuringProof") ? 1026 : 1025;
+  const headerChain = { network: { coinProofs: true }, startHeight };
+  const originalTip = { number: 2048, hash: new Uint8Array(32).fill(1) };
+  const advancedTip = { number: 2049, hash: new Uint8Array(32).fill(2) };
+  const syncTip = async () => {
+    if ((made && (is("spentDuringProof") || is("forkDuringProof") || is("advanceDuringProof") || is("expiryDuringProof"))) ||
+        (sent.length && is("spentDuringRetry"))) return advancedTip;
+    return originalTip;
+  };
+  const headerAt = async (height) => {
+    assert.equal(height, originalTip.number);
+    return is("forkDuringProof") ? { number: height, hash: new Uint8Array(32).fill(3) } : originalTip;
+  };
   const feeForNextBlock = async () => ({ wait: false });
   const feeStillAccepted = async () => {
     rechecks++;
     return !(is("expired") && rechecks === 1) && !(is("lateFee") && rechecks === 2);
   };
   const original = { number: 11n, amount: 100n, position: 23, treeIndex: 1, spent: false };
-  const scanKey = async () => {
+  const scanKey = async (_key, resamples, expected) => {
+    if (expected !== undefined) {
+      assert.equal(expected, headerChain);
+      assert.equal(resamples, 0);
+    }
     const current = { ...original };
     if (scans++ > 0) {
       if (is("otherTree")) current.treeIndex++;
       if (is("otherIndex")) current.position++;
       if (is("otherNumber")) current.number++;
       if (is("otherAmount")) current.amount++;
-      if (is("spent")) current.spent = true;
+      if (is("spent") || is("spentDuringProof") || is("spentDuringRetry")) current.spent = true;
       if (is("change")) {
         current.amount = 65n;
         current.number++;
@@ -80,13 +95,13 @@ async function trial(label, schedule, expected) {
       }
     }
     const age = is("stale") ? 35 : is("atDepth") ? 34 : 2;
-    const hc = { network: { coinProofs: true }, startHeight: is("oldPin") ? 1024 : 1025 };
+    const tip = await syncTip();
     const found = [
       { ...original, treeIndex: 0, position: 400, spent: true },
       { ...current, position: 300, spent: true },
       current,
     ];
-    return { found, chain: { chainId: 91n, settled: 2048 - age, hc }, fee: 4n + BigInt(scans) };
+    return { found, chain: { chainId: 91n, settled: 2048 - age, hc: headerChain, tip }, fee: 4n + BigInt(scans) };
   };
   const planReveal = async (_prover, scan) => ({ fee: scan.fee });
   const prover = {
@@ -128,11 +143,22 @@ async function trial(label, schedule, expected) {
     kind: "partial", recipient: "0x" + "01".repeat(20), out: is("tooMuch") ? 96n : 30n,
     onSent: ({coin}) => seen.push(coin),
   };
-  let result;
+  let result, failure;
   try {
     result = await revealAndSend(args);
   } catch (err) {
+    failure = err;
     if (err.name === "AssertionError" || err.name === "ReferenceError" || err.name === "TypeError") throw err;
+  }
+  if (label.includes("During")) {
+    assert.equal(made, 1);
+    assert.equal(scans, 2);
+    if (is("expiryDuringProof")) {
+      assert.match(failure.message, /recent checkpoint/);
+    } else if (!is("advanceDuringProof")) {
+      assert(failure instanceof ChainRefused);
+      assert.match(failure.message, is("forkDuringProof") ? /replaced/ : /changed or was spent/);
+    }
   }
   assert.deepEqual(sent, expected, label);
   assert.equal(Boolean(result), last === "Y", label);
@@ -142,6 +168,14 @@ async function trial(label, schedule, expected) {
   if (is("tooMuch")) assert.equal(made, 0);
   return "  (." + label + ",[" + sent.join(",") + "])";
 }
+
+// Also cover movement between a complete proof and its submission.
+// These are direct checks of the controller, outside the fee model.
+await trial("spentDuringProof", "Y", []);
+await trial("spentDuringRetry", "MY", [0]);
+await trial("forkDuringProof", "Y", []);
+await trial("advanceDuringProof", "Y", [0]);
+await trial("expiryDuringProof", "Y", []);
 
 const rows = [];
 for (const args of schedules) rows.push(await trial(...args));
