@@ -99,7 +99,7 @@ def main(work):
             f"example : bootstrap fixture ({keys}) (some 1) 200 {number} {digest} first = some 1 := by decide\n")
         bridge["must_reject"](bad, path, why)
     offline = (
-        "import Independent\nimport UpdateCases\nopen Ghost.Updates\n"
+        "import Independent\nimport Site\nimport UpdateCases\nopen Ghost.Updates\n"
         "def ticket : Recovery := ⟨1,42⟩\n"
         "def record : Review := ⟨1,ticket,ticket,ticket,⟨0,0,6⟩,⟨0,0,7⟩,1,1,(⟨0,0,7⟩,1)⟩\n")
     (work / "Offline.lean").write_text(offline + (work / "offline-rows.txt").read_text() +
