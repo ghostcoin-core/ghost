@@ -51,14 +51,14 @@ structure Review where
   confirmed : Version × Nat
   deriving DecidableEq
 
-inductive Statement where
+inductive OfflineStatement where
   | recover (response : Recovery)
   | install (review : Review)
 
 /-- Only explicitly confirmed, reconstructed candidates give installer
     decisions. The receipt is checked for both roles under this pair.
     Confirmation binds the displayed tag and digest. -/
-def permits (e : Evidence) (root file : Nat) : Statement → Bool
+def permits (e : Evidence) (root file : Nat) : OfflineStatement → Bool
   | .recover _ => false
   | .install r => decide (r.root = root ∧ r.receipt.root = root ∧
       r.first = r.receipt ∧ r.second = r.receipt ∧ 0 < r.previous.code ∧
@@ -70,11 +70,11 @@ def permits (e : Evidence) (root file : Nat) : Statement → Bool
 
 /-- A role is credited only with the verified statements it actually
     supplied. The two lists need not arrive in order or agree. -/
-def reviewed (e : Evidence) (left right : List Statement) : Approvals :=
+def reviewed (e : Evidence) (left right : List OfflineStatement) : Approvals :=
   ⟨fun k f => left.any (permits e k f), fun k f => right.any (permits e k f)⟩
 
-def fromReview (e : Evidence) (entries : List Statement) (root : Nat) (p : Release) : Prop :=
-  ∃ r : Review, Statement.install r ∈ entries ∧
+def fromReview (e : Evidence) (entries : List OfflineStatement) (root : Nat) (p : Release) : Prop :=
+  ∃ r : Review, OfflineStatement.install r ∈ entries ∧
     r.root = root ∧ r.receipt.root = root ∧ r.first = r.receipt ∧ r.second = r.receipt ∧
     r.rebuilt = p.installer ∧ r.candidate = p.installer ∧ r.confirmed = (r.tag, e.digest p.installer) ∧
     r.previous.code < p.build ∧ r.tag.code = p.build
@@ -84,7 +84,7 @@ def fromReview (e : Evidence) (entries : List Statement) (root : Nat) (p : Relea
     by both roles, under the saved pair and above both reported floors.
     The signer histories can contain arbitrarily many recovery responses. -/
 theorem independentRebuild {e : Evidence} {s : State} {r : Record}
-    {xs : List Decision} {a : Decision} {left right : List Statement}
+    {xs : List Decision} {a : Decision} {left right : List OfflineStatement}
     (initial : s.approval = some r)
     (run : a ∈ log (hybrid e (reviewed e left right)) s xs) :
     fromReview e left r.root a.program ∧ fromReview e right r.root a.program ∧
@@ -92,7 +92,7 @@ theorem independentRebuild {e : Evidence} {s : State} {r : Record}
   obtain ⟨_,floor,l,h,_⟩ := enrolledTrace initial run
   have parse : e.parse a.program.installer = some a.program :=
     decoded (e := hybrid e (reviewed e left right)) (authenticRun run).1
-  have one (entries : List Statement)
+  have one (entries : List OfflineStatement)
       (ok : entries.any (permits e r.root a.program.installer) = true) :
       fromReview e entries r.root a.program := by
     obtain ⟨item,mem,accept⟩ := List.any_eq_true.mp ok
