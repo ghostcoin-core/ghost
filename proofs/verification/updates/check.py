@@ -10,7 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid Independent Site RecordRows UpdateCases "
+    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid Independent Inventory Site RecordRows UpdateCases "
 ).split()
 REQUIRED = {"Ghost.Updates." + name for name in (
     "floorMirror floorSigned conditions noDowngrade automatic sameAuthority sameApproval legacy "
@@ -20,7 +20,7 @@ REQUIRED = {"Ghost.Updates." + name for name in (
     "located authenticRun anchored afterFirst interruptedFloor initial previous enrolledState "
     "newReceipt highMirror lateReader interruptedExample rotate atExpiry needsBoth legacyBlocked "
     "heldThroughHandoff acrossRefreshes "
-    "versionOrder singleChallenge independentRebuild "
+    "versionOrder singleChallenge independentRebuild publishedInventory publishedByName onlyCurrentDraft "
     "exactBootstrap enrolledTrace withdrawnAfterSave "
     "advanceDespiteLoss signedContents olderBelow authorizedRotation cannotRelabel "
 ).split()}
@@ -136,6 +136,42 @@ def main(work):
     ):
         path = f"Altered{name}.lean"
         (bad / path).write_text(sites + f"example : check {args} := by unfold check; decide\n")
+        bridge["must_reject"](bad, path, why)
+    publication = (HERE / "InventoryCases.lean").read_text()
+    (work / "InventoryCases.lean").write_text(publication)
+    run([*bridge["LEAN"], "InventoryCases.lean"], work, LEAN_PATH=str(work))
+    for name, term, why in (
+        ("MovedAsset", "recordedPublication {files with live := [(installer,15),(approval,13)]}",
+         "two uploads exchanging identities"),
+        ("SameID", "recordedPublication {files with draft := [(installer,13),(approval,13)], live := [(installer,13),(approval,13)]}",
+         "reusing one upload identity"),
+        ("SameName", "recordedPublication {files with expected := [approval,approval], draft := [(approval,13),(approval,15)], live := [(approval,13),(approval,15)], signed := [approval.subject,approval.subject]}",
+         "an ambiguous local filename"),
+        ("WrongLength", "recordedPublication {files with live := [({installer with size := 257},13),(approval,15)]}",
+         "a different uploaded length"),
+        ("ExtraSubject", "recordedPublication {files with signed := installer.subject :: files.signed}",
+         "a repeated signed subject"),
+        ("MissingSubject", "recordedPublication {files with signed := [installer.subject]}",
+         "a missing signed subject"),
+        ("WrongSubject", "recordedPublication {files with signed := [(installer.name,81),(approval.name,71)]}",
+         "exchanging signed file digests"),
+        ("WrongTag", "recordedPublication {files with signedRevision := 42}",
+         "a signed record for a different revision"),
+        ("StillMutable", "recordedPublication {files with immutable := false}",
+         "a mutable release"),
+        ("Twice", "beforePublishing 17 24 (ours :: versions) 3 4 5 [6]",
+         "a duplicated draft identifier"),
+        ("AlreadyLive", "beforePublishing 17 24 [⟨17,24,false⟩] 3 4 5 [6]",
+         "excluding an already published version"),
+        ("AnotherDraft", "beforePublishing 17 24 (versions ++ [⟨22,24,true⟩]) 3 4 5 [6]",
+         "another draft of the selected version on a later page"),
+        ("HigherVersion", "beforePublishing 17 24 (versions ++ [⟨22,25,false⟩]) 3 4 5 [6]",
+         "a higher published version on a later page"),
+        ("NoReviewer", "beforePublishing 17 24 versions 3 4 5 [3,4,5]",
+         "reviews only by the publishing and building accounts"),
+    ):
+        path = f"Refuse{name}.lean"
+        (bad / path).write_text(publication + f"\nexample : {term} = true := by decide\n")
         bridge["must_reject"](bad, path, why)
     print(f"Checked {len(seen)} release and publishing results.")
 

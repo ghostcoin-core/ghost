@@ -110,6 +110,37 @@ must succeed. Twenty negative cases for numbered releases must be rejected,
 including a missing signature from either member of the offline pair
 and a different expected version or digest.
 
+## Published node inventory
+
+[Inventory](Inventory.lean) models the pre-publication version check and
+the final receipt. Only one matching unpublished draft is exempt from
+the comparison with every previously numbered version. Other drafts
+stay in the comparison. At least one approving account must differ from
+the publisher and from both recorded build actors.
+
+The expected and observed file rows are in canonical name order. The
+signed subjects may arrive in any order. The checker compares their
+multiplicity too. The proof establishes the same complete list of
+uploads before and after publication. Looking up a name in the approved
+set and in the signed subjects determines the same digest. Identifying
+the uploaded file by name or by upload ID determines the same file,
+length and ID in both observations.
+
+The [examples](InventoryCases.lean) exercise a reordered statement and
+an older draft. The checker rejects missing or repeated subjects, an
+ambiguous filename, altered digests and lengths, swapped uploads,
+unrelated decisions and changed version history. The projection also
+runs the pinned node's publication script with temporary files and a
+local stand-in for the hosting service, including all 28 filenames.
+
+This assumes complete API responses, correct parsing, fixed release
+identity, matching uploaded content, a verified provider statement
+and trustworthy local inputs. The model uses canonical version codes.
+The pre-publication read and publication are separate operations. A
+failed receipt after publication can report a discrepancy but cannot
+undo the publication. Distinct account identifiers alone do not
+establish separate human control.
+
 ## What still requires trust
 
 The model starts after parsing and assumes a trusted initial checker
