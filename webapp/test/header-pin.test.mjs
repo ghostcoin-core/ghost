@@ -421,6 +421,9 @@ test("from a pinned start, pre-pin spent markers and notes are still authenticat
 
         // Tampering with a pre-pin note served by the node must be caught against
         // the pre-pin block receipts rather than blindly trusted.
+        // Append after the pin so the page containing this old note must
+        // be read from the endpoint again even on a warm session.
+        node.foreignCommits(1);
         const savedNote = node.leaves[1].note.slice();
         node.leaves[1].note[10] ^= 0xff;
         await assert.rejects(

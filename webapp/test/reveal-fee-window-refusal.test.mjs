@@ -32,14 +32,21 @@ function afterSend(requests, i) {
 
 async function summonWith(refuseWindowFee) {
   const node = movingNode({ step: 1, proveBlocks: 2, refuseWindowFee });
-  const { flow, stages } = flowOn(node);
+  const retryChecks = [];
+  const prover = {
+    request(op, args) {
+      if (node.sends.length === 1) retryChecks.push(op);
+      return node.prover.request(op, args);
+    },
+  };
+  const { flow, stages } = flowOn(node, { prover });
   const opened = await flow.summonOpen("synthetic test key");
   assert.equal(opened.status, "unclaimed");
-  return { node, flow, stages, coin: opened.current };
+  return { node, flow, stages, retryChecks, coin: opened.current };
 }
 
 test("a reveal the node refuses because the fee window moved after the quote is quoted again, proved again and goes through", async () => {
-  const { node, flow, stages, coin } = await summonWith(1);
+  const { node, flow, stages, retryChecks, coin } = await summonWith(1);
 
   const reveal = await flow.summonReveal({ amount: "0.25", recipient: RECIPIENT });
 
@@ -59,7 +66,13 @@ test("a reveal the node refuses because the fee window moved after the quote is 
   const between = afterSend(node.requests, 0);
   assert.ok(between.includes("eth_blockNumber"), "the tip is read again after the refusal");
   assert.ok(between.includes("eth_getBlockByNumber"), "the tip's header is read again for the fee");
-  assert.ok(between.includes("ghost_getTreePage"), "the coin tree is scanned again for the new proof");
+  assert.ok(between.includes("ghost_getPageRoots"), "the page roots are read for the new tip");
+  assert.ok(!between.includes("ghost_getTreePage"), "unchanged public pages are reused");
+  for (const check of ["treeCheck", "receiptsCheck", "checkCoinPrefixes"]) {
+    const at = retryChecks.indexOf(check);
+    assert.ok(at >= 0 && at < retryChecks.indexOf("restore"), check);
+  }
+  assert.ok(retryChecks.indexOf("restore") < retryChecks.indexOf("prove"));
   assert.ok(node.proofs[1].rootHeight > node.proofs[0].rootHeight, "the new proof is for a later tip");
   assert.ok(stages.includes("the fee window changed; proving again with its fee"));
 
