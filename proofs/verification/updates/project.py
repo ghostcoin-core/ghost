@@ -16,7 +16,11 @@ PUBLISHERS = {
     ".github/workflows/deploy-webapp.yml": "2f4397aa27916c61fa073e31f2f08a2401babaeb9042d5b4d0f2e2df9b9177e6",
 }
 PINS = {
-    ".github/workflows/release.yml": "257f09d2e07c0e58ecde1e7ddd14fed1bc98b6ffeaf67cceb367db8f1451d927",
+    ".github/workflows/publish.yml": "97ee8788d25a8d5bc89ddac6112b5b8f429e5698306e6022036673efe44b1922",
+    "install/publish-checked.sh": "9a3bc0680c5460e8a7b5077437d84864d6c62abdb84ebc1a8295bbad052adffa",
+    "install/publish_test.go": "2112546ccb341e0823af6e3f9ae5951d641d1be0181da7997c546f1dd6addb5c",
+    "install/testdata/publish.sh": "e0e16c819be74bc15c136e587fe8db40a9c20f6f20d9c3397fadcc9b8b606bb2",
+    ".github/workflows/release.yml": "a7d2b5c9ed2d4920e32444ffd7b9a27dbef18d2be346fe4ecdf971bc53e89fe4",
     "install/internal/releasearchive/archive.go": "69a178661bf1bab65e74aa9f931f317c9ffa25a391ea077281e7357bacba5bb0",
     "install/internal/releasearchive/archive_test.go": "7f92b28a2f40fd032d1ee155f607d76e94d6d69ba6307c76bf95cfae04e6c0e0",
     "install/pack/main.go": "9753e2a03ca57df85c886da06021298db324d2e1302c9835654ef4f442411e3f",
@@ -27,9 +31,9 @@ PINS = {
     "install/recovery/go.mod": "617dc6f5ae40cf1acf8e1baacd64e6bfc3cbe1b0a0dce1a0ab9843c9a691d276",
     "install/recovery/go.sum": "8ad79e3e175c994911116b9ab2ce0902b4d0e67c4ccb51be5db4302e1eb09ae9",
     "install/recovery/internal/local/local.go": "e19f95c271dd2f94dd5739d4998017b51e7a447d0db9f01b3f15c9a26bea9aeb",
-    "install/approval_test.go": "e1d40eb93585ff4c87e11d364b181fb9e6678d45a9ca9c0a1bef9af33990d6d1",
+    "install/approval_test.go": "e164342c99cbaa383516e7fd52bce7d01545cb1422e2d8ea18c1dce7230f82e1",
     "install/check-approval.sh": "dc1189b5fe6cf16d38dc5b6869029b9912567edfbb4f8aeb0cea64444d0458de",
-    "install/check-publication.sh": "c62761aa675510b82ccf00e7c4b4f1670e007e84cb4f506fbb92f65b638fb5d5",
+    "install/check-publication.sh": "2de7725b26fc7d359f8d27e45a42ea94974d1ba5e923c42f0f3ce852aca972c3",
     "install/checkcandidate/main.go": "bb779afb0733476751cb4287510c0f1447546fe06599af9993c46fcff2a7d414",
     "install/install.sh": "eb3b56058c62fc22bb0c4e0ea719380ba03a944d8bc17786e91fa3e25b61216c",
     "install/install_test.go": "b0ea3b2743d5086219e509772026d4d39d2719aca567793378d3845734370c0b",
@@ -148,7 +152,7 @@ def project(node, work):
     for package, tests in (
         ("./install/internal/releasearchive", ("TestArchiveContents", "TestRejectInvalidStage")),
         ("./install/verify", ("TestOfflineApproval",)),
-        ("./install", ("TestOfflinePublication", "TestPublicationReceipts")),
+        ("./install", ("TestOfflinePublication", "TestPublicationReceipts", "TestPublishedInventory")),
     ):
         result = subprocess.run([
             "go", "test", "-mod=readonly", "-count=1", "-v", "-run",
