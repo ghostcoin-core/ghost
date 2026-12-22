@@ -151,6 +151,10 @@ const OPS = {
     return ghost.beginCoins(args);
   },
 
+  resumeCoins(ghost, args) {
+    return ghost.resumeCoins(args);
+  },
+
   verifyCoins(ghost, args) {
     return ghost.verifyCoins(args);
   },

@@ -2,7 +2,7 @@
 //! the holder opened. A completed subtree needs one hash and a range of
 //! matches, regardless of how many leaves it covers.
 
-use ghost_proofs::{Tree, empty_leaf, tree_node};
+use ghost_proofs::{Tree, empty_leaf, merkle_root, tree_node};
 
 use super::{MAX_TREE_LEAVES, TREE_DEPTH};
 
@@ -143,6 +143,7 @@ impl<T> Paths<T> {
 /// A coin tree frontier with at most one path, for the latest selected leaf.
 /// The caller checks the receipt order, block roots and tree index before
 /// using a path, and starts a new frontier at each verified rollover.
+#[derive(Clone)]
 pub struct CoinStreamTree(Paths<u32>);
 
 impl CoinStreamTree {
@@ -159,6 +160,48 @@ impl CoinStreamTree {
     /// The current root, leaving the selected path open for later appends.
     pub fn root(&mut self) -> Hash {
         self.0.root()
+    }
+
+    /// Reopen one saved path on an unselected frontier at the exact prefix
+    /// where it was frozen. Membership alone says nothing about spent status.
+    pub fn resume_path(
+        &mut self,
+        position: u32,
+        leaf: Hash,
+        path: [Hash; TREE_DEPTH],
+    ) -> Result<(), &'static str> {
+        let edge = &mut self.0;
+        if !edge.openings.is_empty() {
+            return Err("the coin tree already tracks a path");
+        }
+        if u64::from(position) >= edge.count {
+            return Err("the coin position is outside this prefix");
+        }
+        if leaf == edge.zeros[0] {
+            return Err("cannot resume the empty coin leaf");
+        }
+        let root = edge.cached_root.unwrap_or_else(|| edge.fold(&mut []));
+        if merkle_root(Tree::Coin, &leaf, position, &path) != root {
+            return Err("the coin path does not match this prefix");
+        }
+
+        // Occupied slots in increasing height cover the prefix from right
+        // to left. The one opening precedes exactly the subtrees strictly
+        // to its right. Keep the full count and the last slot's width in u64.
+        let mut start = edge.count;
+        for (level, slot) in edge.left.iter_mut().enumerate() {
+            let width = 1u64 << level;
+            if edge.count & width != 0 {
+                start -= width;
+                slot.first = usize::from(u64::from(position) < start);
+            }
+        }
+        edge.openings.push(Opening {
+            item: position,
+            path: Box::new(path),
+        });
+        edge.cached_root = Some(root);
+        Ok(())
     }
 
     /// Append the next leaf. A gap, duplicate position, empty leaf or
@@ -203,7 +246,6 @@ impl Default for CoinStreamTree {
 mod tests {
     use super::*;
     use crate::restore::CoinPrefixes;
-    use ghost_proofs::merkle_root;
 
     fn before_last_leaf() -> (Paths<u32>, [Hash; TREE_DEPTH]) {
         // A prefix of 2^32 - 1 copies of the same nonempty leaf has one
@@ -265,6 +307,126 @@ mod tests {
         assert_eq!(stream.count(), 1u64 << 32);
         assert_eq!(stream.root(), full);
         assert!(stream.take_path().is_none());
+    }
+
+    #[test]
+    fn resumed_paths_match_uninterrupted_openings_across_prefixes() {
+        let leaves: Vec<Hash> = (1..=131).map(|n| [n; 32]).collect();
+        let mut roots = CoinPrefixes::new(&leaves);
+        let mut public = CoinStreamTree::new();
+        let mut reference = Paths::new(Tree::Coin);
+        for (i, &leaf) in leaves.iter().enumerate() {
+            reference.push(leaf, Some(i as u32));
+        }
+        let (final_root, final_paths) = reference.take_paths();
+        let mut prefix = Paths::new(Tree::Coin);
+        for count in [1, 2, 3, 5, 8, 13, 21, 31, 32, 47, 64, 93, 127, 128, 129] {
+            let start = public.count() as usize;
+            for (i, &leaf) in leaves[..count].iter().enumerate().skip(start) {
+                prefix.push(leaf, Some(i as u32));
+                public.push(i as u32, leaf, false).unwrap();
+            }
+            let expected = roots.root_at(count).unwrap();
+            assert_eq!(public.root(), expected);
+            for saved in prefix.clone().take_paths().1 {
+                let mut stream = public.clone();
+                let at = saved.item as usize;
+                stream
+                    .resume_path(saved.item, leaves[at], *saved.path)
+                    .unwrap();
+                assert_eq!(stream.clone().take_path(), Some((saved.item, saved.path)));
+                for (i, &leaf) in leaves.iter().enumerate().skip(count) {
+                    stream.push(i as u32, leaf, false).unwrap();
+                }
+                assert_eq!(stream.root(), final_root);
+                let (position, path) = stream.take_path().unwrap();
+                assert_eq!(position, saved.item);
+                assert_eq!(path, final_paths[at].path);
+                assert_eq!(
+                    merkle_root(Tree::Coin, &leaves[at], position, &path),
+                    final_root
+                );
+            }
+            assert!(public.0.openings.is_empty());
+        }
+        assert_eq!(roots.root_at(leaves.len()), Some(final_root));
+    }
+
+    #[test]
+    fn resume_refusals_leave_the_frontier_and_selection_unchanged() {
+        let mut stream = CoinStreamTree::new();
+        let first = [8; 32];
+        let path = stream.0.zeros;
+        assert!(stream.resume_path(0, first, path).is_err());
+        stream.push(0, first, false).unwrap();
+        let mut wrong = path;
+        wrong[TREE_DEPTH - 1][0] ^= 1;
+        assert!(stream.resume_path(0, first, wrong).is_err());
+        assert!(stream.resume_path(0, [9; 32], path).is_err());
+        assert!(stream.resume_path(0, empty_leaf(), path).is_err());
+        assert!(stream.resume_path(1, first, path).is_err());
+        assert!(stream.resume_path(u32::MAX, first, path).is_err());
+        assert!(stream.0.cached_root.is_none());
+        assert!(stream.0.openings.is_empty());
+        assert!(stream.0.left.iter().all(|slot| slot.first == 0));
+        stream.resume_path(0, first, path).unwrap();
+        stream.push(1, [9; 32], false).unwrap();
+        stream.push(2, [10; 32], false).unwrap();
+        let (position, current) = stream.take_path().unwrap();
+        assert!(stream.resume_path(position, first, path).is_err());
+        assert!(stream.resume_path(1, first, *current).is_err());
+        stream.resume_path(position, first, *current).unwrap();
+        let mut other = *current;
+        other[0] = first;
+        assert!(stream.resume_path(1, [9; 32], other).is_err());
+        assert_eq!(stream.clone().take_path(), Some((0, current)));
+
+        // Replacing position 0 while merging both occupied slots must
+        // discard the old selection and its offsets before the joins.
+        stream.push(3, [11; 32], true).unwrap();
+        stream.push(4, [12; 32], false).unwrap();
+        let (position, newest) = stream.take_path().unwrap();
+        assert_eq!(position, 3);
+        assert_eq!(
+            merkle_root(Tree::Coin, &[11; 32], position, &newest),
+            stream.root()
+        );
+        assert!(stream.take_path().is_none());
+    }
+
+    #[test]
+    fn resume_across_the_last_append_and_at_the_full_count() {
+        let (edge, siblings) = before_last_leaf();
+        let mut stream = CoinStreamTree(edge);
+        // The first leaf's top sibling covers the one remaining vacancy.
+        // Filling it with another copy makes every subtree uniform.
+        let mut first = stream.clone();
+        let mut leftmost = siblings;
+        let mut right = empty_leaf();
+        for (level, left) in siblings[..TREE_DEPTH - 1].iter().enumerate() {
+            right = tree_node(Tree::Coin, level as u8, left, &right);
+        }
+        leftmost[TREE_DEPTH - 1] = right;
+        first.resume_path(0, [11; 32], leftmost).unwrap();
+        first.push(u32::MAX, [11; 32], false).unwrap();
+        assert_eq!(first.take_path(), Some((0, Box::new(siblings))));
+
+        let mut previous = siblings;
+        previous[0] = empty_leaf();
+        let at = u32::MAX - 1;
+        stream.resume_path(at, [11; 32], previous).unwrap();
+        let last = [37; 32];
+        stream.push(u32::MAX, last, false).unwrap();
+        previous[0] = last;
+        assert_eq!(stream.take_path(), Some((at, Box::new(previous))));
+        assert_eq!(stream.count(), MAX_TREE_LEAVES);
+        assert_eq!(
+            stream.root(),
+            merkle_root(Tree::Coin, &last, u32::MAX, &siblings)
+        );
+        stream.resume_path(u32::MAX, last, siblings).unwrap();
+        assert!(stream.push(0, last, true).is_err());
+        assert_eq!(stream.take_path(), Some((u32::MAX, Box::new(siblings))));
     }
 
     #[test]

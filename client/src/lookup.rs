@@ -999,6 +999,17 @@ impl CoinMarkerSet {
         }
     }
 
+    /// Retain a previously checked marker prefix without copying the
+    /// set. Its length includes the sentinel. On any discrepancy discard
+    /// the set, including when a stale length names a different root.
+    pub fn into_prefix(mut self, len: u64, root: [u8; 32]) -> Option<Self> {
+        if !(1..=self.len()).contains(&len) {
+            return None;
+        }
+        self.rewind(len);
+        (self.root() == root).then_some(self)
+    }
+
     fn low_index(&self, marker: &[u8; 32]) -> usize {
         *self.positions.range(..*marker).next_back().expect("the sentinel is below every key").1
     }
@@ -1218,6 +1229,29 @@ mod incremental_tests {
             assert_eq!(set.root(), root);
             if at > 0 {
                 assert_eq!(set.membership_witness(&set.leaves()[at].value).unwrap().position, at as u64);
+            }
+        }
+    }
+
+    #[test]
+    fn retained_marker_prefix_rechecks_its_root_and_can_take_another_suffix() {
+        let entries = (1..=70u8).map(|n| ([n.wrapping_mul(93); 32], Some(u64::from(n))));
+        let all = CoinMarkerSet::from_spends(entries.clone()).unwrap();
+        let old_root = all.root();
+        assert!(all.clone().into_prefix(0, old_root).is_none());
+        assert!(all.clone().into_prefix(72, old_root).is_none());
+        assert!(all.clone().into_prefix(70, old_root).is_none());
+        for count in [0, 1, 2, 3, 31, 32, 33, 63, 64, 69, 70] {
+            let mut fresh = CoinMarkerSet::from_spends(entries.clone().take(count)).unwrap();
+            let mut back = all.clone().into_prefix(fresh.len(), fresh.root()).unwrap();
+            assert_eq!(fresh, back);
+            for n in [79, 91] {
+                let mut marker = [n; 32];
+                marker[31] = 0;
+                back.insert(marker, Some(310)).unwrap();
+                fresh.insert(marker, Some(310)).unwrap();
+                assert_eq!(back.root(), fresh.root());
+                assert_eq!(back, fresh);
             }
         }
     }

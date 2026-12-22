@@ -9,7 +9,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 CLIENT = {
-    "client/src/lookup.rs": "0e4912c5ae30dc9f05591c8954a2e7a9b5ebe296b8741ce381fae4eb6ecd381f",
+    "client/src/lookup.rs": "a196b56210949b07f8a10afeab9cec50dc6e648fc9890fd087158f0eafb8afa7",
     "client/tests/lookup_index.rs": "0d5bd325530fcbd3a7acf4f77c2553341151e90c59a066560435e04a26e23945",
 }
 NODE = {

@@ -8,16 +8,17 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PINS = {
-    "client/src/restore/paths.rs": "1cb33b9294ad50ffde862c4265d4f4a4c6a6f463e0f983c87ee1fba6af176cb2",
-    "client/src/lookup.rs": "0e4912c5ae30dc9f05591c8954a2e7a9b5ebe296b8741ce381fae4eb6ecd381f",
-    "webapp/wasm/src/coin_history.rs": "adfbb903641ded0e729d2d95ec92e21dac820e7b3ac011c9a65de191ecc3ffc5",
+    "client/src/tree_state.rs": "328c54b0af7c455cbca3fa31725dd6859894affaaeeb7784b7ed0fae98eebb1a",
+    "client/src/restore/paths.rs": "0b4d56df8bae64a6101a985ca6c87d16cda2b9a79be4aaab362dcd926175cb62",
+    "client/src/lookup.rs": "a196b56210949b07f8a10afeab9cec50dc6e648fc9890fd087158f0eafb8afa7",
+    "webapp/wasm/src/coin_history.rs": "039a8d5917180cdcd4655526ab30c6735c61d7b37357476699f5ed876281c618",
     "webapp/wasm/src/lib.rs": "a0b4761c3154fd23511fb75c4554c74a092a6b084c9bd2b7b0924d1214ada693",
-    "webapp/src/worker-core.mjs": "cf0ec88b2c99d60fd8fdad906cd20680b37376658c64bb9ba591e738e209a711",
-    "webapp/src/wasm.mjs": "dbcd012597cf709af6c3e82a3df48ddfcecece6834d11e6a3e84cbbd7c565f02",
+    "webapp/src/worker-core.mjs": "b91ca34a902c512de9f78c4b18d24430f268a9767b0ced7d21f2fc82118dc747",
+    "webapp/src/wasm.mjs": "9d7fdb09672f620d7af3129b840e1a2ae613b26e229f3ebe5e489cd9e3a25627",
     "client/src/restore/edge.rs": "cf6e275f9fded9dad59399d447fade0e7236d0284236d6d3a1c181f9ec0a4b55",
     "client/src/restore.rs": "3dc5b8ec82fd377e1fa22dc33d3fa9de789f7953bc47f925f1fec5b11706c0ef",
     "webapp/src/rpc.mjs": "8436a0b7932c3eb20edeb005d2f1dc539e7c26cf644aa7205fd62535330a2f5d",
-    "webapp/src/flow.mjs": "d77dc3c588c0c94acaafbfdeb7964d9eccba92ea62e277dcb2f6a76ef696056b",
+    "webapp/src/flow.mjs": "917e223298408e416c9b0e6176bc850817e99816ee7753837c26d156e4dc0f6a",
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
 }
@@ -47,6 +48,12 @@ def project(work):
             "const LEAVES_PER_TREE = 2 ** 32;" not in files["webapp/src/flow.mjs"] or
             "c.count < 2^32 ∧ leafIndex a < 2^40 - 1" not in model):
         raise SystemExit("Review the last usable coin position and the tree capacity")
+    resume = (HERE / "CoinResume.lean").read_text()
+    if ("pub const SETTLE_DEPTH: u64 = 2;" not in files["client/src/tree_state.rs"] or
+            "export const SETTLE_DEPTH = 2;" not in files["webapp/src/chain.mjs"] or
+            "old_tip.0.checked_sub(SETTLE_DEPTH) != Some(at.0)" not in files["webapp/wasm/src/coin_history.rs"] or
+            "boundary.height + 2 = previous.height" not in resume):
+        raise SystemExit("Review the saved boundary and the number of blocks checked again")
     work.mkdir()
     flow = files["webapp/src/flow.mjs"]
     functions = "\n".join(

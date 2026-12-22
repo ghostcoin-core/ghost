@@ -788,6 +788,14 @@ export class Ghost {
     return { ok: true };
   }
 
+  resumeCoins({ chainId, oldTip, oldHash, height, blockHash, treeIndex, count }) {
+    const input = new Input().u64(chainId).u64(oldTip).bytes(oldHash, 32)
+      .u64(height).bytes(blockHash, 32).u32(treeIndex).u64(count);
+    const out = this.call("ghost_resume_coins", input);
+    if (out.length !== 1 || out[0] > 1) throw new Error("invalid coin recovery boundary");
+    return { resumed: out[0] === 1 };
+  }
+
   verifyCoins({ frames }) {
     const out = new Output(this.call("ghost_verify_coins", byteStrings(new Input(), frames)));
     if (out.u32() !== frames.length) throw new Error("missing coin tree counts");
@@ -807,8 +815,13 @@ export class Ghost {
     return { ok: true };
   }
 
-  openCoins({ frames, chainId, key }) {
-    const input = new Input().u64(chainId).text(key);
+  openCoins({ frames, chainId, key, prior }) {
+    const input = new Input().u64(chainId);
+    if (prior === null) input.u8(0);
+    else if (prior !== undefined) {
+      input.u8(1).u32(prior.position).bytes(prior.commitment, 32).bytes(prior.path, 32 * 32);
+    }
+    input.text(key);
     const out = new Output(this.call("ghost_open_coins", byteStrings(input, frames)));
     const found = readFound(out);
     const paths = [];

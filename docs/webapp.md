@@ -700,15 +700,30 @@ decision. No number of seconds implies a safe depth.
 
 ## Block receipts
 
-No header root covers the notes stored with the leaves, the salts beside
-them or the spent markers, so the app checks the notes and salts against
-the block receipts and takes the spent markers from them
-([spec 05](spec/05-trees-and-headers.md), section 8, item 5 and "Marker
-status"), through the client library's receipt checks
-(`check_block_receipts_against_header`, `check_leaves`, `check_markers`),
-exported by `webapp/wasm` (`ghost_receipts_add`, `ghost_receipts_check`, and
-`ghost_receipts_root` for the stand-ins). Every scan does this before the key
-is tried on any note:
+The coin tree root alone cannot authenticate note contents or salts.
+The public test network uses the receipt history of the selected branch.
+The worker starts with a checked empty coin history. A populated starting
+header requires checking earlier headers by parent hash until the coin,
+lookup and spent roots all identify the initial state. This can reach
+genesis. The wallet skips fetching receipts for known empty receipt roots.
+It authenticates all other receipts and checks each block's coin and
+marker roots before opening any notes. It verifies the same immutable
+block records in order during opening and keeps a path for the latest
+unspent match. See [public recovery](../webapp/README.md).
+
+For a refresh in the same session, the worker may keep the public tree
+frontier and spent set through the block two below the previous tip.
+It checks the start, the selected branch at both heights, the network
+and the append count. It repeats both following blocks and all later
+blocks. The page carries the public amount count through the saved
+height only. A path supplied on refresh must lead to the saved root.
+A changed branch requires reconstruction. New matches and spends that
+change the selection trigger a fresh local pass. The page checks public
+agreement again before it supplies the key. Neither the key nor the
+matching positions leave the device.
+
+Networks that require tree pages also compare the downloaded leaves
+with checked receipts. Their checks include the following steps.
 
 - **Fetch.** The app takes the blocks of the page's header chain from its
   start (genesis, or the pinned header) to the tip, each the parent of the
@@ -724,20 +739,11 @@ is tried on any note:
   `receiptsRoot` of the header the page's chain holds for that hash, and
   reads the commit and reveal logs of the coin tree account in the node's
   layout, as the client library documents it.
-- **Leaves, notes and salts.** From the leaf count of the chain's start
-  (found by matching its coin root to a prefix root of the downloaded
-  leaves, 0 at genesis) to the tip, every downloaded leaf, note and salt
-  must be exactly the one the receipts appended at that position, none
-  missing, repeated, reordered or invented.
-- **Markers.** The endpoint is not asked for spent markers. The app takes
-  them from the receipts it has just checked: the markers of the reveal
-  logs of the blocks from the chain's start up to the tip's depth of Done
-  (the tip itself), in block and log order (`heldMarkers` in
-  `webapp/src/flow.mjs`). The worker's marker check is still made against
-  that list, as a guard. From a pinned start, the markers of the blocks
-  before the pin are in no receipt the page checks, so a coin whose only
-  spend is before the pin shows unspent (Before a pinned start); a reveal
-  of it is refused by every node at the marker check, so no value is lost.
+- **Leaves, notes and salts.** Compare each downloaded record with its
+  append in receipt order, including records from before a pinned start.
+- **Markers.** Read spent markers from the checked reveal logs through
+  the selected tip. This includes spends in earlier checked blocks.
+
 - **The coin's own block.** After restore, the key's highest-numbered coin
   (every earlier number is spent) is checked against the one coin tree
   record at its tree index and position in the receipts of the block that
@@ -904,27 +910,16 @@ app makes no data commitments.
 
 ## Summon and Claim
 
-1. **Restore.** The app reads the coin tree as of the tip in whole pages and
-   checks each page against the page-root list and the list against the tip's
-   `coinTreeRoot`. It does not ask the endpoint for the spent markers: it
-   takes them from the reveal logs of the block receipts it has checked
-   (Block receipts), of the blocks from the chain's start up to the tip (the
-   depth of Done, the block itself), so a key shows claimed as soon as a
-   block holds its spend. From a pinned start, a spend before the pin is in
-   no checked receipt, so its coin shows unspent; every node refuses a reveal
-   of it at the marker check (Before a pinned start). With each leaf and its note the app reads the
-   salt served beside it, if any, and hands restore one salt (or none) per
-   leaf, beside the leaf (the records stay leaf and note, 412 bytes each).
-   The worker tries the key's note key on every note and recomputes
-   each found commitment (spec 01, section 8): a note carries its coin's
-   salt, which goes into `F`, `C` and the marker; a coin whose salt beside
-   the leaf is not its note's is not trusted. Restore is asked about one
-   coin tree at a time, by its index, and returns each found coin's tree
-   index, position and salt; more leaves than one tree holds is an error,
-   not a scan that stops part way. The prover refuses a coin without a salt
+1. **Restore.** The public network reconstructs the coin trees from
+   authenticated receipts. Other networks can also require tree pages.
+   The page checks the earlier history if the starting point is populated.
+   The worker opens notes locally and recomputes each matching commitment
+   (spec 01, section 8). It compares the salt in a commit with the salt
+   in the note. A remainder carries its salt in the note. The prover
+   refuses a coin without a salt
    (`a coin without a salt cannot be revealed`). The current coin is
-   the found commitment whose marker is not spent. The app asks for
-   everything a reveal needs (the headers, the tree and the block receipts,
+   the latest matching commitment whose marker is unspent. The app asks for
+   everything a reveal needs (headers, any required pages and block receipts,
    in that order, fixed by the tip and by what the page already holds)
    before the key is tried, and restore runs only once the leaves, notes
    and salts have passed the check of Block receipts and the markers have
@@ -1119,19 +1114,10 @@ app makes no data commitments.
   their seals, and checks seals only above the saved tip. With no storage, or
   a saved header that does not re-link, it reads and checks every header from
   the start again.
-- **Before a pinned start.** The receipts start at the chain's start, so on
-  a network whose build pins a header above genesis, the notes and salts of
-  the leaves before it rest on the pin as its coin root does: no header of
-  the page's chain covers their receipts. The spent markers are taken from
-  the checked receipts alone, so the markers of the blocks before the pin
-  are not among them: a coin whose only spend is before the pin shows
-  unspent. A reveal of it is refused by every node at the marker check, so
-  no value is lost; the page cannot learn it, because no query names a marker.
-  From genesis, every note and salt is checked and every marker is in the
-  receipts. (Closed: the notes are checked against block receipts and the
-  markers come from them, so an endpoint can no longer test for a coin one
-  bit at a time by spoiling notes or markers and watching whether a reveal
-  follows; see Block receipts.)
+- **Before a pinned start.** A populated pin does not establish the
+  contents of older notes. The page checks the historical receipts,
+  including earlier spends. It refuses an incomplete history. This can
+  make first recovery expensive even when few headers need seal checks.
 - **The zero address.** The app refuses it as a reveal's recipient and as
   the commit entry address, because what it is credited cannot be spent.
 - **Later trees are checked in the page.** Once the coin tree has rolled
