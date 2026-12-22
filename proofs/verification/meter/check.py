@@ -10,14 +10,14 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "NativeCosts Resources Forward CostTrace ActualCalls MaxRate Reserve AccessRates Capacity Refunds"
+    "NativeCosts Resources Forward CostTrace ActualCalls MaxRate Reserve AccessRates Capacity Refunds Selection"
 ).split()
 REQUIRED = {"Ghost.Meter." + name for name in (
     "exactCap exactCall ceiling maximum oneMore tight least monotone afterRefund noWrap retained "
     "lowerBound sufficient exactRun unique refund minimum joinExpense joinNeed actualCancel "
     "actualRelease splitCosts totals fitsClose unspent cancelRate payRate anyRecommit anyRelease "
     "actual startingGas components candidate lastRate priceRange returnBound trialTrace trialBudget blockBound debitWindow minimumDebit repeatedWrites originalAllowance "
-    "debitBound storageComparison actionCapacity blockCapacity reserveAfterRefund reservedBlock signedRoom"
+    "debitBound storageComparison actionCapacity blockCapacity reserveAfterRefund reservedBlock signedRoom acceptedPrefix"
 ).split()}
 
 
@@ -37,6 +37,14 @@ def main(work):
     guards = [line for line in rows.read_text().splitlines() if line.startswith("#guard reserved ")]
     require(len(guards) == len(set(guards)) == 64, "Missing or duplicate refund observations")
     run([*bridge["LEAN"], rows.name], work, LEAN_PATH=str(work))
+    payments = work / "PaymentRows.lean"
+    observed = payments.read_text().splitlines()
+    require(sum(line.startswith("  ⟨") for line in observed) == 14 + 83,
+            "Missing signed payment observations")
+    for count, fit in ((14, 14), (83, 82)):
+        require(f"#guard prefixCount blockLimit blockLimit payments{count} == {fit}" in observed,
+                "Missing selection boundary")
+    run([*bridge["LEAN"], payments.name], work, LEAN_PATH=str(work))
     bad = work / "negative"
     bad.mkdir()
     for obj in work.glob("*.olean"):
@@ -74,6 +82,10 @@ def main(work):
         "example : limit allowance (expense beforePay) = 242489 := by decide\n")
     bridge["must_reject"](bad, "Transfer.lean", "confusing the two successful paths")
     for name, statement, reason in (
+        ("Upfront", "prefixCount 129000 blockLimit [⟨129744, ⟨125349, 0, 1⟩⟩] = 1",
+         "accepting a receipt when the signed limit cannot fit"),
+        ("StorageRefund", "prefixCount blockLimit 359556 [⟨282744, ⟨163195, 32639, 1⟩⟩] = 1",
+         "crediting all storage refunds to the block allowance"),
         ("Reduced", "reserved 31000 6200 1 = 253800", "applying a refund to the full return budget"),
         ("Unrelated", "reserved 62000 6200 1 = 291000", "ignoring the refund on unrelated execution"),
         ("ActionRoom", "reserved (19 * recommit) 0 19 + actionReserve ≤ blockLimit",
@@ -93,7 +105,7 @@ def main(work):
     ):
         test = name + ".lean"
         (bad / test).write_text(
-            "import Refunds\nopen Ghost.Meter\n"
+            "import Selection\nopen Ghost.Meter\n"
             f"example : {statement} := by decide\n")
         bridge["must_reject"](bad, test, reason)
     print(f"Checked {len(seen)} Guard gas results.")
