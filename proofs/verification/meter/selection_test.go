@@ -14,22 +14,29 @@ import (
 	"github.com/ethereum/go-ethereum/core"
 	"github.com/ethereum/go-ethereum/core/ghosttree"
 	"github.com/ethereum/go-ethereum/core/rawdb"
+	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/core/vm"
 	"github.com/ethereum/go-ethereum/params/ghost"
 	"github.com/ethereum/go-ethereum/params/types/genesisT"
 	"github.com/ethereum/go-ethereum/params/vars"
+	"github.com/ethereum/go-ethereum/rlp"
 )
 
-// An ordinary contract clears its own bookkeeping and forwards one
-// payment to the same registered policy as the block tests. The policy
-// and the protected slot stay unchanged in the genesis allocation.
-func paymentBook(t *testing.T, words int) genesisT.GenesisAccount {
+func cleanupBook(words int) genesisT.GenesisAccount {
 	account := genesisT.GenesisAccount{Balance: new(big.Int), Storage: make(map[common.Hash]common.Hash)}
 	for j := 0; j < words; j++ {
 		account.Storage[ghosttree.Slot(uint64(j))] = ghosttree.Slot(1)
 		account.Code = append(account.Code, byte(vm.PUSH1), 0, byte(vm.PUSH1), byte(j), byte(vm.SSTORE))
 	}
+	return account
+}
+
+// An ordinary contract clears its own bookkeeping and forwards one
+// payment to the same registered policy as the block tests. The policy
+// and the protected slot stay unchanged in the genesis allocation.
+func paymentBook(t *testing.T, words int) genesisT.GenesisAccount {
+	account := cleanupBook(words)
 	forward := forwarderPolicyCode(false)
 	native := []byte{byte(vm.PUSH1), 0x60, byte(vm.PUSH4)}
 	toPolicy := append([]byte{byte(vm.PUSH20)}, actionPolicyA[:]...)
@@ -42,6 +49,37 @@ func paymentBook(t *testing.T, words int) genesisT.GenesisAccount {
 
 type paymentUse struct {
 	limit, gross, counter, paid, calls uint64
+}
+
+// Validate the tracer against the actual payer credit before projecting
+// the two block costs. Only the protected proposal limits the credit on
+// the non-return work, independently of the refund paid to the sender.
+func (x paymentUse) projection(t *testing.T, calls, clears uint64) (refund, receiptsOnly, weight uint64) {
+	t.Helper()
+	const full = 260_000
+	q := vars.RefundQuotientEIP3529
+	refund = min(x.counter, x.gross/q)
+	if x.calls != calls || x.counter != clears*4800 || x.gross < calls*vm.EscrowRecommitGas ||
+		x.gross > x.limit || x.gross-refund != x.paid {
+		t.Fatal("unexpected payment or refund", x)
+	}
+	other := x.gross - calls*vm.EscrowRecommitGas
+	receiptsOnly = x.paid + calls*(full-vm.EscrowRecommitGas)
+	weight = calls*full + other - min(refund, other/q)
+	return refund, receiptsOnly, weight
+}
+
+func paymentBytes(t *testing.T, txs types.Transactions) [][]byte {
+	t.Helper()
+	signed := make([][]byte, len(txs))
+	for i, tx := range txs {
+		b, err := tx.MarshalBinary()
+		if err != nil || len(b) > ghost.AccountTxMaxBytes {
+			t.Fatal("invalid payment bytes", i, err)
+		}
+		signed[i] = b
+	}
+	return signed
 }
 
 type paymentTrace struct {
@@ -58,7 +96,7 @@ func (p *paymentTrace) CaptureTxStart(gas uint64) {
 }
 
 func (p *paymentTrace) CaptureTxEnd(left uint64) {
-	if p.starts != 1 || p.gas > p.current.limit || p.used > p.gas || left > p.current.limit || p.current.calls != 1 {
+	if p.starts != 1 || p.gas > p.current.limit || p.used > p.gas || left > p.current.limit {
 		p.t.Fatal("unexpected payment trace")
 	}
 	p.current.paid = p.current.limit - left
@@ -109,12 +147,16 @@ func signedPayments(t *testing.T, words []int) (*fixture, types.Transactions) {
 	return f, txs
 }
 
-// Check both assembly and import. A split moves only the last payment.
-// The sender can pay a different base fee in the next block.
-func applyPayments(t *testing.T, f *fixture, txs types.Transactions, signed [][]byte, first int) []paymentUse {
-	parts := []types.Transactions{txs[:first]}
-	if first < len(txs) {
-		parts = append(parts, txs[first:])
+// Recheck signed bytes, gas and the trace on import for each partition.
+func replayPayments(t *testing.T, f *fixture, txs types.Transactions, signed [][]byte, cuts []int, check func(*state.StateDB, types.Receipts)) []paymentUse {
+	var parts []types.Transactions
+	start := 0
+	for _, end := range cuts {
+		parts = append(parts, txs[start:end])
+		start = end
+	}
+	if start < len(txs) {
+		parts = append(parts, txs[start:])
 	}
 	build, read := &paymentTrace{t: t}, &paymentTrace{t: t}
 	blocks, _ := f.generate(len(parts), func(i int, g *core.BlockGen) {
@@ -127,6 +169,19 @@ func applyPayments(t *testing.T, f *fixture, txs types.Transactions, signed [][]
 		t.Fatal(err)
 	}
 	defer chain.Stop()
+	// Import the wire encoding so that sender caches from assembly
+	// cannot stand in for checking the signatures on the signed bytes.
+	for i, block := range blocks {
+		raw, err := rlp.EncodeToBytes(block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded types.Block
+		if err := rlp.DecodeBytes(raw, &decoded); err != nil || decoded.Hash() != block.Hash() {
+			t.Fatal("block encoding changed", i, err)
+		}
+		blocks[i] = &decoded
+	}
 	f.insert(chain, blocks)
 	if len(read.rows) != len(txs) || !slices.Equal(read.rows, build.rows) {
 		t.Fatal("payment metering changed on import")
@@ -159,8 +214,6 @@ func applyPayments(t *testing.T, f *fixture, txs types.Transactions, signed [][]
 	if err != nil {
 		t.Fatal(err)
 	}
-	mix := returnMix{closed: (len(txs) + 1) / 2, partial: len(txs) / 2}
-	mix.check(t, st, all)
 	for _, tx := range txs {
 		book := *tx.To()
 		for key := range f.gspec.Alloc[book].Storage {
@@ -169,43 +222,37 @@ func applyPayments(t *testing.T, f *fixture, txs types.Transactions, signed [][]
 			}
 		}
 	}
+	check(st, all)
 	return read.rows
+}
+
+func applyPayments(t *testing.T, f *fixture, txs types.Transactions, signed [][]byte, first int) []paymentUse {
+	return replayPayments(t, f, txs, signed, []int{first}, func(st *state.StateDB, all types.Receipts) {
+		mix := returnMix{closed: (len(txs) + 1) / 2, partial: len(txs) / 2}
+		mix.check(t, st, all)
+	})
 }
 
 func TestRefundedPayments(t *testing.T) {
 	var out strings.Builder
 	out.WriteString("import Selection\nopen Ghost.Meter\n")
-	const full = 260_000
-	q := vars.RefundQuotientEIP3529
 	varied := []int{0, 0, 1, 1, 5, 5, 6, 6, 7, 7, 8, 8, 16, 16}
 	for _, words := range [][]int{varied, slices.Repeat([]int{7}, 83)} {
 		f, txs := signedPayments(t, words)
-		signed := make([][]byte, len(txs))
-		for i, tx := range txs {
-			data, err := tx.MarshalBinary()
-			if err != nil {
-				t.Fatal(err)
-			}
-			signed[i] = data
-		}
+		signed := paymentBytes(t, txs)
 		rows := applyPayments(t, f, txs, signed, len(txs))
 		var reserved, receiptsOnly, paid uint64
 		var included int
 		group := fmt.Sprintf("payments%d", len(txs))
 		fmt.Fprintf(&out, "def %s : List Payment := [\n", group)
 		for i, x := range rows {
-			refund := min(x.counter, x.gross/q)
-			if x.counter != uint64(words[i])*4800 || x.gross < vm.EscrowRecommitGas || x.gross-refund != x.paid {
-				t.Fatal("unexpected refund", i, x)
-			}
-			other := x.gross - vm.EscrowRecommitGas
-			weight := full + other - min(refund, other/q)
+			refund, receipt, weight := x.projection(t, 1, uint64(words[i]))
 			if paid+x.limit > ghost.MaxBlockGasLimit {
 				t.Fatal("insufficient ordinary gas")
 			}
 			paid += x.paid
 			reserved += weight
-			receiptsOnly += x.paid + full - vm.EscrowRecommitGas
+			receiptsOnly += receipt
 			if reserved <= ghost.MaxBlockGasLimit {
 				included++
 			}

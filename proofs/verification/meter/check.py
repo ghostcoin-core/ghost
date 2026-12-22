@@ -17,7 +17,7 @@ REQUIRED = {"Ghost.Meter." + name for name in (
     "lowerBound sufficient exactRun unique refund minimum joinExpense joinNeed actualCancel "
     "actualRelease splitCosts totals fitsClose unspent cancelRate payRate anyRecommit anyRelease "
     "actual startingGas components candidate lastRate priceRange returnBound trialTrace trialBudget blockBound debitWindow minimumDebit repeatedWrites originalAllowance "
-    "debitBound storageComparison actionCapacity blockCapacity reserveAfterRefund reservedBlock signedRoom acceptedPrefix"
+    "debitBound storageComparison actionCapacity blockCapacity reserveAfterRefund reservedBlock signedRoom acceptedPrefix canRegroup uniformReservation"
 ).split()}
 
 
@@ -45,10 +45,33 @@ def main(work):
         require(f"#guard prefixCount blockLimit blockLimit payments{count} == {fit}" in observed,
                 "Missing selection boundary")
     run([*bridge["LEAN"], payments.name], work, LEAN_PATH=str(work))
+    batches = work / "BatchRows.lean"
+    observed = batches.read_text().splitlines()
+    require(sum(line.startswith("  ⟨") for line in observed) == 3 + 4 + 3,
+            "Missing mixed payment observations")
+    for name, index, cost, fits in (
+        ("original", 1, 30_003_883, "false"),
+        ("afterCleanup", 2, 29_999_403, "true"),
+        ("fullBatch", 1, 30_137_629, "false"),
+    ):
+        require(f"#guard {name}[{index}].bill.weight == {cost}" in observed and
+                f"#guard fitsIndividually blockLimit blockLimit {name} == {fits}" in observed,
+                f"Changed indivisible payment boundary for {name}")
+    require("#guard closingBill.maxUniform blockLimit == 258771" in observed,
+            "Changed maximum uniform reservation")
+    run([*bridge["LEAN"], "-o", "BatchRows.olean", batches.name], work, LEAN_PATH=str(work))
     bad = work / "negative"
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
+    (bad / "Indivisible.lean").write_text(
+        "import BatchRows\nopen Ghost.Meter\n"
+        "example : fitsIndividually blockLimit blockLimit original = true := by decide\n")
+    bridge["must_reject"](bad, "Indivisible.lean", "admitting the original batch by moving block boundaries")
+    (bad / "TooMuch.lean").write_text(
+        "import BatchRows\nopen Ghost.Meter\n"
+        "example : closingBill.reserveAt (closingBill.maxUniform blockLimit + 1) ≤ blockLimit := by decide\n")
+    bridge["must_reject"](bad, "TooMuch.lean", "adding one unit to every return at the measured maximum")
     (bad / "Lost.lean").write_text(
         "import MaxRate\nopen Ghost.Meter\n"
         "example : cap 64 = 64 := by decide\n")

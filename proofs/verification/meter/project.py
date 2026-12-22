@@ -13,6 +13,7 @@ PINS = {
     "core/gaspool.go": "85e39bf8101ab523d9c65845ffd11e2c74cab7ccddf03c70472243f0191e38d6",
     "core/chain_makers.go": "67c960bcacd274d6a705b92af779a50800dfad3359237950a6702c6bce3ed226",
     "core/ghostpriv/account_helper_test.go": "249df369eb2032ef781468503061b309b88bbf97cd452ada621a9c112d27adf0",
+    "core/ghostpriv/commit.go": "2765ca84f495fe5bfcc966f8521be4b9d896eed063f62bb38217eb7587f62947",
     "core/ghostpriv/escrow_block_test.go": "e82923ea74617ab534e6d8852944987e213cb1863f7442d7e1489c66140276c0",
     "core/ghostpriv/helpers_test.go": "d54d1113cf015fd5cf8cd31db8ecbf03d8aa29529ec696b6f7a24b037b8fbd61",
     "core/ghostpriv/policy_action_test.go": "2f484dfa252927943aa35830801369dcfd45b175354b054108adaac5b260d18f",
@@ -29,6 +30,7 @@ PINS = {
     "core/vm/escrow_return_test.go": "a82e51d7aac3aae2bf76934865350b2a70e693409d3805da3a968e02d4ee512f",
     "core/types/tx_ghost_action.go": "3f2ee91865ea187ab5e6a7269bacbe03433722860f5aa15162a0c70e3f391e23",
     "params/ghost/gaslimit.go": "f30f16e47b083b8de477922e5837839b28651c104fe08a17154b654fbf43de41",
+    "params/ghost/proofadmit.go": "1bd85a899e4d31821ba366d8fd9bd57973ef3f6ef038f2420e5b137bbf8e3d3a",
     "params/ghost/privaccounts.go": "cb2ebd85515b943d94d279374967e9681bd7201eb6fc810dc60e2bbf5132f9f7",
     "params/vars/protocol_params.go": "508450c5dc472d2485699a045ded55a259695db9c3176cd3129a2abcca0dd292",
     "core/vm/gas.go": "2ed9cf2455663193bb94497730a22501d66a3cbc58389cd3d04be4237d15025e",
@@ -60,7 +62,8 @@ def project(node, work):
     refund = node / "core" / "meter_refund_test.go"
     signed = node / "core" / "ghostpriv" / "meter_authorization_test.go"
     selection = signed.with_name("meter_selection_test.go")
-    if any(p.exists() for p in (test, storage, refund, signed, selection)):
+    batch = signed.with_name("meter_indivisible_test.go")
+    if any(p.exists() for p in (test, storage, refund, signed, selection, batch)):
         raise SystemExit("Guard meter overlay already present")
     original = vm / "escrow_natives.go"
     text = original.read_text()
@@ -110,7 +113,8 @@ def project(node, work):
             files[str(refund)] = str(HERE / "refund_test.go")
             packages.append("./core")
             files[str(selection)] = str(HERE / "selection_test.go")
-            tests.extend(("ReturnRefund", "RefundedPayments"))
+            files[str(batch)] = str(HERE / "indivisible_test.go")
+            tests.extend(("ReturnRefund", "RefundedPayments", "IndivisiblePayments"))
         if charge in (31_000, 260_000):
             files[str(signed)] = str(HERE / "authorization_test.go")
             packages.append("./core/ghostpriv")
@@ -124,6 +128,7 @@ def project(node, work):
                      GHOST_GUARD_STORAGE=str(work / "AccessRates.lean"),
                      GHOST_RETURN_ROWS=str(work),
                      GHOST_RETURN_CHARGE=str(charge),
+                     GHOST_BATCH_ROWS=str(work / "BatchRows.lean"),
                      GHOST_PAYMENT_ROWS=str(work / "PaymentRows.lean"),
                      GHOST_REFUND_ROWS=str(work / "RefundRows.lean")))
         print(data, end="")

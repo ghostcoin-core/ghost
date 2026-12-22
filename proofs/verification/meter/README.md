@@ -143,6 +143,56 @@ rules. It proves neither that changing the order preserves execution nor
 that delaying a transaction preserves its eligibility. This comparison
 does not change transaction selection or the network rules.
 
+## A single signature covering many returns
+
+The [batch test](indivisible_test.go) places one 68,172-byte signed call
+between two ordinary transfers. It returns 56 slots in full and 55 in
+part. The same bytes execute on two histories from the same test genesis.
+In one history another account first clears two of the contract's 84
+bookkeeping entries. Each history runs in one block and again with a
+separate block for the batch. The test decodes the blocks again before
+import to discard cached senders. Assembly and import agree on gas,
+refunds and charged calls. The check also verifies the signed bytes,
+fees, balances, slots and ordered commitments.
+
+| Earlier clears | Gross gas | Refund | Paid gas | Paid plus 229,000 per return | Protected work |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| None | 4,870,853 | 403,200 | 4,467,653 | 29,886,653 | 30,003,883 |
+| Two | 4,865,253 | 393,600 | 4,471,653 | 29,890,653 | 29,999,403 |
+
+These figures cover the batch alone. Both executions succeed under the
+current rules. With the proposed 30 million allowance, the first exceeds
+an empty block by 3,883. The second fits with 597 left, although its
+receipt shows more gas paid. A limit of 115 returns per block would
+therefore be insufficient as an admission test.
+
+[The regrouping theorem](Selection.lean) shows that a fixed list of
+valid measurements can be split into ordered blocks exactly when each
+whole payment fits both budgets by itself. Delaying the first batch
+cannot help if its measured work stays the same. A different starting
+state requires new measurements. This test contract is a fixture and
+does not establish the prevalence of such batches on any network.
+
+## The largest uniform reservation
+
+A separate signed call returns 112 slots in full. It clears no bookkeeping
+entries and receives no refund. The same 68,752 bytes succeed in a mixed
+block and alone under the current rules. Of the 4,489,629 gas used,
+1,017,629 remains after subtracting the native charges. At 260,000 per
+return the projected work is 30,137,629.
+
+[The uniform reservation proof](Selection.lean) covers any measured
+account transaction with at least one return. If the other work alone
+exceeds the budget, no reservation fits. Otherwise the largest uniform
+reservation is the remaining budget divided by the number of returns,
+rounded down. This uses the protected refund calculation.
+
+For the 112 full returns the maximum is 258,771. The earlier storage and
+event comparison of 258,842 would require 30,007,933 in total. Lean checks
+that every uniform reservation at least that large excludes this signed
+call at 30 million. The comparison is a conservative model. It does not
+establish an empirical minimum cost or a recommended fee.
+
 ## How the check works
 
 Run `bash scripts/check-ledger.sh`. The [VM test](record_test.go)

@@ -65,6 +65,87 @@ theorem acceptedPrefix {ps : List Payment} (ok : ∀ p ∈ ps, p.valid)
         · intro
           omega
 
+-- At a fixed budget, can the entire history be admitted just by moving
+-- block boundaries? The signature fixes each payment as a whole. This
+-- checks fixed measurements only. A change in state, price or eligibility
+-- can invalidate the inputs even if the signed bytes are identical.
+def fitsIndividually (gas room : Nat) (ps : List Payment) : Bool :=
+  ps.all fun p => decide (p.limit ≤ gas ∧ p.bill.weight ≤ room)
+
+theorem canRegroup {ps : List Payment} (ok : ∀ p ∈ ps, p.valid) (gas room : Nat) :
+    (∃ blocks : List (List Payment), blocks.flatten = ps ∧
+      ∀ block ∈ blocks, block.length ≤ prefixCount gas room block) ↔
+    fitsIndividually gas room ps = true := by
+  simp only [fitsIndividually, List.all_eq_true, decide_eq_true_eq]
+  constructor
+  · rintro ⟨blocks, rfl, accepted⟩ p hp
+    obtain ⟨block, hblock, member⟩ := List.mem_flatten.mp hp
+    have valid : ∀ q ∈ block, q.valid :=
+      fun q hq => ok q (List.mem_flatten.mpr ⟨block, hblock, hq⟩)
+    obtain ⟨length, limits, total⟩ :=
+      (acceptedPrefix valid block.length gas room).mpr (accepted block hblock)
+    rw [List.take_length] at limits total
+    clear accepted hblock valid length
+    induction block generalizing gas with
+    | nil => contradiction
+    | cons q qs ih =>
+      simp only [limitsFit, List.map_cons, List.sum_cons] at limits total
+      rcases List.mem_cons.mp member with rfl | tail
+      · exact ⟨limits.2.1, Nat.le_trans (Nat.le_add_right _ _) total⟩
+      · have rest := ih _ tail limits.2.2 (Nat.le_trans (Nat.le_add_left _ _) total)
+        exact ⟨Nat.le_trans rest.1 (Nat.sub_le _ _), rest.2⟩
+  · intro each
+    refine ⟨ps.map (fun p => [p]), List.flatMap_singleton' ps, ?_⟩
+    intro block hb
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hb
+    obtain ⟨limit, weight⟩ := each p hp
+    obtain ⟨⟨charged, cap⟩, _⟩ := ok p hp
+    have cost : p.bill.weight = p.cost := (reserveAfterRefund charged cap).1
+    rw [cost] at weight
+    rw [prefixCount, if_pos ⟨limit, weight⟩, prefixCount]
+    exact Nat.le_refl 1
+
+-- Keep the measured charge and payer refund. Vary only the uniform
+-- amount set aside for each fully charged return, even below its usual
+-- price. Using the other work directly avoids truncated subtractions.
+def AccountGas.otherWork (b : AccountGas) :=
+  b.gross - b.calls * recommit - credit b.gross b.refund b.calls
+
+def AccountGas.reserveAt (b : AccountGas) (perCall : Nat) :=
+  b.otherWork + perCall * b.calls
+
+def AccountGas.maxUniform (b : AccountGas) (room : Nat) :=
+  (room - b.otherWork) / b.calls
+
+-- A proposed comparison amount need not be an empirical lower bound.
+-- For a measured transaction with at least one return, every uniform
+-- reservation covering it is incompatible exactly in these two cases.
+-- If the other work already exceeds the block, even zero cannot fit.
+theorem uniformReservation {b : AccountGas} (ok : b.valid) (positive : 0 < b.calls)
+    (room reference : Nat) :
+    b.reserveAt fullCharge = b.weight ∧
+    ((∀ rate, reference ≤ rate → room < b.reserveAt rate) ↔
+      room < b.otherWork ∨ b.maxUniform room < reference) := by
+  constructor
+  · have charged := ok.1
+    have creditBound : credit b.gross b.refund b.calls ≤ b.gross - b.calls * recommit :=
+      Nat.le_trans (Nat.min_le_right _ _) (Nat.div_le_self _ _)
+    simp only [AccountGas.reserveAt, AccountGas.otherWork, AccountGas.weight,
+      reserved, shortfall, fullCharge, recommit, Nat.mul_comm 260000] at *
+    omega
+  · have bound : reference ≤ b.maxUniform room ↔ reference * b.calls ≤ room - b.otherWork :=
+      Nat.le_div_iff_mul_le positive
+    unfold AccountGas.reserveAt
+    constructor
+    · intro excluded
+      have first := excluded reference (Nat.le_refl _)
+      omega
+    · intro incompatible rate covers
+      have more := Nat.mul_le_mul_right b.calls covers
+      omega
+
 end Ghost.Meter
 
 #print axioms Ghost.Meter.acceptedPrefix
+#print axioms Ghost.Meter.canRegroup
+#print axioms Ghost.Meter.uniformReservation
