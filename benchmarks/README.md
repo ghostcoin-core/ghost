@@ -5,9 +5,12 @@ reveal statement in Plonky3, the security gate, the correctness checks, a
 browser page that measures proving inside a background worker, and the
 summary that turns raw records into the results table and the verdict.
 
-Soundness comes first. Only configurations that pass the security gate
-(128 bits under the library's conjectured estimate, zero-knowledge mode on)
-are built at all; speed decides among those.
+Soundness comes first. Only configurations that pass the historical benchmark
+security gate (128 bits under `p3-security`'s conjectured random-words bound,
+ePrint 2025/2010 §1.5, zero-knowledge mode on; note that the up-to-capacity
+proximity-gap conjecture was disproved in November 2025, ePrint 2025/2046, and
+production proofs in `proofs/src/stark.rs` gate on >= 128 proven classical /
+>= 64 proven quantum bits) are built at all; speed decides among those.
 
 ## Layout
 
@@ -47,9 +50,11 @@ reference is context only and never counts toward the target.
 | A | Poseidon2 over BabyBear, width 24 | 2^1, 2^2, 2^3 | Circuit of degree 2 |
 | B | Keccak-256 on Plonky3's Keccak-f circuit | 2^2, 2^3 | Degree 3: zero-knowledge mode cannot fit it in a blowup of 2^1, so that configuration is refused and reported as not buildable |
 
-The number of queries is the smallest that reaches 128 conjectured bits for
-each configuration, with grinding of at most 16 bits; the gate re-checks it
-before every proof made through the library interface.
+The number of queries in the historical benchmark harness is the smallest that
+reaches 128 conjectured bits under `p3-security`'s random-words bound (ePrint
+2025/2010 §1.5; not the disproved up-to-capacity conjecture of ePrint
+2025/2046) for each configuration, with grinding of at most 16 bits; the gate
+re-checks it before every proof made through the library interface.
 
 ## A browser session
 

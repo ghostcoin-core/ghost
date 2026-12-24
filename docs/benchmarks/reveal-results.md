@@ -1,6 +1,17 @@
 # Real reveal prover in the browser
 
-**With the current reveal proof configuration (blowup 2^3, 43 queries), the
+> **Status note (2026-12-24):** These measurements record the historical
+> 2026-10-17 through 2026-10-23 configurations (blowup 2^2 / 57 queries and
+> blowup 2^3 / 43 queries), which targeted 128 conjectured bits under the
+> up-to-capacity Reed-Solomon proximity-gap formula (disproved in November
+> 2025 by Crites & Stewart, ePrint 2025/2046; random-words bound, Diamond &
+> Gruen, ePrint 2025/2010) before the project updated the standalone prover
+> to gate on proven soundness. The shipped standalone prover in
+> `proofs/src/stark.rs` now gates on >= 128 proven classical / >= 64 proven
+> quantum bits at degree-8 extension, blowup 2^4, 62 queries (see
+> [decision 0003](../decisions/0003-proof-system.md)).
+
+**With the historical blowup 2^3, 43-query reveal proof configuration, the
 10-second target no longer holds on the emulated mid-range phone, not a real
 device. It still holds on the Mac Studio.** The median warm proving time is
 2.72 s on the Mac Studio and 13.15 s on the emulated mid-range phone, not a
@@ -227,8 +238,11 @@ python3 benchmarks/summarize.py --build wasm-single docs/benchmarks/reveal-resul
 
 Verdict: met on the Mac Studio only (keccak-256 blowup 2^3).
 
-Security figures are conjectured estimates; the target is 128 conjectured
-bits, with the best proven figure (80 bits) recorded in each record beside it.
+Security figures above are historical conjectured estimates (targeting 128
+conjectured bits under the estimator's conjectured regime; note that the
+up-to-capacity proximity-gap conjecture was disproved in November 2025, ePrint
+2025/2046), with the best proven figure (80 bits) recorded in each record
+beside it.
 
 ### Spread
 

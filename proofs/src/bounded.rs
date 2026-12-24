@@ -13,6 +13,7 @@
 use core::fmt;
 
 use postcard::Deserializer as PostcardDeserializer;
+use serde::Serialize;
 use serde::de::{
     self, Deserialize, DeserializeSeed, Deserializer, EnumAccess, MapAccess, SeqAccess, VariantAccess, Visitor,
 };
@@ -621,9 +622,10 @@ impl<'de, D: Deserializer<'de>> Deserializer<'de> for GuardDeserializer<'_, D> {
     }
 }
 
-/// Deserialize `T` from the start of `bytes` under `budget`, returning the
-/// value and the unconsumed trailing bytes.
-pub(crate) fn take_bounded<'de, T: Deserialize<'de>>(
+/// Deserialize `T` from the start of `bytes` under `budget`, requiring the
+/// consumed bytes to match `postcard`'s canonical serialization of `T`, and
+/// returning the value and the unconsumed trailing bytes.
+pub(crate) fn take_bounded<'de, T: Deserialize<'de> + Serialize>(
     bytes: &'de [u8],
     budget: DeserializeBudget,
 ) -> Result<(T, &'de [u8]), ProofError> {
@@ -635,11 +637,21 @@ pub(crate) fn take_bounded<'de, T: Deserialize<'de>>(
     })
     .map_err(|_| ProofError::MalformedProof)?;
     let rest = de.finalize().map_err(|_| ProofError::MalformedProof)?;
+    let consumed = bytes.len() - rest.len();
+    // Reject non-canonical payload encodings (such as overlong varints) so
+    // every decoded value has a unique canonical postcard serialization within
+    // the consumed prefix; decode_zero_padded enforces trailing frame padding
+    // separately.
+    let mut canonical = alloc::vec![0u8; consumed];
+    let encoded = postcard::to_slice(&value, &mut canonical).map_err(|_| ProofError::MalformedProof)?;
+    if encoded != &bytes[..consumed] {
+        return Err(ProofError::MalformedProof);
+    }
     Ok((value, rest))
 }
 
 /// Deserialize `T` from `bytes` under `budget`, refusing any trailing bytes.
-pub(crate) fn decode_exact<'de, T: Deserialize<'de>>(
+pub(crate) fn decode_exact<'de, T: Deserialize<'de> + Serialize>(
     bytes: &'de [u8],
     budget: DeserializeBudget,
 ) -> Result<T, ProofError> {
@@ -652,7 +664,7 @@ pub(crate) fn decode_exact<'de, T: Deserialize<'de>>(
 
 /// Deserialize `T` from `bytes` under `budget`, allowing optional trailing
 /// zero padding and refusing any non-zero trailing byte.
-pub(crate) fn decode_zero_padded<'de, T: Deserialize<'de>>(
+pub(crate) fn decode_zero_padded<'de, T: Deserialize<'de> + Serialize>(
     bytes: &'de [u8],
     budget: DeserializeBudget,
 ) -> Result<T, ProofError> {
@@ -707,6 +719,45 @@ mod tests {
         assert_eq!(
             decode_zero_padded::<Vec<u32>>(&padded, STARK_PROOF_BUDGET),
             Err(ProofError::MalformedProof)
+        );
+    }
+
+    #[test]
+    fn non_canonical_varints_are_refused() {
+        // Canonical zero is [0x00]; overlong varint [0x80, 0x00] also decodes to 0 in postcard.
+        assert_eq!(decode_exact::<u32>(&[0x00], STARK_PROOF_BUDGET), Ok(0));
+        assert_eq!(decode_exact::<u32>(&[0x80, 0x00], STARK_PROOF_BUDGET), Err(ProofError::MalformedProof));
+        assert_eq!(
+            decode_zero_padded::<u32>(&[0x80, 0x00, 0x00], STARK_PROOF_BUDGET),
+            Err(ProofError::MalformedProof)
+        );
+
+        // Overlong varint for 1u32 ([0x81, 0x00]) and 0u64 ([0x80, 0x80, 0x00]).
+        assert_eq!(decode_exact::<u32>(&[0x81, 0x00], STARK_PROOF_BUDGET), Err(ProofError::MalformedProof));
+        assert_eq!(
+            decode_exact::<u64>(&[0x80, 0x80, 0x00], STARK_PROOF_BUDGET),
+            Err(ProofError::MalformedProof)
+        );
+
+        // Overlong sequence length prefix: length 1 encoded as [0x81, 0x00] before element 5.
+        assert_eq!(decode_exact::<Vec<u32>>(&[0x01, 0x05], STARK_PROOF_BUDGET), Ok(vec![5]));
+        assert_eq!(
+            decode_exact::<Vec<u32>>(&[0x81, 0x00, 0x05], STARK_PROOF_BUDGET),
+            Err(ProofError::MalformedProof)
+        );
+        // Overlong element varint inside a sequence.
+        assert_eq!(
+            decode_exact::<Vec<u32>>(&[0x01, 0x85, 0x00], STARK_PROOF_BUDGET),
+            Err(ProofError::MalformedProof)
+        );
+        // take_bounded rejects overlong varint even when trailing bytes exist, and accepts canonical.
+        assert_eq!(
+            take_bounded::<u32>(&[0x80, 0x00, 0xff], STARK_PROOF_BUDGET),
+            Err(ProofError::MalformedProof)
+        );
+        assert_eq!(
+            take_bounded::<u32>(&[0x05, 0xff], STARK_PROOF_BUDGET),
+            Ok((5, &[0xff][..]))
         );
     }
 }

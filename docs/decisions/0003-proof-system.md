@@ -14,18 +14,23 @@ result record names. The proof library and the hash are one decision:
 | Item | Settled |
 |---|---|
 | Library | Plonky3, revision `0d803737b681`, a hash-based STARK with no trusted setup |
-| Field | BabyBear, with a degree-5 extension field for challenges (154 bits) |
+| Field | BabyBear, with a degree-8 extension field for challenges (247 bits); historical benchmark records below used degree-5 (154 bits) |
 | Polynomial commitment | FRI, in its hiding form, with a hiding Merkle commitment |
 | Hash inside proofs and in the trees | Keccak-256 |
-| Security level | The rule of [spec 09, section 4.1](../spec/09-quantum-safe-accounts.md): 129 conjectured bits from the queries alone, and at least 128 for every term of the library's own estimator (`p3-uni-stark` security parameters, `p3-security`) with grinding counted at half. Conjectured: 128 bits classical, 64 quantum. Proven: 80 bits classical, 40 quantum. Proven security of at least 128 bits classical and NIST Category 1 quantum, grinding counted at half, over the whole bundled proof, is a hard requirement before mainnet; today's 80/40 proven figures do not meet it (amended 2026-10-24, see "Proven security") |
+| Security level | The rule of [spec 09, section 4.1](../spec/09-quantum-safe-accounts.md): at least 128 proven classical bits (64 proven quantum bits) under `p3-security`'s `ProvenSecurity` estimator (Johnson list-decoding / round-by-round regime) with grinding counted at half, plus at least 128 conjectured bits under the standing random-words bound (ePrint 2025/2010 §1.5). The historical 43-query "128 conjectured" / "129 from queries alone" figures rested on the up-to-capacity Reed-Solomon proximity-gap conjecture, which was disproved in November 2025 (Crites & Stewart, ePrint 2025/2046; related results by Diamond & Gruen, ePrint 2025/2010); the gate in `proofs/src/stark.rs` now refuses that 43-query configuration. Proven security of at least 128 bits classical and NIST Category 1 quantum, grinding counted at half, over the whole bundled proof remains a hard requirement before mainnet (see "Proven security" and "Standing conjecture and proven standalone gate") |
 | Zero-knowledge mode | On, in the configuration that ships, with 154-bit salts |
-| Blowup | 2^3 (rate 1/8), 43 queries, 16 grinding bits on the queries and 16 before the batching challenge |
+| Blowup | 2^4 (rate 1/16), 62 queries, 16 grinding bits on the queries and 16 before the batching challenge (updated from historical 2^3 / 43 queries) |
 
-The configuration that ships is
-`keccak-256/hiding-fri/blowup-2^3/queries-43/grinding-q16-b16-o0/ext-5/zk`
-(amended 2026-10-20, see "Blowup"). The benchmark records of this decision were
-made with `keccak-256/hiding-fri/blowup-2^2/queries-57/grinding-q16-b0-o0/ext-5/zk`
-and, for the comparison, the same at blowup 2^3.
+The standalone configuration that ships in `proofs/src/stark.rs` is
+`keccak-256/hiding-fri/blowup-2^4/queries-62/grinding-q16-b16-o0/ext-8/zk`,
+which meets the proven 128-bit classical / 64-bit quantum floor with grinding
+counted at half. Earlier benchmark records on this page were measured at the
+historical configurations
+`keccak-256/hiding-fri/blowup-2^2/queries-57/grinding-q16-b0-o0/ext-5/zk` and
+`keccak-256/hiding-fri/blowup-2^3/queries-43/grinding-q16-b16-o0/ext-5/zk`,
+which targeted 128 conjectured bits under the up-to-capacity proximity-gap
+formula (disproved in November 2025, ePrint 2025/2046) before the project
+moved the standalone gate to proven security.
 
 This settles the outline's starting picks of Plonky3 and "a fast proof-friendly
 hash". The library is kept; the hash is not a proof-friendly one.
@@ -43,23 +48,19 @@ Speed in the browser decided only among candidates that passed.
    zero-knowledge minimum of 134 for the openings and queries in use. A
    configuration that cannot be built in zero-knowledge mode was refused, not
    measured: Keccak-256 at blowup 2^1, because its constraint degree is 3.
-3. **Security level.** Every counted record reaches 128 conjectured bits. The
-   best proven figure for the same parameters is 72 bits; the target is the
-   conjectured figure, and this is said wherever the number is quoted. The
-   commitment hash counts at its collision resistance, 128 bits for Keccak-256.
-   Since 2026-10-20 the security gate holds the configuration to spec 09,
-   section 4.1, which a quantum attacker on the Fiat–Shamir hash makes
-   necessary: the queries alone give at least 128 conjectured bits, and every
-   estimator term, the extension-field ones included, reaches 128 with grinding
-   counted at half. The configuration that ships gives 128 conjectured bits
-   classical and 64 quantum, 80 proven classical and 40 proven quantum; the
-   binding term is Keccak-256's collision resistance
-   ([measurements](../benchmarks/reveal-parameters.md)). Since 2026-10-24
-   proven security is a hard requirement before mainnet: at least 128 bits
-   classical and NIST Category 1 quantum, grinding counted at half, proven for
-   the whole bundled proof, not only for one reveal. Today's 80 proven
-   classical and 40 proven quantum bits do not meet it (see "Proven
-   security").
+3. **Security level.** Every historical benchmark record below reached 128
+   conjectured bits under the library estimator at the time (72 proven bits at
+   blowup 2^2 with 57 queries; 80 proven classical / 40 proven quantum bits at
+   blowup 2^3 with 43 queries). That historical "128 conjectured" target rested
+   on the up-to-capacity Reed-Solomon proximity-gap conjecture
+   (`log2(1/rate) * queries`), which was disproved in November 2025 (Crites &
+   Stewart, ePrint 2025/2046; related results by Diamond & Gruen, ePrint
+   2025/2010). Since 2026-10-24 proven security is a hard requirement before
+   mainnet: at least 128 bits classical and NIST Category 1 quantum, grinding
+   counted at half, proven for the whole bundled proof. The shipped standalone
+   prover in `proofs/src/stark.rs` now gates on and achieves >= 128 proven
+   classical / >= 64 proven quantum bits at blowup 2^4, 62 queries, degree-8
+   extension (see "Standing conjecture and proven standalone gate").
 4. **Native verification.** The chain verifies every proof natively, never
    inside an elliptic-curve proof. The native build verified the chosen proof
    in a median of 8.51 ms (largest 9.23 ms) at blowup 2^2. The coin reveal at
@@ -174,6 +175,46 @@ The same amendment settles the hash: Keccak-256 is the provisional baseline,
 not locked, and there is no automatic fallback to Poseidon2. Switching the
 hash is a founder decision informed by the evidence of the scale work.
 
+## Standing conjecture and proven standalone gate
+
+**Amended 2026-12-24: relabeling conjectured figures after ePrint 2025/2046.**
+
+- **What was disproved.** The up-to-capacity Reed-Solomon proximity-gap
+  conjecture (used in the legacy ethSTARK query formula `log2(1/rate) * queries`,
+  which produced "129 conjectured bits from 43 queries at rate 1/8" and "128
+  conjectured bits" in earlier sections of this document) was disproved in
+  November 2025 by Elizabeth Crites and Alistair Stewart, "On Reed-Solomon
+  Proximity Gaps Conjectures" (ePrint 2025/2046), alongside distance-distribution
+  results by Benjamin E. Diamond and Angus Gruen (ePrint 2025/2010). The
+  correlated-agreement up-to-capacity conjecture, WHIR's mutual correlated
+  agreement up to capacity, and DEEP-FRI's list-decodability-to-capacity
+  conjecture are all false. No Ghost document treats those historical
+  up-to-capacity conjectured figures as standing security claims.
+- **What the pinned estimator computes.** At Plonky3 revision `0d803737b681`,
+  `p3-security`'s `ConjecturedSecurity` already replaced the disproved
+  up-to-capacity formula with the standing **random-words bound** (ePrint
+  2025/2010 §1.5): `b = num_queries * (-log2(rho + eta)) + query_pow` with
+  `eta = (log2(e/rho) * rho) / log2(|F|)` (about 2.95 bits per query at rate
+  1/8 over a 154-bit field, and about 3.97 bits per query at rate 1/16 over a
+  247-bit field), plus a commit-phase folding round error term. The old
+  ethSTARK formula is isolated in `legacy_conjectured_error` and is not called
+  by Ghost. `ProvenSecurity` computes round-by-round soundness in the proven
+  Johnson list-decoding regime (ePrint 2024/1553 Theorems 2 & 3 with the DKT26
+  Johnson line-MCA commit bound, ePrint 2026/2056 Theorem 5.12).
+- **What the code gate enforces.** `proofs/src/stark.rs` gates every standalone
+  statement on `proven_bits_half_grinding >= 128` (128 proven classical / 64
+  proven quantum bits with grinding counted at half) in addition to
+  `conjectured_bits_half_grinding >= 128`. The shipped standalone configuration
+  (`ext-8`, blowup 2^4, 62 queries, 16-bit query and batch grinding) passes
+  this proven gate; the earlier 43-query rate 1/8 configuration is refused by
+  `check` and covered by unit tests in `proofs/src/stark.rs`.
+- **Threshold halving (ePrint 2026/858).** Chai and Fan, "FRI Soundness Above
+  the Johnson Bound via Threshold Halving" (ePrint 2026/858), proves a bound
+  above the Johnson radius of `(1 - delta/2)^q`, which at rate 1/8 yields under
+  1 bit per query (`-log2(1 - 0.875/2) ≈ 0.83` bits/query), weaker than the
+  1.4556 bits per query already proven in the Johnson regime for Ghost's stage
+  2 recursive design, so it does not reduce Ghost's 96-query bundle parameter.
+
 ## Revision
 
 **Amended 2026-11-03: every Plonky3 crate moves to `0d803737b681`.** The
@@ -235,11 +276,15 @@ The block size limit is not decided here.
   typical node, is the work of the verification path and is not measured here.
 - **The fixed proof length is not proven.** Padding used the largest proof of
   10 runs; the largest length the encoding can produce was not measured.
-- **The proven security figure.** Only the conjectured estimate reaches 128
-  bits; the best proven figure was 72, and is 80 classical and 40 quantum at
-  the configuration that ships since 2026-10-20, below the quantum target.
-  Since 2026-10-24 proven security over the whole bundled proof is a hard
-  requirement before mainnet (see "Proven security"), and it is not met.
+- **The proven security figure.** In the historical benchmark runs above, only
+  the conjectured estimate reached 128 bits (under the up-to-capacity
+  proximity-gap conjecture disproved in November 2025, ePrint 2025/2046); the
+  best proven figure was 72 at blowup 2^2 with 57 queries and 80 classical / 40
+  quantum at blowup 2^3 with 43 queries. The shipped standalone configuration in
+  `proofs/src/stark.rs` now gates on and meets >= 128 proven classical / >= 64
+  proven quantum bits at blowup 2^4, 62 queries, degree-8 extension, while
+  whole-bundle proven security before mainnet remains tracked in
+  [the scale security argument](../scale/security.md).
 - **The rest of a transaction.** The chain figures count only the proof and
   its public inputs, not the transaction's other fields, the encrypted note or
   the block header.

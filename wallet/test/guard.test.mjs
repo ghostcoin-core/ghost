@@ -16,7 +16,7 @@ import { readHeader, rlpList, rlpString } from "../../webapp/src/header.mjs";
 import { trie } from "../../webapp/test/support/coin-state.mjs";
 import { NOTE_BYTES } from "../../webapp/src/wasm.mjs";
 import { startFakeNode } from "../../webapp/test/support/fake-node.mjs";
-import { TRUSTED_GUARD, WARN_COST_UNKNOWN, WARN_HANDED_OVER, WARN_SLOT_TOO_SMALL, createWallet, vaultStore } from "../src/wallet.mjs";
+import { MAX_REVEAL_FEE, TRUSTED_GUARD, WARN_COST_UNKNOWN, WARN_HANDED_OVER, WARN_SLOT_TOO_SMALL, createWallet, vaultStore } from "../src/wallet.mjs";
 import { PASSWORD, fakeIndexedDB, loadTestGhost, scriptedUi, spyGhost, spySubtle, testRandom, until } from "./fakes.mjs";
 
 const APP = "https://app.example";
@@ -689,6 +689,22 @@ test("on a pinned network, Guard spends require PoW-verified anchorHeaders commi
   } finally {
     await node.close();
   }
+});
+
+test("Guard spends refuse a fee above MAX_REVEAL_FEE before showing any approval screen", async () => {
+  const w = setUp();
+  const before = w.ui.log.length;
+  const tooHigh = toQuantity(MAX_REVEAL_FEE + 1n);
+
+  const spendRefused = await w.ask(spendRequest({ fee: tooHigh }, 90));
+  assert.equal(spendRefused.error?.code, -32602);
+  assert.match(spendRefused.error.message, /maximum reveal fee/);
+  assert.equal(w.ui.log.length, before, "no screen shown when ghost_guardSpend fee exceeds cap");
+
+  const wordsOnlyRefused = await w.ask(wordsOnlyRequest({ fee: tooHigh }, 91));
+  assert.equal(wordsOnlyRefused.error?.code, -32602);
+  assert.match(wordsOnlyRefused.error.message, /maximum reveal fee/);
+  assert.equal(w.ui.log.length, before, "no screen shown when ghost_guardWordsOnlySpend fee exceeds cap");
 });
 
 function verifyWithGenesis(envelope, genesisHex) {

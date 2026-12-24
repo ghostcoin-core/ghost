@@ -121,6 +121,9 @@ const COMMIT_DATA_BYTES = 2 + 32 + SALT_BYTES + NOTE_BYTES + 16;
 const GUARD_RELEASE_CALLDATA_BYTES = 36;
 const GUARD_RELEASE_SELECTOR = Uint8Array.of(0x67, 0xd4, 0x2a, 0x8b);
 const MIN_GUARD_SPEND_LEAVES = 2;
+// Client-side ceiling on the fee a Guard reveal may pay (0.1 SPECTER),
+// matching the web app's MAX_REVEAL_FEE.
+export const MAX_REVEAL_FEE = 10n ** 17n;
 
 // The account schemes (spec 09, section 5): plain ML-DSA-44, the rescue-key
 // account every new account is, and the rescue signature of the latter.
@@ -425,6 +428,10 @@ const GUARD_CHECKS = {
     if (tree.records.length / LEAF_RECORD_BYTES < MIN_GUARD_SPEND_LEAVES) {
       throw refuse(`the coin tree holds fewer than ${MIN_GUARD_SPEND_LEAVES} leaves: refusing to prove a Guard spend with no anonymity set`);
     }
+    const fee = quantityField(p, "fee", U256_MAX);
+    if (fee > MAX_REVEAL_FEE) {
+      throw refuse(`fee is above the wallet's maximum reveal fee (${formatGhost(MAX_REVEAL_FEE)} SPECTER)`);
+    }
     return {
       chainId,
       domain: genesisField(p, chainId, trust),
@@ -434,7 +441,7 @@ const GUARD_CHECKS = {
       anchorHeaders: anchorHeadersField(p),
       recipient: bytesField(p, "recipient", 20),
       out: quantityField(p, "out", U256_MAX),
-      fee: quantityField(p, "fee", U256_MAX),
+      fee,
       remainder: p.remainder,
       room: roomField(p),
     };
@@ -446,6 +453,10 @@ const GUARD_CHECKS = {
     if (tree.records.length / LEAF_RECORD_BYTES < MIN_GUARD_SPEND_LEAVES) {
       throw refuse(`the coin tree holds fewer than ${MIN_GUARD_SPEND_LEAVES} leaves: refusing to prove a Guard spend with no anonymity set`);
     }
+    const fee = quantityField(p, "fee", U256_MAX);
+    if (fee > MAX_REVEAL_FEE) {
+      throw refuse(`fee is above the wallet's maximum reveal fee (${formatGhost(MAX_REVEAL_FEE)} SPECTER)`);
+    }
     return {
       chainId,
       domain: genesisField(p, chainId, trust),
@@ -455,7 +466,7 @@ const GUARD_CHECKS = {
       anchorHeaders: anchorHeadersField(p),
       recipient: bytesField(p, "recipient", 20),
       recipientProof: recipientProofField(p),
-      fee: quantityField(p, "fee", U256_MAX),
+      fee,
       baseFee: quantityField(p, "baseFee", U256_MAX),
     };
   },

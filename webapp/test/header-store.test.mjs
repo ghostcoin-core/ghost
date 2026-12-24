@@ -75,3 +75,55 @@ test("the saved records hold public header fields only", async () => {
     await node.close();
   }
 });
+
+test("a resumed session asks the endpoint for the same header range as a cold session", async () => {
+  const chain = await pinnedChain(12);
+  try {
+    const { createFlow } = await import("../src/flow.mjs");
+    const { countingProver } = await import("./support/header-store-setup.mjs");
+    const recordSession = async (store) => {
+      const requests = [];
+      const fetch = async (url, init) => {
+        const body = JSON.parse(init.body);
+        const items = Array.isArray(body) ? body : [body];
+        const batch = [];
+        for (const req of items) {
+          if (req.method === "eth_getBlockByNumber" && req.params[0] !== "latest") {
+            batch.push(Number(BigInt(req.params[0])));
+          }
+        }
+        if (batch.length > 0) requests.push(batch);
+        return globalThis.fetch(url, init);
+      };
+      const { prover, sent } = countingProver();
+      const flow = createFlow({
+        prover,
+        fetch,
+        endpoint: chain.node.url,
+        networks: chain.networks,
+        headerStore: store,
+        pollMs: 5,
+        maxPolls: 20,
+        sleep: async () => chain.node.mine(),
+      });
+      try {
+        await flow.summonOpen(chain.key);
+        return { requests, sent };
+      } finally {
+        prover.terminate();
+      }
+    };
+
+    const store = memoryStore();
+    const first = await recordSession(store);
+    assert.deepEqual(first.sent, { chainAdd: 12, chainAddSaved: 0 });
+
+    chain.node.mineTo(PIN + 15);
+    const cold = await recordSession(null);
+    const resumed = await recordSession(store);
+    assert.deepEqual(resumed.sent, { chainAdd: 3, chainAddSaved: 12 }, "saved seals are still skipped");
+    assert.deepEqual(resumed.requests, cold.requests, "resumed session requests the exact same ordered header batches as a cold session");
+  } finally {
+    await chain.node.close();
+  }
+});

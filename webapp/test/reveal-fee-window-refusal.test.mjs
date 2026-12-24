@@ -135,3 +135,44 @@ test("the window fee refusal is told by its code and the node's words", () => {
   assert.ok(!isWindowFeeRefused({ code: -32000, message: "marker already spent" }));
   assert.ok(!isWindowFeeRefused(null));
 });
+
+test("summonReveal, claimStart, and claimCheck refuse a reveal fee above the client-side ceiling before proving", async () => {
+  const node = movingNode({ step: 1, proveBlocks: 0, refuseWindowFee: 0 });
+  const prover = {
+    request(op, args) {
+      if (op === "newKey") return Promise.resolve({ key: Array.from({ length: 24 }, (_, i) => `word${i + 1}`).join(" ") });
+      return node.prover.request(op, args);
+    },
+  };
+  const { flow } = flowOn(node, { prover, maxRevealFee: 100n });
+  const opened = await flow.summonOpen("synthetic test key");
+  assert.equal(opened.status, "unclaimed");
+  assert.ok(opened.fee > 100n, "the node fee exceeds the configured cap");
+
+  await assert.rejects(
+    flow.summonReveal({ amount: "0.25", recipient: RECIPIENT }),
+    /is more than the .* SPECTER the app allows/,
+  );
+  assert.equal(node.proofs.length, 0, "no proof is generated when the reveal fee exceeds the cap");
+  assert.equal(node.sends.length, 0, "nothing is sent when the reveal fee exceeds the cap");
+
+  await assert.rejects(
+    flow.claimStart(),
+    /is more than the .* SPECTER the app allows/,
+  );
+
+  // Even if the fee was within the cap at claimStart and spikes in a newer fee
+  // window before claimCheck, claimCheck still refuses before proving.
+  const { flow: lateRise } = flowOn(node, { prover, maxRevealFee: opened.fee });
+  await lateRise.summonOpen("synthetic test key");
+  const newKey = await lateRise.claimStart();
+  const positions = lateRise.claimSaved();
+  const words = newKey.split(" ");
+  node.setBaseFee(2_000_000_000);
+  for (let i = 0; i < 4; i++) node.mine();
+  await assert.rejects(
+    lateRise.claimCheck(positions.map((p) => words[p - 1])),
+    /is more than the .* SPECTER the app allows/,
+  );
+  assert.equal(node.proofs.length, 0, "claim also refuses a fee spike above the cap before proving");
+});

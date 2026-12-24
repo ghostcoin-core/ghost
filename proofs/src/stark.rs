@@ -1,8 +1,8 @@
 //! The proof system of decision 0003 and the one place it is configured.
 //!
-//! BabyBear with a degree-5 extension for challenges, Keccak-256 for every
-//! commitment, hiding FRI at blowup 2^3 (rate 1/8) with 43 queries and 16 bits
-//! of grinding on the queries and before the batching challenge
+//! BabyBear with a degree-8 extension for challenges (247 bits), Keccak-256
+//! for every commitment, hiding FRI at blowup 2^4 (rate 1/16) with 62 queries
+//! and 16 bits of grinding on the queries and before the batching challenge
 //! ([`BATCH_POW_BITS`]), zero-knowledge mode on.
 //!
 //! The security gate holds the configuration to the rule of spec 09,
@@ -10,12 +10,16 @@
 //! classical bits against a quantum attacker on the Fiat–Shamir hash). It
 //! refuses a configuration unless:
 //!
-//! 1. the queries alone reach 128 conjectured bits: `LOG_BLOWUP * NUM_QUERIES`
-//!    is at least 128, before any grinding;
+//! 1. `LOG_BLOWUP * NUM_QUERIES` is at least 128 as an early parameter sanity
+//!    floor (note: the up-to-capacity proximity-gap conjecture underlying
+//!    `log2(1/rate) * queries` was disproved in November 2025, ePrint
+//!    2025/2046; this sanity floor never substitutes for the proven gate);
 //! 2. for every statement, the library's estimator, run with the grinding at
-//!    each site counted at half its bits, reports at least 128 bits: it reports
-//!    the smallest of its terms, so every term reaches 128, the extension-field
-//!    ones (DEEP, batching, folding) included;
+//!    each site counted at half its bits, reports at least 128 proven
+//!    classical bits (64 proven quantum bits, Johnson list-decoding /
+//!    round-by-round regime) and at least 128 conjectured bits under the
+//!    random-words bound (ePrint 2025/2010 §1.5), covering every term
+//!    including the extension-field ones (DEEP, batching, folding);
 //! 3. the hash is Keccak-256 with 256-bit digests, in the Merkle commitments and
 //!    in the transcript;
 //! 4. zero-knowledge is on, with salts of at least 128 bits.
