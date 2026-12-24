@@ -138,7 +138,7 @@ its author's (section 7). Web certificates are outside the chain (section 10.5).
 | Component | Today | Classical | Quantum | Against the target | What changes |
 |---|---|---|---|---|---|
 | Account signatures | ECDSA over secp256k1 (base client) | 128 bits | Broken (Shor) | Below | ML-DSA-44 (Category 2, resting on the conjectured hardness of module lattices) and SLH-DSA-SHAKE-128s (Category 1, resting on hash-function properties only); the scheme is fixed when the account is created; a rescue-key account (`0x0003`) can still move under SLH-DSA if ML-DSA falls, a plain ML-DSA-44 account (`0x0001`) cannot (section 5.1); every secp256k1 type refused (sections 5 and 6) |
-| Reveal STARK: queries and grinding | Rate 1/4, 57 queries, 16 grinding bits (decision 0003) | 128 conjectured, 72 proven | About 65 conjectured, about 36 proven (section 4.1) | Conjectured at the floor with no margin; proven below | Raised by the rule of section 4.1; proven security over the whole bundled proof is a hard requirement before mainnet (section 4.1), not met today |
+| Reveal STARK: queries and grinding | Shipped standalone: rate 1/16, 62 queries, 16+16 grinding, ext-8 (`proofs/src/stark.rs`). Historical benchmark baseline: rate 1/4, 57 queries (decision 0003) | Shipped: >= 128 proven (Johnson regime, grinding at half). Historical baseline: 128 conjectured (under the up-to-capacity conjecture disproved in Nov 2025, ePrint 2025/2046), 72 proven | Shipped: >= 64 proven. Historical baseline: ~65 conjectured (disproved conjecture), ~36 proven | Shipped standalone meets proven floor; whole-bundle proven security before mainnet remains required (section 4.1) | Standalone gate enforces >= 128 proven classical / >= 64 proven quantum bits; whole-bundle proof remains gated before mainnet |
 | Reveal STARK: hash output | Keccak-256 digests in the Merkle commitments and the Fiat–Shamir transcript | 128 bits collision | About 85 bits collision; the quantum Fiat–Shamir hash term holds to about 2^85 queries | Meets | Nothing |
 | Reveal STARK: challenge field | Degree-5 extension of BabyBear, about 2^155 elements | Each field term near or below 2^-128 by a rough count | Half of that | At the floor; the build ticket computes it | Section 4.1 |
 | Reveal STARK: hiding | Hiding FRI, 5 random columns, 5 salt elements per opened row (about 155 bits) | Statistical for the masked openings; 155 bits for a salt | About 77 bits for a salt | Meets | Nothing |
@@ -184,46 +184,57 @@ challenge, which takes about `sqrt(1/e)` queries. So:
   only `g/2` quantum bits, because Grover finds a grinding nonce in about
   `2^(g/2)` evaluations.
 
-**Today's configuration** (decision 0003: rate 1/4, 57 queries, 16 grinding
-bits on the queries, a degree-5 extension of BabyBear for challenges,
-Keccak-256):
+**Historical benchmark configuration** (initial decision 0003 baseline: rate
+1/4, 57 queries, 16 grinding bits on the queries, a degree-5 extension of
+BabyBear for challenges, Keccak-256; note that the conjectured query count
+`log2(1/rate) * queries` rested on the up-to-capacity Reed-Solomon
+proximity-gap conjecture, disproved in November 2025 by Crites & Stewart,
+ePrint 2025/2046, with related results by Diamond & Gruen, ePrint 2025/2010):
 
 | Term | Classical bits | Quantum bits |
 |---|---|---|
-| Queries, conjectured (2 bits per query at rate 1/4) | 114 | 57 |
+| Queries, historical up-to-capacity conjectured formula (disproved Nov 2025, ePrint 2025/2046: 2 bits/query at rate 1/4) | 114 (disproved conjecture) | 57 (disproved conjecture) |
 | Queries, proven (about 1 bit per query, the Johnson bound) | 57 | 28.5 |
 | Grinding | 16 | 8 |
-| Query phase, conjectured, with grinding | 130, quoted as 128 | About 65 |
+| Query phase, historical conjectured formula, with grinding | 130, quoted as 128 (disproved conjecture) | About 65 (disproved conjecture) |
 | Query phase, proven, with grinding | 73, quoted as 72 | About 36 |
 | Extension-field terms (DEEP, batching, folding) | Near 2^-128 to 2^-141 per term by a rough count (about 3,800 columns batched over a 2^14-point domain in a field of about 2^155) | About half: 64 to 70 |
 | Hash term | Not the limit | Not the limit up to about 2^85 queries |
 
-So the conjectured quantum figure, about 65 bits, sits on the 64-bit floor
-with grinding doing part of the work and no margin, and the proven figures are
-far below it. The proof does not meet the target with the margin a target
-needs.
+The historical conjectured figure rested on a conjecture now known to be false
+at capacity, and its proven figure was far below the target.
 
-**Rule (Proposed).** The configuration that ships meets all of:
+**Rule (enforced in `proofs/src/stark.rs`).** The configuration that ships
+meets all of:
 
-1. **Queries alone reach 128 conjectured bits:** `log2(1/rate) * queries` is at
-   least 128 without grinding, so the conjectured quantum figure is at least 64
-   before grinding is counted. Grinding is margin, counted at half.
+1. **Proven soundness floor (hard gate):** every term of the library's
+   `ProvenSecurity` estimator (Johnson list-decoding / round-by-round regime in
+   `p3-security`), with grinding at each site counted at half, reaches at least
+   128 classical bits (at least 64 quantum bits). The early sanity check
+   `log2(1/rate) * queries >= 128` is retained beside `ConjecturedSecurity`
+   (which at pinned Plonky3 `0d803737b681` uses the standing random-words bound
+   of ePrint 2025/2010 §1.5, not the disproved capacity formula), and never
+   substitutes for the proven floor.
 2. **Every extension-field term is at most 2^-128,** computed with the
    library's estimator for the shipped trace size, number of columns and
-   constraint degree, not by the rough count above. If any term is larger, the
-   challenge field moves to a larger extension of BabyBear, or the batching
-   uses independent challenges, before the configuration ships.
+   constraint degree, not by the rough count above. `proofs/src/stark.rs` now
+   uses a degree-8 extension of BabyBear (247 bits) with blowup 2^4 (rate 1/16)
+   and 62 queries so every proven term reaches 128 classical / 64 quantum bits
+   with grinding counted at half.
 3. **The hash is Keccak-256** with 256-bit digests in every Merkle commitment
    and in the transcript.
 4. **Hiding stays on** (outline, "Privacy mode on"), with salts of at least 128
    bits, so a quantum attacker who records proofs today and searches later
    gets at least 64 bits against a salt.
-5. **Both figures are stated** wherever a figure is quoted: conjectured and
-   proven, classical and quantum. Proven security is a hard requirement
-   before mainnet (below and question 3), not a goal.
+5. **Proven and conjectured figures are distinguished** wherever a figure is
+   quoted: every conjectured figure names the conjecture it rests on and notes
+   that the up-to-capacity form was disproved (ePrint 2025/2046). Proven
+   security is a hard requirement before mainnet (below and question 3), not a
+   goal.
 6. **The prover's security gate** refuses a configuration that breaks items 1
    to 4, as it already refuses a trace over budget (spec 07, section 3), and a
-   test fails if the shipped configuration breaks them.
+   test fails if the shipped configuration breaks them or if the old 43-query
+   rate 1/8 configuration passes.
 
 **Hard requirement before mainnet (founder, 2026-10-24).** Proven security of
 at least 128 bits classical and NIST Category 1 against a quantum attacker
@@ -233,21 +244,25 @@ proofs, every layer of the recursion, the transcript, the verifier binding
 and the losses of composing them, added as a sum of per-layer terms. Proven
 means established by the argument above and its sources (the BCS
 transformation, and the Chiesa–Manohar–Spooner bound in the quantum random
-oracle model), not by the conjectured estimate. Today's proven figures, 80
-bits classical and 40 quantum at the configuration that ships (decision
-0003), do not meet it. The conjectured gate of items 1 to 6 stays in force
-beside it. The argument for the bundle, and every step of it not yet
-established, is in docs/scale/security.md.
+oracle model), not by any conjectured estimate. While the shipped standalone
+proof configuration in `proofs/src/stark.rs` now meets >= 128 proven classical
+and >= 64 proven quantum bits for one standalone proof (blowup 2^4, 62 queries,
+ext-8), the historical 43-query rate 1/8 configuration (80 proven classical /
+40 proven quantum) did not, and the whole-bundle proven security argument and
+obligations remain tracked in docs/scale/security.md.
 
-Candidates the proof build ticket measures, by the arithmetic of the table
-above (proof size and proving time are set by measurement):
+Historical and shipped parameter comparison (conjectured columns below use the
+historical up-to-capacity formula `log2(1/rate) * queries + grinding`,
+disproved in November 2025 by ePrint 2025/2046, kept only to show the
+historical progression alongside proven Johnson-regime figures):
 
-| Rate | Queries | Grinding | Conjectured classical / quantum | Proven classical / quantum |
+| Rate | Queries | Grinding | Historical capacity-conjecture classical / quantum (disproved, ePrint 2025/2046) | Proven Johnson-regime classical / quantum |
 |---|---|---|---|---|
-| 1/4 (today) | 57 | 16 | 130 / 65 | 73 / 36 |
+| 1/4 (historical) | 57 | 16 | 130 / 65 | 72 (estimator) / 73 (query+grinding) classical; 36 quantum |
 | 1/4 | 64 | 16 | 144 / 72 | 80 / 40 |
-| 1/8 | 43 | 16 | 145 / 72 | 80 / 40 |
+| 1/8 (historical) | 43 | 16 | 145 / 72 | 80 / 40 |
 | 1/8 | 86 | 16 | 274 / 137 | 145 / 72 |
+| 1/16 (shipped standalone, ext-8) | 62 | 16 (counted at half: 8) | 256 / 128 | >= 128 / >= 64 (gated in `proofs/src/stark.rs`) |
 
 Decision 0003 already measured blowup 2^3 (rate 1/8): smaller proofs than
 rate 1/4 and about 1.6 times the proving time, within the 10-second target.

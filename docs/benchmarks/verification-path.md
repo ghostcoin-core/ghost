@@ -5,7 +5,11 @@ and it must verify every reveal proof itself. The proof system is the one the
 [benchmark](results.md) chose and this note does not change: Plonky3 at
 revision `f98331687e47`, a STARK over BabyBear with a degree-5 extension, FRI
 with the hiding commitment scheme (zero-knowledge mode), Keccak-256 for the
-commitments and the transcript, blowup 2^2 or 2^3, 128 conjectured bits.
+commitments and the transcript, blowup 2^2 or 2^3, targeting 128 conjectured
+bits under the historical benchmark configuration (note: the up-to-capacity
+proximity-gap conjecture was disproved in November 2025, ePrint 2025/2046;
+shipped standalone verification in `proofs/src/stark.rs` now uses ext-8, blowup
+2^4, 62 queries at >= 128 proven classical / >= 64 proven quantum bits).
 
 Verification path: Rust over cgo. The node calls the pinned Plonky3 verifier,
 the same Rust code the prover is checked against, through a small C interface

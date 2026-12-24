@@ -218,9 +218,14 @@ counts.
 
 ## Security level and zero-knowledge mode
 
-- **Default target:** 128 bits of security for soundness, for the complete
-  configuration actually used, counted under the library's conjectured
-  security estimate.
+- **Default target (historical benchmark plan):** 128 bits of security for
+  soundness, for the complete configuration actually used, counted under the
+  library's conjectured security estimate (`p3-security`'s random-words bound,
+  ePrint 2025/2010 §1.5; note that the legacy up-to-capacity proximity-gap
+  conjecture `log2(1/rate) * queries` was disproved in November 2025, Crites &
+  Stewart ePrint 2025/2046, and the shipped standalone prover in
+  `proofs/src/stark.rs` now gates on >= 128 proven classical / >= 64 proven
+  quantum bits).
 - The estimate comes from the library's own security analysis (the security
   estimator that ships with the pinned revision), applied to the actual
   parameters, and must account for all of: the FRI queries and folding, the
@@ -261,7 +266,9 @@ counts.
   assumption.
 - The result also records, next to the conjectured figure, the figure under
   the best proven bound for the same parameters, so a reader can see the gap.
-  The target is the conjectured figure, and this is stated plainly wherever the
+  The historical benchmark target was the conjectured figure (random-words /
+  pre-disproof conjectured regime; the up-to-capacity conjecture was disproved
+  in November 2025, ePrint 2025/2046), and this is stated plainly wherever the
   number is quoted.
 - Post-quantum: the design aims at security within the defined threat model
   in the outline. This benchmark does not prove that. It records the digest

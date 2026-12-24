@@ -10,9 +10,15 @@
 //! height after zero-knowledge padding and the size of the challenge field),
 //! and the collision resistance of the commitment hash.
 //!
-//! The target is 128 bits under the conjectured estimate. The best proven
-//! figure for the same parameters is recorded beside it. The number of
-//! queries is the smallest that reaches the target; it is never hard-coded.
+//! The historical benchmark target is 128 bits under `p3-security`'s
+//! conjectured random-words estimate (`ConjecturedSecurity`, ePrint 2025/2010
+//! §1.5; the legacy up-to-capacity proximity-gap formula was disproved in
+//! November 2025, ePrint 2025/2046, and is not used here). The best proven
+//! figure (`ProvenSecurity`, Johnson list-decoding / round-by-round regime)
+//! for the same parameters is recorded beside it. Production proofs in
+//! `proofs/src/stark.rs` enforce >= 128 proven classical / >= 64 proven
+//! quantum bits. The number of queries is the smallest that reaches the
+//! target; it is never hard-coded.
 
 use p3_air::{Air, BaseAir};
 use p3_baby_bear::BabyBear;

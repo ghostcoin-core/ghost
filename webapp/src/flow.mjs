@@ -139,6 +139,11 @@ export const ACCOUNT_EXTRA_GAS = 63_256n;
 export const COMMIT_GAS_CAP = 500_000n;
 export const PRIORITY_FEE_CAP = 2_000_000_000n;
 export const MAX_COMMIT_FEE = 10n ** 16n;
+// Local bound on the window fee a reveal or claim may pay automatically
+// (0.1 SPECTER by default, a setting of createFlow): a reveal's fee is paid
+// from the coin inside the proof rather than a wallet signature prompt, and
+// fee-window transitions re-prove automatically.
+export const MAX_REVEAL_FEE = 10n ** 17n;
 // The progress while the connected wallet shows the commit for the user to
 // approve; the page's waiting screen reads it.
 export const WALLET_APPROVAL = "approve the Vanish in your wallet";
@@ -1312,6 +1317,7 @@ export function createFlow({
   endpoint = DEFAULT_ENDPOINT,
   commitEntry = DEFAULT_COMMIT_ENTRY,
   maxCommitFee = MAX_COMMIT_FEE,
+  maxRevealFee = MAX_REVEAL_FEE,
   // The networks whose header chain the app can check (header.mjs), or a
   // promise of them.
   networks = NETWORKS,
@@ -1498,6 +1504,7 @@ export function createFlow({
         storeKey: `${chainId}:${startHash}`,
         records: new Map(),
         saved: new Map(),
+        coverSaved: false,
       };
     };
     // A speculative cold start owns no visible or persisted chain. A
@@ -1569,6 +1576,7 @@ export function createFlow({
       }
     }
     hc.lastTip = hc.startHeight + read.length;
+    hc.coverSaved = read.length > 0;
     return true;
   }
 
@@ -1679,18 +1687,24 @@ export function createFlow({
     // Sample the public heads before the bulk transfer. A cold download
     // alone can take several blocks. Check the exact same RLP in the
     // worker and resample once caught up if this observation has aged.
+    const coverSaved = Boolean(hc.coverSaved);
     const selected = hc.network.coinProofs ? await fetchHeader(top) : null;
-    if (selected && top > (hc.lastTip ?? hc.startHeight) + 1) {
+    if (selected && top > (coverSaved ? hc.startHeight : (hc.lastTip ?? hc.startHeight)) + 1) {
       await agreeOnTip(hc, selected.header);
     }
     const pending = [];
     let tipHash = null;
+    let linked = false;
     let batch = [];
     for (let n = top; ; n -= 1) {
       // Read missing public heights in bounded groups. On refresh start
-      // above the last known tip. A fork can need another range below it.
+      // above the last known tip. On the first sync after loading saved
+      // headers from persistent storage, read down to startHeight + 1 so
+      // the requested range matches a cold session without revealing the
+      // prior session's tip height, while still skipping seal checks for
+      // already-verified saved headers. A fork can need another range below it.
       if (!batch.length && selected && n < top && n > hc.startHeight) {
-        const last = hc.lastTip ?? hc.startHeight;
+        const last = coverSaved ? hc.startHeight : (hc.lastTip ?? hc.startHeight);
         const from = Math.max(hc.startHeight + 1, n - HEADER_BATCH + 1, n > last ? last + 1 : n);
         if (from < n) batch = await rpc.historicalHeaders(from, n - from + 1);
       }
@@ -1701,7 +1715,13 @@ export function createFlow({
       const held = hc.known.get(id);
       if (held) {
         if (held.rlpHex !== toHex(fetched.rlp)) throw notTheHash(n);
-        break;
+        linked = true;
+        if (!coverSaved || n <= hc.startHeight) break;
+        continue;
+      }
+      if (linked) {
+        if (n <= hc.startHeight) throw powFailed(`its block ${n} does not descend from the start this build pins`);
+        continue;
       }
       if (n <= hc.startHeight) throw powFailed(`its block ${n} does not descend from the start this build pins`);
       if (pending.length > 0 && toHex(pending[0].header.parentHash) !== id) {
@@ -1760,6 +1780,7 @@ export function createFlow({
       if (clock() - sampledAt >= hc.network.params.blockTime) {
         if (resamples >= 2) throw new ChainRefused("the checked tip is no longer current; refresh to catch up");
         hc.lastTip = top;
+        hc.coverSaved = false;
         return syncTip(hc, resamples + 1);
       }
       const observedAt = clock();
@@ -1769,6 +1790,7 @@ export function createFlow({
     }
     state.chainRefused = null;
     hc.lastTip = top;
+    hc.coverSaved = false;
     await saveAdopted(hc, view.best);
     return hc.known.get(tipHash);
   }
@@ -2800,13 +2822,18 @@ export function createFlow({
   // reveal was already made for, only that coin may be proved: once it is
   // spent or no longer the key's current coin, the reveal sent before may
   // have gone through, and its remainder must not pay the same reveal again.
-  async function revealArgs(scan, { key, kind, out, recipient, newKey }, pinned = null) {
+  async function revealArgs(scan, { key, kind, out, recipient, newKey, maxFee = null }, pinned = null) {
     const { current } = keyStatus(scan.found);
     if (!current) throw new Error("this key holds no unspent coin");
     if (pinned && !sameCoin(current, pinned)) {
       throw new Error("the coin this reveal spends is no longer unspent: the reveal sent before may have gone through; refresh");
     }
     const plan = await planReveal(prover, scan, current, progress);
+    if (maxFee !== null && plan.fee > maxFee) {
+      throw new Error(
+        `the reveal fee of ${formatGhost(plan.fee)} SPECTER is more than the ${formatGhost(maxFee)} SPECTER the app allows`,
+      );
+    }
     const paid = (kind === "claim" ? 0n : out) + plan.fee;
     if (paid > current.amount) {
       throw new Error(
@@ -3814,10 +3841,11 @@ export function createFlow({
 
     // Summon: reveal `amount` GHOST of the current coin to `recipient`; the
     // rest, minus the fee, stays under the same key.
-    summonReveal({ amount, recipient }) {
+    summonReveal({ amount, recipient, maxFee = maxRevealFee }) {
       return run("revealing", async () => {
         const s = state.summon;
         if (!s || !s.current) throw new Error("this key holds no coin to reveal");
+        if (typeof maxFee !== "bigint" || maxFee < 0n) throw new Error("enter a valid maximum reveal fee");
         const out = parseGhost(amount);
         if (out === 0n) throw new Error("enter an amount above zero");
         const to = parseAddress(recipient);
@@ -3845,7 +3873,7 @@ export function createFlow({
         // The same wait for every key (settleFirst); while the coin's block
         // is not yet 2 deep the page shows its plain line.
         await settleFirst(s.wait ? s.wait.message : "waiting for the chain to move on");
-        const sent = await revealAndSend({ key: s.key, kind: "partial", out, recipient: to, onSent, pinned: s.pinned });
+        const sent = await revealAndSend({ key: s.key, kind: "partial", out, recipient: to, maxFee, onSent, pinned: s.pinned });
         progress("checking the block");
         await settleSummon(s, s.lastReveal, "reveal", sent.commitment, () =>
           waitSettled(sent, sent.raw, sent.sentAfter, sent.receipt),
@@ -3862,6 +3890,9 @@ export function createFlow({
       return run("creating a key", async () => {
         const s = state.summon;
         if (!s || !s.current) throw new Error("this key holds no coin to claim");
+        if (s.fee !== null && s.fee > maxRevealFee) {
+          throw new Error(`the reveal fee of ${formatGhost(s.fee)} SPECTER is more than the ${formatGhost(maxRevealFee)} SPECTER the app allows`);
+        }
         const { key } = await prover.request("newKey");
         s.claim = {
           stage: "shown",
@@ -3909,7 +3940,7 @@ export function createFlow({
           c.commitment = remainder.commitment;
           emit();
         };
-        const sent = await revealAndSend({ key: s.key, kind: "claim", out: 0n, newKey: c.key, onSent, pinned: s.pinned });
+        const sent = await revealAndSend({ key: s.key, kind: "claim", out: 0n, newKey: c.key, maxFee: maxRevealFee, onSent, pinned: s.pinned });
         progress("checking the block");
         const receipt = await settleSummon(s, c, "claim", sent.commitment, () =>
           waitSettled(sent, sent.raw, sent.sentAfter, sent.receipt),

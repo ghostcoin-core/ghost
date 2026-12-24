@@ -118,6 +118,7 @@ export function movingNode({
   const stale = refuseEnvelope ? { envelope: null, refused: 0 } : null;
   let refuse = refuseFirst;
   const windowFee = { left: refuseWindowFee, refused: 0 };
+  let baseFeePerGas = 1_000_000_000;
 
   // A block holding `logs`, each the one log of its own transaction's
   // receipt: { topics, data } (hex).
@@ -146,7 +147,7 @@ export function movingNode({
       extraData: "0x",
       mixHash: toHex(sha256("mix", String(number))),
       nonce: toHex(new Uint8Array(8)),
-      baseFeePerGas: q(1_000_000_000),
+      baseFeePerGas: q(baseFeePerGas),
       coinTreeRoot: toHex(rootOf(leaves.length)),
       dataTreeRoot: toHex(sha256("data")),
       dataMarkerRoot: toHex(sha256("data markers")),
@@ -446,7 +447,8 @@ export function movingNode({
     },
   };
 
-  return { fetch, prover, networks, requests, sends, proofs, reveals, balances, coins, stale, windowFee, tip, clock };
+  const setBaseFee = (v) => { baseFeePerGas = v; };
+  return { fetch, prover, networks, requests, sends, proofs, reveals, balances, coins, stale, windowFee, tip, clock, mine, setBaseFee };
 }
 
 // A flow on the stand-in whose waits are recorded and pass at once, moving

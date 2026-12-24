@@ -103,7 +103,13 @@ The 2 records not counted are the refused Keccak blowup 2^1 entries.
 
 Verdict: met (keccak-256 blowup 2^2, keccak-256 blowup 2^3, poseidon2-babybear-w24 blowup 2^1, poseidon2-babybear-w24 blowup 2^2, poseidon2-babybear-w24 blowup 2^3)
 
-Security figures are conjectured estimates; the target is 128 conjectured bits, with the best proven figure recorded in each record beside it.
+Security figures in these historical 2026-10-17 benchmark records are
+conjectured estimates (targeting 128 conjectured bits under the library
+estimator; note that the up-to-capacity proximity-gap conjecture was disproved
+in November 2025, ePrint 2025/2046, and `p3-security` now uses the random-words
+conjecture of ePrint 2025/2010 §1.5 while `proofs/src/stark.rs` gates on >= 128
+proven classical / >= 64 proven quantum bits), with the best proven figure
+recorded in each record beside it.
 
 ## Native verification on the chain
 
@@ -141,10 +147,12 @@ One session of 10 warm runs per configuration; the figures are the median and
 the largest of those 10. Every proof verified. The raw records of this run are
 not committed; the figures below are the whole record of it.
 
-Security level: 128 conjectured bits (the library's estimator), the level the
-benchmark proof already uses, with zero-knowledge mode on for every
-configuration. The field is BabyBear with a degree-5 extension and FRI, as in
-the plan. Public inputs are 164 bytes for every configuration.
+Security level: 128 conjectured bits (the library's conjectured estimator at
+the time; the up-to-capacity proximity-gap conjecture was later disproved in
+November 2025, ePrint 2025/2046; see [decision 0003](../decisions/0003-proof-system.md)),
+the level the historical benchmark proof used, with zero-knowledge mode on for
+every configuration. The field is BabyBear with a degree-5 extension and FRI,
+as in the plan. Public inputs are 164 bytes for every configuration.
 
 ### Native measurements
 

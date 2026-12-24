@@ -1,11 +1,25 @@
 # Reveal proof parameters for the post-quantum rule
 
-The coin reveal proof moves from blowup 2^2 with 57 queries to **blowup 2^3
-(rate 1/8) with 43 queries**, so that it meets the rule of
+> **Status note (2026-12-24):** This page records the historical 2026-10-20
+> measurements for the blowup 2^3 / 43-query configuration, whose "129
+> conjectured bits from the queries alone" / "128 conjectured bits" target
+> rested on the up-to-capacity Reed-Solomon proximity-gap conjecture disproved
+> in November 2025 (Crites & Stewart, ePrint 2025/2046; related results by
+> Diamond & Gruen, ePrint 2025/2010). At pinned Plonky3 `0d803737b681`,
+> `p3-security`'s `ConjecturedSecurity` uses the random-words bound (ePrint
+> 2025/2010 §1.5), and the shipped standalone configuration in
+> `proofs/src/stark.rs` now enforces >= 128 proven classical / >= 64 proven
+> quantum bits (grinding counted at half) at degree-8 extension, blowup 2^4,
+> 62 queries, refusing the 43-query configuration below (see
+> [decision 0003](../decisions/0003-proof-system.md)).
+
+The historical coin reveal proof moved from blowup 2^2 with 57 queries to
+**blowup 2^3 (rate 1/8) with 43 queries** under the earlier rule of
 [specification 09, section 4.1](../spec/09-quantum-safe-accounts.md): 129
-conjectured bits from the queries alone, and at least 128 for every term of the
-library's estimator with grinding counted at half. This page records the native
-measurements before and after the change, on the build machine.
+historical up-to-capacity conjectured bits from the queries alone (disproved
+Nov 2025, ePrint 2025/2046), and at least 128 for every term of the library's
+estimator with grinding counted at half. This page records the native
+measurements before and after that historical change, on the build machine.
 
 **Result.** Proofs are about 19% smaller (median 957,516 bytes, from
 1,187,533) and proving takes about 1.6 times as long (median 1.35 s, from
@@ -386,20 +400,25 @@ goes above degree 3.
 
 ## Security figures
 
-From the library's estimator (`p3-uni-stark` `StarkSecurityParams`, through
-`p3-security`), for the coin reveal at the shipped trace size, width and
-constraint degree. The data reveal and the proof of holding (1,024 rows by
-3,786 columns) report the same totals. The quantum figures are half the
+Historical figures from the library's estimator (`p3-uni-stark`
+`StarkSecurityParams`, through `p3-security`), for the coin reveal at the
+2026-10-20 trace size, width and constraint degree. Note that the
+up-to-capacity proximity-gap formula `log2(1/rate) * queries` was disproved in
+November 2025 (ePrint 2025/2046); `p3-security`'s `ConjecturedSecurity` uses
+the standing random-words bound (ePrint 2025/2010 §1.5), and `proofs/src/stark.rs`
+now gates on >= 128 proven classical / >= 64 proven quantum bits (ext-8, blowup
+2^4, 62 queries). The data reveal and the proof of holding (1,024 rows by
+3,786 columns) reported the same totals. The quantum figures are half the
 classical ones (the quantum Fiat–Shamir bound of spec 09, section 4.1).
 
 | Figure | Before (2^2, 57) | After (2^3, 43) |
 |---|---|---|
-| Queries alone, `log2(1/rate) * queries` | 114 | 129 |
-| Conjectured, classical | 128 | 128 |
-| Conjectured, classical, grinding counted at half (the gate) | About 120, computed from the estimator's query formula (57 × 1.97 + 8), not run | 128 |
-| Conjectured, quantum | 64 | 64 |
-| Proven, classical | 72 | 80 |
-| Proven, quantum (a goal, not gated) | 36 | 40 |
+| Queries alone, `log2(1/rate) * queries` (disproved capacity conjecture, ePrint 2025/2046) | 114 | 129 |
+| Conjectured (random-words bound, ePrint 2025/2010 §1.5), classical | 128 | 128 |
+| Conjectured (random-words bound), classical, grinding counted at half | About 120, computed from the estimator's query formula (57 × 1.97 + 8), not run | 128 |
+| Conjectured (random-words bound), quantum | 64 | 64 |
+| Proven (Johnson regime), classical | 72 | 80 |
+| Proven (Johnson regime), quantum | 36 | 40 |
 
 After the change, term by term, with the grinding at each site counted at half
 (8 of the 16 bits at the queries and at the batching challenge):
