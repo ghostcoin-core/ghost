@@ -28,7 +28,6 @@ test("the commit is 446 bytes of version 3", async () => {
   for (const commit of [a, b]) {
     assert.equal(commit.payload.length, 446);
     assert.equal(toHex(commit.payload.slice(0, 2)), "0x0003");
-    assert.equal(commit.payload.slice(50, 430).length, 380);
     assert.equal(toHex(ghost.coinCommitment(commit.payload.slice(2, 34), GHOST, 2)), toHex(commit.commitment));
   }
   assert.notEqual(toHex(a.payload.slice(34, 50)), toHex(b.payload.slice(34, 50)), "each coin its own salt");

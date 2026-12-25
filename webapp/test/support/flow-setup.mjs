@@ -154,6 +154,19 @@ export async function vanish(flow, amount) {
   return key;
 }
 
+// A key with a coin old enough to claim, opened, and a new key whose save
+// check is under way; the right answers for it.
+export async function readyToClaim(node, flow) {
+  const key = await vanish(flow, "1");
+  // A later commitment after block 40, then block 77 and on.
+  node.mineTo(40);
+  node.foreignCommits(1);
+  node.mineTo(80);
+  assert.equal((await flow.summonOpen(key)).status, "unclaimed");
+  const newKey = await flow.claimStart();
+  return answersFor(newKey, flow.claimSaved());
+}
+
 // What the endpoint saw since request `from`, without the JSON-RPC ids.
 export const seen = (node, from) => node.requests.slice(from).map((r) => JSON.stringify([r.method, r.params]));
 

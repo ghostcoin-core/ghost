@@ -23,21 +23,17 @@ import { METHOD_NOT_FOUND, popupConnector } from "../src/popup-wallet.mjs";
 import { WalletRejected } from "../src/wallet-connect.mjs";
 import { TEST_WALLET_ADDRESS, loadModule, nodeProver, testAccountAddress, testConnector, wasmPath } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
+import { createDocument, elementClass } from "./support/dom.mjs";
+import { vanish } from "./support/flow-setup.mjs";
+import { FEE, FRESH, KEY, WALLET, normalKey, settle as settleTurns, source, tagsWithDigits as tags } from "./support/summon-page.mjs";
 
 const BUILT = existsSync(wasmPath) ? false : `no WebAssembly module built at ${wasmPath}`;
 
-const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
 const flowSource = readFileSync(new URL("../src/flow.mjs", import.meta.url), "utf8");
 
 const GHOST = 10n ** 18n;
-const FEE = 10n ** 14n;
-const WALLET = `0x3a${"0".repeat(34)}091c`;
-const FRESH = `0x7c${"0".repeat(34)}044d`;
 const VANISHED = `0x9e${"0".repeat(34)}066f`;
 const OTHER = `0x4f${"0".repeat(34)}0aa1`;
-const KEY = Array.from({ length: 24 }, (_, i) => `word${String.fromCharCode(97 + i)}`).join(" ");
-const normalKey = (text) => String(text).trim().split(/\s+/).join(" ");
 
 const SAME = /^This is your connected wallet's address, the one a Vanish is sent from\. .*links this Summon to its Vanish\./;
 const SENT_VANISH = /^This address sent a Vanish from this page\. .*links this Summon to its Vanish\./;
@@ -45,78 +41,9 @@ const FEW = /^A full Summon shows 2 SPECTER with the network fee, and only (\d+)
 
 // --- A stand-in page: one element for each id of index.html ---
 
-const tags = new Map([...html.matchAll(/<[a-z0-9]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
+const Element = elementClass({ eventExtras: true, title: true });
 
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.title = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type, extra = {}) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined, ...extra });
-  }
-}
-
-const settle = async (n = 6) => {
-  for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
-};
+const settle = (n = 6) => settleTurns(n);
 
 // Starts app.mjs with a stand-in flow whose key holds 2 GHOST. `wallet`
 // false starts with no wallet connected. `fresh()` answers the flow's
@@ -124,31 +51,14 @@ const settle = async (n = 6) => {
 // a throw). `matches` is the flow's amountMatches, `vanishedFrom` its list
 // of addresses this page sent a Vanish from.
 function startPage({ wallet = true, fresh = () => FRESH, matches = 50, vanishedFrom = [] } = {}) {
-  const elements = new Map();
-  const document = {
-    getElementById(id) {
-      if (!tags.has(id)) return null;
-      if (!elements.has(id)) {
-        const el = new Element("x", id);
-        el.hidden = /\shidden[\s>]/.test(tags.get(id));
-        el.disabled = /\sdisabled[\s>]/.test(tags.get(id));
-        for (const m of tags.get(id).matchAll(/\sdata-([a-z]+)="([^"]*)"/g)) el.dataset[m[1]] = m[2];
-        elements.set(id, el);
-      }
-      return elements.get(id);
-    },
-    createElement: (tag) => new Element(tag),
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
+  const { document } = createDocument(Element, tags, { parseDisabled: true });
   const window = new Element("window");
   const $ = (id) => document.getElementById(id);
   const screens = () => ["form", "confirm", "waiting", "done"].filter((s) => !$(`summon-${s}`).hidden);
   const log = { reveals: [], fresh: 0 };
-  let state = null;
 
   function createFlow({ onChange }) {
-    state = {
+    const state = {
       endpoint: "http://127.0.0.1:8545",
       commitEntry: DEFAULT_COMMIT_ENTRY,
       chainRefused: null,
@@ -240,7 +150,7 @@ function startPage({ wallet = true, fresh = () => FRESH, matches = 50, vanishedF
     () => "Linux",
   );
   $("tab-summon").fire("click");
-  return { $, log, screens, state: () => state };
+  return { $, log, screens };
 }
 
 async function paste(page) {
@@ -278,7 +188,6 @@ test("by default the payout field holds a fresh address of the wallet, and the S
   const warned = await summon(page, "0.5");
   assert.equal(warned, "");
   assert.deepEqual(page.log.reveals, [{ amount: "0.5", recipient: FRESH }]);
-  assert.notEqual(page.log.reveals[0].recipient, WALLET, "not the address the Vanish came from");
   assert.equal(page.$("summon-done-address").textContent, "0x7c…44d");
 });
 
@@ -500,13 +409,6 @@ async function setUp() {
     await node.close();
   };
   return { node, flow, ops, done };
-}
-
-async function vanish(flow, amount) {
-  const key = await flow.vanishStart(amount);
-  const sent = await flow.vanishCheck(flow.vanishSaved().map((p) => key.split(" ")[p - 1]));
-  assert.equal(sent.ok, true);
-  return key;
 }
 
 test("newReceiveAddress hands out a new account's address each call, or null for a wallet without the request", { timeout: 300_000, skip: BUILT }, async () => {

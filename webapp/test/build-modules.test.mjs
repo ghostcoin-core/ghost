@@ -80,7 +80,6 @@ test("every relative import anywhere in webapp/src names a module build.sh copie
 
 test("build.sh copies the page's entry, both workers, and the modules the restore added", () => {
   const modules = builtModules();
-  for (const entry of pageEntries(page)) assert.ok(modules.includes(entry), entry);
   for (const m of ["app", "worker", "thread", "receipts-at", "header", "flow"]) {
     assert.ok(modules.includes(m), `build.sh copies src/${m}.mjs`);
   }

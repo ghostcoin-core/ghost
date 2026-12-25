@@ -121,24 +121,25 @@ test("a Guard commit carries its rule in the fingerprint and its capsule in the 
   assert.equal(other[0].handedOverAsWords, true);
 });
 
+const guardOf = (overrides) => {
+  const made = commitOf(overrides);
+  const key = overrides.key ?? OWNER;
+  const coin = ghost
+    .guardRestore({
+      chainId: CHAIN_ID,
+      policy: POLICY,
+      key,
+      records: concat([made.commitment, made.payload.slice(50, 430)]),
+      salts: [made.payload.slice(34, 50)],
+      markers: new Uint8Array(0),
+    })
+    .at(0);
+  assert.equal(coin.rule, "guard");
+  return coin.guard;
+};
+
 test("the guard secret comes from the wallet seed and the stop root from the stop card, never from the Phantom Key", () => {
   const [found] = restore(OWNER);
-  const guardOf = (overrides) => {
-    const made = commitOf(overrides);
-    const key = overrides.key ?? OWNER;
-    const coin = ghost
-      .guardRestore({
-        chainId: CHAIN_ID,
-        policy: POLICY,
-        key,
-        records: concat([made.commitment, made.payload.slice(50, 430)]),
-        salts: [made.payload.slice(34, 50)],
-        markers: new Uint8Array(0),
-      })
-      .at(0);
-    assert.equal(coin.rule, "guard");
-    return coin.guard;
-  };
   // Another Phantom Key, the same wallet seed: the same override hash.
   const otherKey = guardOf({ key: RESCUE, seed: seed(0x42) });
   assert.ok(equalBytes(otherKey.overrideHash, found.guard.overrideHash));
@@ -206,9 +207,16 @@ function slotWords(envelope, { height = SLOT_HEIGHT, timestamp = SLOT_TIME } = {
 }
 
 const zk = (byte) => new Uint8Array(32).fill(byte);
-let wordsOnly = null;
 
-test("the words-only spend takes the key's words and the chain alone and sweeps the coin into Guard's slot", () => {
+test("Guard words-only spend, cancellation and release checks, stop card cancel, normal spend and transfer", () => {
+  const wordsOnly = spendWithWords();
+  checkCancelAndRelease(wordsOnly);
+  cancelAndRestore(wordsOnly);
+  spendNormally();
+  transferRemainder();
+});
+
+function spendWithWords() {
   const [coin] = restore(OWNER);
   for (const recipient of [new Uint8Array(20), POLICY.address]) {
     assert.throws(
@@ -217,7 +225,7 @@ test("the words-only spend takes the key's words and the chain alone and sweeps 
       /escrow cannot pay/,
     );
   }
-  wordsOnly = ghost.guardWordsOnlySpend({
+  const wordsOnly = ghost.guardWordsOnlySpend({
     chainId: CHAIN_ID,
     domain: DOMAIN,
     policy: POLICY,
@@ -260,9 +268,10 @@ test("the words-only spend takes the key's words and the chain alone and sweeps 
     () => ghost.guardWordsOnlySpend({ chainId: CHAIN_ID, domain: DOMAIN, policy: POLICY, key: STRANGER, records: records(), salts: tree.salts, position: 0, fee: FEE, recipient: RECIPIENT, seed: seed(1), zk: zk(1) }),
     /not a Guard coin of this policy/,
   );
-});
+  return wordsOnly;
+}
 
-const cancelOf = (overrides = {}) =>
+const cancelOf = (wordsOnly, overrides = {}) =>
   ghost.guardCancel({
     chainId: CHAIN_ID,
     domain: DOMAIN,
@@ -283,17 +292,17 @@ const cancelOf = (overrides = {}) =>
     ...overrides,
   });
 
-test("a words-only spend cannot be cancelled without the stop root, and the release waits for the hold", () => {
+function checkCancelAndRelease(wordsOnly) {
   assert.ok(wordsOnly, "the words-only spend ran");
   // The words alone: no stop root at all, or another card's.
-  assert.throws(() => cancelOf({ stopRoot: null }), /a cancel needs the stop root from the stop card: the words alone cannot cancel/);
-  assert.throws(() => cancelOf({ stopRoot: OTHER_STOP_ROOT }), /the stop root does not open this slot/);
+  assert.throws(() => cancelOf(wordsOnly, { stopRoot: null }), /a cancel needs the stop root from the stop card: the words alone cannot cancel/);
+  assert.throws(() => cancelOf(wordsOnly, { stopRoot: OTHER_STOP_ROOT }), /the stop root does not open this slot/);
   // The client library's other refusals.
-  assert.throws(() => cancelOf({ debit: ACTION_COST - 1n }), /the debit is below the action cost/);
-  assert.throws(() => cancelOf({ debit: COMMITTED }), /not larger than the debit/);
-  assert.throws(() => cancelOf({ baseFee: 0n }), /the action cost is unknown/);
-  assert.throws(() => cancelOf({ expiry: SLOT_HEIGHT + 10n }), /expiry is before the next block/);
-  assert.throws(() => cancelOf({ policy: { ...POLICY, address: new Uint8Array(20).fill(0x48) } }), /not a Guard slot/);
+  assert.throws(() => cancelOf(wordsOnly, { debit: ACTION_COST - 1n }), /the debit is below the action cost/);
+  assert.throws(() => cancelOf(wordsOnly, { debit: COMMITTED }), /not larger than the debit/);
+  assert.throws(() => cancelOf(wordsOnly, { baseFee: 0n }), /the action cost is unknown/);
+  assert.throws(() => cancelOf(wordsOnly, { expiry: SLOT_HEIGHT + 10n }), /expiry is before the next block/);
+  assert.throws(() => cancelOf(wordsOnly, { policy: { ...POLICY, address: new Uint8Array(20).fill(0x48) } }), /not a Guard slot/);
 
   const release = (headHeight, headTimestamp) =>
     ghost.guardRelease({ policy: POLICY, marker: wordsOnly.marker, slot: slotWords(wordsOnly.envelope), headHeight, headTimestamp, selector: RELEASE_SELECTOR });
@@ -302,9 +311,9 @@ test("a words-only spend cannot be cancelled without the stop root, and the rele
   const call = release(SLOT_HEIGHT + HOLD_BLOCKS, SLOT_TIME + HOLD_SECONDS);
   assert.ok(equalBytes(call.to, POLICY.address));
   assert.ok(equalBytes(call.data, concat([RELEASE_SELECTOR, wordsOnly.marker])));
-});
+}
 
-test("the stop card's cancel re-commits the slot to a new key, and restore from the new key's words lists that Guard coin", () => {
+function cancelAndRestore(wordsOnly) {
   // The owner's words-only spend lands: its marker is spent, its zero-value
   // remainder appended with its note.
   tree.markers.push(wordsOnly.marker);
@@ -312,7 +321,7 @@ test("the stop card's cancel re-commits the slot to a new key, and restore from 
   const spent = restore(OWNER);
   assert.equal(spent.find((c) => c.number === 0n).spent, true);
 
-  const cancel = cancelOf();
+  const cancel = cancelOf(wordsOnly);
   const settled = COMMITTED - FEE - 2n * ACTION_COST;
   assert.equal(cancel.newCoin.amount, settled);
   assert.equal(cancel.calldata.length, 516);
@@ -346,9 +355,9 @@ test("the stop card's cancel re-commits the slot to a new key, and restore from 
   assert.ok(!equalBytes(coin.guard.actionSalt, slotWords(wordsOnly.envelope)[13]), "a fresh action salt");
   const [first] = restore(OWNER).filter((c) => c.number === 0n);
   assert.ok(equalBytes(coin.guard.overrideHash, first.guard.overrideHash), "the same wallet seed's guard secret");
-});
+}
 
-test("the normal spend needs the guard secret, keeps the remainder under the chosen rule, and verifies", () => {
+function spendNormally() {
   const [coin] = restore(RESCUE);
   const spend = (overrides = {}) =>
     ghost.guardSpend({
@@ -416,22 +425,14 @@ test("the normal spend needs the guard secret, keeps the remainder under the cho
   assert.ok(equalBytes(remainder.ruleBytes, built.remainder.rule));
   assert.ok(!equalBytes(remainder.ruleBytes, coin.ruleBytes), "the rule rotated");
   assert.equal(after.find((c) => c.number === 0n).spent, true);
-});
+}
 
-test("a transfer hands the coin to the receiver's own Guard rule, and refuses a rule that reuses the coin's action salt", () => {
+function transferRemainder() {
   const coin = restore(RESCUE).find((c) => c.number === 1n && !c.spent);
   // The receiver's own rule, as its capsule hands it over: a Guard coin of
   // another wallet seed and another stop card.
   const receiverKey = ghost.newKey(seed(0x34));
-  const theirs = commitOf({ walletWords: OTHER_WALLET, stopRoot: OTHER_STOP_ROOT, key: receiverKey, seed: seed(0x81) });
-  const [their] = ghost.guardRestore({
-    chainId: CHAIN_ID,
-    policy: POLICY,
-    key: receiverKey,
-    records: concat([theirs.commitment, theirs.payload.slice(50, 430)]),
-    salts: [theirs.payload.slice(34, 50)],
-    markers: new Uint8Array(0),
-  });
+  const theirs = guardOf({ walletWords: OTHER_WALLET, stopRoot: OTHER_STOP_ROOT, key: receiverKey, seed: seed(0x81) });
   const holder = ghost.newKey(seed(0x35));
   const transfer = (receiver, newKey = holder) =>
     ghost.guardTransfer({
@@ -454,7 +455,7 @@ test("a transfer hands the coin to the receiver's own Guard rule, and refuses a 
   // The coin's own rule again: a new Guard coin may not reuse its salt.
   assert.throws(() => transfer({ ...coin.guard, room: ROOM }), /a new Guard coin would reuse an action salt/);
 
-  const built = transfer({ ...their.guard, room: ROOM });
+  const built = transfer({ ...theirs, room: ROOM });
   assert.equal(built.envelope.length, 1_638_987);
   assert.equal(built.remainder.number, 0n, "number 0 of the new key");
   assert.equal(built.remainder.amount, coin.amount - PAID - FEE);
@@ -467,8 +468,8 @@ test("a transfer hands the coin to the receiver's own Guard rule, and refuses a 
   const [received] = found;
   assert.equal(received.rule, "guard");
   assert.equal(received.amount, coin.amount - PAID - FEE);
-  assert.ok(equalBytes(received.guard.overrideHash, their.guard.overrideHash));
-  assert.ok(equalBytes(received.guard.actionTag, their.guard.actionTag));
+  assert.ok(equalBytes(received.guard.overrideHash, theirs.overrideHash));
+  assert.ok(equalBytes(received.guard.actionTag, theirs.actionTag));
   assert.ok(!equalBytes(received.guard.overrideHash, coin.guard.overrideHash));
   assert.equal(restore(RESCUE).every((c) => c.spent), true, "the giver's words hold nothing unspent");
-});
+}

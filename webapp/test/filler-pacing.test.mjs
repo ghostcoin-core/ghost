@@ -57,7 +57,6 @@ test("the paced helper sends 200 without a refusal", async () => {
   assert.ok(FILLER_BATCH_GAP_MS >= 1100);
   const node = fakeNode();
   const hashes = await sendPaced({ rpc: node.rpc, count: 200, sign, now: node.now, sleep: node.sleep });
-  assert.equal(hashes.length, 200);
   assert.deepEqual(hashes, Array.from({ length: 200 }, (_, i) => `0xhash${i}`));
   assert.deepEqual(node.accepted, Array.from({ length: 200 }, (_, i) => `tx${i}`));
   assert.ok(node.now() >= 3 * FILLER_BATCH_GAP_MS, "four batches, three gaps");

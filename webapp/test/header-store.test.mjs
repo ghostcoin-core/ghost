@@ -68,7 +68,7 @@ test("the saved records hold public header fields only", async () => {
       assert.deepEqual(record, { ...block.json, hash: toHex(block.hash) }, "as the endpoint's JSON gave them");
     }
     // Neither the key nor the wallet's address, which the session had.
-    const text = JSON.stringify([...store.entries]).toLowerCase();
+    const text = JSON.stringify(Array.from(store.entries, ([name, held]) => [name, [...held]])).toLowerCase();
     assert.ok(!text.includes(TEST_WALLET_ADDRESS.slice(2).toLowerCase()), "no address of the wallet");
     assert.ok(!text.includes(key.toLowerCase()), "no key");
   } finally {

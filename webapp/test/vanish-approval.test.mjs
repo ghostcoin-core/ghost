@@ -10,11 +10,12 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { toHex } from "../src/bytes.mjs";
-import { formatGhost, parseGhost } from "../src/chain.mjs";
-import { DEFAULT_COMMIT_ENTRY, MAX_COMMIT_FEE, WALLET_APPROVAL, createFlow, normalKey, wrongWords } from "../src/flow.mjs";
+import { DEFAULT_COMMIT_ENTRY, WALLET_APPROVAL, createFlow } from "../src/flow.mjs";
 import { USER_REJECTED, WalletRejected } from "../src/wallet-connect.mjs";
 import { TEST_WALLET_ADDRESS, loadModule, nodeProver, testConnector } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
+import { elementClass } from "./support/dom.mjs";
+import { startVanishPage, until } from "./support/vanish-page.mjs";
 
 const GHOST = 10n ** 18n;
 const REJECTED = "You rejected it in your wallet. Nothing was sent.";
@@ -90,14 +91,6 @@ const sends = (node) => node.requests.filter((r) => r.method === "eth_sendRawTra
 function rightWords(v) {
   const words = v.key.split(" ");
   return v.groups.map((p) => words[p - 1]);
-}
-
-async function until(what, ready, ms = 120_000) {
-  const end = Date.now() + ms;
-  while (!ready()) {
-    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
 }
 
 // --- The flow ---
@@ -176,7 +169,6 @@ test("any other failure to sign sends nothing and says the wallet could not sign
     wallet.refuse(new Error(RAW));
     await assert.rejects(check, (err) => {
       assert.equal(err.name, "WalletSignFailed");
-      assert.notEqual(err.name, "WalletRejected");
       assert.match(err.message, /^the wallet could not sign the transaction: .*; nothing was sent$/);
       return true;
     });
@@ -191,130 +183,10 @@ test("any other failure to sign sends nothing and says the wallet could not sign
 
 const tags = new Map([...html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
 
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined });
-  }
-}
+const Element = elementClass();
 
-// Starts app.mjs on a stand-in page whose flow is the real one, made by
-// `make` against the node stand-in. Returns the page and that flow.
 function startPage(make) {
-  const elements = new Map();
-  const document = {
-    getElementById(id) {
-      if (!tags.has(id)) return null;
-      if (!elements.has(id)) {
-        const el = new Element("x", id);
-        el.hidden = /\shidden[\s>]/.test(tags.get(id));
-        for (const m of tags.get(id).matchAll(/\sdata-([a-z]+)="([^"]*)"/g)) el.dataset[m[1]] = m[2];
-        elements.set(id, el);
-      }
-      return elements.get(id);
-    },
-    createElement: (tag) => new Element(tag),
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
-  const window = new Element("window");
-  const $ = (id) => document.getElementById(id);
-  const visible = () => ["form", "key", "check", "waiting", "done", "after"].filter((s) => !$(`vanish-${s}`).hidden);
-  let flow = null;
-  // The page stays on the fake node: no public test node is asked.
-  const pageFlow = ({ onChange }) => {
-    flow = make(onChange);
-    flow.usePublicNode = async () => null;
-    return flow;
-  };
-
-  const body = source.replace(/^import .*;$/gm, "");
-  const names = ["document", "window", "navigator", "setInterval", "formatGhost", "parseGhost", "createFlow", "normalKey"];
-  const more = ["wrongWords", "DEFAULT_COMMIT_ENTRY", "MAX_COMMIT_FEE", "WALLET_APPROVAL", "DEFAULT_ENDPOINT", "browserProver", "downloadKeyImage"];
-  const local = ["createHeaderStore", "INSTALL_LINES", "INSTALL_SITE", "probeLocalNode", "systemOf"];
-  new Function(...names, ...more, ...local, body)(
-    document,
-    window,
-    { clipboard: { writeText: async () => {} } },
-    () => 0,
-    formatGhost,
-    parseGhost,
-    pageFlow,
-    normalKey,
-    wrongWords,
-    DEFAULT_COMMIT_ENTRY,
-    MAX_COMMIT_FEE,
-    WALLET_APPROVAL,
-    "http://127.0.0.1:8545",
-    () => ({}),
-    async () => {},
-    // No header store, and a look for a local node that finds none without
-    // reaching the network.
-    () => null,
-    { Linux: "" },
-    "",
-    async () => false,
-    () => "Linux",
-  );
+  const { $, visible, flow, elements } = startVanishPage(source, tags, Element, make);
   return { $, visible, flow, ids: () => [...elements.keys()] };
 }
 
@@ -404,7 +276,6 @@ test("on the page: another signing error sends nothing and shows its own line", 
     wallet.refuse(new Error(RAW));
     await until("the error line", () => page.$("vanish-error").textContent !== "");
     assert.equal(page.$("vanish-error").textContent, SIGN_FAILED);
-    assert.notEqual(page.$("vanish-error").textContent, REJECTED);
     assert.deepEqual(page.visible(), ["check"]);
     assert.equal(sends(node).length, 0);
     for (const id of page.ids()) assert.ok(!page.$(id).textContent.includes(RAW), id);

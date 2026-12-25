@@ -175,13 +175,18 @@ test("a refused preparation has no side effects and leaves the full check to the
   assert.equal(view.prompts, 1);
 });
 
-test("approval takes over after a single in-flight seal and checks the rest", async (t) => {
+async function startHandover(t) {
   const { flow, view, answers } = await page(t);
   const pending = (view.sealGate = gate());
   const work = flow.prepareVanishHeaders();
   await pending.start.promise;
   const approval = flow.vanishCheck(answers());
   await new Promise(setImmediate);
+  return { flow, view, pending, work, approval };
+}
+
+test("approval takes over after a single in-flight seal and checks the rest", async (t) => {
+  const { view, pending, work, approval } = await startHandover(t);
   assert.equal(view.prompts, 0);
   pending.resume.resolve();
   await work;
@@ -192,12 +197,7 @@ test("approval takes over after a single in-flight seal and checks the rest", as
 });
 
 test("cancel during handover drops the work even if the worker has not yet answered", async (t) => {
-  const { flow, view, answers } = await page(t);
-  const pending = (view.sealGate = gate());
-  const work = flow.prepareVanishHeaders();
-  await pending.start.promise;
-  const approval = flow.vanishCheck(answers());
-  await new Promise(setImmediate);
+  const { flow, view, pending, work, approval } = await startHandover(t);
   flow.vanishCancel();
   await assert.rejects(approval, /cancelled or changed/);
   pending.resume.resolve();

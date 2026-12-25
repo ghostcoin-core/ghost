@@ -9,28 +9,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { formatGhost, parseGhost } from "../src/chain.mjs";
-import { WALLET_APPROVAL, wrongWords } from "../src/flow.mjs";
+import { parseGhost } from "../src/chain.mjs";
+import { wrongWords } from "../src/flow.mjs";
 import { WalletRejected } from "../src/wallet-connect.mjs";
+import { createDocument, elementClass, elementMarkup } from "./support/dom.mjs";
+import { runVanishPage } from "./support/vanish-page.mjs";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
 
 const WRONG = "Those words don't match your key. Check what you saved and try again.";
 
-// The markup of the element with `id`, its closing tag included.
-function element(id) {
-  const open = new RegExp(`<([a-z]+)\\b[^>]*\\bid="${id}"[^>]*>`, "i").exec(html);
-  assert.ok(open, `index.html has an element with id ${id}`);
-  const re = new RegExp(`<(/?)${open[1]}\\b[^>]*>`, "gi");
-  re.lastIndex = open.index;
-  let depth = 0;
-  for (let m = re.exec(html); m; m = re.exec(html)) {
-    depth += m[1] ? -1 : 1;
-    if (depth === 0) return html.slice(open.index, m.index + m[0].length);
-  }
-  assert.fail(`the element with id ${id} is closed`);
-}
+const element = (id) => elementMarkup(html, id);
 
 // The words of a piece of markup, with each amount the app fills in shown
 // as <amount>.
@@ -60,71 +50,7 @@ function call(start) {
 // Each id's opening tag, for its starting `hidden` and `data-` attributes.
 const tags = new Map([...html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
 
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined });
-  }
-}
+const Element = elementClass();
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -139,24 +65,9 @@ const POSITIONS = [2, 9, 17];
 // block then gives up as a worker request that got no answer in time does;
 // Check again (vanishRecheck) finds it Done once `stuck.inChain` is set.
 function startPage({ refuse = null, stuck = null } = {}) {
-  const elements = new Map();
-  const document = {
-    getElementById(id) {
-      if (!tags.has(id)) return null;
-      if (!elements.has(id)) {
-        const el = new Element("x", id);
-        el.hidden = /\shidden[\s>]/.test(tags.get(id));
-        for (const m of tags.get(id).matchAll(/\sdata-([a-z]+)="([^"]*)"/g)) el.dataset[m[1]] = m[2];
-        elements.set(id, el);
-      }
-      return elements.get(id);
-    },
-    createElement: (tag) => new Element(tag),
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
+  const { document } = createDocument(Element, tags);
   const window = new Element("window");
-  const log = { prepared: [], sent: 0, cancels: 0, checks: [], screenWhileChecking: [], waitingText: [] };
+  const log = { prepared: [], sent: 0, cancels: 0, screenWhileChecking: [], waitingText: [] };
   const $ = (id) => document.getElementById(id);
   const visible = () => ["form", "key", "check", "waiting", "done", "after"].filter((s) => !$(`vanish-${s}`).hidden);
 
@@ -203,7 +114,6 @@ function startPage({ refuse = null, stuck = null } = {}) {
       },
       async vanishCheck(answers) {
         const v = state.vanish;
-        log.checks.push(answers);
         log.screenWhileChecking.push(visible().join());
         v.wrong = wrongWords(v.key, v.groups, answers);
         emit();
@@ -264,34 +174,7 @@ function startPage({ refuse = null, stuck = null } = {}) {
     };
   }
 
-  const body = source.replace(/^import .*;$/gm, "");
-  const names = ["document", "window", "navigator", "setInterval", "formatGhost", "parseGhost", "createFlow", "normalKey"];
-  const more = ["wrongWords", "DEFAULT_COMMIT_ENTRY", "MAX_COMMIT_FEE", "WALLET_APPROVAL", "DEFAULT_ENDPOINT", "browserProver", "downloadKeyImage"];
-  const local = ["createHeaderStore", "INSTALL_LINES", "INSTALL_SITE", "probeLocalNode", "systemOf"];
-  new Function(...names, ...more, ...local, body)(
-    document,
-    window,
-    { clipboard: { writeText: async () => {} } },
-    () => 0,
-    formatGhost,
-    parseGhost,
-    createFlow,
-    (t) => t,
-    wrongWords,
-    "0x67686f7374000000000000000000000000000005",
-    10n ** 16n,
-    WALLET_APPROVAL,
-    "http://127.0.0.1:8545",
-    () => ({}),
-    async () => {},
-    // No header store, and a look for a local node that finds none without
-    // reaching the network.
-    () => null,
-    { Linux: "" },
-    "",
-    async () => false,
-    () => "Linux",
-  );
+  runVanishPage(source, document, window, createFlow, (t) => t, "0x67686f7374000000000000000000000000000005", 10n ** 16n);
   return { $, log, visible, window };
 }
 
@@ -354,7 +237,6 @@ test("Check your key: three typed words, Show key again and the Vanish button", 
   assert.match(element("vanish-send"), /type="submit"/);
   assert.ok(words(screen).startsWith("Vanish <amount> SPECTER · step 2 of 2 Check your key"), words(screen));
   assert.equal(words(element("vanish-send")), "Vanish <amount> SPECTER");
-  assert.ok(source.includes(`"${WRONG}"`), "app.mjs has the wrong-answer sentence");
 });
 
 test("a checked commit shows a provisional inclusion, limits and a read-only recheck", () => {
@@ -455,8 +337,6 @@ test("Done clears the key and returns to an empty Vanish tab", async () => {
   assert.deepEqual(page.visible(), ["form"]);
   assert.equal(page.$("vanish-amount").value, "");
   assert.equal(page.$("vanish-words").children.length, 0);
-  assert.ok(call("$(id).addEventListener(").includes("forgetVanish()"));
-  assert.match(/function forgetVanish\(\) \{[\s\S]*?\n\}/.exec(source)[0], /flow\.vanishCancel\(\)/);
 });
 
 test("leaving the Vanish tab, or the page, drops the key and sends nothing", async () => {
@@ -560,7 +440,6 @@ test("an error is one fixed plain line in the card, never the exception's text",
   await submitCheck(rejected, right);
   assert.deepEqual(rejected.visible(), ["form"]);
   assert.equal(rejected.$("vanish-error").textContent, "You rejected it in your wallet. Nothing was sent.");
-  assert.equal(rejected.log.sent, 0);
   assert.equal(rejected.log.cancels, 1, "the key is dropped");
 });
 

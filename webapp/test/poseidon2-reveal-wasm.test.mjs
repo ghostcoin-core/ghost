@@ -164,11 +164,8 @@ test("the prover refuses what the native prover refuses, with its messages", asy
   assert.throws(refused({ root: fill(32, 0) }), NOT_IN_TREE);
   assert.throws(refused({ opening: { ...COIN, position: 1 } }), NOT_IN_TREE);
   assert.throws(refused({ opening: { ...COIN, amount: COIN.amount + 1n }, remainder: { ...REMAINDER, amount: REMAINDER.amount + 1n } }), NOT_IN_TREE);
-  // A remainder with the coin's blinding.
   assert.throws(refused({ remainder: { ...REMAINDER, b: COIN.b } }), /^Error: the remainder reuses the input's blinding$/);
-  // Amounts that do not balance.
   assert.throws(refused({ remainder: { ...REMAINDER, amount: REMAINDER.amount + 1n } }), /^Error: v is not out \+ remainder \+ fee$/);
-  // An amount word above 2^96 - 1.
   assert.throws(refused({ out: 1n << 96n }), /^Error: amount word above 2\^96 - 1$/);
   assert.throws(refused({ remainder: { ...REMAINDER, amount: 1n << 96n } }), /^Error: amount word above 2\^96 - 1$/);
 

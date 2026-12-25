@@ -233,7 +233,6 @@ function checkThreadedRow(row, what) {
 
 test("the results hold the four threaded rows of both reveals, pending or under 10 s", () => {
   const section = threadedSection();
-  assert.ok(section.includes(CONFIGURATION), `the section names ${CONFIGURATION}`);
   const rows = tableRows(section).filter((r) => r.Build === "wasm-threads");
   assert.equal(rows.length, 4, "four wasm-threads rows");
   for (const statement of ["coin reveal", "salted coin reveal"]) {

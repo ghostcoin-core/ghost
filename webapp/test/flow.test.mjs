@@ -25,6 +25,7 @@ import {
   mistype,
   wordRuns,
   setUp,
+  readyToClaim,
   timeline,
   relative,
   vanish,
@@ -175,11 +176,10 @@ test("Vanish, a partial Summon and a Claim against the node stand-in", async () 
     flow.summonClose();
 
     // --- Nothing secret left the app ---
-    const traffic = node.requests;
     assert.ok(node.requests.length > 0);
     for (const r of node.requests) assert.ok(ENDPOINT_METHODS.has(r.method), `unexpected method ${r.method}`);
     for (const secretKey of [key, newKey]) {
-      for (const r of traffic) {
+      for (const r of node.requests) {
         assert.ok(!r.body.includes(secretKey), "a whole key was sent");
         for (const run of wordRuns(secretKey)) assert.ok(!r.body.toLowerCase().includes(run), `key words were sent in ${r.method}`);
       }
@@ -249,7 +249,6 @@ test("the requests do not depend on whether the key owns a coin", async () => {
     fromWork = work.length;
     await assert.rejects(flow.summonReveal({ amount: "5", recipient: RECIPIENT }), /at most/);
     const owned = seen(node, from);
-    assert.ok(owned.some((r) => r.startsWith('["eth_getBlockByNumber"')), "the settled and fee headers are fetched");
     assert.deepEqual(owned, notOwner, "a failed reveal asks the same whether the key owns the coin or not");
     assert.deepEqual(
       work.slice(fromWork).filter((w) => w.op === "prove"),
@@ -366,19 +365,12 @@ test("a refused proof and a fee change ask what a reveal that goes through asks;
 test("a fabricated receipt does not confirm a claim the chain does not hold", async () => {
   const { node, flow, done } = await setUp();
   try {
-    const key = await vanish(flow, "1");
-    // A later commitment after block 40, then block 77 and on.
-    node.mineTo(40);
-    node.foreignCommits(1);
-    node.mineTo(80);
-    assert.equal((await flow.summonOpen(key)).status, "unclaimed");
-    const newKey = await flow.claimStart();
-    const positions = flow.claimSaved();
+    const answers = await readyToClaim(node, flow);
 
     // The endpoint withholds the claim, returns its hash, and answers the
     // receipt lookup with a success in a block mined after it was sent.
     node.dishonest.withhold = () => ({ status: "0x1", blockNumber: `0x${node.mine().toString(16)}` });
-    await assert.rejects(flow.claimCheck(answersFor(newKey, positions)), /has not settled/);
+    await assert.rejects(flow.claimCheck(answers), /has not settled/);
     assert.equal(node.withheld.length, 1, "the claim reached the endpoint");
     assert.equal(node.reveals.length, 0, "and was never executed");
     const s = flow.state.summon;

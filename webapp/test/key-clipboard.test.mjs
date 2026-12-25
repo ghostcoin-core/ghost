@@ -12,6 +12,7 @@ import { test } from "node:test";
 
 import { formatGhost, parseGhost } from "../src/chain.mjs";
 import { WALLET_APPROVAL, wrongWords } from "../src/flow.mjs";
+import { createDocument, elementClass } from "./support/dom.mjs";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
@@ -21,71 +22,7 @@ const build = readFileSync(new URL("../build.sh", import.meta.url), "utf8");
 
 const tags = new Map([...html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
 
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined });
-  }
-}
+const Element = elementClass();
 
 const settle = async () => {
   for (let i = 0; i < 4; i++) await new Promise((resolve) => setImmediate(resolve));
@@ -97,22 +34,7 @@ const KEY = Array.from({ length: 24 }, (_, i) => `word${String.fromCharCode(97 +
 // (`refuseClear` refuses the empty one) and a clock that runs a timer only
 // when the test moves it on.
 function startPage({ refuseClear = false } = {}) {
-  const elements = new Map();
-  const document = {
-    getElementById(id) {
-      if (!tags.has(id)) return null;
-      if (!elements.has(id)) {
-        const el = new Element("x", id);
-        el.hidden = /\shidden[\s>]/.test(tags.get(id));
-        for (const m of tags.get(id).matchAll(/\sdata-([a-z]+)="([^"]*)"/g)) el.dataset[m[1]] = m[2];
-        elements.set(id, el);
-      }
-      return elements.get(id);
-    },
-    createElement: (tag) => new Element(tag),
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
+  const { document } = createDocument(Element, tags);
   const $ = (id) => document.getElementById(id);
   const window = new Element("window");
 
@@ -222,21 +144,22 @@ async function toKeyScreen(page) {
   assert.equal(page.$("vanish-key").hidden, false, "the key screen is shown");
 }
 
-test("Copy puts the key on the clipboard and says it is cleared in 60 seconds", async () => {
-  const page = await startPage();
+async function copyOnce(page) {
   await toKeyScreen(page);
   page.$("vanish-copy").fire("click");
   await settle();
+  return page;
+}
+
+test("Copy puts the key on the clipboard and says it is cleared in 60 seconds", async () => {
+  const page = await copyOnce(await startPage());
   assert.deepEqual(page.clipboard, [KEY]);
   assert.match(page.$("vanish-copy-note").textContent, /clipboard is cleared in 60 seconds/);
   assert.equal(page.$("vanish-error").textContent, "");
 });
 
 test("the clipboard is cleared 60 seconds after a copy, not before, and the note says so", async () => {
-  const page = startPage();
-  await toKeyScreen(page);
-  page.$("vanish-copy").fire("click");
-  await settle();
+  const page = await copyOnce(startPage());
   page.advance(59_999);
   await settle();
   assert.deepEqual(page.clipboard, [KEY], "still there just before 60 seconds");
@@ -248,10 +171,7 @@ test("the clipboard is cleared 60 seconds after a copy, not before, and the note
 });
 
 test("a second copy restarts the 60 seconds and the key is cleared once", async () => {
-  const page = startPage();
-  await toKeyScreen(page);
-  page.$("vanish-copy").fire("click");
-  await settle();
+  const page = await copyOnce(startPage());
   page.advance(30_000);
   page.$("vanish-copy").fire("click");
   await settle();
@@ -265,10 +185,7 @@ test("a second copy restarts the 60 seconds and the key is cleared once", async 
 });
 
 test("a clear the browser refuses is said on screen", async () => {
-  const page = startPage({ refuseClear: true });
-  await toKeyScreen(page);
-  page.$("vanish-copy").fire("click");
-  await settle();
+  const page = await copyOnce(startPage({ refuseClear: true }));
   page.advance(60_000);
   await settle();
   assert.match(page.$("vanish-copy-note").textContent, /could not be cleared/);

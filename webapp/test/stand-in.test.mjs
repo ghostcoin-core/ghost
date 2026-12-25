@@ -310,16 +310,13 @@ test("the stand-in serves each block's receipts by hash, in the node's log layou
     assert.equal(node.blocks[0].json.receiptsRoot, "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421", "genesis: the empty trie");
     // A commit's log: 468 bytes, its 380-byte note, then its salt last.
     const logOf = async (leaf) => (await rpcCall(node, "eth_getBlockReceipts", [toHex(node.blocks[leaf.block].hash)])).result[0].logs;
-    for (const [leaf, position, bytes] of [
-      [first, 0, 468],
-      [second, 1, 468],
-    ]) {
+    for (const [position, leaf] of [first, second].entries()) {
       const logs = await logOf(leaf);
       assert.equal(logs.length, 1);
       assert.equal(logs[0].address, COIN_TREE_ACCOUNT);
       assert.deepEqual(logs[0].topics, [topic("ghost/commit-receipt/v1")]);
       const data = fromHex(logs[0].data);
-      assert.equal(data.length, bytes);
+      assert.equal(data.length, 468);
       assert.equal(toHex(data.slice(0, 8)), toHex(Uint8Array.of(0, 0, 0, 0, 0, 0, 0, position)), "tree 0, its position");
       assert.equal(toHex(data.slice(8, 40)), toHex(leaf.commitment));
       assert.equal(toHex(data.slice(40, 72)), toHex(node.word(GHOST)));

@@ -230,30 +230,24 @@ test("disconnect lets the wallet go; Vanish then needs a wallet again", async ()
     await assert.rejects(flow.walletConnect({}), /not a wallet connector/);
 
     // While the wallet is asked to sign, it stays the connected one.
-    let release;
-    const asked = new Promise((resolve) => {
-      release = resolve;
-    });
-    let signing;
-    const signingStarted = new Promise((resolve) => {
-      signing = resolve;
-    });
+    const signingStarted = Promise.withResolvers();
+    const approval = Promise.withResolvers();
     await flow.walletConnect(
       testConnector({
         approve: async () => {
-          signing();
-          await asked;
+          signingStarted.resolve();
+          await approval.promise;
         },
       }),
     );
     const answers = await toCheck(flow);
     const check = flow.vanishCheck(answers);
-    await signingStarted;
+    await signingStarted.promise;
     // The flow is busy while the wallet is asked: the page cannot disconnect
     // or connect another wallet under it.
     assert.throws(() => flow.walletDisconnect(), /wait until/);
     await assert.rejects(flow.walletConnect(testConnector()), /wait until/);
-    release();
+    approval.resolve();
     assert.equal((await check).ok, true, "the approved wallet's commit goes out");
     assert.equal(node.accountTxs.length, 1);
   } finally {

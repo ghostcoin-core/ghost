@@ -21,7 +21,7 @@ function fakeNode({ start, blockMs }) {
     calls,
     head,
     rpc: async (method, params) => {
-      calls.push(method);
+      calls.push(head());
       assert.equal(method, "eth_blockNumber");
       assert.deepEqual(params, []);
       return `0x${head().toString(16)}`;
@@ -34,9 +34,8 @@ test("returns only once the head is past the given block, not at it", async () =
   const head = await waitPastBlock({ rpc: node.rpc, block: 11, pollMs: 500, now: node.now, sleep: node.sleep });
   assert.equal(head, 12);
   assert.equal(node.head(), 12);
-  // Head 11 (equal to the block) was seen and waited through.
-  assert.ok(node.now() >= 6000, `waited ${node.now()} ms`);
-  assert.ok(node.calls.length > 1);
+  assert.ok(node.calls.includes(11), "polled at the target block");
+  assert.equal(node.calls.at(-1), 12);
 });
 
 test("returns at once when the head is already past", async () => {

@@ -2,11 +2,8 @@
 // bits and lookup tags against the spec's vectors; restoreByBuckets, the web
 // app's twin of the client library's restore_coins_by_tags, with a stub
 // bucket source and prover for its batches and against the node stand-in
-// (support/fake-node.mjs, `buckets: true`) for the wire; and the scan
-// (flow.mjs, scanKey), which restores by buckets cross-checked against the
-// pages it read and falls back to the full page scan for a node that does
-// not serve buckets, refuses a read, or serves a bucket that is malformed or
-// disagrees with the pages.
+// (support/fake-node.mjs, `buckets: true`) for the wire. The scanKey flow
+// restores locally from pages without requesting buckets.
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -172,7 +169,6 @@ async function open(flow, prover, key) {
   return { status: s.status, coins: s.coins, ops: prover.ops.slice(from).map((o) => o.op) };
 }
 
-const byBuckets = (ops) => ops.includes("restoreAt") && !ops.includes("restore");
 const byPages = (ops) => ops.includes("restore") && !ops.includes("restoreAt");
 
 test("bucket bits and note tags from the module match the spec vectors", async () => {
@@ -309,39 +305,34 @@ test("scanKey never sends key-derived ghost_getNoteBucket RPC queries once full 
 });
 
 test("createBucketReader refuses malformed bucket replies and notes of another prefix", async () => {
-  const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY, buckets: true });
-  try {
-    const reader = (reply) => createBucketReader({ rpc: { call: async () => reply }, anchorHash: node.blocks.at(-1).hash });
-    const honest = { kind: "coin", treeIndex: "0x0", bits: "0x8", prefix: "0x4d", count: "0x0", entries: [] };
-    assert.deepEqual(await reader(honest).readBucket(0, 8, 0x4d), []);
-    for (const [change, why] of [
-      [{ kind: "coin-markers" }, "kind"],
-      [{ treeIndex: "0x1" }, "tree index"],
-      [{ bits: "0x9" }, "bits"],
-      [{ prefix: "0x4e" }, "prefix"],
-      [{ count: "0x1" }, "count"],
-      [{ entries: null }, "entries"],
-    ]) {
-      await assert.rejects(reader({ ...honest, ...change }).readBucket(0, 8, 0x4d), /malformed/, why);
-    }
-    const note = (tag) => toHex(concat([tag, new Uint8Array(377)]));
-    const entry = { position: "0x5", leaf: toHex(new Uint8Array(32)), note: note(Uint8Array.of(0x4d, 0x6c, 0x00)) };
-    assert.equal((await reader({ ...honest, count: "0x1", entries: [entry] }).readBucket(0, 8, 0x4d)).length, 1);
+  const reader = (reply) => createBucketReader({ rpc: { call: async () => reply }, anchorHash: new Uint8Array(32) });
+  const honest = { kind: "coin", treeIndex: "0x0", bits: "0x8", prefix: "0x4d", count: "0x0", entries: [] };
+  assert.deepEqual(await reader(honest).readBucket(0, 8, 0x4d), []);
+  for (const [change, why] of [
+    [{ kind: "coin-markers" }, "kind"],
+    [{ treeIndex: "0x1" }, "tree index"],
+    [{ bits: "0x9" }, "bits"],
+    [{ prefix: "0x4e" }, "prefix"],
+    [{ count: "0x1" }, "count"],
+    [{ entries: null }, "entries"],
+  ]) {
+    await assert.rejects(reader({ ...honest, ...change }).readBucket(0, 8, 0x4d), /malformed/, why);
+  }
+  const note = (tag) => toHex(concat([tag, new Uint8Array(377)]));
+  const entry = { position: "0x5", leaf: toHex(new Uint8Array(32)), note: note(Uint8Array.of(0x4d, 0x6c, 0x00)) };
+  assert.equal((await reader({ ...honest, count: "0x1", entries: [entry] }).readBucket(0, 8, 0x4d)).length, 1);
+  await assert.rejects(
+    reader({ ...honest, count: "0x1", entries: [{ ...entry, note: note(Uint8Array.of(0x4e, 0, 0)) }] }).readBucket(0, 8, 0x4d),
+    /not of the bucket/,
+    "a note of another bucket",
+  );
+  for (const length of [156, 379, 381]) {
+    const odd = toHex(concat([Uint8Array.of(0x4d, 0x6c, 0x00), new Uint8Array(length - 3)]));
     await assert.rejects(
-      reader({ ...honest, count: "0x1", entries: [{ ...entry, note: note(Uint8Array.of(0x4e, 0, 0)) }] }).readBucket(0, 8, 0x4d),
-      /not of the bucket/,
-      "a note of another bucket",
+      reader({ ...honest, count: "0x1", entries: [{ ...entry, note: odd }] }).readBucket(0, 8, 0x4d),
+      /malformed: expected 380 bytes/,
+      `a note of ${length} bytes`,
     );
-    for (const length of [156, 379, 381]) {
-      const odd = toHex(concat([Uint8Array.of(0x4d, 0x6c, 0x00), new Uint8Array(length - 3)]));
-      await assert.rejects(
-        reader({ ...honest, count: "0x1", entries: [{ ...entry, note: odd }] }).readBucket(0, 8, 0x4d),
-        /malformed: expected 380 bytes/,
-        `a note of ${length} bytes`,
-      );
-    }
-  } finally {
-    await node.close();
   }
 });
 

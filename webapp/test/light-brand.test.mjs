@@ -19,20 +19,20 @@ const config = JSON.parse(read("../vercel/config.json"));
 
 const MOTION = "@media (prefers-reduced-motion: no-preference)";
 
-// The text of the block opened by the `{` after `at`, braces matched.
+// The body and end offset of the block opened by the `{` after `at`, braces matched.
 function block(text, at) {
   const open = text.indexOf("{", at);
   let depth = 0;
   for (let i = open; i < text.length; i++) {
     if (text[i] === "{") depth++;
-    if (text[i] === "}" && --depth === 0) return text.slice(open + 1, i);
+    if (text[i] === "}" && --depth === 0) return { body: text.slice(open + 1, i), end: i + 1 };
   }
   assert.fail("the block is closed");
 }
 
 const motionAt = css.indexOf(MOTION);
-const motion = motionAt === -1 ? "" : block(css, motionAt);
-const outsideMotion = motionAt === -1 ? css : css.slice(0, motionAt) + css.slice(motionAt + MOTION.length + motion.length + 2);
+const { body: motion, end } = motionAt === -1 ? { body: "", end: 0 } : block(css, motionAt);
+const outsideMotion = motionAt === -1 ? css : css.slice(0, motionAt) + css.slice(end);
 
 const root = /:root\s*\{([^}]*)\}/.exec(css);
 const vars = root ? Object.fromEntries([...root[1].matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()])) : {};
@@ -129,14 +129,12 @@ test("the rules use the palette: page, tile, switch, wells, buttons, wallet, war
   assert.equal(upper(rule(":root", base).background), "#EDEBE6");
   assert.equal(upper(rule("body", base).background), "#EDEBE6");
 
-  // The tile: white, 26px corners, no border and no shadow.
   const tile = rule(".folder", base);
   assert.equal(upper(tile.background), "#FFFFFF");
   assert.equal(tile["border-radius"], "26px");
   assert.equal(tile.border, undefined);
   assert.equal(tile["box-shadow"], undefined);
 
-  // The switch: the selected side ink with white text, the other quiet.
   assert.equal(upper(rule(".tabs", base).background), "#EDEBE6");
   const front = rule('.tab[aria-selected="true"]', base);
   assert.equal(upper(front.background), "#101013");
@@ -148,7 +146,6 @@ test("the rules use the palette: page, tile, switch, wells, buttons, wallet, war
   assert.equal(upper(rule("input::placeholder", base).color), "#6A6973");
   assert.equal(rule("input::placeholder", base).opacity, "1");
 
-  // The main button is solid ink with white text, 14px corners.
   const primary = rule("button.primary", base);
   assert.equal(upper(primary.background), "#101013");
   assert.equal(upper(primary.color), "#FFFFFF");
@@ -192,7 +189,6 @@ test("the foil is used sparingly, and the only shadows are under the card", () =
 
 test("every text color meets WCAG AA (4.5:1) on the background it sits on", () => {
   const AA = 4.5;
-  const v = (name) => vars[name];
   const pairs = [
     ["ink on the page", "--ink", "--wall"],
     ["ink on the tile", "--ink", "--paper"],
@@ -212,7 +208,7 @@ test("every text color meets WCAG AA (4.5:1) on the background it sits on", () =
     ["red on the page", "--danger", "--wall"],
   ];
   for (const [what, fg, bg] of pairs) {
-    const ratio = contrast(v(fg), v(bg));
+    const ratio = contrast(vars[fg], vars[bg]);
     assert.ok(ratio >= AA, `${what}: ${ratio.toFixed(2)}:1`);
   }
 });

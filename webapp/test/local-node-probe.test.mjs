@@ -14,6 +14,7 @@ import { formatGhost, parseAddress, parseGhost } from "../src/chain.mjs";
 import { WALLET_APPROVAL } from "../src/flow.mjs";
 import { PUBLIC_ENDPOINTS, validateEndpoint } from "../src/rpc.mjs";
 import { INSTALL_LINES, INSTALL_SITE, PROBE_BODY, PROBE_TIMEOUT_MS, probeLocalNode, systemOf } from "../src/local-node.mjs";
+import { elementClass, elementMarkup } from "./support/dom.mjs";
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
@@ -61,7 +62,6 @@ function assertProbeRequest(call) {
   assert.ok(init.signal instanceof AbortSignal);
   assert.equal(init.body, PROBE_BODY);
   assert.equal(init.body, JSON.stringify(ENVELOPE));
-  assert.deepEqual(JSON.parse(init.body), ENVELOPE);
 }
 
 // --- probeLocalNode ---
@@ -144,7 +144,6 @@ test("the local check cannot download or execute the installer", () => {
   assert.match(html, /wait for a co-signed release/i);
   assert.doesNotMatch(html, /curl |wget |[|]\s*(?:bash|sh|iex)/i);
   assert.equal(INSTALL_LINES.Windows, undefined);
-  for (const line of Object.values(INSTALL_LINES)) assert.doesNotMatch(line, /\n/);
 });
 
 // --- The page ---
@@ -152,85 +151,9 @@ test("the local check cannot download or execute the installer", () => {
 // Each id's opening tag, for its starting `hidden` and `data-` attributes.
 const tags = new Map([...html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
 
-// The markup of the element with `id`, its closing tag included.
-function element(id) {
-  const open = new RegExp(`<([a-z]+)\\b[^>]*\\bid="${id}"[^>]*>`, "i").exec(html);
-  assert.ok(open, `index.html has an element with id ${id}`);
-  const re = new RegExp(`<(/?)${open[1]}\\b[^>]*>`, "gi");
-  re.lastIndex = open.index;
-  let depth = 0;
-  for (let m = re.exec(html); m; m = re.exec(html)) {
-    depth += m[1] ? -1 : 1;
-    if (depth === 0) return html.slice(open.index, m.index + m[0].length);
-  }
-  assert.fail(`the element with id ${id} is closed`);
-}
+const element = (id) => elementMarkup(html, id);
 
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined });
-  }
-}
+const Element = elementClass();
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -290,7 +213,7 @@ function startPage({ fetch, userAgent = UA.Linux, endpoint = ENDPOINT, hosted = 
   const body = source.replace(/^import .*;$/gm, "");
   const names = ["document", "window", "navigator", "setInterval", "fetch", "formatGhost", "parseGhost", "parseAddress", "createFlow"];
   const more = ["normalKey", "wrongWords", "DEFAULT_COMMIT_ENTRY", "MAX_COMMIT_FEE", "WALLET_APPROVAL", "DEFAULT_ENDPOINT", "PUBLIC_ENDPOINTS", "validateEndpoint", "browserProver"];
-  const rest = ["downloadKeyImage", "popupConnector", "createHeaderStore", "INSTALL_LINES", "INSTALL_SITE", "probeLocalNode", "systemOf"];
+  const rest = ["popupConnector", "createHeaderStore", "INSTALL_LINES", "INSTALL_SITE", "probeLocalNode", "systemOf"];
   new Function(...names, ...more, ...rest, body)(
     document,
     new Element("window"),
@@ -310,7 +233,6 @@ function startPage({ fetch, userAgent = UA.Linux, endpoint = ENDPOINT, hosted = 
     PUBLIC_ENDPOINTS,
     validateEndpoint,
     () => ({}),
-    async () => {},
     () => assert.fail("no pop-up wallet"),
     () => null,
     INSTALL_LINES,

@@ -69,7 +69,6 @@ test("the module derives the rescue-key account with a 1344 byte key and a diffe
   const other = ghost.walletRescueAccount(WORDS, 3);
   assert.notEqual(toHex(other.address), toHex(rescue.address));
   assert.notEqual(toHex(other.publicKey.slice(1312)), toHex(rescue.publicKey.slice(1312)));
-  // Words that are not a wallet seed are refused.
   assert.throws(() => ghost.walletRescueAccount("not the words of a wallet", 0), /not a valid wallet seed/);
 });
 
@@ -131,7 +130,6 @@ test("ghost_account_tx_verify refuses a 0x0004 envelope with a field changed", (
 test("the account transaction extra gas covers a rescue-key account", () => {
   // 16 gas for each of the 2 + 1,344 + 2,420 bytes of scheme, public key and
   // ML-DSA-44 signature, and 3,000 for the check (spec 09, section 8.1).
-  assert.ok(ACCOUNT_EXTRA_GAS >= 16n * 3_766n + 3_000n);
   assert.equal(ACCOUNT_EXTRA_GAS, 63_256n);
   // Measured from a real scheme 0x0003 envelope: its key and signature
   // lengths, which with the 2 scheme bytes are what the node charges for.
