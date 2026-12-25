@@ -344,6 +344,21 @@ fn bucket_bits_follows_the_rule() {
 }
 
 #[test]
+fn interleaved_duplicates_keep_distinct_leaves_at_the_same_position() {
+    let key = key();
+    let (mut notes, _) = hops(&key, &[7], &mut StdRng::seed_from_u64(7));
+    let mut conflict = notes[0].clone();
+    conflict.leaf.salt = Some(Salt::from_bytes([0; 16]));
+    notes.push(conflict);
+    notes.push(notes[0].clone());
+    let mut source = TaggedNotes { notes, asked: Vec::new() };
+    let result = restore_coins_by_tags(&key, CHAIN_ID, 0, 8, &mut source, &[]).unwrap();
+    assert_eq!(result.notes_tried, 3);
+    assert!(matches!(result.restored.current, Current::One(coin) if coin.position == 7));
+    assert_eq!(result.restored.discarded.len(), 1);
+}
+
+#[test]
 fn restore_by_tags_reads_only_the_buckets_it_asks_for() {
     let mut rng = StdRng::seed_from_u64(0xb0c);
     let key = key();

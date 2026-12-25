@@ -298,7 +298,8 @@ pub enum Probed {
         position: u64,
     },
     /// Every doubling probe, up to number [`MAX_HOPS`] + 1, found its tag:
-    /// more hops than the probes cover. Every follow-up is padding.
+    /// more hops than the probes cover. The first eight follow-ups are
+    /// padding. The last still fetches the first tag's overflow bucket.
     BeyondLimit,
 }
 
@@ -516,7 +517,6 @@ fn probe<S: LookupSource + ?Sized, R: CryptoRng + ?Sized>(
             match high {
                 None => Probed::BeyondLimit,
                 Some(mut high) => {
-                    // Halving between the last present and the first absent.
                     while high - low > 1 {
                         let middle = low + (high - low) / 2;
                         match ask(sender, middle).0 {

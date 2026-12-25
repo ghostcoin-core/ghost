@@ -220,7 +220,9 @@ fn legacy_digit_formats_are_refused() {
         Some(KeyError::WrongLength { digits: 48 })
     );
     let message = PhantomKey::parse(OLD_STANDARD_KEY).err().unwrap().to_string();
-    assert_eq!(message, "a key shown as digits has 84 digits, not 48");
+    assert_eq!(message, "wrong number of digits (received 48)");
+    let error = check_groups(KeyFormat::Words, &[b'0'; 84]).unwrap_err();
+    assert_eq!(error.to_string(), "wrong number of digits (received 84)");
 
     // Only 84 digits select a format, whatever the digits.
     for count in 0..=120usize {

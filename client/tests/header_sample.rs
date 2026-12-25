@@ -426,6 +426,37 @@ fn bits_per_sample_matches_the_design_table() {
 }
 
 #[test]
+fn bits_per_sample_checks_both_inputs() {
+    for invalid in [0.0, -1.0, 2.0, f64::INFINITY, f64::NAN] {
+        assert!(bits_per_sample(invalid, 0.5).is_nan());
+        assert!(bits_per_sample(0.5, invalid).is_nan());
+    }
+    assert!(bits_per_sample(1.0, 0.5).is_nan());
+    assert_eq!(bits_per_sample(0.5, 1.0), f64::INFINITY);
+    assert_eq!(bits_per_sample(0.5, 0.5), f64::INFINITY);
+}
+
+#[test]
+fn bits_per_sample_preserves_small_hit_probabilities() {
+    let ratio = 1.0 - f64::EPSILON;
+    let bits = bits_per_sample(ratio, 0.001);
+    assert!((4.63e-17..4.65e-17).contains(&bits));
+    assert_eq!(sample_count(ratio, 64.0, 0.001), Some((64.0 / bits).ceil() as u64));
+}
+
+#[test]
+fn tail_timestamp_at_the_limit_is_a_timestamp_fault() {
+    let mut headers = vec![genesis()];
+    extend(&mut headers, 0, TAIL);
+    headers[1].timestamp = 1 << 63;
+    let chain = Chain::new(&headers);
+    assert_eq!(
+        chain.check_tail(&mut sampler(settings(0.5, 64.0)), LATER),
+        Err(SampleError::Tail { index: 0, fault: Fault::Timestamp })
+    );
+}
+
+#[test]
 fn sample_count_follows_the_ratio_and_the_target() {
     let year = 64.0 / (2880.0 * 365.0);
     let base = sample_count(0.5, 64.0, year).unwrap();
