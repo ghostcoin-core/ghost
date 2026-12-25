@@ -10,10 +10,10 @@ check in one command with `scripts/verify-release.sh`.
 | Metric | Value |
 | --- | --- |
 | Pinned node commit | `3f80470e1ac7d0f073ceac8ce492c8140a71718c` |
-| Lean verification packages | 51 |
-| Lean source files | 578 |
-| Lean lines | 81110 |
-| Checked theorems and lemmas | 4734 |
+| Lean verification packages | 52 |
+| Lean source files | 581 |
+| Lean lines | 81449 |
+| Checked theorems and lemmas | 4753 |
 | Forbidden constructs (`sorry`, `admit`, custom `axiom`, `native_decide`) | 0 |
 | Threat-model claims with Lean proofs (`L1`–`L4`) | 38 / 48 |
 | Chain entry points and precompiles with Lean proofs (`L1`–`L4`) | 15 / 15 |
@@ -34,6 +34,7 @@ check in one command with `scripts/verify-release.sh`.
 | Package | Level | CI job | Files | Lines | Theorems | Scope |
 | --- | --- | --- | ---: | ---: | ---: | --- |
 | [`(root)`](../proofs/verification/README.md) | `L1` | `reveal-conservation` | 107 | 11400 | 714 | Ordinary coin/data conservation, one-use markers, openings, rule switch, framing, journal, frontier, roots, receipts, and deposit-to-spend funding |
+| [`activation`](../proofs/verification/activation/README.md) | `L1` | `protocol-verification` | 3 | 339 | 19 | Block and time rules, rescue sunset, public test profile stability and excluded transitions |
 | [`amounts`](../proofs/verification/amounts/README.md) | `L1` | `reveal-conservation` | 11 | 879 | 82 | Exact forward and reverse 96-bit amount witness existence for ordinary v2 reveal |
 | [`best`](../proofs/verification/best/README.md) | `L1` | `escrow-ledger` | 13 | 1026 | 77 | Heaviest-work branch selection and confirmation survival under reorganization |
 | [`bits`](../proofs/verification/bits/README.md) | `L1` | `reveal-conservation` | 8 | 491 | 49 | Canonical bit decomposition in recursive verification |
@@ -155,5 +156,5 @@ check in one command with `scripts/verify-release.sh`.
 | `C44` (Fair PoW launch embedding recent Bitcoin block hash with zero premine) | `TCB` | `chain` | `Ghost.Supply.testGenesisEmpty`, `Ghost.Supply.onlyScheduledSupply` | Lean covers the empty public test genesis and retained supply model only. A future launch allocation, start time, external block reference and operator behavior remain outside this result. |
 | `C45` (Installer verifies release signatures and build continuity) | `L1` | `updates` | `Ghost.Updates.authorizedRotation` | First-fetch host trust unless verified out-of-band by hash/key fingerprint (A8). |
 | `C46` (Signed, rebuildable releases with independent authority; maintainers cannot alter chain rules) | `L1` | `updates` | `Ghost.Updates.authorizedRotation` | Independent offline key custody and reproducible build verification (A8). |
-| `C47` (Fork upgrades activate only at set block heights when operators upgrade) | `TCB` | none | none | General fork activation across node operators is a consensus/operational property; only individual height guards (such as rescue sunset) are modeled in Lean. |
+| `C47` (Fork upgrades activate only at set block heights when operators upgrade) | `TCB` | `activation` | `Ghost.Activation.firstActive`, `Ghost.Activation.upgradePrefix`, `Ghost.Activation.scheduleAgreement`, `Ghost.Activation.noDelayedSwitch`, `Ghost.Activation.forbiddenNeverEnabled` | The pinned public test profile and individual transition predicates are checked. Operator adoption, future upgrades, migration and incident response remain outside the model. |
 | `C48` (Delegated scoped authority through general statement checker (future/developer scope)) | `Disclaimer` | `writes` | `Ghost.Writes.preserved` | Only chain-level non-minting/isolation applies today; application delegation policies are out of scope. |

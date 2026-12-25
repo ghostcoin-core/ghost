@@ -32,7 +32,7 @@ fi
 git -C "$repo" archive "$pin" | tar xf - -C "$node"
 export GOTOOLCHAIN=local
 
-for pkg in txgate txpool randomx p2p miner pir ffibounds; do
+for pkg in txgate txpool randomx p2p miner pir activation ffibounds; do
   echo "== Checking proofs/verification/$pkg =="
   verify="proofs/verification/$pkg"
   python3 -B "$verify/project.py" "$node" "$work/$pkg"
@@ -43,4 +43,4 @@ echo "== Checking proofs/verification/clientcrypto =="
 python3 -B proofs/verification/clientcrypto/project.py "$work/clientcrypto"
 python3 -B proofs/verification/clientcrypto/check.py "$work/clientcrypto"
 
-echo "Checked all 8 protocol verification packages against $pin."
+echo "Checked all 9 protocol verification packages against $pin."

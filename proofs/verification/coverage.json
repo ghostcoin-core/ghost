@@ -8,6 +8,12 @@
       "summary": "Ordinary coin/data conservation, one-use markers, openings, rule switch, framing, journal, frontier, roots, receipts, and deposit-to-spend funding"
     },
     {
+      "name": "activation",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Block and time rules, rescue sunset, public test profile stability and excluded transitions"
+    },
+    {
       "name": "amounts",
       "level": "L1",
       "ci_job": "reveal-conservation",
@@ -1564,9 +1570,17 @@
       "id": "C47",
       "summary": "Fork upgrades activate only at set block heights when operators upgrade",
       "level": "TCB",
-      "packages": [],
-      "theorems": [],
-      "assumptions": "General fork activation across node operators is a consensus/operational property; only individual height guards (such as rescue sunset) are modeled in Lean."
+      "packages": [
+        "activation"
+      ],
+      "theorems": [
+        "Ghost.Activation.firstActive",
+        "Ghost.Activation.upgradePrefix",
+        "Ghost.Activation.scheduleAgreement",
+        "Ghost.Activation.noDelayedSwitch",
+        "Ghost.Activation.forbiddenNeverEnabled"
+      ],
+      "assumptions": "The pinned public test profile and individual transition predicates are checked. Operator adoption, future upgrades, migration and incident response remain outside the model."
     },
     {
       "id": "C48",
