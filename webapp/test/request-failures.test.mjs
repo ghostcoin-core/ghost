@@ -205,13 +205,52 @@ for (const cause of ["error", "timeout"]) {
   });
 }
 
-test("retry starts the header chain again after an initialized worker times out", async (t) => {
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  const hash = new Uint8Array(32).fill(1);
+function syntheticGenesis() {
   const block = { hash: "0x" + "01".repeat(32) };
   for (const [name, kind, size] of HEADER_FIELDS) {
     block[name] = kind === "int" ? "0x0" : "0x" + "00".repeat(size);
   }
+  return block;
+}
+
+test("a saved-header timeout keeps the chain rebuilt by the replacement worker", async () => {
+  const genesis = syntheticGenesis();
+  const child = { ...genesis, number: "0x1", parentHash: genesis.hash, hash: "0x" + "02".repeat(32) };
+  const hash = new Uint8Array(32).fill(2);
+  const starts = [];
+  const prover = {
+    generation: 0,
+    async request(op) {
+      if (op === "chainStart") {
+        starts.push(this.generation);
+        return { startHash: new Uint8Array(32).fill(1) };
+      }
+      if (op === "chainAddSaved") {
+        this.generation++;
+        throw new Error("the worker did not answer in time");
+      }
+      if (op === "chainAdd") return { adopted: 1, removed: 0n, best: { hash } };
+      assert.equal(op, "chainView");
+      return { best: { hash }, confirmations: 1n, hashes: [hash] };
+    },
+  };
+  let saved = [child];
+  const headerStore = { load: () => saved, clear: () => { saved = []; }, save() {} };
+  const flow = createFlow({
+    prover, headerStore, fetch: fixtureEndpoint([genesis, child]), networks: { [CHAIN_ID]: { genesisHash: genesis.hash } },
+  });
+  flow.state.vanish = {
+    stage: "done", commitment: new Uint8Array(32), chainId: BigInt(CHAIN_ID), block: 1, blockHash: hash,
+  };
+  assert.equal((await flow.vanishRecheck()).stage, "done");
+  assert.equal((await flow.vanishRecheck()).stage, "done");
+  assert.deepEqual(starts, [0, 1]);
+});
+
+test("retry starts the header chain again after an initialized worker times out", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const hash = new Uint8Array(32).fill(1);
+  const block = syntheticGenesis();
   const original = Object.getOwnPropertyDescriptor(globalThis, "Worker");
   const workers = [];
   globalThis.Worker = class {

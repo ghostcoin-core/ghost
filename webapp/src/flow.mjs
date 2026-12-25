@@ -1517,6 +1517,7 @@ export function createFlow({
         records: new Map(),
         saved: new Map(),
         coverSaved: false,
+        reconcileDone: true,
       };
     };
     // A speculative cold start owns no visible or persisted chain. A
@@ -1536,6 +1537,8 @@ export function createFlow({
       }
       hc = await startChain();
     }
+    // A saved-header timeout can restart the chain on a replacement worker.
+    generation = prover?.generation;
     previousScan = null;
     headerChain = hc;
     return headerChain;
@@ -1800,6 +1803,12 @@ export function createFlow({
       await agreeOnTip(hc, hc.known.get(tipHash));
       checkTipWork(hc.startHeader, hc.network, hc.known.get(tipHash), view.best.work, clock());
       hc.confirmedView = { top, tipHash, work: view.best.work, observedAt };
+    }
+    // A fresh worker can adopt a different branch without removing any
+    // headers. Compare prior confirmations only once the full tip is checked.
+    if (hc.reconcileDone) {
+      retireReplaced(hc, view.best.hash);
+      hc.reconcileDone = false;
     }
     state.chainRefused = null;
     hc.lastTip = top;

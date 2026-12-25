@@ -43,7 +43,7 @@ async function setup(t, count, heightOffset = 0, adjust = () => {}) {
   const flow = createFlow({ prover: worker, ...views });
   await openTestWallet(flow, node);
   const key = await flow.vanishStart("1");
-  return { flow, node, key };
+  return { flow, node, key, worker };
 }
 
 for (const count of [0, 100_000]) {
@@ -183,6 +183,21 @@ test("a displaced payment cannot keep its success or invite a second payment fro
   assert.equal((await flow.vanishRecheck()).stage, "sent");
   assert.equal(node.accountTxs.length, 1);
   assert.equal(node.requests.filter((r) => r.method.startsWith("ghost_get")).length, 0);
+});
+
+test("a fresh worker reconciles prior payments during a separate scan without saved headers", async (t) => {
+  const { flow, node, key, worker } = await setup(t, 0);
+  const { txHash } = await flow.vanishCheck(answers(key, flow));
+  assert.equal(flow.state.vanish.stage, "done");
+  worker.fail("worker stopped");
+  await flow.summonOpen(key);
+  assert.equal(flow.state.vanish.stage, "done", "the same block still confirms the payment");
+  node.reorg();
+  worker.fail("worker stopped");
+  await flow.summonRefresh();
+  assert.equal(flow.state.vanish.stage, "sent");
+  assert.equal(flow.state.vanish.txHash, txHash);
+  assert.equal(node.accountTxs.length, 1);
 });
 
 test("a missing recent checkpoint stops before a historical sync or a new payment", async (t) => {
