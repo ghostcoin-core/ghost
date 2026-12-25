@@ -82,8 +82,6 @@ def rlp_string(data):
 def rlp_uint(value):
     if value < 0:
         raise ValueError("RLP integers are unsigned")
-    if value == 0:
-        return rlp_string(b"")
     return rlp_string(value.to_bytes((value.bit_length() + 7) // 8, "big"))
 
 

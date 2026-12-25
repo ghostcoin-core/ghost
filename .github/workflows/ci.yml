@@ -14,8 +14,6 @@ concurrency:
   # always finish, so every merge gets a full result.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Each job runs one step of scripts/ci-gate.sh, so CI and a local run of
-# that script use the same commands.
 jobs:
   installer-guide:
     runs-on: ubuntu-24.04

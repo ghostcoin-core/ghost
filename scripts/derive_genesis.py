@@ -203,7 +203,6 @@ def bits_to_target(bits):
 
 class Header:
     def __init__(self, raw):
-        self.raw = raw
         self.prev = raw[4:36]
         self.time = int.from_bytes(raw[68:72], "little")
         self.bits = int.from_bytes(raw[72:76], "little")

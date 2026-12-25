@@ -29,6 +29,11 @@ class CheckerTest(unittest.TestCase):
         self.assertIn(old, self.text)
         return self.text.replace(old, new, count)
 
+    def without_row(self, heading, row):
+        at = self.text.index(row, self.text.index(heading))
+        end = self.text.index("\n", at) + 1
+        return self.text[:at] + self.text[end:]
+
     def assert_gap(self, text, fragment):
         errors = self.errors(text)
         self.assertTrue(any(fragment in e for e in errors), f"no '{fragment}' in {errors}")
@@ -66,6 +71,11 @@ class CheckerTest(unittest.TestCase):
         text = self.text[:at] + "**Inputs.**" + self.text[at + len("**Public inputs.**"):]
         self.assert_gap(text, "statement S3: no public inputs table")
 
+    def test_public_input_rows(self):
+        row = next(line for line in self.text.splitlines() if line.startswith("| `marker` | 32 | Transaction |"))
+        self.assert_gap(self.damaged(row, "| `marker` |"), "incomplete public input")
+        self.assert_gap(self.damaged(row, row + "\n" + row), "duplicate public input")
+
     def test_public_input_without_reason(self):
         row = "| `fee` | 32 | Node's fee formula for the block | "
         start = self.text.index(row)
@@ -76,8 +86,7 @@ class CheckerTest(unittest.TestCase):
     def test_secret_made_public(self):
         row = "| `rule` | 32 | Transaction, must be the empty rule | The empty rule is the only"
         text = self.damaged(row, "| `r` | 32 | Transaction | none |\n" + row)
-        errors = self.errors(text)
-        self.assertTrue(any("both public and private" in e for e in errors), errors)
+        self.assert_gap(text, "both public and private")
 
     def test_salt_must_be_private_in_every_statement(self):
         for heading, row in (
@@ -85,10 +94,7 @@ class CheckerTest(unittest.TestCase):
                 ("## 5. Statement S2", "| `salt` | 16 | Salt of the data commitment"),
                 ("## 6. Statement S3", "| `salt` | 16 | Salt of the commitment;")):
             with self.subTest(statement=heading):
-                start = self.text.index(heading)
-                at = self.text.index(row, start)
-                end = self.text.index("\n", at) + 1
-                text = self.text[:at] + self.text[end:]
+                text = self.without_row(heading, row)
                 n = heading.split("Statement ")[1]
                 self.assert_gap(text, f"statement {n}: 'salt' is not a private input")
 
@@ -152,10 +158,7 @@ class CheckerTest(unittest.TestCase):
                 ("### Data reveal binding", "| 207 | 32 | `cf` |", "ghost/data-reveal-binding/v1"),
                 ("### Hold binding", "| 175 | 32 | `cf` |", "ghost/hold-binding/v1")):
             with self.subTest(binding=tag):
-                start = self.text.index(heading)
-                at = self.text.index(row, start)
-                end = self.text.index("\n", at) + 1
-                text = self.text[:at] + self.text[end:]
+                text = self.without_row(heading, row)
                 self.assert_gap(text, f"binding {tag}: does not bind ['cf']")
 
     def test_content_fingerprint_is_a_public_input_of_s2_and_s3(self):
@@ -163,10 +166,7 @@ class CheckerTest(unittest.TestCase):
                 ("## 5. Statement S2", "| `cf` | 32 | Transaction |", "S2"),
                 ("## 6. Statement S3", "| `cf` | 32 | Verifier, the content", "S3")):
             with self.subTest(statement=n):
-                start = self.text.index(heading)
-                at = self.text.index(row, start)
-                end = self.text.index("\n", at) + 1
-                text = self.text[:at] + self.text[end:]
+                text = self.without_row(heading, row)
                 self.assert_gap(text, f"statement {n}: public inputs not in")
                 errors = self.errors(text)
                 self.assertTrue(any("bound but not listed: ['cf']" in e for e in errors), errors)
@@ -215,6 +215,10 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(self.errors(text),
                          [f"data leaf hash without DATA_RESERVE: {bare}"])
 
+    def test_reserve_is_a_whole_argument(self):
+        extra = checker.DATA_LEAF.replace("DATA_RESERVE", "NOT_DATA_RESERVE")
+        self.assert_gap(self.text + "\n" + extra, "data leaf hash without DATA_RESERVE")
+
     def test_unknown_tag(self):
         text = self.damaged("`ghost/hold-binding/v1`.", "`ghost/hold-binding/v1`. See `ghost/made-up/v1`.")
         self.assert_gap(text, "tag ghost/made-up/v1 is not in the tag table")
@@ -247,6 +251,14 @@ class CheckerTest(unittest.TestCase):
         text = self.text[:at] + "Test:" + self.text[at + len("Check:"):]
         self.assert_gap(text, "PS-15 does not say how a test checks it")
 
+    def test_empty_labels(self):
+        for entry, label, gap in (("PS", "Check:", "PS-1 does not say how"),
+                                  ("AV", "Expected:", "AV-1 states no expected result")):
+            start = self.text.index(f"- **{entry}-1.")
+            at = self.text.index(label, start)
+            end = self.text.index(f"- **{entry}-2.", at)
+            self.assert_gap(self.text[:at] + f"PS-1. {label}  \n" + self.text[end:], gap)
+
     def test_undefined_property_cited(self):
         self.assert_gap(self.damaged("(PS-6, PS-7; spec 03, CR-8)", "(PS-6, PS-99; spec 03, CR-8)"),
                         "PS-99 is cited but not defined")
@@ -273,6 +285,7 @@ class CheckerTest(unittest.TestCase):
                         "AV-8 cites no property")
 
     def test_wrong_amount_vector(self):
+        self.assert_gap(self.damaged("value = 0\n", "value = -1\n"), "value is out of range")
         text = self.damaged("limbs = 0000 0000 0de0 b6b3 a764 0000", "limbs = 0000 0000 0de0 b6b3 a764 0001")
         self.assert_gap(text, "vector amount-one-ghost: limbs")
         start = self.text.index("[amount-two-to-96]")

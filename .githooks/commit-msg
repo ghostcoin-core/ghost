@@ -1,11 +1,36 @@
 #!/usr/bin/env bash
 # Local commit message check. Turn it on with:
 #   git config core.hooksPath .githooks
-set -u
+set -euo pipefail
 
 root="$(git rev-parse --show-toplevel)"
+cleanup=$(git config --default default --get commit.cleanup)
+comment=$(git config --default '#' --get core.commentChar)
 
-# Drop what git itself will drop: everything from the scissors line down, and
-# comment lines.
-sed -e '/^# -\{24\} >8 -\{24\}$/,$d' -e '/^#/d' "$1" \
-  | "$root/scripts/check-commit-message.sh" "commit message"
+# Git sets GIT_EDITOR=: when it will not open an editor. In that case
+# default cleanup preserves comments, as does scissors without an editor.
+# Git does not pass per-command cleanup overrides or an auto-selected
+# comment character to the hook. Keep ambiguous comment lines for checking.
+if [ "$cleanup" = default ] && [ "${GIT_EDITOR:-}" != : ]; then
+  cleanup='strip'
+fi
+
+# Verbose editor commits append the staged diff below the scissors line.
+message() {
+  if [ "$comment" != auto ] && [ "${GIT_EDITOR:-}" != : ] &&
+     { [ "$cleanup" = strip ] || [ "$cleanup" = scissors ]; }; then
+    awk -v cut="$comment ------------------------ >8 ------------------------" '$0 == cut { exit } { print }'
+  else
+    cat
+  fi
+}
+
+strip_comments() {
+  if [ "$comment" != auto ] && [ "$cleanup" = strip ]; then
+    git stripspace --strip-comments
+  else
+    cat
+  fi
+}
+
+message <"$1" | strip_comments | "$root/scripts/check-commit-message.sh" "commit message"

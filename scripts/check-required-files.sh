@@ -5,7 +5,7 @@ set -u
 status=0
 
 need() {
-  if [ ! -s "$1" ]; then
+  if [ ! -f "$1" ] || [ ! -s "$1" ]; then
     echo "MISSING: $1" >&2
     status=1
   fi

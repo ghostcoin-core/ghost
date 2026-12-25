@@ -39,6 +39,17 @@ derivations=(derive_production_bundle_root_key derive_production_public_root_key
 # the function.
 ignored_tests() {
   awk '
+    pending {
+      # Skip blank lines and comments between attributes and the function.
+      while (block || /^[[:space:]]*\/\*/) {
+        if (!block) sub(/^[[:space:]]*\/\*/, "")
+        end = index($0, "*/")
+        block = !end
+        if (block) next
+        $0 = substr($0, end + 2)
+      }
+      if (/^[[:space:]]*(\/\/|$)/) next
+    }
     /^[[:space:]]*#\[ignore/ { pending = 1; next }
     /^[[:space:]]*#\[/ { next }
     pending && /^[[:space:]]*(pub[[:space:]]+)?fn[[:space:]]/ {
@@ -64,8 +75,8 @@ root_key_jobs() {
       sub(/:$/, "", id)
       next
     }
-    id == "" { next }
-    /--test production_root_keys([[:space:]]|$)/ {
+    id == "" || /^[[:space:]]*#/ { next }
+    /--test([[:space:]]+|=)production_root_keys([[:space:]]|$)/ {
       if (++runs[id] == 1) order[++count] = id
       command[id] = $0
     }
@@ -252,6 +263,26 @@ must_refuse() {
   fi
 }
 
+sed '/--test production_root_keys/i\        # --test production_root_keys' "$workflow" >"$tmp/comment.yml"
+check_workflow "$tmp/comment.yml" "$test_file"
+
+cat "$test_file" - >"$tmp/extra.rs" <<'EOF'
+
+#[test]
+#[ignore]
+
+// This test must still be covered.
+/* Additional
+   explanation. */
+fn extra_case() {}
+EOF
+sed 's/--exact --skip/--exact --skip extra_case --skip/' "$workflow" >"$tmp/skip.yml"
+if check_workflow "$tmp/skip.yml" "$tmp/extra.rs" 2>/dev/null; then
+  echo "check-production-root-keys-job: a skipped ignored test passed the check" >&2
+  exit 1
+fi
+
+must_refuse "adds another job with --test=production_root_keys" '/^jobs:$/a\  extra:\n    steps:\n      - run: cargo test --test=production_root_keys'
 must_refuse "removes the main push trigger" '/^    branches: \[main\]/d'
 must_refuse "repeats the bundle job ID" 's/^  rust-proofs-root-key-public:/  rust-proofs-root-key-bundle:/'
 must_refuse "duplicates the post-merge timeout" '/^    timeout-minutes: 30$/p'

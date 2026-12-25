@@ -16,8 +16,7 @@ permissions:
 
 concurrency:
   group: commit-messages-${{ github.event.pull_request.number || github.sha }}
-  # Only a newer push to the same pull request cancels a run; runs on main
-  # always finish.
+  # Newer runs for the same pull request cancel earlier ones. Runs on main finish.
   cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
 
 jobs:

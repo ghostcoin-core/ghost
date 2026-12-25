@@ -39,7 +39,13 @@ import re
 import sys
 from pathlib import Path
 
-DEFAULT_SPEC = Path(__file__).resolve().parent.parent / "docs" / "spec" / "02-proof-statements.md"
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from spec_markdown import sections, subsections, table_after  # noqa: E402
+
+DEFAULT_SPEC = HERE.parent / "docs" / "spec" / "02-proof-statements.md"
 TAG_TABLE_SPEC = "01-commitments-and-keys.md"
 
 REQUIRED_SECTIONS = ("One-time reveal", "Proof of holding", "Purpose binding", "Shared tree state",
@@ -93,48 +99,6 @@ VECTOR_RE = re.compile(r"^- \*\*AV-(\d+)\. (.+?)\.\*\*")
 PS_REF_RE = re.compile(r"\bPS-(\d+)\b")
 TOTAL_RE = re.compile(r"^Total: (\d+) bytes after the tag; (\d+) bytes with the tag; "
                       r"(\d+) Keccak permutations?\.$")
-
-
-def sections(text):
-    """Map each '## ' heading to the lines under it, up to the next one."""
-    out, name = {}, None
-    for line in text.splitlines():
-        if line.startswith("## "):
-            name = line[3:].strip()
-            out[name] = []
-        elif name is not None:
-            out[name].append(line)
-    return out
-
-
-def subsections(lines):
-    """Map each '### ' heading inside a section to its lines."""
-    out, name = {}, None
-    for line in lines:
-        if line.startswith("### "):
-            name = line[4:].strip()
-            out[name] = []
-        elif name is not None:
-            out[name].append(line)
-    return out
-
-
-def table_after(lines, label):
-    """The first Markdown table after the line that starts with `label`, as
-    (header, rows); None if the label or the table is missing."""
-    start = next((i for i, line in enumerate(lines) if line.startswith(label)), None)
-    if start is None:
-        return None
-    block = []
-    for line in lines[start + 1:]:
-        if line.startswith("|"):
-            block.append([c.strip() for c in line.strip().strip("|").split("|")])
-        elif block or line.startswith("**") or line.startswith("#"):
-            break
-    if len(block) < 3:
-        return None
-    header = block[0]
-    return header, [dict(zip(header, cells)) for cells in block[2:]]
 
 
 def name_of(cell):
@@ -214,7 +178,6 @@ def integer_conservation(v, out, rem, fee):
 class Checker:
     def __init__(self, text, tag_table_text):
         self.text = text
-        self.lines = text.splitlines()
         self.secs = sections(text)
         self.tag_table_text = tag_table_text
         self.errors = []
@@ -329,7 +292,13 @@ class Checker:
                 continue
             pub = {}
             for row in rows:
+                if not {"Input", "Width", why} <= row.keys():
+                    self.fail(f"{where}: incomplete public input row {row}")
+                    continue
                 field = name_of(row["Input"])
+                if field in pub:
+                    self.fail(f"{where}: duplicate public input '{field}'")
+                    continue
                 if not row.get(why, "").strip():
                     self.fail(f"{where}: public input '{field}' gives no reason it does not link")
                 pub[field] = row["Width"]
@@ -372,7 +341,7 @@ class Checker:
                 self.fail(f"S{m.group(1)} does not open the data leaf with {DATA_RESERVE}")
         flat = " ".join(self.text.split())
         for args in DATA_LEAF_RE.findall(flat):
-            if DATA_RESERVE not in args:
+            if DATA_RESERVE not in (arg.strip() for arg in args.split(",")):
                 self.fail(f"data leaf hash without {DATA_RESERVE}: "
                           f'K("ghost/data-commitment/v1",{args})')
 
@@ -405,7 +374,7 @@ class Checker:
         if numbers != list(range(1, len(numbers) + 1)):
             self.fail(f"properties are numbered {numbers}, expected PS-1 upwards without gaps")
         for n, _, body in props:
-            if "Check:" not in body:
+            if not re.search(r"Check:\s*\S", body):
                 self.fail(f"PS-{n} does not say how a test checks it ('Check:')")
         defined = set(numbers)
         for ref in sorted({int(x) for x in PS_REF_RE.findall(self.text)}):
@@ -425,7 +394,7 @@ class Checker:
             if len(hits) != 1:
                 self.fail(f"adversarial vector '{required}': expected one entry, found {len(hits)}")
         for n, _, body in vecs:
-            if "Expected:" not in body:
+            if not re.search(r"Expected:\s*\S", body):
                 self.fail(f"AV-{n} states no expected result ('Expected:')")
             if not PS_REF_RE.search(body):
                 self.fail(f"AV-{n} cites no property")
@@ -470,9 +439,10 @@ class Checker:
             limbs = " ".join(f"{x:04x}" for x in reversed(limbs_of(value)))
             if fields.get("limbs") != limbs:
                 self.fail(f"vector {name}: limbs are {fields.get('limbs')}, recomputed {limbs}")
-            if valid != (0 <= value <= V_MAX):
+            in_range = 0 <= value <= V_MAX
+            if valid != in_range:
                 self.fail(f"vector {name}: valid = {fields['valid']}, but the value is "
-                          f"{'in' if value <= V_MAX else 'out of'} range")
+                          f"{'in' if in_range else 'out of'} range")
 
     def check_conservation(self):
         blocks = self.blocks_in("Conservation", "conservation")

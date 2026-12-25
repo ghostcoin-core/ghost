@@ -382,7 +382,7 @@ def evaluate(expr):
     def ev(node):
         if isinstance(node, ast.Expression):
             return ev(node.body)
-        if isinstance(node, ast.Constant) and isinstance(node.value, int):
+        if isinstance(node, ast.Constant) and type(node.value) is int:
             return Fraction(node.value)
         if isinstance(node, ast.BinOp):
             a, b = ev(node.left), ev(node.right)
@@ -450,7 +450,14 @@ def fenced(lines):
 def vector_blocks(lines):
     """Every `[name]` block inside fenced code blocks, as name -> fields."""
     blocks, current = {}, None
-    for line in fenced(lines):
+    inside = False
+    for line in lines:
+        if line.startswith("```"):
+            inside = not inside
+            current = None
+            continue
+        if not inside:
+            continue
         line = line.strip()
         if line.startswith("[") and line.endswith("]"):
             current = {}
@@ -481,7 +488,7 @@ def recorded_slowest(record):
         for row in rows:
             if row.get(header[0]) == "After":
                 try:
-                    return max(Fraction(x.strip()) for x in row[header[1]].split(";"))
+                    return max(Fraction(x.strip()) for x in row.get(header[1], "").split(";"))
                 except (ValueError, ZeroDivisionError):
                     return None
     return None
@@ -627,6 +634,8 @@ class Checker:
                 m = SUBHEADING_RE.match(line)
                 sub = m.group(1) if m else None
                 if sub is not None:
+                    if sub in self.subs:
+                        self.fail(f"duplicate subsection {sub}")
                     self.subs[sub] = []
                 if name is not None:
                     self.secs[name].append(line)
@@ -684,13 +693,14 @@ class Checker:
                 if not m:
                     self.fail(f"heading '{line}' is not numbered as '## N. ...'")
                     continue
-                numbers.append(int(m.group(1)))
+                number = int(m.group(1))
+                numbers.append(number)
+                if 1 <= number <= len(REQUIRED_SECTIONS):
+                    word = REQUIRED_SECTIONS[number - 1]
+                    if word.lower() not in line.lower():
+                        self.fail(f"no '## {number}.' section whose title contains '{word}'")
         if numbers != list(range(1, SECTION_COUNT + 1)):
             self.fail(f"sections are numbered {numbers}, expected 1 to {SECTION_COUNT}")
-        titles = [line for line in self.lines if line.startswith("## ")]
-        for word in REQUIRED_SECTIONS:
-            if not any(word.lower() in t.lower() for t in titles):
-                self.fail(f"no '## N.' section whose title contains '{word}'")
         for number in REQUIRED_SUBSECTIONS:
             if number not in self.subs:
                 self.fail(f"no subsection '### {number} ...'")
@@ -809,7 +819,8 @@ class Checker:
             if value is None:
                 ticks = re.findall(r"`([^`]+)`", cell)
                 value = ticks[1] if len(ticks) > 1 else ""
-            codes[field] = to_int(value) if value.strip() else None
+            if value.strip():
+                codes[field] = to_int(value)
         want = list(BINDINGS[kind])
         if [f for f, _ in order] != [f for f, _ in want]:
             self.fail(f"{what}: fields are {[f for f, _ in order]}, expected "
@@ -823,14 +834,16 @@ class Checker:
 
     def check_codes(self, kind, what, codes):
         for field, want in zip(("statement", "statement_version", "purpose"), STATEMENTS[kind]):
-            if field in codes and codes[field] is not None and codes[field] != want:
+            if field not in codes:
+                self.fail(f"{what}: missing {field} code")
+            elif codes[field] is None:
+                self.fail(f"{what}: invalid {field} code")
+            elif codes[field] != want:
                 self.fail(f"{what}: {field} is {codes[field]:#04x}, expected {want:#04x}")
 
     def check_binding_total(self, kind, what, lines, public=None):
         e = self.e
-        m = self.find(r'binding = K\("([^"]+)", fields\)', lines, f"{what} tag")
-        if m and m.group(1) != BINDING_TAGS[kind]:
-            self.fail(f"{what}: tag is '{m.group(1)}', expected '{BINDING_TAGS[kind]}'")
+        self.check_binding_tag_only(kind, what, lines)
         m = self.find(r"Total: " + N + r" bytes after the tag, " + N + r" with the (\d+)-byte "
                       r"tag, (\w+) (?:Keccak )?permutations", lines, f"{what} total")
         if m:
@@ -857,7 +870,8 @@ class Checker:
         if m:
             self.same("section 4.1: payload", num(m.group(1)), e["ORD_PAYLOAD"])
             self.same("section 4.1: envelope", num(m.group(2)), e["ORD_ENVELOPE_BYTES"])
-        m = self.find(r"PAYLOAD_BYTES = ([\d+, ]+?) = " + N + r" ENVELOPE_BYTES = " + N,
+        m = self.find(r"PAYLOAD_BYTES = (\d[\d,]*(?: *\+ *\d[\d,]*)*) = " + N
+                      + r" ENVELOPE_BYTES = " + N,
                       fenced(lines), "section 4.1 payload formula")
         if m:
             terms = [num(t) for t in m.group(1).split("+")]
@@ -1009,16 +1023,20 @@ class Checker:
             self.fail("section 9: no statement table with a Code column")
             return
         seen = set()
+        for row in rows:
+            code = to_int(row.get("Code", ""))
+            if code in seen:
+                self.fail(f"section 9: statement code {code} is used twice")
+            seen.add(code)
         for kind, label in STATEMENT_ROWS.items():
-            row = next((r for r in rows if r.get("Statement", "").startswith(label)), None)
-            if row is None:
+            matches = [r for r in rows if r.get("Statement", "").startswith(label)]
+            if not matches:
                 self.fail(f"section 9: no row for {label}")
                 continue
-            got = tuple(to_int(row.get(c, "")) for c in ("Code", "Version", "Purpose"))
+            if len(matches) > 1:
+                self.fail(f"section 9: duplicate row for {label}")
+            got = tuple(to_int(matches[0].get(c, "")) for c in ("Code", "Version", "Purpose"))
             self.same(f"section 9: codes of {label}", got, STATEMENTS[kind])
-            if got[0] in seen:
-                self.fail(f"section 9: statement code {got[0]} is used twice")
-            seen.add(got[0])
         purposes = [to_int(r.get("Purpose", "")) for r in rows]
         if len(set(purposes)) != len(purposes):
             self.fail(f"section 9: purpose codes {purposes} are not distinct")
@@ -1033,13 +1051,14 @@ class Checker:
         if table is None:
             self.fail("section 4.4: no Hash/Permutations table")
         else:
-            got, total = {}, None
+            got = {}
             for row in table[1]:
                 name, count = name_of(row.get("Hash", "")), to_int(row.get("Permutations", ""))
-                if name == "Total":
-                    total = count
-                else:
-                    got[name] = count
+                if name in got:
+                    self.fail(f"section 4.4: duplicate hash {name}")
+                    continue
+                got[name] = count
+            total = got.pop("Total", None)
             self.same("section 4.4: permutations per hash", got, e["ord_hashes"])
             self.same("section 4.4: total permutations", total, e["ORD_PERMS"])
             if total is not None and sum(v or 0 for v in got.values()) != total:
@@ -1110,8 +1129,16 @@ class Checker:
                       r"Width " + N + r" \+ (\d+) = \*\*" + N + r"\*\*, " + N + r" rows", lines,
                       "section 5.4 trace")
         if m:
-            hashes = {k: int(v) for k, v in re.findall(r"`([^`]+)` (\d+)", m.group(1))}
-            hashes = {("N0" if k.startswith("N0") else k): v for k, v in hashes.items()}
+            hashes = {}
+            for name, count in re.findall(r"`([^`]+)` (\d+)", m.group(1)):
+                if name == "N0":
+                    self.fail("section 5.4: expected N0..N31, got N0")
+                elif name == "N0..N31":
+                    name = "N0"
+                if name in hashes:
+                    self.fail(f"section 5.4: duplicate hash {name}")
+                    continue
+                hashes[name] = int(count)
             self.same("section 5.4: permutations per hash", hashes, e["policy_hashes"])
             self.same("section 5.4: permutations", int(m.group(2)), e["POLICY_PERMS"])
             items = [int(x) for x in re.findall(r"\((\d+)\)", m.group(3))]
@@ -1139,7 +1166,7 @@ class Checker:
                 continue
             rows, cols = to_int(row.get("Rows", "")), to_int(row.get("Columns", ""))
             self.same(f"section 4.4: {label} rows and columns", (rows, cols), e["dims"][kind])
-            self.same(f"section 4.4: {label} proof_length_bound", to_int(row[bound_col]),
+            self.same(f"section 4.4: {label} proof_length_bound", to_int(row.get(bound_col, "")),
                       e["bounds"][kind])
         if e["dims"]["preimage"] != e["dims"]["action"]:
             self.fail("the two small statements no longer share one trace size")
@@ -1295,6 +1322,9 @@ class Checker:
         for line in lines:
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
             if len(cells) == 5 and cells[0] in MEASURED_ROWS.values():
+                if cells[0] in rows:
+                    self.fail(f"section 10.2: duplicate measurement for {cells[0]}")
+                    continue
                 rows[cells[0]] = cells[1:]
         names = {"ordinary": "VERIFY_GAS_ORD", "policy": "VERIFY_GAS_POLICY",
                  "action": "VERIFY_GAS_ACTION"}
@@ -1309,8 +1339,12 @@ class Checker:
                     self.fail(f"section 10.2: {row_name} has {n} {label} runs, fewer than 1,000")
             self.same(f"section 10.2: {row_name} runs", (to_int(valid), to_int(invalid)),
                       (MEASURED_RUNS, MEASURED_RUNS))
-            self.same(f"section 10.2: {row_name} slowest ms", millis(ms),
-                      MEASURED_SLOWEST_MS[kind])
+            try:
+                slowest = millis(ms)
+            except (ValueError, ZeroDivisionError):
+                self.fail(f"section 10.2: {row_name} slowest ms '{ms}' is invalid")
+            else:
+                self.same(f"section 10.2: {row_name} slowest ms", slowest, MEASURED_SLOWEST_MS[kind])
             self.same(f"section 10.2: {row_name} charge", to_int(gas.strip("`")), VERIFY[kind])
             if VERIFY[kind] != max(VERIFY_GAS, round_up(math.ceil(MEASURED_SLOWEST_MS[kind]
                                                                  * GAS_PER_MS), VERIFY_ROUNDING)):
@@ -1409,6 +1443,9 @@ class Checker:
         self.same("section 10.3: price", price, want_price)
         blocks = vector_blocks(lines)
         divisor = self.params.get("TIP_DIVISOR", TIP_DIVISOR)
+        if divisor <= 0:
+            self.fail("section 10.3: TIP_DIVISOR must be positive")
+            divisor = TIP_DIVISOR
         fees = {}
         for name, gas_name in (("window-genesis-ordinary", "G_PRIV"),
                                ("window-genesis-policy", "G_POLICY")):
@@ -1537,6 +1574,7 @@ class Checker:
         m = self.find(r"plus the bytes of a recommit at (\d+) gas each \(" + N + r"\)",
                       self.sub("7.2"), "section 7.2 recommit bytes")
         if m:
+            self.same("section 7.2: recommit gas per byte", int(m.group(1)), BYTE_GAS)
             self.same("section 7.2: recommit byte gas", num(m.group(2)), e["RECOMMIT_BYTE_GAS"])
         m = self.find(r"`note \((\d+)\)`", self.sub("7.2"), "section 7.2 recommit note")
         if m:
@@ -1613,9 +1651,12 @@ class Checker:
                 continue
             for i, (piece, value) in enumerate(zip(pieces, want[name])):
                 parts = [p.strip() for p in piece.split("=")]
-                if name == "trace width":
-                    parts = [parts[0].replace("+ carried columns", "").strip()]
                 for part in parts:
+                    if name == "trace width":
+                        if not part.endswith("+ carried columns"):
+                            self.fail("section 19: trace width must end with + carried columns")
+                            continue
+                        part = part.removesuffix("+ carried columns").strip()
                     got = evaluate(part)
                     if got is None:
                         self.fail(f"section 19: {name}: '{part}' is not arithmetic")

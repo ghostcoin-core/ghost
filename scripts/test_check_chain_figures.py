@@ -32,6 +32,19 @@ class Mismatches(unittest.TestCase):
         self.assertTrue(failures, "expected a mismatch")
         self.assertTrue(any(fragment in f for f in failures), failures)
 
+    def test_proof_size_row_required_once(self):
+        row = "| keccak-256 | 2^2 | 57 | 1,023,438 | 257.6 | 0.69 | 2.77 |\n"
+        for count in (0, 2):
+            self.assertFails(replaced(row, row * count), "proof size table")
+
+    def test_measurement_units(self):
+        self.assertFails(replaced("Seconds per year | 31,536,000", "Seconds per year | 31,536,000%"),
+                         "not a number")
+        self.assertFails(replaced("Public inputs (bytes) | 164", "Public inputs (bytes) | 164.9"),
+                         "whole byte count")
+        for value in ("1,023,438", "1,028,144"):
+            self.assertFails(RESULTS.replace(value, value + ".9", 1), "whole byte count")
+
     def test_blocks_per_year(self):
         self.assertFails(replaced("| Blocks per year | 1,051,200 |", "| Blocks per year | 1,051,000 |"),
                          "Blocks per year")

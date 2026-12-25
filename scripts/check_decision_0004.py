@@ -86,8 +86,7 @@ def _sponge(data, delimiter):
             x, y = i % 5, i // 5
             lanes[x][y] ^= int.from_bytes(block[8 * i:8 * i + 8], "little")
         lanes = _keccak_f(lanes)
-    out = b"".join(lanes[i % 5][i // 5].to_bytes(8, "little") for i in range(rate // 8))
-    return out[:32]
+    return b"".join(lanes[i][0].to_bytes(8, "little") for i in range(4))
 
 
 def keccak256(data):
@@ -192,7 +191,7 @@ SECTION_WORDS = {
                                                        "disconnected block", "absent"),
     "Specification 08 is not touched": ("RandomX", "spec 05"),
 }
-FORBIDDEN_LINE = re.compile(r"spec" + r"\s08.*header" + r"\sfield", re.IGNORECASE)
+FORBIDDEN_LINE = re.compile(r"^(?=.*\bspec(?:ification)?\s+08\b)(?=.*\bheader\s+fields?\b)", re.I)
 
 # ------------------------------------------------------------ indexed trees
 
@@ -378,7 +377,7 @@ def set_membership(witness, marker, root):
 
 def global_position(tree_index, position):
     g = tree_index * LEAVES_PER_TREE + position
-    if not 0 <= position < LEAVES_PER_TREE or g >= NONE_POSITION:
+    if not 0 <= position < LEAVES_PER_TREE or not 0 <= g < NONE_POSITION:
         raise ValueError("no lookup position for this leaf")
     return g
 
@@ -400,6 +399,10 @@ def lookup_digest(coin_start, coin_tags, data_start, data_tags, coin_markers, da
 # --------------------------------------------------------------- vectors
 
 
+class VectorError(ValueError):
+    pass
+
+
 def blocks(text):
     """Every [name] block inside ```text fences: name -> list of (field, value)."""
     out = {}
@@ -409,9 +412,13 @@ def blocks(text):
             m = re.fullmatch(r"\[([a-z0-9-]+)\]", line.strip())
             if m:
                 name = m.group(1)
+                if name in out:
+                    raise VectorError(f"duplicate vector {name}")
                 out[name] = []
-            elif name and " = " in line + " ":
-                field, _, value = line.partition(" =")
+            elif name and line.strip():
+                field, sep, value = (line + " ").partition(" = ")
+                if not sep or not field.strip():
+                    raise VectorError(f"vector {name}: malformed field {line!r}")
                 out[name].append((field.strip(), value.strip()))
     return out
 
@@ -621,22 +628,30 @@ def render(vectors):
 def check_spec05_construction(spec05):
     """The indexed tree here, with spec 05's data marker-set tags, gives spec 05's vectors."""
     failures = []
-    bl = blocks(spec05)
+    try:
+        bl = blocks(spec05)
+    except VectorError as exc:
+        return [str(exc)]
+    two_markers = None
     for name in ("marker-set-empty", "marker-set-one-marker", "marker-set-two-markers"):
         rows = dict(bl.get(name, []))
         if not rows:
             failures.append(f"spec 05 has no vector {name}")
+            continue
+        if not {"markers", "root"} <= rows.keys():
+            failures.append(f"spec 05 vector {name} needs markers and root")
             continue
         t = IndexedTree("data-set", TAG_DATA_SET_LEAF, TAG_DATA_SET_NODE)
         for m in rows["markers"].split():
             t.insert(bytes.fromhex(m))
         if t.root().hex() != rows["root"]:
             failures.append(f"the indexed tree differs from spec 05 at {name}")
+        if name == "marker-set-two-markers":
+            two_markers = t
     rows = dict(bl.get("marker-set-absence", []))
-    t = IndexedTree("data-set", TAG_DATA_SET_LEAF, TAG_DATA_SET_NODE)
-    for m in dict(bl["marker-set-two-markers"])["markers"].split():
-        t.insert(bytes.fromhex(m))
-    if t.witness(int(rows["low-position"])).hex() != rows["absence"]:
+    if not {"low-position", "absence"} <= rows.keys():
+        failures.append("spec 05 needs vector marker-set-absence with low-position and absence")
+    elif two_markers is not None and two_markers.witness(int(rows["low-position"])).hex() != rows["absence"]:
         failures.append("the witness layout differs from spec 05's absence witness")
     return failures
 
@@ -712,12 +727,15 @@ def check_invariants(vectors):
     return failures
 
 
-def sections(text):
+def sections(text, required=(), failures=None):
     """'## Title' -> body up to the next '## '."""
     out = {}
     parts = re.split(r"^## (.+)$", text, flags=re.M)
     for title, body in zip(parts[1::2], parts[2::2]):
-        out[title.strip()] = body
+        title = title.strip()
+        if title in out and title in required and failures is not None:
+            failures.append(f"duplicate section: {title}")
+        out[title] = body
     return out
 
 
@@ -727,11 +745,37 @@ def table_rows(body):
             if line.strip().startswith("|") and not re.match(r"^\|[-| ]+\|$", line.strip())]
 
 
+def keyed_rows(body, label, width, failures):
+    rows = {}
+    for row in table_rows(body):
+        if not row[0].startswith("`"):
+            continue
+        key = row[0].strip("`")
+        if len(row) < width:
+            failures.append(f"{label}: short row for {key}")
+        elif key in rows:
+            failures.append(f"{label}: duplicate row for {key}")
+        else:
+            rows[key] = row
+    return rows
+
+
+def header_rows(body, failures):
+    rows = []
+    for row in table_rows(body):
+        if row[0].isdigit():
+            if len(row) < 3:
+                failures.append(f"short header field row {row[0]}")
+            else:
+                rows.append(row)
+    return rows
+
+
 def check_text(text, spec01=None, spec05=None):
     spec01 = spec01 if spec01 is not None else SPEC_01.read_text(encoding="utf-8")
     spec05 = spec05 if spec05 is not None else SPEC_05.read_text(encoding="utf-8")
     failures = []
-    secs = sections(text)
+    secs = sections(text, REQUIRED_SECTIONS, failures)
     for title in REQUIRED_SECTIONS:
         if title not in secs:
             failures.append(f"missing section: {title}")
@@ -745,8 +789,11 @@ def check_text(text, spec01=None, spec05=None):
         if FORBIDDEN_LINE.search(line):
             failures.append(f"line {n} pairs specification 08 with a header field")
 
-    vectors = compute(spec01, spec05)
-    found = blocks(text)
+    try:
+        vectors = compute(spec01, spec05)
+        found = blocks(text)
+    except VectorError as exc:
+        return failures + [str(exc)]
     for name, rows in vectors.items():
         if name not in found:
             failures.append(f"missing vector {name}")
@@ -759,7 +806,7 @@ def check_text(text, spec01=None, spec05=None):
             failures.append(f"vector {name} is not one this script computes")
 
     # Tag table: hash, input bytes with the tag, permutations.
-    rows = {r[0].strip("`"): r for r in table_rows(secs.get("Tag table rows", "")) if r and r[0].startswith("`")}
+    rows = keyed_rows(secs.get("Tag table rows", ""), "tag table", 6, failures)
     for tag, (hname, inputs) in TAG_ROWS.items():
         row = rows.get(tag)
         if row is None:
@@ -786,7 +833,7 @@ def check_text(text, spec01=None, spec05=None):
             failures.append(f"tag table: {tag} is not a tag of this record")
 
     # Header fields: after spec 05's last field, in order.
-    hrows = [r for r in table_rows(secs.get("Header fields", "")) if r and r[0].isdigit()]
+    hrows = header_rows(secs.get("Header fields", ""), failures)
     got = [(r[0], r[1].strip("`")) for r in hrows]
     if got != list(HEADER_FIELDS):
         failures.append(f"header fields table is {got}, not {list(HEADER_FIELDS)}")
@@ -807,7 +854,14 @@ def check_text(text, spec01=None, spec05=None):
         if f"{size:,} bytes" not in text and f"{size} bytes" not in text:
             failures.append(f"the record does not state the {what} size, {size} bytes")
     for name in ("coin-lookup-absence", "coin-lookup-first-entry", "coin-lookup-membership"):
-        if name in found and len(bytes.fromhex(dict(found[name]).get("witness", ""))) != LOOKUP_WITNESS_BYTES:
+        if name not in found:
+            continue
+        try:
+            witness = bytes.fromhex(dict(found[name]).get("witness", ""))
+        except ValueError:
+            failures.append(f"vector {name}: malformed witness hex")
+            continue
+        if len(witness) != LOOKUP_WITNESS_BYTES:
             failures.append(f"vector {name}: witness is not {LOOKUP_WITNESS_BYTES} bytes")
 
     failures += check_spec05_construction(spec05)

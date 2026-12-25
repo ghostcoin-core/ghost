@@ -339,25 +339,30 @@ def find_section(secs, word):
     return [name for name in secs if word in name.lower()]
 
 
-def tables(lines):
+def tables(lines, columns=None, fail=None):
     """Every Markdown table in lines, as (header, rows of dicts)."""
     found, block = [], []
     for line in lines + [""]:
         if line.startswith("|"):
-            block.append([c.strip() for c in line.strip().strip("|").split("|")])
+            block.append([c.strip() for c in line.strip()[1:].removesuffix("|").split("|")])
             continue
-        if len(block) >= 3:
+        if len(block) >= 3 and (columns is None or block[0] == list(columns)):
             header = block[0]
-            found.append((header, [dict(zip(header, cells)) for cells in block[2:]]))
+            rows = []
+            for cells in block[2:]:
+                if len(cells) != len(header):
+                    if fail is not None:
+                        fail(f"malformed table row {cells}: expected {len(header)} cells")
+                    continue
+                rows.append(dict(zip(header, cells)))
+            found.append((header, rows))
         block = []
     return found
 
 
-def table_with(lines, columns):
-    for header, rows in tables(lines):
-        if header == list(columns):
-            return rows
-    return None
+def table_with(lines, columns, fail=None):
+    matches = tables(lines, columns, fail)
+    return matches[0][1] if matches else None
 
 
 def entries(lines, item_re):
@@ -417,6 +422,10 @@ def paragraph(lines, start):
             end = next((j for j in range(i, len(lines)) if not lines[j].strip()), len(lines))
             return " ".join(" ".join(lines[i:end]).split())
     return None
+
+
+def valid_page_size(leaves):
+    return 2 <= leaves <= 2**PAGE_DEPTH_MAX and leaves & (leaves - 1) == 0
 
 
 def number(cell):
@@ -601,13 +610,7 @@ def indexed_siblings(leaf_hashes, node_tag, position):
 
 
 def indexed_fold(leaf_hash, position, siblings, node_tag):
-    at = leaf_hash
-    for level, sibling in enumerate(siblings):
-        if (position >> level) & 1:
-            at = node(node_tag, level, sibling, at)
-        else:
-            at = node(node_tag, level, at, sibling)
-    return at
+    return fold(node_tag, leaf_hash, position, siblings)
 
 
 # A lookup leaf is (tag, position, nextTag, nextPosition, nextIndex): two
@@ -743,13 +746,10 @@ def coin_set_insert(leaves, marker, appended):
     if not 0 <= appended <= NONE_POSITION:
         raise LookupRejected("appended is not a global position or none")
     n = len(leaves)
-    found = [i for i, (v, nv, _, _) in enumerate(leaves)
-             if v < marker and (nv == bytes(32) or marker < nv)]
-    if len(found) != 1:
-        raise LookupRejected(f"{len(found)} low leaves")
-    low = leaves[found[0]]
+    index = coin_set_low(leaves, marker)
+    low = leaves[index]
     leaves.append((marker, low[1], low[2], appended))
-    leaves[found[0]] = (low[0], marker, n, low[3])
+    leaves[index] = (low[0], marker, n, low[3])
 
 
 def coin_set(spends):
@@ -985,10 +985,7 @@ def marker_leaf_hash(leaf):
 
 def marker_empty_roots():
     """Z_0 to Z_40 of the marker-set tree."""
-    z = [empty_leaf()]
-    for level in range(MARKER_SET_DEPTH):
-        z.append(node(TAG_MARKER_SET_NODE, level, z[level], z[level]))
-    return z
+    return indexed_zeros(TAG_MARKER_SET_NODE)
 
 
 def marker_set_genesis():
@@ -1031,15 +1028,7 @@ def marker_set(markers):
 def marker_layers(leaves):
     """Every level of the tree as position -> node, level 0 the leaf hashes,
     level 40 the root."""
-    z = marker_empty_roots()
-    layers = [{p: marker_leaf_hash(leaf) for p, leaf in enumerate(leaves)}]
-    for level in range(MARKER_SET_DEPTH):
-        below, parents = layers[-1], {}
-        for pos in sorted({p // 2 for p in below}):
-            parents[pos] = node(TAG_MARKER_SET_NODE, level, below.get(2 * pos, z[level]),
-                                below.get(2 * pos + 1, z[level]))
-        layers.append(parents)
-    return layers
+    return indexed_layers(map(marker_leaf_hash, leaves), TAG_MARKER_SET_NODE)
 
 
 def marker_set_root(leaves):
@@ -1155,8 +1144,6 @@ def decode_header(data):
     items, at = [], start
     while at < end:
         sub_list, s, e = _read(data, at)
-        if e > end:
-            raise DecodeError("non-canonical-rlp")
         items.append((sub_list, data[s:e]))
         at = e
     if len(items) != len(HEADER) or any(sub for sub, _ in items):
@@ -1294,11 +1281,14 @@ class Checker:
                 if phrase.lower() not in body:
                     self.fail(f"section '{word}' does not mention '{phrase}'")
 
+    def table_with(self, lines, columns):
+        return table_with(lines, columns, self.fail)
+
     def check_parameters(self):
         lines = self.section("Trees and rollover")
         if lines is None:
             return
-        rows = table_with(lines, ("Name", "Value", "Meaning"))
+        rows = self.table_with(lines, ("Name", "Value", "Meaning"))
         if rows is None:
             self.fail("no parameters table (Name, Value, Meaning) in 'Trees and rollover'")
             return
@@ -1319,7 +1309,7 @@ class Checker:
         if p["LEAVES_PER_TREE"] != LEAVES:
             self.fail(f"LEAVES_PER_TREE is {p['LEAVES_PER_TREE']}; the target is 2^32 = {LEAVES}")
         page = p["PAGE_LEAVES"]
-        if page <= 1 or page & (page - 1) or page > 2**PAGE_DEPTH_MAX:
+        if not valid_page_size(page):
             self.fail(f"PAGE_LEAVES {page} is not a power of two from 2 to 2^{PAGE_DEPTH_MAX}")
         if p["LEAF_BYTES"] != 32 or p["MARKER_BYTES"] != 32:
             self.fail("LEAF_BYTES and MARKER_BYTES must be 32")
@@ -1338,8 +1328,8 @@ class Checker:
         lines = self.section("Wallet tree data")
         if lines is None or not self._have_params():
             return
-        rows = table_with(lines, ("Leaves per page", "Page bytes", "Pages per full tree",
-                                  "Page-root list bytes"))
+        rows = self.table_with(lines, ("Leaves per page", "Page bytes", "Pages per full tree",
+                                       "Page-root list bytes"))
         if rows is None:
             self.fail("no page-size table in 'Wallet tree data'")
             return
@@ -1348,10 +1338,13 @@ class Checker:
         for row in rows:
             values = [number(row[c]) for c in ("Leaves per page", "Page bytes",
                                                "Pages per full tree", "Page-root list bytes")]
-            if None in values or values[0] <= 0:
+            if None in values:
                 self.fail(f"page table row {row} is not numeric")
                 continue
             leaves, page_bytes, pages, list_bytes = values
+            if not valid_page_size(leaves):
+                self.fail(f"page table row for {leaves} leaves has an unsupported page size")
+                continue
             sizes.append(leaves)
             expect = (leaves * per_leaf, LEAVES // leaves, (LEAVES // leaves) * 32)
             if (page_bytes, pages, list_bytes) != expect:
@@ -1364,11 +1357,13 @@ class Checker:
         lines = self.section("History availability")
         if lines is None or not self._have_params():
             return
-        rows = table_with(lines, ("Item", "Count", "Bytes each", "Total bytes"))
+        rows = self.table_with(lines, ("Item", "Count", "Bytes each", "Total bytes"))
         if rows is None:
             self.fail("no storage table (Item, Count, Bytes each, Total bytes) in 'History availability'")
             return
         p = self.params
+        if not valid_page_size(p["PAGE_LEAVES"]):
+            return
         expected = {"Commitments": (LEAVES, p["LEAF_BYTES"]),
                     "Notes": (LEAVES, p["NOTE_BYTES"]),
                     "Page roots": (LEAVES // p["PAGE_LEAVES"], 32),
@@ -1376,6 +1371,10 @@ class Checker:
         seen, total, stated_total = set(), 0, None
         for row in rows:
             item = row["Item"]
+            if item in seen:
+                self.fail(f"duplicate storage row '{item}'")
+                continue
+            seen.add(item)
             if item == "Total":
                 stated_total = number(row["Total bytes"])
                 continue
@@ -1383,7 +1382,6 @@ class Checker:
             if item not in expected:
                 self.fail(f"storage table has an unknown row '{item}'")
                 continue
-            seen.add(item)
             if (count, each) != expected[item]:
                 self.fail(f"storage row '{item}' says {count} x {each}, expected "
                           f"{expected[item][0]} x {expected[item][1]}")
@@ -1404,7 +1402,7 @@ class Checker:
         lines = self.section("Header encoding")
         if lines is None:
             return
-        rows = table_with(lines, ("Index", "Field", "Encoding", "Source"))
+        rows = self.table_with(lines, ("Index", "Field", "Encoding", "Source"))
         if rows is None:
             self.fail("no header field table (Index, Field, Encoding, Source)")
             return
@@ -1440,14 +1438,14 @@ class Checker:
                 self.fail(f"header field '{name}' must have source Ghost")
             if name not in GHOST_FIELDS and not source.startswith("base"):
                 self.fail(f"header field '{name}' must have source base")
-            if name == "baseFee" and "required" not in source:
+            if name == "baseFee" and source != "base, required":
                 self.fail("the base fee is not marked required")
             if "optional" in source:
                 self.fail(f"header field '{name}' is optional; no field may be")
         body = " ".join(" ".join(lines).split())
         if f"exactly {len(HEADER)} items" not in body:
             self.fail(f"the decoding rules do not say the list holds exactly {len(HEADER)} items")
-        forbidden = table_with(lines, ("Field", "Base client name"))
+        forbidden = self.table_with(lines, ("Field", "Base client name"))
         if forbidden is None:
             self.fail("no forbidden-field table (Field, Base client name)")
             return
@@ -1461,7 +1459,7 @@ class Checker:
     def check_decision_table(self):
         """Section 1 records the change decision 0004 makes to the header."""
         lines = self.section("Decisions at a glance") or []
-        rows = table_with(lines, ("Topic", "Choice", "Status"))
+        rows = self.table_with(lines, ("Topic", "Choice", "Status"))
         if rows is None:
             self.fail("no decision table (Topic, Choice, Status) in section 1")
             return
@@ -1487,10 +1485,13 @@ class Checker:
         lines = self.section("Markers")
         if lines is None:
             return
-        for title, words in LOOKUP_SUBSECTIONS.items():
+        self.check_subsections(lines, "Markers", LOOKUP_SUBSECTIONS)
+
+    def check_subsections(self, lines, section, required):
+        for title, words in required.items():
             body = subsection(lines, title)
             if body is None:
-                self.fail(f"section 'Markers' has no subsection '{title}'")
+                self.fail(f"section '{section}' has no subsection '{title}'")
                 continue
             text = " ".join(" ".join(body).split()).lower()
             for word in words:
@@ -1501,7 +1502,7 @@ class Checker:
         lines = self.section("Header encoding")
         if lines is None:
             return None
-        return table_with(lines, ("Field", "Genesis value", "Fixed by"))
+        return self.table_with(lines, ("Field", "Genesis value", "Fixed by"))
 
     def check_genesis_table_shape(self):
         rows = self.genesis_rows()
@@ -1607,6 +1608,8 @@ class Checker:
                 self.fail(f"vector {name}: a leaf is not 32 bytes")
                 continue
             if kind == "empty-tree":
+                if leaves:
+                    self.fail(f"vector {name}: empty tree has leaves")
                 expect = zeros[tree][DEPTH]
             elif kind == "tree-root":
                 expect = tree_root(tag, leaves)
@@ -1644,12 +1647,12 @@ class Checker:
                           f"{', '.join(sources)}")
         for source in sorted({s for sources in SPEC_01_LEAVES.values() for s in sources}):
             digits = re.sub(r"[ -]", "", spec01.get(source, {}).get("key", ""))
-            if len(digits) != 4 * WORDS_KEY_GROUPS:
+            if len(digits) != 4 * WORDS_KEY_GROUPS or not digits.isascii() or not digits.isdigit():
                 self.fail(f"spec 01 vector {source} is not made with a words key")
 
     def check_page(self, name, v, tag, leaves, z):
         page_leaves = self.params.get("PAGE_LEAVES", 0)
-        if page_leaves <= 1 or page_leaves & (page_leaves - 1):
+        if not valid_page_size(page_leaves):
             return None
         depth = page_leaves.bit_length() - 1
         page = number(v.get("page", ""))
@@ -1754,8 +1757,11 @@ class Checker:
         for name, v in absences:
             self.check_absence_vector(name, v)
         for name in MARKER_SET_VECTORS:
+            kind = "marker-set-absence" if name == "marker-set-absence" else "marker-set"
             if name not in blocks:
                 self.fail(f"no vector {name}")
+            elif dict(blocks[name]).get("kind") != kind:
+                self.fail(f"vector {name}: expected kind {kind}")
         empty = self.marker_sets.get("marker-set-empty")
         if empty is not None and empty != marker_set_genesis():
             self.fail("vector marker-set-empty: the set holds more than the sentinel")
@@ -1847,7 +1853,7 @@ class Checker:
         self.lookup_values["by-kind"] = {k: {x for x in s if HEX_RE.match(x) and len(x) == 64}
                                          for k, s in by_kind.items()}
         self.check_lookup_witnesses()
-        rows = table_with(self.section("Header encoding") or [], ("Field", "Genesis value", "Fixed by"))
+        rows = self.genesis_rows()
         genesis = dict(blocks.get("header-genesis-new-fields", []))
         for row in rows or []:
             name = row["Field"].strip("`")
@@ -1949,7 +1955,7 @@ class Checker:
     def check_witness_extension_vectors(self):
         blocks = self.blocks()
         page_leaves = self.params.get("PAGE_LEAVES", 0)
-        if page_leaves > 1 and not page_leaves & (page_leaves - 1):
+        if valid_page_size(page_leaves):
             for name, lines in blocks.items():
                 v = dict(lines)
                 if v.get("kind") == "witness-extension":
@@ -1957,6 +1963,8 @@ class Checker:
         for name in WITNESS_EXTENSION_VECTORS:
             if name not in blocks:
                 self.fail(f"no vector {name}")
+            elif dict(blocks[name]).get("kind") != "witness-extension":
+                self.fail(f"vector {name}: expected kind witness-extension")
 
     def check_witness_extension(self, name, v, page_leaves):
         """A stored witness extended from count-before to count-after: the
@@ -2071,15 +2079,7 @@ class Checker:
         lines = self.section("Wallet tree data")
         if lines is None:
             return
-        for title, words in RESTORE_SUBSECTIONS.items():
-            body = subsection(lines, title)
-            if body is None:
-                self.fail(f"section 'Wallet tree data' has no subsection '{title}'")
-                continue
-            text = " ".join(" ".join(body).split()).lower()
-            for word in words:
-                if word.lower() not in text:
-                    self.fail(f"subsection '{title}' does not mention '{word}'")
+        self.check_subsections(lines, "Wallet tree data", RESTORE_SUBSECTIONS)
         forbidden = paragraph(lines, "**Forbidden.**")
         th19 = next((body for n, _, body in entries(lines, TH_RE) if n == 19), None)
         for label, text in (("the 'Forbidden.' paragraph", forbidden), ("TH-19", th19)):
@@ -2231,7 +2231,7 @@ class Checker:
         if numbers != list(range(1, len(numbers) + 1)):
             self.fail(f"requirements are numbered {numbers}, expected TH-1 upwards without gaps")
         for n, _, body in items:
-            if "Expected:" not in body:
+            if not re.search(r"Expected:\s*\S", body):
                 self.fail(f"TH-{n} states no expected result ('Expected:')")
         defined = set(numbers)
         for ref in sorted({int(x) for x in TH_REF_RE.findall(self.text)}):
@@ -2254,7 +2254,7 @@ class Checker:
         if numbers != list(range(1, len(numbers) + 1)):
             self.fail(f"recovery test steps are numbered {numbers}, expected RT-1 upwards")
         for n, _, body in items:
-            if "Expected:" not in body:
+            if not re.search(r"Expected:\s*\S", body):
                 self.fail(f"RT-{n} states no expected result ('Expected:')")
         text = " ".join(body for _, _, body in items).lower()
         for word in ("indexer", "rollover", "clean device", "digits"):

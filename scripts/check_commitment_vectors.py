@@ -219,7 +219,6 @@ VERSION_TAGS = {
         "DATA": (TAG_DATA_FINGERPRINT_V2, TAG_DATA_MARKER_V2),
     },
 }
-COMMITMENT_TAGS = {"COIN": TAG_COIN_COMMITMENT, "DATA": TAG_DATA_COMMITMENT}
 
 # Inputs after the tag of each fixed-layout Keccak-256 tag, in bytes, for the
 # input-size columns of the tag table.
@@ -285,9 +284,13 @@ def sha3_tagged(tag, *parts):
     return hashlib.sha3_256(_tag_prefix(tag) + b"".join(parts)).digest()
 
 
+def _key_digits(text):
+    return re.sub(r"[ -]", "", text)
+
+
 def parse_key(text):
     """Split typed digits into (format code, payload groups, check groups)."""
-    digits = re.sub(r"[ -]", "", text)
+    digits = _key_digits(text)
     if not (digits.isascii() and digits.isdigit()):
         raise ValueError(f"key has characters other than digits: {text!r}")
     groups = [digits[i : i + 4] for i in range(0, len(digits), 4)]
@@ -545,8 +548,7 @@ class Checker:
 
 
 def _hex_field(vector, field):
-    value = vector[field]
-    return bytes.fromhex(value) if value else b""
+    return bytes.fromhex(vector[field])
 
 
 def _rule(vector):
@@ -745,8 +747,7 @@ def check_coverage(vectors):
                    for v in checksum):
             errors.append(f"no checksum vector with format {FORMAT_WORDS:02x} and valid = {valid}")
     def written_check(v):
-        groups = v.get("key", "").split()
-        return groups[-1] if groups else None
+        return _key_digits(v.get("key", ""))[-4:] or None
 
     if not any(v.get("valid") == "no" and v.get("check") == written_check(v) for v in checksum):
         errors.append("no checksum vector of an out-of-range secret with a right check group")
@@ -781,7 +782,7 @@ def check_coverage(vectors):
 def check_note_leaves(vectors):
     """Every note vector is the note of a commitment vector of the document: its
     leaf is that vector's commitment, and its type tag, number, amount, content
-    fingerprint and salt are that commitment's."""
+    fingerprint, rule and salt are that commitment's."""
     errors = []
     leaves = {v.get("commitment"): v for v in vectors if v.get("kind") in COMMITMENT_KINDS}
     for note in vectors:
@@ -793,6 +794,7 @@ def check_note_leaves(vectors):
             continue
         coin = COMMITMENT_KINDS[leaf["kind"]][0] == "coin-commitment"
         expected = {
+            "rule": leaf.get("rule"),
             "type-tag": leaf.get("type-tag"),
             "index": leaf.get("index"),
             "salt": leaf.get("salt"),
@@ -829,7 +831,7 @@ def check_salt_pairs(vectors):
         if v.get("kind") not in COMMITMENT_KINDS:
             continue
         family, _ = COMMITMENT_KINDS[v["kind"]]
-        key = (family, " ".join(v.get("key", "").split()), v.get("index"),
+        key = (family, _key_digits(v.get("key", "")), v.get("index"),
                v.get("amount"), v.get("content-ascii"), v.get("rule"))
         groups.setdefault(key, []).append(v)
     paired = set()
@@ -874,21 +876,29 @@ def check_tag_table(text):
     """The tagged hashing section must list exactly the tags in use, and its
     size columns must match the fixed input layouts."""
     body = section(text, "Tagged hashing")
-    listed = set(re.findall(r"`(ghost/[a-z0-9-]+/v[0-9]+)`", body))
     errors = []
-    for tag in sorted(ALL_TAGS - listed):
-        errors.append(f"tag {tag} is used but not listed in the tag table")
-    for tag in sorted(listed - ALL_TAGS):
-        errors.append(f"tag {tag} is listed but not known to this checker")
     rows = {}
     for row in _table_rows(body):
-        found = re.fullmatch(r"`(ghost/[a-z0-9-]+/v[0-9]+)`", row.get("Tag", ""))
-        if found:
-            rows[found.group(1)] = row
+        cell = row.get("Tag", "")
+        found = re.fullmatch(r"`(ghost/[a-z0-9-]+/v[0-9]+)`", cell)
+        if not found:
+            errors.append(f"malformed tag cell {cell!r} in the tag table")
+            continue
+        tag = found.group(1)
+        if tag in rows:
+            errors.append(f"duplicate tag {tag} in the tag table")
+            continue
+        rows[tag] = row
+    for tag in sorted(ALL_TAGS - rows.keys()):
+        errors.append(f"tag {tag} is used but not listed in the tag table")
+    for tag in sorted(rows.keys() - ALL_TAGS):
+        errors.append(f"tag {tag} is listed but not known to this checker")
     for tag, widths in sorted(TAG_LAYOUTS.items()):
         row = rows.get(tag)
         if row is None:
             continue
+        if row.get("Hash") != "Keccak-256":
+            errors.append(f"tag {tag}: expected Keccak-256, got {row.get('Hash')!r}")
         total = len(_tag_prefix(tag)) + sum(widths)
         if row.get("Input bytes") != str(total):
             errors.append(f"tag {tag}: table says {row.get('Input bytes')!r} input bytes, "
@@ -975,7 +985,7 @@ def run(path):
             continue
         try:
             CHECKS[kind](ch, v)
-        except (KeyError, ValueError) as exc:
+        except (KeyError, ValueError, OverflowError) as exc:
             errors.append(f"[{v['name']}] cannot be checked: {exc}")
     errors += ch.errors
     return errors, len(vectors), ch.checked

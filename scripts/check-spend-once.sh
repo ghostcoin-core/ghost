@@ -22,6 +22,7 @@ pin=$(<webapp/test/e2e/NODE_COMMIT)
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid node revision." >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+work=$(CDPATH='' cd -- "$work" && pwd -P)
 verify=proofs/verification
 
 extract() {

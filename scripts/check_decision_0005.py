@@ -113,9 +113,9 @@ SECTION_WORDS = {
     "Specification 08 is not touched": ("RandomX", "seal hash", "spec 05"),
     "What this record does not settle": ("sampler", "difficulty rule", "not yet established"),
 }
-FORBIDDEN_LINE = re.compile(r"spec" + r"\s08.*header" + r"\sfield", re.IGNORECASE)
+FORBIDDEN_LINE = d4.FORBIDDEN_LINE
 # The stage 2 design's modeled header size must not be restated as a size in bytes.
-MODELED_SIZE_LINE = re.compile("74" + "2" + r".byte", re.IGNORECASE)
+MODELED_SIZE_LINE = re.compile(r"\b742(?:\s+|-)bytes?\b", re.IGNORECASE)
 
 # ----------------------------------------------------------------- the MMR
 
@@ -200,6 +200,8 @@ class Mmr:
     def __init__(self, n, leaves, filler=None):
         self.n = n
         self.leaves = dict(leaves)
+        if any(not 0 <= i < n for i in self.leaves):
+            raise ValueError("leaf index outside the MMR")
         self.special = sorted(self.leaves)
         if filler is None and len(self.special) != n:
             raise ValueError("every leaf needs a header when there is no filler")
@@ -418,9 +420,9 @@ def header_sizes(spec05):
     return {
         "block-one-18": size_of(spec05, "header-eighteen-items"),
         "block-one-19": size_of(spec05, "header-nineteen-items"),
-        "block-one-23": size_of(spec05, "header-block-one-example"),
+        "block-one-23": len(header_rlp(header_fields(spec05, "header-block-one-example"))),
         "block-one-24": len(ex["one"][1]),
-        "genesis-23": size_of(spec05, "header-genesis-example"),
+        "genesis-23": len(header_rlp(header_fields(spec05, "header-genesis-example"))),
         "genesis-24": len(ex["genesis"][1]),
     }
 
@@ -584,12 +586,12 @@ def check_work_sums(spec05, vectors):
 def check_header_fields(text, spec05, d0004):
     failures = []
     secs = sections(text)
-    hrows = [r for r in table_rows(secs.get("Header field", "")) if r and r[0].isdigit()]
+    hrows = d4.header_rows(secs.get("Header field", ""), failures)
     got = [(r[0], r[1].strip("`")) for r in hrows]
     if got != [HEADER_FIELD]:
         failures.append(f"header field table is {got}, not {[HEADER_FIELD]}")
     for r in hrows:
-        if len(r) < 3 or r[2] != "32 bytes":
+        if r[2] != "32 bytes":
             failures.append(f"header field {r[1]} is not 32 bytes")
     spec_rows = [(r[0], r[1].strip("`")) for r in table_rows(spec05)
                  if len(r) == 4 and r[0].isdigit() and r[1].startswith("`")]
@@ -599,7 +601,7 @@ def check_header_fields(text, spec05, d0004):
         if int(idx) > 22 and (idx, fname) != HEADER_FIELD:
             failures.append(f"spec 05 field {idx} {fname} disagrees with this record")
     d4_secs = sections(d0004)
-    d4_rows = [(r[0], r[1].strip("`")) for r in table_rows(d4_secs.get("Header fields", "")) if r and r[0].isdigit()]
+    d4_rows = [(r[0], r[1].strip("`")) for r in d4.header_rows(d4_secs.get("Header fields", ""), failures)]
     if not d4_rows or d4_rows[-1] != LAST_0004_FIELD:
         failures.append(f"decision 0004's last header field is not {LAST_0004_FIELD}")
     return failures
@@ -609,8 +611,8 @@ def check_size_table(text, sizes):
     """The 'Header size' table: each row's bytes are the computed size."""
     failures = []
     body = sections(text).get("Header size", "")
-    rows = [r for r in table_rows(body) if len(r) >= 3 and r[0].startswith("`")]
-    have = {r[0].strip("`"): r[2] for r in rows}
+    rows = d4.keyed_rows(body, "header size table", 3, failures)
+    have = {key: row[2] for key, row in rows.items()}
     for key, size in sizes.items():
         if have.get(key) != f"{size:,}":
             failures.append(f"header size table: {key} is {have.get(key)}, not {size:,}")
@@ -620,7 +622,7 @@ def check_size_table(text, sizes):
 def check_tag_table(text):
     failures = []
     secs = sections(text)
-    rows = {r[0].strip("`"): r for r in table_rows(secs.get("Tag table rows", "")) if r and r[0].startswith("`")}
+    rows = d4.keyed_rows(secs.get("Tag table rows", ""), "tag table", 6, failures)
     for tag, inputs in TAG_ROWS.items():
         row = rows.get(tag)
         if row is None:
@@ -644,7 +646,7 @@ def check_text(text, spec05=None, d0004=None):
     spec05 = spec05 if spec05 is not None else SPEC_05.read_text(encoding="utf-8")
     d0004 = d0004 if d0004 is not None else DECISION_0004.read_text(encoding="utf-8")
     failures = []
-    secs = sections(text)
+    secs = sections(text, REQUIRED_SECTIONS, failures)
     for title in REQUIRED_SECTIONS:
         if title not in secs:
             failures.append(f"missing section: {title}")
@@ -660,12 +662,15 @@ def check_text(text, spec05=None, d0004=None):
         if MODELED_SIZE_LINE.search(line):
             failures.append(f"line {n} states the stage 2 design's modeled header size in bytes")
 
-    rlp_failures = check_rlp_against_spec05(spec05)
+    try:
+        found = blocks(text)
+        rlp_failures = check_rlp_against_spec05(spec05)
+    except d4.VectorError as exc:
+        return failures + [str(exc)]
     if rlp_failures:
         return failures + rlp_failures
 
     vectors = compute(spec05)
-    found = blocks(text)
     for name, rows in vectors.items():
         if name not in found:
             failures.append(f"missing vector {name}")

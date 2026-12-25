@@ -12,6 +12,7 @@ esac
 # different checkout. Do not let an empty Cargo filter count as success.
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+work=$(CDPATH='' cd -- "$work" && pwd -P)
 check=air::amount_check::ordinary_amount_constraints_match_the_checked_equations
 CARGO_TARGET_DIR="$work/cargo" cargo test --locked --release --manifest-path proofs/Cargo.toml \
   --lib -- --exact "$check" --test-threads=1 | tee "$work/test.log"

@@ -7,6 +7,7 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
 SPEC = HERE.parent / "docs" / "spec" / "07-private-transaction.md"
@@ -38,6 +39,31 @@ class CheckerTest(unittest.TestCase):
     def test_specification_passes(self):
         self.assertEqual(checker.check_text(self.text), [])
         self.assertEqual(checker.main(["x", str(SPEC)]), 0)
+
+    def test_bad_parameters_and_examples(self):
+        self.assertIsNone(checker.to_int("``"))
+        for old, new, gap in (
+                ("| `TIP_DIVISOR` | 10 |", "| `TIP_DIVISOR` | 0 |", "TIP_DIVISOR must"),
+                ("| `G_PRIV` | 21,090,372 |", "| `G_PRIV` | 0 |", "G_PRIV must"),
+                ("g_priv = 21090372", "g_priv = 0", "g_priv is 0"),
+                ("gas_limit = 30000001\ngas_used = 30000001", "gas_limit = 1\ngas_used = 1",
+                 "gas_limit must"),
+                ("| `marker` | `marker` |", "| `marker` |", "binding row needs"),
+                ("| 4 | 1.125 | 2 | 120 s, and 120 s more as the previous window |",
+                 "| 4 | 1.125 | 2 |", "window length row lacks")):
+            with self.subTest(old=old):
+                self.assert_gap(self.damaged(old, new), gap)
+        self.assert_gap(self.text.replace("window-genesis", "renamed"), "needs window-genesis")
+        text = self.damaged("gas_limit = 30000001", "gas_limit = 30,000,001")
+        self.assertEqual(checker.check_text(text), [])
+
+    def test_duplicate_names(self):
+        for prefix, gap in (("| `G_PRIV` | 21,", "duplicate parameter"),
+                            ("| `marker` | `marker` |", "duplicate binding"),
+                            ("[window-genesis]", "duplicate example")):
+            row = next(line for line in self.text.splitlines() if line.startswith(prefix))
+            self.assert_gap(self.damaged(row, row + "\n" + row), gap)
+        self.assert_gap(self.damaged("[full-reveal]", "[window-genesis]"), "duplicate example")
 
     def test_missing_file_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -227,8 +253,6 @@ class CheckerTest(unittest.TestCase):
 
     def test_smallest_vanish_subsection_required(self):
         self.assertIn("### The smallest Vanish", checker.REQUIRED_SUBSECTIONS)
-        self.assert_gap(self.damaged("### The smallest Vanish\n", "### Elsewhere\n"),
-                        "no subsection '### The smallest Vanish'")
         # Moved out of section 5, it is missing there too.
         text = self.damaged("### The smallest Vanish\n", "## 6. Smallest Vanish\n")
         self.assert_gap(text, "no subsection '### The smallest Vanish'")
@@ -250,7 +274,6 @@ class CheckerTest(unittest.TestCase):
         # No worked number at all.
         text = self.damaged("the smallest Vanish is 104401981374637640 wei", "the smallest Vanish is about")
         self.assert_gap(text, "worked number 'the smallest Vanish is N wei' for MIN_VANISH_FEES")
-        self.assertEqual(4 * 26_100_495_343_659_410, 104_401_981_374_637_640)
 
     def growth_line(self, name, key):
         start = self.text.index(f"[{name}]")
@@ -295,12 +318,11 @@ class CheckerTest(unittest.TestCase):
     def test_growth_without_burn_floor_fails(self):
         # Burning only the window's base part, without the cover rule, burns
         # less than G_PRIV times the base fee above the price.
-        original = checker.cover_split
-        checker.cover_split = lambda fee, price, base_fee, g_priv: (g_priv * price, fee - g_priv * price)
-        try:
+        def without_floor(fee, price, base_fee, g_priv):
+            return g_priv * price, fee - g_priv * price
+
+        with patch.object(checker, "cover_split", without_floor):
             errors = checker.check_text(self.text)
-        finally:
-            checker.cover_split = original
         self.assertTrue(any("burns less than G_PRIV times its base fee" in e for e in errors), errors)
 
     def test_lapse_wrong(self):
@@ -335,7 +357,8 @@ class CheckerTest(unittest.TestCase):
         self.assert_gap(text, "example lapse-two-windows: fee_current 28710544875705411 is no window")
 
     def test_each_lapse_outcome_is_required(self):
-        for name, what in (("lapse-previous-window", "a valid fee of the previous window"),
+        for name, what in (("lapse-fee-unchanged", "a valid fee of the current window"),
+                           ("lapse-previous-window", "a valid fee of the previous window"),
                            ("lapse-two-windows", "a fee of neither window"),
                            ("lapse-cover-fails", "a matched fee that fails the cover rule")):
             with self.subTest(name=name):
@@ -353,8 +376,7 @@ class CheckerTest(unittest.TestCase):
 
     def test_full_reveal_wrong(self):
         text = self.damaged_after("[full-reveal]", "out = 973899504656340590", "out = 973899504656340591")
-        errors = checker.check_text(text)
-        self.assertTrue(any("example full-reveal: valid = yes, recomputed no" in e for e in errors), errors)
+        self.assert_gap(text, "example full-reveal: valid = yes, recomputed no")
 
     def test_full_reveal_minted_wrong(self):
         text = self.damaged_after("[full-reveal]", "minted = 973899504656340590", "minted = 1")
@@ -363,9 +385,7 @@ class CheckerTest(unittest.TestCase):
     def test_zero_amount_claim_shape(self):
         text = self.damaged_after("[zero-amount-claim]", "out = 0\nremainder = 973899504656340590",
                                   "out = 973899504656340590\nremainder = 0")
-        errors = checker.check_text(text)
-        self.assertTrue(any("zero-amount-claim: the amounts do not have the shape" in e
-                            for e in errors), errors)
+        self.assert_gap(text, "zero-amount-claim: the amounts do not have the shape")
 
     def test_whole_balance_burn_wrong(self):
         text = self.damaged_after("[fee-uses-whole-balance]", "burned = 23727723039690372",
@@ -421,6 +441,8 @@ class CheckerTest(unittest.TestCase):
         at = self.text.index("Check:", start)
         text = self.text[:at] + "Test:" + self.text[at + len("Check:"):]
         self.assert_gap(text, "PT-7 does not say how a test checks it")
+        end = self.text.index("- **PT-8.", at)
+        self.assert_gap(self.text[:at] + "Check:  \n" + self.text[end:], "PT-7 does not say how")
 
     def test_undefined_property_cited(self):
         self.assert_gap(self.damaged("(spec 02, PS-7).", "(spec 02, PS-7; PT-99)."),

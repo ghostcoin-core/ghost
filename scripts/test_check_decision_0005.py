@@ -61,6 +61,16 @@ class Committed(unittest.TestCase):
         # 582 bytes, plus dataMarkerRoot, plus five fields of 33 encoded bytes.
         self.assertEqual(582 + 33 + 5 * 33, 780)
 
+    def test_sizes_with_field_23_present(self):
+        examples = cd.example_headers(SPEC_05)
+        vectors = cd.blocks(SPEC_05)
+        for name, key in (("header-genesis-example", "genesis"), ("header-block-one-example", "one")):
+            fields, encoded, digest, _ = examples[key]
+            vectors[name] = fields + [("rlp", encoded.hex()), ("hash", digest.hex())]
+        extended = "```text\n" + cd.render(vectors) + "```"
+        self.assertEqual(cd.check_rlp_against_spec05(extended), [])
+        self.assertEqual(cd.header_sizes(extended), cd.header_sizes(SPEC_05))
+
 
 class Mismatches(unittest.TestCase):
     def assertFails(self, text, fragment, spec05=SPEC_05, d0004=D0004):
@@ -98,6 +108,9 @@ class Mismatches(unittest.TestCase):
     def test_header_size_table(self):
         self.assertFails(replaced("with `headerMmrRoot` | 780 |", "with `headerMmrRoot` | 779 |"),
                          "header size table: block-one-24")
+        row = next(line for line in RECORD.splitlines() if line.startswith("| `block-one-23`"))
+        text = replaced(row, row + "\n" + row)
+        self.assertIn("header size table: duplicate row for block-one-23", cd.check_size_table(text, {}))
 
     def test_tag_table_input_bytes(self):
         self.assertFails(replaced("right hash, right work | 121 |", "right hash, right work | 120 |"),
@@ -110,14 +123,16 @@ class Mismatches(unittest.TestCase):
     def test_modeled_header_size_line(self):
         text = RECORD + "\nA header is 7" + "42 bytes.\n"
         self.assertFails(text, "modeled header size")
+        for phrase in ("742  bytes", "742-byte"):
+            self.assertRegex(phrase, cd.MODELED_SIZE_LINE)
+        for phrase in ("1742 bytes", "742xbyte"):
+            self.assertNotRegex(phrase, cd.MODELED_SIZE_LINE)
 
     def test_spec_05_last_field(self):
         spec05 = SPEC_05.replace("| 22 | `lookupDigest` |", "| 22 | `otherDigest` |")
         self.assertFails(RECORD, "lookupDigest as field 22", spec05)
 
     def test_spec_05_vectors_change(self):
-        h = field("header-mmr-leaf-genesis", "header-hash")
-        self.assertTrue(h)
         spec05 = SPEC_05.replace("gasLimit = 30000000", "gasLimit = 30000001", 1)
         self.assertTrue(cd.check_rlp_against_spec05(spec05))
         self.assertFails(RECORD, "RLP encoder", spec05)
@@ -190,7 +205,10 @@ class Rules(unittest.TestCase):
         self.assertIsNone(cd.verify_path(path, 2, 0, *leaves[0], m.root()))
 
     def test_index_must_be_below_the_count(self):
-        m = cd.Mmr(3, example_leaves(3))
+        leaves = example_leaves(3)
+        with self.assertRaises(ValueError):
+            cd.Mmr(2, {0: leaves[0], 2: leaves[2]})
+        m = cd.Mmr(3, leaves)
         path = cd.encode_path(m.path(2))
         self.assertIsNone(cd.verify_path(path, 3, 3, *example_leaves(3)[2], m.root()))
         self.assertIsNone(cd.verify_path(b"", 0, 0, bytes(32), 1, m.root()))

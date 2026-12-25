@@ -41,7 +41,13 @@ import re
 import sys
 from pathlib import Path
 
-DEFAULT_SPEC = Path(__file__).resolve().parent.parent / "docs" / "spec" / "07-private-transaction.md"
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from spec_markdown import sections, table_after  # noqa: E402
+
+DEFAULT_SPEC = HERE.parent / "docs" / "spec" / "07-private-transaction.md"
 
 REQUIRED_SECTIONS = ("Encoding and hashing", "Fee formula", "Fee is current", "Transaction pool",
                      "Boundary cases", "Properties", "Conflicts")
@@ -106,38 +112,8 @@ PT_REF_RE = re.compile(r"\bPT-(\d+)\b")
 TOTAL_RE = re.compile(r"^Total: ([\d,]+) bytes of payload; ([\d,]+) bytes with the type byte\.$")
 
 
-def sections(text):
-    """Map each '## ' heading to the lines under it, up to the next one."""
-    out, name = {}, None
-    for line in text.splitlines():
-        if line.startswith("## "):
-            name = line[3:].strip()
-            out[name] = []
-        elif name is not None:
-            out[name].append(line)
-    return out
-
-
 def find_section(secs, word):
     return [name for name in secs if word.lower() in name.lower()]
-
-
-def table_after(lines, label):
-    """The first Markdown table after the line that starts with `label`, as
-    (header, rows); None if the label or the table is missing."""
-    start = next((i for i, line in enumerate(lines) if line.startswith(label)), None)
-    if start is None:
-        return None
-    block = []
-    for line in lines[start + 1:]:
-        if line.startswith("|"):
-            block.append([c.strip() for c in line.strip().strip("|").split("|")])
-        elif block or line.startswith("**") or line.startswith("#"):
-            break
-    if len(block) < 3:
-        return None
-    header = block[0]
-    return header, [dict(zip(header, cells)) for cells in block[2:]]
 
 
 def name_of(cell):
@@ -146,7 +122,8 @@ def name_of(cell):
 
 def to_int(text):
     """An integer written in decimal with optional commas, or in hex as 0x..."""
-    text = name_of(text).split()[0] if text.strip() else ""
+    text = name_of(text)
+    text = text.split()[0] if text else ""
     text = text.replace(",", "")
     try:
         return int(text, 16) if text.lower().startswith("0x") else int(text)
@@ -154,9 +131,11 @@ def to_int(text):
         return None
 
 
-def vector_blocks(lines):
+def vector_blocks(lines, blocks=None, fail=None):
     """Every `[name]` block inside fenced code blocks, as name -> fields."""
-    blocks, fenced, current = {}, False, None
+    if blocks is None:
+        blocks = {}
+    fenced, current = False, None
     for line in lines:
         if line.startswith("```"):
             fenced, current = not fenced, None
@@ -165,8 +144,14 @@ def vector_blocks(lines):
             continue
         line = line.strip()
         if line.startswith("[") and line.endswith("]"):
+            name = line[1:-1]
+            if name in blocks:
+                if fail:
+                    fail(f"duplicate example {name}")
+                current = None
+                continue
             current = {}
-            blocks[line[1:-1]] = current
+            blocks[name] = current
         elif current is not None and " = " in line:
             key, value = line.split(" = ", 1)
             current[key.strip()] = value.strip()
@@ -313,6 +298,9 @@ class Checker:
             if value is None:
                 self.fail(f"parameter {name}: value '{row.get('Value')}' is not an integer")
                 continue
+            if name in self.params:
+                self.fail(f"duplicate parameter {name}")
+                continue
             self.params[name] = value
         missing = [p for p in PARAMETERS if p not in self.params]
         if missing:
@@ -339,6 +327,8 @@ class Checker:
         for name, value in derived.items():
             if p[name] != value:
                 self.fail(f"parameter {name} is {p[name]}, recomputed {value}")
+        if p["G_PRIV"] < 1:
+            self.fail("G_PRIV must be positive")
         if p["FEE_WINDOW"] < 1:
             self.fail("FEE_WINDOW must be at least one block")
         if not 0 <= p["FEE_STEPS"] < p["FEE_WINDOW"]:
@@ -403,7 +393,14 @@ class Checker:
             return
         sources = {}
         for row in table[1]:
-            sources[name_of(row["Binding field"])] = name_of(row["Source"])
+            field = name_of(row.get("Binding field", ""))
+            source = name_of(row.get("Source", ""))
+            if not field or not source:
+                self.fail("binding row needs both Binding field and Source")
+            elif field in sources:
+                self.fail(f"duplicate binding field {field}")
+            else:
+                sources[field] = source
         missing = [f for f in COIN_BINDING if f not in sources]
         extra = [f for f in sources if f not in COIN_BINDING]
         if missing:
@@ -442,7 +439,7 @@ class Checker:
         for word in ("Fee formula", "Fee is current", "Boundary cases"):
             lines = self.section(word)
             if lines is not None:
-                blocks.update(vector_blocks(lines))
+                vector_blocks(lines, blocks, self.fail)
         kinds = {"window": self.check_window, "growth": self.check_growth,
                  "lapse": self.check_lapse, "reveal": self.check_reveal,
                  "competing": self.check_competing}
@@ -456,12 +453,14 @@ class Checker:
         if not any(f.get("kind") == "window" for f in blocks.values()):
             self.fail("no window fee example (kind = window)")
         growths = [f for f in blocks.values() if f.get("kind") == "growth"]
-        if not any(f.get("gas_used") == f.get("gas_limit") for f in growths):
+        if not any((used := to_int(f.get("gas_used", ""))) is not None
+                   and used == to_int(f.get("gas_limit", "")) for f in growths):
             self.fail("no worst-case growth example with every block full (kind = growth)")
         if not any(to_int(f.get("gas_used", "")) == self.params.get("G_PRIV") for f in growths):
             self.fail("no growth example under private-reveal load (gas_used = G_PRIV)")
         lapses = [self.lapse_outcomes.get(n) for n, f in blocks.items() if f.get("kind") == "lapse"]
-        for outcome, what in ((("previous", True), "a valid fee of the previous window"),
+        for outcome, what in ((("current", True), "a valid fee of the current window"),
+                              (("previous", True), "a valid fee of the previous window"),
                               (("none", False), "a fee of neither window"),
                               (("cover", False), "a matched fee that fails the cover rule")):
             if outcome not in lapses:
@@ -512,6 +511,7 @@ class Checker:
                       "'the smallest Vanish is N wei' for MIN_VANISH_FEES")
             return
         if window is None:
+            self.fail("the smallest Vanish calculation needs window-genesis")
             return
         got, want = int(worked[0].replace(",", "")), multiple * window["fee"]
         if got != want:
@@ -539,7 +539,8 @@ class Checker:
                       f"'{DATA_REVEAL_ITEM}' item lacks {missing}")
 
     def params_ready(self):
-        return all(p in self.params for p in PARAMETERS)
+        return (all(p in self.params for p in PARAMETERS)
+                and all(self.params[p] > 0 for p in ("G_PRIV", "TIP_DIVISOR", "FEE_WINDOW")))
 
     def check_window_lengths(self):
         lines = self.section("Fee is current")
@@ -555,6 +556,9 @@ class Checker:
         limit = cover_limit(window_fee(price, p["G_PRIV"], p["TIP_DIVISOR"])[2], p["G_PRIV"])
         lengths = []
         for row in table[1]:
+            if not columns <= row.keys():
+                self.fail(f"window length row lacks {sorted(columns - row.keys())}")
+                continue
             window = to_int(row["Window length"])
             if window is None or window < 1:
                 self.fail(f"window length '{row['Window length']}' is not a positive integer")
@@ -586,6 +590,8 @@ class Checker:
             return
         if g_priv != self.params.get("G_PRIV"):
             self.fail(f"example {name}: g_priv is {g_priv}, G_PRIV is {self.params.get('G_PRIV')}")
+        if g_priv <= 0:
+            return
         want_price = window_price(b_ref, self.params["FEE_STEPS"])
         want_base, want_tip, want_fee = window_fee(want_price, g_priv, self.params["TIP_DIVISOR"])
         want_limit = cover_limit(want_fee, g_priv)
@@ -625,8 +631,12 @@ class Checker:
             self.fail(f"example {name}: needs gas_limit, gas_used, and one base fee, valid flag "
                       f"and tip per block of the window")
             return
+        if gas_limit < MIN_GAS_LIMIT:
+            self.fail(f"example {name}: gas_limit must be at least {MIN_GAS_LIMIT}")
+            return
         if not 0 <= gas_used <= gas_limit:
             self.fail(f"example {name}: gas_used {gas_used} is outside 0 to gas_limit")
+            return
         if fees[0] != window["b_ref"]:
             self.fail(f"example {name}: the first base fee is {fees[0]}, b_ref is {window['b_ref']}")
         for j in range(1, len(fees)):
@@ -761,7 +771,7 @@ class Checker:
         if numbers != list(range(1, len(numbers) + 1)):
             self.fail(f"properties are numbered {numbers}, expected PT-1 upwards without gaps")
         for n, body in found:
-            if "Check:" not in " ".join(body):
+            if not re.search(r"Check:\s*\S", " ".join(body)):
                 self.fail(f"PT-{n} does not say how a test checks it ('Check:')")
         defined = set(numbers)
         for ref in sorted({int(x) for x in PT_REF_RE.findall(self.text)}):
