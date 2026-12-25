@@ -8,8 +8,11 @@ verification packages.
 
 To reproduce every Lean 4.24.0 verification suite, the coverage and
 zero-sorry matrix audit, and the production root-key digest and CI-gate
-checks from the repository root, install Lean 4.24.0, Rust 1.99.1, Go,
-Python 3, Node.js, and Git, then run:
+checks from the repository root, install Lean 4.24.0, Rust 1.99.1, Python 3,
+Node.js, Git, and the exact Go release named by the pinned node's
+`toolchain` directive in `go.mod`. Put that Go binary first on `PATH`.
+The script checks the local compiler before the first proof and disables
+automatic Go toolchain downloads. Run
 
 ```sh
 scripts/verify-release.sh

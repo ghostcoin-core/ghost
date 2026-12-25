@@ -9,11 +9,11 @@ check in one command with `scripts/verify-release.sh`.
 
 | Metric | Value |
 | --- | --- |
-| Pinned node commit | `3f80470e1ac7d0f073ceac8ce492c8140a71718c` |
+| Pinned node commit | `5865a7259d9e6f7690afcf28d0275d2c78d66db6` |
 | Lean verification packages | 53 |
-| Lean source files | 589 |
-| Lean lines | 82360 |
-| Checked theorems and lemmas | 4787 |
+| Lean source files | 595 |
+| Lean lines | 83040 |
+| Checked theorems and lemmas | 4832 |
 | Forbidden constructs (`sorry`, `admit`, custom `axiom`, `native_decide`) | 0 |
 | Threat-model claims with Lean proofs (`L1`–`L4`) | 38 / 48 |
 | Chain entry points and precompiles with Lean proofs (`L1`–`L4`) | 15 / 15 |
@@ -33,7 +33,7 @@ check in one command with `scripts/verify-release.sh`.
 
 | Package | Level | CI job | Files | Lines | Theorems | Scope |
 | --- | --- | --- | ---: | ---: | ---: | --- |
-| [`(root)`](../proofs/verification/README.md) | `L1` | `reveal-conservation` | 107 | 11400 | 714 | Ordinary coin/data conservation, one-use markers, openings, rule switch, framing, journal, frontier, roots, receipts, and deposit-to-spend funding |
+| [`(root)`](../proofs/verification/README.md) | `L1` | `reveal-conservation` | 110 | 11720 | 734 | Ordinary coin/data conservation, one-use markers, openings, rule switch, framing, journal, frontier, roots, receipts, and deposit-to-spend funding |
 | [`activation`](../proofs/verification/activation/README.md) | `L1` | `protocol-verification` | 3 | 339 | 19 | Block and time rules, rescue sunset, public test profile stability and excluded transitions |
 | [`amounts`](../proofs/verification/amounts/README.md) | `L1` | `reveal-conservation` | 11 | 879 | 82 | Exact forward and reverse 96-bit amount witness existence for ordinary v2 reveal |
 | [`best`](../proofs/verification/best/README.md) | `L1` | `escrow-ledger` | 13 | 1026 | 77 | Heaviest-work branch selection and confirmation survival under reorganization |
@@ -85,7 +85,7 @@ check in one command with `scripts/verify-release.sh`.
 | [`units`](../proofs/verification/units/README.md) | `L1` | `escrow-ledger` | 8 | 607 | 60 | Exact 18-decimal SPECTER-to-wei and 32-byte field encoding across browser and native client |
 | [`updates`](../proofs/verification/updates/README.md) | `L1` | `escrow-ledger` | 13 | 1232 | 74 | Numbered node update authority continuity, hybrid offline approval, and interrupted install safety |
 | [`witness`](../proofs/verification/witness/README.md) | `L1` | `escrow-ledger` | 13 | 1043 | 73 | Public payment confirmation depth, checkpoint age, and dual-source branch agreement |
-| [`writes`](../proofs/verification/writes/README.md) | `L1` | `escrow-ledger` | 7 | 568 | 42 | Storage write inventory and nested EVM frame isolation preserving spent markers |
+| [`writes`](../proofs/verification/writes/README.md) | `L1` | `escrow-ledger` | 10 | 928 | 67 | Storage write inventory, nested EVM frame isolation and ordered equivalence of paired lookup and marker index paths |
 
 ## Entry points and precompiles
 
@@ -123,7 +123,7 @@ check in one command with `scripts/verify-release.sh`.
 | `C10` (Designed for post-quantum security within defined threat model) | `TCB` | `starkmath`, `security` | `Ghost.StarkMath.Security.shipped_standalone_passes_gate`, `Ghost.StarkMath.Bundle.current_bundle_not_proven`, `Ghost.Security.Branch.r4_registered_account_auth`, `Ghost.Security.Branch.r4_slh_rescue_auth` | Standalone parameter gate and cryptographic reductions are checked; underlying post-quantum primitive hardness and the 5 open recursive bundle obligations remain TCB. |
 | `C11` (Off-chain verification against block headers without submitting a transaction) | `L3` | `holding`, `clock`, `best`, `range`, `codeproofs` | `Ghost.HoldCheck.usedBeforeExpiry`, `Ghost.Clock.clientArithmetic`, `Ghost.Best.includedOnWinner`, `Ghost.Range.authenticPosition`, `Ghost.CodeProofs.Go.go_CheckTimestamp_iff`, `Ghost.CodeProofs.Go.timestamp_guard_rust_go_equiv`, `Ghost.CodeProofs.Differential.diff_go_check_timestamp` | Verifier sees heaviest honest header chain (not eclipsed, A4, A9, A11) and Rust/Go compiler correctness. |
 | `C12` (Standard cryptographic primitives, pinned and license-checked dependencies) | `TCB` | none | none | Cryptographic assumptions (A1, A2) and build/dependency integrity (A8). |
-| `C13` (Tree states committed in every block header for header-only verification) | `L1` | `(root)`, `range`, `rootbatch` | `Ghost.Opening.Frontier.authenticated`, `Ghost.Range.authenticPosition`, `Ghost.RootBatch.entriesFit` | Authentic header chain and marker root inclusion for non-membership. |
+| `C13` (Tree states committed in every block header for header-only verification) | `L1` | `(root)`, `range`, `rootbatch` | `Ghost.Opening.Frontier.authenticated`, `Ghost.Opening.Frontier.verifiedReplay`, `Ghost.Opening.Frontier.resumeReplay`, `Ghost.Opening.Frontier.releaseWork`, `Ghost.Range.authenticPosition`, `Ghost.RootBatch.entriesFit` | Authentic header chain and marker root inclusion for non-membership. Restore assumes local path binding, the verified prefix and ordered records in one tree. |
 | `C14` (Off-chain content viewing without granting reveal authority) | `L4` | `clientcrypto`, `security` | `Ghost.ClientCrypto.distinct_roles_disjoint_preimage`, `Ghost.ClientCrypto.keyDerive_injective`, `Ghost.Security.DataPolicy.s6_content_fingerprint_binding`, `Ghost.Security.Branch.z2_whole_branch_data_auth` | Holds when only derived/off-chain content and fingerprint are shared without the reveal secret (A1, A7); viewer copying stays outside chain scope (C7). |
 | `C15` (Historical canonical tree roots stay valid; orphan roots rejected) | `L1` | `(root)`, `rootbatch`, `best` | `Ghost.Root.orphanExcluded`, `Ghost.RootBatch.entriesFit`, `Ghost.Best.droppedByWork` | Honest branch selection and faithful root-index storage. |
 | `C16` (Proofs bound to purpose, recipient, amount, marker, fee, chain, version, domain) | `L4` | `(root)`, `rootwire`, `bundlelink`, `holding`, `security`, `codeproofs`, `circuits` | `Ghost.Frame.intentBound`, `Ghost.Frame.releaseDiffers`, `Ghost.Opening.paymentBound`, `Ghost.Opening.dataBound`, `Ghost.Opening.holdingBound`, `Ghost.RootWire.allItems`, `Ghost.Security.Coin.s5_cross_type_binding`, `Ghost.Security.DataPolicy.s6_content_fingerprint_binding`, `Ghost.Security.DataPolicy.s6r_holding_proof_reuse`, `Ghost.CodeProofs.Rust.coin_reveal_v2_fields_injective`, `Ghost.CodeProofs.Evaluator.public_values_forwarded_in_order`, `Ghost.Circuits.coinRevealV2_L1_L6`, `Ghost.Circuits.all7_bindingTags_pairwise_disjoint`, `Ghost.Circuits.all22_domainTags_pairwise_disjoint` | Keccak binding and STARK transcript soundness in CryptoAssumptions (A1, A2, A11). |
@@ -131,7 +131,7 @@ check in one command with `scripts/verify-release.sh`.
 | `C18` (Fixed-length encrypted note recovers details using derived note key) | `L1` | `clientcrypto` | `Ghost.ClientCrypto.treeNote_fixed_length`, `Ghost.ClientCrypto.zero_length_side_channel`, `Ghost.ClientCrypto.makeNonce_length_and_split`, `Ghost.ClientCrypto.nonce_birthday_bound` | ChaCha20-Poly1305 AEAD security, SHA3-256 derivation security, and OS randomness (A1, A6). |
 | `C19` (Bearer Phantom Key semantics: first included reveal wins, no recovery) | `L1` | `(root)`, `claim` | `Ghost.Opening.claimExcludesPayout`, `Ghost.Opening.onePerCommitment`, `Ghost.Claim.afterClaim` | Holder custody (A7) and miner transaction ordering. |
 | `C20` (24-word 256-bit salted Phantom Key with checksum) | `L1` | `clientcrypto` | `Ghost.ClientCrypto.words_digits_same_secret`, `Ghost.ClientCrypto.corrupted_digit_checksum_rejected`, `Ghost.ClientCrypto.digits_out_of_range_rejected`, `Ghost.ClientCrypto.legacy_digit_counts_rejected`, `Ghost.ClientCrypto.entropy_width_comparison` | OS random number generator entropy (A6) and SHA3-256 / Keccak-256 security (A1). |
-| `C21` (Digits alone restore everything without leaking linkage) | `L1` | `lookup`, `restore`, `quota`, `display`, `pir`, `clientcrypto` | `Ghost.Lookup.orderedEq`, `Ghost.PIR.checkedRows`, `Ghost.Quota.alwaysBounded`, `Ghost.Display.amountCountOnce`, `Ghost.PIRProtocol.distinctTargetSameObservation`, `Ghost.ClientCrypto.distinct_roles_disjoint_preimage` | History availability (A9) and Ring-LWE ciphertext indistinguishability. |
+| `C21` (Digits alone restore everything without leaking linkage) | `L1` | `lookup`, `restore`, `quota`, `display`, `pir`, `clientcrypto`, `writes` | `Ghost.Lookup.orderedEq`, `Ghost.PIR.checkedRows`, `Ghost.Quota.alwaysBounded`, `Ghost.Display.amountCountOnce`, `Ghost.PIRProtocol.distinctTargetSameObservation`, `Ghost.ClientCrypto.distinct_roles_disjoint_preimage`, `Ghost.Writes.Paired.pathEquivalence`, `Ghost.Writes.Paired.branchCapacity` | History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. |
 | `C22` (Coin commitments arise only from deposits, issuance, or conserving reveals; data cannot mint) | `L4` | `(root)`, `chain`, `stock`, `security`, `circuits` | `Ghost.conservation`, `Ghost.Opening.fromDeposit`, `Ghost.Opening.separateDomains`, `Ghost.Supply.completeSupply`, `Ghost.Stock.coveredParts`, `Ghost.Security.Coin.s1_membership`, `Ghost.Security.Coin.s5_cross_type_binding`, `Ghost.Security.Branch.b3_whole_branch_security`, `Ghost.Security.Branch.b3_with_bundles_security`, `Ghost.Circuits.L7_crossType_disjoint`, `Ghost.Circuits.coinRevealV2_L1_L6`, `Ghost.Circuits.coinRevealV2_C1_complete` | Primitive hardness in CryptoAssumptions (A1, A2); applied recursive bundles explicitly charge recExtract + poseidon2Coll. |
 | `C23` (Public GHOST burned on commit and minted on reveal; no custodian reserve) | `L1` | `(root)`, `chain` | `Ghost.Opening.fromDeposit`, `Ghost.Opening.sharedBalance`, `Ghost.Supply.completeSupply` | Go state transition correspondence (A5) and STARK soundness (A2). |
 | `C24` (Node binds burned public amount into computed coin commitment) | `L1` | `(root)`, `units`, `rollback` | `Ghost.Opening.fromDeposit`, `Ghost.Units.parseIff`, `Ghost.Rollback.snapshotIsolation`, `Ghost.Rollback.fundingConservation` | Keccak commitment binding (A1) and Go deposit handler equivalence. Rollback covers projected journal effects. The compiled coin and data deposit amounts are examples. |

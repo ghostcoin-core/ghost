@@ -58,7 +58,40 @@ numeric key at five addresses, including both actual marker accounts.
 It tests seven keys with four values each. It verifies the live words
 and rolls back the call. [StorageCases](StorageCases.lean) compares
 the observed results with the model using distinct representative
-caller and policy addresses. Seven wrong claims must be rejected.
+caller and policy addresses. Seven wrong claims about the frame and marker rules must be rejected.
+
+## Paired lookup and marker writes
+
+An insert changes a predecessor and adds a leaf. Updating the two paths
+separately first computes a temporary value for every common ancestor.
+The paired implementation stores the separate branch of the added leaf
+in a local array, writes each common ancestor once, then schedules the
+buffered branch. This preserves the first occurrence of each slot.
+
+- [PairedPaths](PairedPaths.lean) proves when the two shifted positions
+  coincide and why reading the low sibling is enough at the fork. The
+  parent and zero-slot fallback functions are arbitrary deterministic
+  functions shared by the two algorithms.
+- [PlannedWrites](PlannedWrites.lean) models the first-write list and
+  last-write map. Moving the final shared writes ahead of a disjoint
+  branch leaves both observations unchanged, including earlier edits.
+- [PathOrder](PathOrder.lean) proves equality for every pair of in-range
+  positions, all leaf values, and any initial store. At depth 40 the
+  branch fits the array. With distinct positions and first common level
+  J, the paired computation makes 40 + J − 1 parent calls instead of 80.
+  The count excludes leaf hashes, addressing, and trie operations.
+
+[The ledger projection](../project-ledger.go) checks the full bodies
+of the Go path loops, read and write helpers, insert guard and commit
+loop. The compiled node tests compare all scheduled keys, values and
+their order with a sequential reference for the four set layouts,
+four position patterns and every possible fork. Three additional
+kernel controls cover early merging, stale values and reordered writes.
+
+The proof treats a node slot as a level and an index. It assumes the
+storage encoding keeps different slots distinct, the underlying reads
+are stable and the implementation runs the projected statements.
+It does not prove the Go compiler, the storage trie or crash recovery.
 
 ## What remains assumed
 

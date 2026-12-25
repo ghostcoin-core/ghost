@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-const revision = "3f80470e1ac7d0f073ceac8ce492c8140a71718c"
+const revision = "5865a7259d9e6f7690afcf28d0275d2c78d66db6"
 
 // Pin the whole files too. In particular, a change outside the projected
 // statements, including a new success path, requires reviewing the model.
@@ -189,6 +189,7 @@ func main() {
 
 	if len(os.Args) == 8 {
 		projectFrontier(tree, os.Args[7])
+		projectRestore(read(dir, "core/ghosttree/restore.go", "cd137568b5c3a7578158a90dbbb209150f8ac46c562476e8778d40441245d88a"))
 	}
 	coin, data := projectReveal(reveal)
 	projectWire(dir, reveal, tree, markers, os.Args[3])

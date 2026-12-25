@@ -5,6 +5,31 @@ tree and the commitment. On the same retained branch, later appends
 cannot take that position or replace the leaf. A proof path can change
 as more leaves arrive. The leaf's position stays fixed.
 
+## Extending a restore snapshot
+
+[The restore proof](FrontRestore.lean) constructs a frontier from the
+last leaf and its path. At each set bit of the position, that leaf's left
+sibling is precisely the complete subtree the next carry needs.
+[The anchor proof](FrontAnchor.lean) shows that reading this frontier
+computes the path fold. Given an authentic root, the verified count and
+the existing local path-binding premise, a match identifies the last
+leaf and all the active siblings. Appending any fitting suffix now
+produces the same root as rebuilding all levels from the reference leaves.
+An empty tree starts from the blank frontier.
+
+[The work bound](FrontWork.lean) checks that reusing the same verified
+prefix gives exactly the same frontier as replaying both parts together.
+For a depth-32 tree, seeding and appending *k* new leaves uses at most
+*k* + 33 parent hashes inside the carry loops. This follows by charging
+one unit per occupied subtree. Reading a root separately costs up to 32
+parent hashes. Neither bound includes database access or checking a block.
+
+The Go projection matches the two loops and the last-leaf checks. The
+result covers one coin or data tree at a time. It assumes an ordered
+history and a verified common prefix on the chosen branch. Header
+selection, storage, page checks, marker lists and reorganization handling
+remain separate from these equivalences.
+
 ## What the kernel checks
 
 [The history theorem](FrontHistory.lean) starts at an empty tree or a

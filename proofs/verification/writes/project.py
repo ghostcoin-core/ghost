@@ -12,7 +12,8 @@ PINS = {
     "core/genesis.go": "87a684b8d960c35284d720921e3148b04b24a00d06f50b6a413736bee9f3b82f",
     "core/ghosttree/tree.go": "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7",
     "core/ghosttree/lookupdigest.go": "a14407cc35b895b5d6339d59e4cb781d5f5f3cf41d7fdcf389defa8c03fc4bb9",
-    "core/ghosttree/indexedset.go": "3fae28f0228ce70a0ecd7c24705aa1bd038c955b09c8add86475c445c29940b5",
+    "core/ghosttree/indexedset_paths_test.go": "b2107e57c92cd4b069ee0f85ba6ef03085b2ed6aec3bfb6a32c22a89927ff0c6",
+    "core/ghosttree/indexedset.go": "a023ca6b102021ebe29e620db0855147342dcbcf801ea445e96f379b452cd34d",
     "core/ghosttree/lookup.go": "aabeee3101f4a43bd398147395cc05bc9d8fca862e240340ebac99dbbff64fcd",
     "core/ghosttree/markerset.go": "7327603487eb91d73ba91b8a0ed6d7d48eb0f1bd2cbecfa6ef3586e49a440aec",
     "core/ghostpriv/ghostpriv.go": "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf",
@@ -44,6 +45,17 @@ def project(node, work):
                        env={**os.environ, "GO111MODULE": "off", "GOPROXY": "off"}, stdout=out)
     if layout.read_bytes() != (HERE / layout.name).read_bytes():
         raise SystemExit("Storage inventory or address layout changed")
+    # Compare the compiled pair with the single-path reference at every
+    # possible fork, including all four set layouts.
+    checked = subprocess.run([
+        "go", "test", "-mod=readonly", "-count=1", "-v",
+        "-run", "^TestIndexedPath(Order|PositionBound)$", "./core/ghosttree"
+    ], cwd=node, stdout=subprocess.PIPE, text=True, check=False)
+    print(checked.stdout, end="", flush=True)
+    checked.check_returncode()
+    for name in ("TestIndexedPathOrder", "TestIndexedPathPositionBound"):
+        if checked.stdout.count(f"--- PASS: {name} (") != 1:
+            raise SystemExit(f"Expected exactly one {name} test")
     overlay = work / "overlay.json"
     dst = node / "core/vm/writes_record_test.go"
     overlay.write_text(json.dumps({"Replace": {str(dst): str(HERE / "record_test.go")}}))

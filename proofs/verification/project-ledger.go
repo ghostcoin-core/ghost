@@ -153,11 +153,42 @@ func checkIndex(m, ix *ast.File) {
 		"cur := sp.hashLeaf(l)",
 		"for level := 0; level < MarkerSetDepth; level++ { h := common.BytesToHash(sib[32*level : 32*level+32]) if pos>>level&1 == 1 { cur = sp.hashNode(level, h, cur) } else { cur = sp.hashNode(level, cur, h) } }",
 		"return l, pos, cur, true")
+	// The paired path model in writes/ relies on these exact storage reads,
+	// first-write ordering and loop boundaries, including zero-slot fallback.
+	expect(text(declaration(ix, "MarkerSetDepth")), "40")
+	expect(text(declaration(ix, "markerSetCapacity")), "uint64(1) << MarkerSetDepth")
+	function(ix, "nodeKey").exact(
+		"return s.key(keyNode, []byte{byte(level)}, index5(i))")
+	function(ix, "get").exact(
+		"if v, ok := s.writes[key]; ok { return v }",
+		"return s.st.GetState(s.sp.account(), key)")
+	function(ix, "set").exact(
+		"if _, ok := s.writes[key]; !ok { s.order = append(s.order, key) }",
+		"s.writes[key] = value")
+	function(ix, "node").exact(
+		"if h := s.get(s.nodeKey(level, i)); h != (common.Hash{}) { return h }",
+		"return s.sp.defaultNode(level, i)")
+	function(ix, "pathParent").exact(
+		"sib := s.node(level, pos^1)",
+		"if pos&1 == 1 { return s.sp.hashNode(level, sib, cur) }",
+		"return s.sp.hashNode(level, cur, sib)")
+	function(ix, "updatePaths").exact(
+		"join := bits.Len64(lowPos ^ at)",
+		"var branch [MarkerSetDepth]common.Hash",
+		"lower, cur := s.sp.hashLeaf(low), s.sp.hashLeaf(added)",
+		"for level := 0; level < join; level++ { pos := lowPos >> level s.set(s.nodeKey(level, pos), lower) branch[level] = cur if level+1 < join { lower = s.pathParent(level, pos, lower) } cur = s.pathParent(level, at>>level, cur) }",
+		"for level := join; level < MarkerSetDepth; level++ { pos := at >> level s.set(s.nodeKey(level, pos), cur) cur = s.pathParent(level, pos, cur) }",
+		"s.set(s.nodeKey(MarkerSetDepth, 0), cur)",
+		"for level := 0; level < join; level++ { s.set(s.nodeKey(level, at>>level), branch[level]) }")
 	function(ix, "plan").exact(
-		"limit, err := s.limit()", "if err != nil { return err }",
+		"limit, err := s.limit()",
+		"if err != nil { return err }",
 		"if s.sp.sequential { at = limit }",
-		"lowPos, apply, err := s.lowLeaf(key, limit, at)", "if err != nil { return err }",
-		"low, err := s.leaf(lowPos)", "if err != nil { return err }",
+		"lowPos, apply, err := s.lowLeaf(key, limit, at)",
+		"if err != nil { return err }",
+		`if lowPos >= markerSetCapacity || at >= markerSetCapacity { return s.corrupt("path positions %d and %d exceed the indexed tree", lowPos, at) }`,
+		"low, err := s.leaf(lowPos)",
+		"if err != nil { return err }",
 		`if bytes.Compare(low.key[:], key[:]) >= 0 || (low.nextKey != (common.Hash{}) && bytes.Compare(key[:], low.nextKey[:]) >= 0) { return s.corrupt("low leaf %d does not hold %x", lowPos, key) }`,
 		"added := setLeaf{key: key, nextKey: low.nextKey, nextIndex: low.nextIndex, extra: extra}",
 		"low.nextKey, low.nextIndex = key, at",
@@ -165,15 +196,20 @@ func checkIndex(m, ix *ast.File) {
 		"s.set(s.leafKey(lowPos, leafNextValue), low.nextKey)",
 		"s.set(s.leafKey(lowPos, leafNextIndex), word(low.nextIndex))",
 		"if s.sp.sequential { s.set(s.countKey(), word(at+1)) }",
-		"s.updatePath(lowPos, low)", "s.updatePath(at, added)", "apply()", "return nil")
-	function(ix, "commit").contains("addr := s.sp.account()",
+		"s.updatePaths(lowPos, low, at, added)",
+		"apply()",
+		"return nil")
+	function(ix, "commit").exact(
+		"if len(s.order) == 0 { return }",
+		"addr := s.sp.account()",
+		"ensureAccount(s.st, addr)",
 		"for _, key := range s.order { s.st.SetState(addr, key, s.writes[key]) }")
 }
 
 func projectLedger(b *strings.Builder, dir string, p, c, t, m, l, types *ast.File) {
 	checkLeaf(p, c, t, m, l)
 	checkTotals(p, c)
-	ix := read(dir, "core/ghosttree/indexedset.go", "3fae28f0228ce70a0ecd7c24705aa1bd038c955b09c8add86475c445c29940b5")
+	ix := read(dir, "core/ghosttree/indexedset.go", "a023ca6b102021ebe29e620db0855147342dcbcf801ea445e96f379b452cd34d")
 	checkIndex(m, ix)
 	depth := read(dir, "core/ghosttree/depth_32.go", "80164ffcb9ea6706ca824b8076880f712d4f060ed01c29c3f8aeba5879f8bde5")
 	list := func(k string, x []byte) {
