@@ -41,7 +41,7 @@
       "name": "chain",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Chain-wide supply equation across public balances, private pool, escrow, retired fees, and issuance"
+      "summary": "Retained supply including the empty public test genesis, private pool, escrow, retired fees and issuance"
     },
     {
       "name": "circuits",
@@ -853,9 +853,14 @@
       "id": "C9",
       "summary": "Open proof-of-work launch with zero premine, treasury, or founder allocation",
       "level": "TCB",
-      "packages": [],
-      "theorems": [],
-      "assumptions": "Emission and supply theorems hold from arbitrary starting balances; zero-premine genesis allocation is verified by genesis inspection and tests, not yet a Lean genesis theorem."
+      "packages": [
+        "chain"
+      ],
+      "theorems": [
+        "Ghost.Supply.testGenesisEmpty",
+        "Ghost.Supply.onlyScheduledSupply"
+      ],
+      "assumptions": "Lean covers the empty public test genesis and retained supply model only. A future launch allocation, start time, external block reference and operator behavior remain outside this result."
     },
     {
       "id": "C10",
@@ -1406,6 +1411,11 @@
         "Ghost.Emission.permanentFloor",
         "Ghost.Emission.bounded",
         "Ghost.Supply.completeSupply",
+        "Ghost.Supply.testProfile",
+        "Ghost.Supply.noInitialAccount",
+        "Ghost.Supply.onlyScheduledSupply",
+        "Ghost.Supply.accountBoundFromGenesis",
+        "Ghost.Supply.replacementFromGenesis",
         "Ghost.CodeProofs.Go.go_BlockReward_zero",
         "Ghost.CodeProofs.Go.go_BlockReward_one",
         "Ghost.CodeProofs.Go.go_BlockReward_monotone",
@@ -1413,7 +1423,7 @@
         "Ghost.CodeProofs.Go.go_BlockReward_upper_bound",
         "Ghost.CodeProofs.Differential.diff_go_block_reward"
       ],
-      "assumptions": "AST-extracted Go BlockReward properties, live Go differential check, and supply conservation from starting balances verified; zero-premine genesis allocation remains verified by genesis tests rather than a Lean genesis theorem."
+      "assumptions": "Go reward extraction and the retained branch model use the public test profile. The compiled node supplies genesis observations. Trust the projection, storage and completeness of the modeled postings. No future launch genesis is implied."
     },
     {
       "id": "C40",
@@ -1517,9 +1527,14 @@
       "id": "C44",
       "summary": "Fair PoW launch embedding recent Bitcoin block hash with zero premine",
       "level": "TCB",
-      "packages": [],
-      "theorems": [],
-      "assumptions": "Launch ceremony timing, Bitcoin block hash freshness, and zero-premine genesis allocation are verified by tests and public inspection rather than emission/supply theorems."
+      "packages": [
+        "chain"
+      ],
+      "theorems": [
+        "Ghost.Supply.testGenesisEmpty",
+        "Ghost.Supply.onlyScheduledSupply"
+      ],
+      "assumptions": "Lean covers the empty public test genesis and retained supply model only. A future launch allocation, start time, external block reference and operator behavior remain outside this result."
     },
     {
       "id": "C45",

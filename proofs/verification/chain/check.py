@@ -16,7 +16,7 @@ POSTINGS = (
     "Money Receipt Postings Settled Solvent Reconcile Books"
 ).split()
 MODULES = (
-    "Combined Ordinary Slots Charges Moves Blocks SupplyEquation RetainedRows NodeRows Examples"
+    "Combined Ordinary Slots Charges Moves Blocks SupplyEquation RetainedRows GenesisSupply NodeRows Examples"
 ).split()
 REQUIRED = {"Ghost.Supply." + name for name in (
     "heightBound creditOnce noOverflow completeSupply policyCharge publicCharge fundReserve "
@@ -24,7 +24,8 @@ REQUIRED = {"Ghost.Supply." + name for name in (
     "deposited lockFunds partialPayment chargedOnce retainedReturn retainedClose "
     "compareAfterRollback oneMove sequenceCovered combineSteps valuesStart valuesEnd "
     "ordinaryBatch newSlot distributed fromSlot retainedEquation sameHeight sameLoss noExcess "
-    "oneBalance noDoubleCount "
+    "oneBalance noDoubleCount testProfile noInitialAccount noInitialStock testGenesisEmpty "
+    "onlyScheduledSupply accountBoundFromGenesis replacementFromGenesis firstBlockFromGenesis "
 ).split()}
 
 
@@ -54,6 +55,14 @@ def main(work):
         "import Examples\nopen Ghost.Supply\n"
         "example : circulating holders opened = circulating holders blockOne + 1000 := by decide\n")
     bridge["must_reject"](bad, "CountTwice.lean", "counting locked funds twice")
+    for name, claim in [
+        ("Premine", "testBalances 0 = 1"),
+        ("InitialEscrow", "Observed.genesisTotals.2.2 = 1"),
+        ("GenesisSubsidy", "Observed.testSchedule.2.2.2 > 0"),
+    ]:
+        (bad / f"{name}.lean").write_text(
+            f"import GenesisSupply\nopen Ghost.Supply\nexample : {claim} := by decide\n")
+        bridge["must_reject"](bad, f"{name}.lean", claim)
     print(f"Checked {len(seen)} supply results against the selected node.")
 
 
