@@ -13,7 +13,7 @@ Generated from [coverage.json](../proofs/verification/coverage.json) by
 | Lean lines | 42952 |
 | Checked theorems and lemmas | 2964 |
 | Forbidden constructs (`sorry`, `admit`, custom `axiom`, `native_decide`) | 0 |
-| Threat-model claims with Lean proofs (`L1`–`L4`) | 37 / 48 |
+| Threat-model claims with Lean proofs (`L1`–`L4`) | 34 / 48 |
 | Chain entry points and precompiles with Lean proofs (`L1`–`L4`) | 11 / 15 |
 
 ## Proof strength levels
@@ -103,7 +103,7 @@ Generated from [coverage.json](../proofs/verification/coverage.json) by
 | `C6` (Chain can prove a commitment has not been revealed as of a block) | `L1` | `(root)`, `links`, `gaps`, `holding` | `Ghost.Opening.holdingUnspent`, `Ghost.Links.orderAgrees`, `Ghost.Borrow.realGap`, `Ghost.HoldCheck.usedBeforeExpiry` | Authentic marker-set root on canonical chain (A4, A9, A11). |
 | `C7` (Chain cannot prove nobody viewed off-chain contents; copies persist) | `Disclaimer` | none | none | Explicit non-guarantee disclaimer in docs/threat-model.md. |
 | `C8` (Vanish burns public GHOST and tracks bounded mint authority) | `L1` | `(root)`, `chain`, `stock` | `Ghost.Opening.sharedBalance`, `Ghost.Supply.completeSupply`, `Ghost.Stock.coveredParts` | Go transition equivalence and STARK soundness (A2, A5). |
-| `C9` (Open proof-of-work launch with zero premine, treasury, or founder allocation) | `L1` | `emission`, `chain` | `Ghost.Emission.bounded`, `Ghost.Supply.completeSupply` | Genesis allocation inspection and honest release distribution (A4, A8). |
+| `C9` (Open proof-of-work launch with zero premine, treasury, or founder allocation) | `TCB` | none | none | Emission and supply theorems hold from arbitrary starting balances; zero-premine genesis allocation is verified by genesis inspection and tests, not yet a Lean genesis theorem. |
 | `C10` (Designed for post-quantum security within defined threat model) | `TCB` | none | none | Same cryptographic and STARK soundness assumptions as C2. |
 | `C11` (Off-chain verification against block headers without submitting a transaction) | `L1` | `holding`, `clock`, `best`, `range` | `Ghost.HoldCheck.usedBeforeExpiry`, `Ghost.Clock.clientArithmetic`, `Ghost.Best.includedOnWinner`, `Ghost.Range.authenticPosition` | Verifier sees heaviest honest header chain (not eclipsed, A4, A9, A11). |
 | `C12` (Standard cryptographic primitives, pinned and license-checked dependencies) | `TCB` | none | none | Cryptographic assumptions (A1, A2) and build/dependency integrity (A8). |
@@ -138,8 +138,8 @@ Generated from [coverage.json](../proofs/verification/coverage.json) by
 | `C41` (Clean-device restore from digits alone without single-leaf query leakage) | `L1` | `lookup`, `restore`, `quota`, `display`, `datareturn` | `Ghost.Lookup.orderedEq`, `Ghost.PIR.checkedRows`, `Ghost.Quota.alwaysBounded`, `Ghost.Display.amountCountOnce`, `Ghost.Recovery.acceptIffRange` | Honest history availability (A9); PIR query-shape independence scheduled in Track 1 pir. |
 | `C42` (Second reveal rejected on canonical branch; recovery survives reorgs) | `L1` | `(root)`, `best`, `mixed`, `retry`, `rootbatch` | `Ghost.Spend.recordedOnce`, `Ghost.Opening.oneAfterReorg`, `Ghost.Best.droppedByWork`, `Ghost.Mixed.bundleMarks`, `Ghost.Retry.sameIff`, `Ghost.RootBatch.entriesFit` | Probabilistic PoW finality (A4) and storage persistence. |
 | `C43` (Revoke consumes data commitment so subsequent proofs of holding fail) | `L1` | `(root)`, `links`, `gaps`, `holding`, `datareturn` | `Ghost.Spend.releaseExcludesRevoke`, `Ghost.Opening.noHoldAfterRetainedUse`, `Ghost.Links.orderAgrees`, `Ghost.Borrow.realGap`, `Ghost.HoldCheck.usedBeforeExpiry`, `Ghost.Recovery.acceptIffRange` | Verifier checks current marker-set root on canonical chain (A4, A11). |
-| `C44` (Fair PoW launch embedding recent Bitcoin block hash with zero premine) | `L1` | `emission`, `chain` | `Ghost.Emission.bounded`, `Ghost.Supply.completeSupply` | Launch ceremony operational timing and public genesis inspection (A8). |
+| `C44` (Fair PoW launch embedding recent Bitcoin block hash with zero premine) | `TCB` | none | none | Launch ceremony timing, Bitcoin block hash freshness, and zero-premine genesis allocation are verified by tests and public inspection rather than emission/supply theorems. |
 | `C45` (Installer verifies release signatures and build continuity) | `L1` | `updates` | `Ghost.Updates.authorizedRotation` | First-fetch host trust unless verified out-of-band by hash/key fingerprint (A8). |
 | `C46` (Signed, rebuildable releases with independent authority; maintainers cannot alter chain rules) | `L1` | `updates` | `Ghost.Updates.authorizedRotation` | Independent offline key custody and reproducible build verification (A8). |
-| `C47` (Fork upgrades activate only at set block heights when operators upgrade) | `L1` | `registry`, `updates` | `Ghost.Registry.noRescue`, `Ghost.Updates.authorizedRotation` | Social/operator consensus on node software upgrades. |
+| `C47` (Fork upgrades activate only at set block heights when operators upgrade) | `TCB` | none | none | General fork activation across node operators is a consensus/operational property; only individual height guards (such as rescue sunset) are modeled in Lean. |
 | `C48` (Delegated scoped authority through general statement checker (future/developer scope)) | `Disclaimer` | `writes` | `Ghost.Writes.preserved` | Only chain-level non-minting/isolation applies today; application delegation policies are out of scope. |

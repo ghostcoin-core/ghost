@@ -16,6 +16,7 @@ DOC_PATH = ROOT / "docs" / "verification-coverage.md"
 THREAT_MODEL = ROOT / "docs" / "threat-model.md"
 NODE_COMMIT_PATH = ROOT / "webapp" / "test" / "e2e" / "NODE_COMMIT"
 
+CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 VALID_LEVELS = {"L1", "L2", "L3", "L4", "TCB", "Disclaimer"}
 REQUIRED_ENTRYPOINTS = [
     "tx-0x50-v1",
@@ -85,15 +86,37 @@ def strip_lean_comments(text: str) -> list[tuple[int, str]]:
     return out
 
 
+def parse_ci_jobs() -> set[str]:
+    """Return all top-level job IDs defined in .github/workflows/ci.yml."""
+    text = CI_WORKFLOW.read_text(encoding="utf-8")
+    jobs = set()
+    in_jobs = False
+    for line in text.splitlines():
+        if re.match(r"^jobs:\s*$", line):
+            in_jobs = True
+            continue
+        if in_jobs and re.match(r"^\S", line):
+            break
+        if in_jobs:
+            m = re.match(r"^  ([a-zA-Z0-9_-]+):\s*$", line)
+            if m:
+                jobs.add(m.group(1))
+    return jobs
+
+
 def scan_lean_packages():
-    """Scan all Lean files under proofs/verification for hygiene and #print axioms."""
-    pkg_dirs = ["(root)"] + sorted(
-        d for d in os.listdir(VERIF) if (VERIF / d).is_dir() and any((VERIF / d).glob("*.lean"))
-    )
+    """Recursively scan all Lean files under proofs/verification for hygiene and #print axioms."""
+    pkg_files: dict[str, list[Path]] = {"(root)": []}
+    for f in sorted(VERIF.rglob("*.lean")):
+        rel = f.relative_to(VERIF)
+        if any(part in {".lake", "build", "target"} for part in rel.parts):
+            continue
+        pkg = "(root)" if len(rel.parts) == 1 else rel.parts[0]
+        pkg_files.setdefault(pkg, []).append(f)
+
     stats = {}
-    for pkg in pkg_dirs:
-        folder = VERIF if pkg == "(root)" else VERIF / pkg
-        files = sorted(folder.glob("*.lean"))
+    for pkg in sorted(pkg_files.keys(), key=lambda p: (p != "(root)", p)):
+        files = pkg_files[pkg]
         total_lines = 0
         theorems = 0
         printed = set()
@@ -234,10 +257,11 @@ def render_markdown(data, stats) -> str:
             f"| `{ep['id']}` ({ep['label']}) | `{ep['level']}` | {pkgs_str} | {thms_str} | {ep['assumptions']} |"
         )
 
+    claim_range = f"{data['claims'][0]['id']}–{data['claims'][-1]['id']}" if data["claims"] else "none"
     lines.extend(
         [
             "",
-            "## Threat-model claims (C1–C48)",
+            f"## Threat-model claims ({claim_range})",
             "",
             "| Claim | Level | Packages | Verified theorems | Explicit trust boundary |",
             "| --- | --- | --- | --- | --- |",
@@ -274,15 +298,12 @@ def main() -> None:
         extra = sorted(set(registered_pkgs.keys()) - actual_pkgs)
         fail(f"package set mismatch: missing={missing}, extra={extra}")
 
+    ci_jobs = parse_ci_jobs()
     for name, p in registered_pkgs.items():
         if p["level"] not in VALID_LEVELS:
             fail(f"invalid level for package {name}: {p['level']}")
-        if not p.get("ci_job"):
-            fail(f"missing ci_job for package {name}")
-
-    all_printed = set()
-    for s in stats.values():
-        all_printed.update(s["printed"])
+        if p.get("ci_job") not in ci_jobs:
+            fail(f"package {name} references unknown CI job {p.get('ci_job')!r} (known: {sorted(ci_jobs)})")
 
     tm_claims = parse_threat_model_claims()
     claim_ids = [c["id"] for c in data.get("claims", [])]
@@ -292,14 +313,16 @@ def main() -> None:
     for c in data["claims"]:
         if c["level"] not in VALID_LEVELS:
             fail(f"invalid level for claim {c['id']}: {c['level']}")
+        scoped_printed = set()
         for pkg in c["packages"]:
             if pkg not in registered_pkgs:
                 fail(f"claim {c['id']} cites unknown package {pkg}")
+            scoped_printed.update(stats[pkg]["printed"])
         if c["level"] in {"L1", "L2", "L3", "L4"} and not c["theorems"]:
             fail(f"claim {c['id']} has level {c['level']} but lists no theorems")
         for t in c["theorems"]:
-            if t not in all_printed:
-                fail(f"claim {c['id']} cites unverified/missing theorem {t}")
+            if t not in scoped_printed:
+                fail(f"claim {c['id']} cites theorem {t} not found in its listed packages {c['packages']}")
 
     ep_ids = [e["id"] for e in data.get("entrypoints", [])]
     if ep_ids != REQUIRED_ENTRYPOINTS:
@@ -308,14 +331,16 @@ def main() -> None:
     for ep in data["entrypoints"]:
         if ep["level"] not in VALID_LEVELS:
             fail(f"invalid level for entrypoint {ep['id']}: {ep['level']}")
+        scoped_printed = set()
         for pkg in ep["packages"]:
             if pkg not in registered_pkgs:
                 fail(f"entrypoint {ep['id']} cites unknown package {pkg}")
+            scoped_printed.update(stats[pkg]["printed"])
         if ep["level"] in {"L1", "L2", "L3", "L4"} and not ep["theorems"]:
             fail(f"entrypoint {ep['id']} has level {ep['level']} but lists no theorems")
         for t in ep["theorems"]:
-            if t not in all_printed:
-                fail(f"entrypoint {ep['id']} cites unverified/missing theorem {t}")
+            if t not in scoped_printed:
+                fail(f"entrypoint {ep['id']} cites theorem {t} not found in its listed packages {ep['packages']}")
 
     rendered = render_markdown(data, stats)
     if args.write:
