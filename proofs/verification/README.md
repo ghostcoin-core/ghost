@@ -1,5 +1,9 @@
 # Ordinary reveal checks
 
+See the [verification coverage matrix](../../docs/verification-coverage.md)
+for the complete claim-by-claim and entry-point proof index across all
+verification packages.
+
 The [amount encoding proof](units/README.md) connects the payment a user
 enters to its displayed value and the 32-byte commit and reveal fields.
 The [claim and payout proof](claim/README.md) connects the wallet choices,

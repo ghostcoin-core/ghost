@@ -129,6 +129,8 @@ jobs:
         run: scripts/check-reveal-conservation.sh
       - name: Check retained openings against the node and both proof libraries
         run: scripts/check-spend-once.sh --openings
+      - name: Check the Lean verification coverage matrix and hygiene
+        run: python3 -B proofs/verification/check-coverage.py
 
   escrow-ledger:
     name: escrow-ledger
