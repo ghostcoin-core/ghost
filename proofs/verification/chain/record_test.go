@@ -11,10 +11,14 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/consensus/ghostrules"
+	"github.com/ethereum/go-ethereum/core"
 	p "github.com/ethereum/go-ethereum/core/ghostpriv"
+	"github.com/ethereum/go-ethereum/core/ghosttree"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/state"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/params/ghost"
+	"github.com/ethereum/go-ethereum/triedb"
 	"github.com/holiman/uint256"
 )
 
@@ -80,6 +84,59 @@ func TestRetainedSupply(t *testing.T) {
 	st, err = state.New(root, st.Database(), nil)
 	must(err)
 	read("reloaded")
+	recordGenesis(t, &output)
 	fmt.Fprintln(&output, "\nend Ghost.Supply.Observed")
 	must(os.WriteFile(os.Getenv("GHOST_SUPPLY_RECORD"), []byte(output.String()), 0600))
+}
+
+// Use the public test profile with its own empty database, independently
+// of the funded example above. Read the committed block and state back.
+func recordGenesis(t *testing.T, output *strings.Builder) {
+	t.Helper()
+	g := ghost.TestNetGenesis()
+	if len(g.Alloc) != 0 {
+		t.Fatal("review public test genesis allocation")
+	}
+	db := rawdb.NewMemoryDatabase()
+	defer db.Close()
+	trie := triedb.NewDatabase(db, nil)
+	defer trie.Close()
+	b, err := core.CommitGenesis(g, db, trie)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := rawdb.ReadCanonicalHash(db, 0)
+	if h != ghost.TestNetGenesisHash || h != b.Hash() || h != rawdb.ReadHeadBlockHash(db) {
+		t.Fatal("genesis identity mismatch")
+	}
+	saved := rawdb.ReadBlock(db, h, 0)
+	if saved == nil || saved.Hash() != h || saved.Root() != types.EmptyRootHash ||
+		len(saved.Transactions()) != 0 || len(saved.Uncles()) != 0 || saved.Withdrawals() != nil {
+		t.Fatal("expected the empty genesis block")
+	}
+	st, err := state.New(saved.Root(), state.NewDatabase(db), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields, err := ghosttree.ReadHeaderFields(st, 0)
+	if err != nil || *fields != *ghosttree.GenesisHeaderFields() {
+		t.Fatalf("empty tree state mismatch: %v", err)
+	}
+	header := saved.Header()
+	fields.SetOn(header)
+	if header.Hash() != h {
+		t.Fatal("genesis header disagrees with state")
+	}
+	in, out := p.Totals(st)
+	held := st.GetState(ghost.PrivTotalsAccount, ghosttree.Slot(p.SlotTotalEscrow))
+	if err := st.Error(); err != nil {
+		t.Fatal(err)
+	}
+	params := ghost.TestNetParams()
+	fmt.Fprintln(output, "\n-- Only the empty allocation is supported. The projection rejects any entry.")
+	fmt.Fprintln(output, "def allocations : List (BitVec 160 × Nat) := []")
+	fmt.Fprintf(output, "def genesisHash : Nat := %s\n", h.Hex())
+	fmt.Fprintf(output, "def genesisTotals : Nat × Nat × Nat := (%s, %s, %s)\n", in.Dec(), out.Dec(), held.Big())
+	fmt.Fprintf(output, "def testSchedule : Nat × Nat × Nat × Nat := (%d, %s, %s, %s)\n",
+		params.BlockTime, params.FirstReward.Dec(), params.TailReward.Dec(), params.BlockReward(0).Dec())
 }

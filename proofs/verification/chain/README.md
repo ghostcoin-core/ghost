@@ -20,6 +20,22 @@ uses a starting total below 2^255 and heights below 2^64.
 balances and schedule. They can have different circulating amounts, but
 those differences must be accounted for by retirements.
 
+## Public test genesis
+
+[GenesisSupply.lean](GenesisSupply.lean) specializes the equation to
+the public test network. The Go check pins the genesis constructor,
+commits it to an empty in-memory database and reads back the canonical
+block and state. It requires the expected hash, empty accounts and
+transactions, and agreement on all seven Ghost header fields. The
+projection accepts only the empty allocation. Lean checks the recorded
+hash, counters and reward parameters and proves for every covered branch
+that circulation plus retirements equals scheduled issuance. A successful
+first block witnesses that the empty starting state admits an extension.
+
+This assumes the Go projection, database semantics, and the match between
+retained postings and execution. It says nothing about who runs the
+network or the genesis of a future launch.
+
 ## Scope
 
 * The account list has no repeats and covers the balances being counted,
