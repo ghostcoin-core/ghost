@@ -152,8 +152,16 @@ for (const site of ["wallet", web]) {
       const name = new URL(url).pathname.slice(1);
       events.push([name, active]);
       peak = Math.max(peak, ++active);
+      if (name !== manifest && retries === 0) {
+        // A rejected header or status must also release the unread body.
+        return new Response(new ReadableStream({
+          async cancel() {
+            await new Promise(resolve => setImmediate(resolve));
+            active--;
+          },
+        }), { status: name === "" ? 503 : 200 });
+      }
       try {
-        if (name === "" && retries === 0) throw new Error("retry the first batch");
         await new Promise(resolve => setImmediate(resolve));
         return new Response(readFileSync(join(dir, "static", name || "index.html")), { headers });
       } finally {

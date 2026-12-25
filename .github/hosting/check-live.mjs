@@ -29,9 +29,15 @@ export async function checkLive(site, dir, request = fetch, pause = wait) {
     const response = await request(origins[site] + "/" + name, {
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30000),
     });
-    if (response.status !== 200) throw new Error("unexpected HTTP status for /" + name);
-    for (const [header, value] of Object.entries(headers)) {
-      if (response.headers.get(header) !== value) throw new Error("unexpected " + header + " for /" + name);
+    try {
+      if (response.status !== 200) throw new Error("unexpected HTTP status for /" + name);
+      for (const [header, value] of Object.entries(headers)) {
+        if (response.headers.get(header) !== value) throw new Error("unexpected " + header + " for /" + name);
+      }
+    } catch (error) {
+      // Release the unread body before the next attempt starts.
+      await response.body?.cancel().catch(() => {});
+      throw error;
     }
     let at = 0;
     for await (const data of response.body) {
