@@ -19,22 +19,28 @@ export async function verifyGuide(tag, request = fetch) {
     const res = await request(base + "/" + path, {
       headers: { "User-Agent": agent }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12000),
     });
-    if (res.status !== 200) throw new Error("unexpected status for " + name);
-    for (const [header, value] of Object.entries(config.routes[0].headers)) {
-      if (res.headers.get(header) !== value) throw new Error("unexpected " + header + " for " + name);
-    }
-    if (path === "" && !res.headers.get("vary")?.toLowerCase().split(/,\s*/).includes("user-agent")) {
-      throw new Error("missing root user-agent variation");
-    }
-    const retired = ["install.sh", "win", "cmd"].includes(name);
-    if ((path === "" || retired) && res.headers.get("cache-control") !== "no-store") {
-      throw new Error("unexpected caching of " + name);
-    }
-    if (retired && !/^text\/plain(?:;|$)/i.test(res.headers.get("content-type"))) {
-      throw new Error("unexpected response type for " + name);
-    }
-    if (name === "index.html" && !/^text\/html(?:;|$)/i.test(res.headers.get("content-type"))) {
-      throw new Error("unexpected guide type");
+    try {
+      if (res.status !== 200) throw new Error("unexpected status for " + name);
+      for (const [header, value] of Object.entries(config.routes[0].headers)) {
+        if (res.headers.get(header) !== value) throw new Error("unexpected " + header + " for " + name);
+      }
+      if (path === "" && !res.headers.get("vary")?.toLowerCase().split(/,\s*/).includes("user-agent")) {
+        throw new Error("missing root user-agent variation");
+      }
+      const retired = ["install.sh", "win", "cmd"].includes(name);
+      if ((path === "" || retired) && res.headers.get("cache-control") !== "no-store") {
+        throw new Error("unexpected caching of " + name);
+      }
+      if (retired && !/^text\/plain(?:;|$)/i.test(res.headers.get("content-type"))) {
+        throw new Error("unexpected response type for " + name);
+      }
+      if (name === "index.html" && !/^text\/html(?:;|$)/i.test(res.headers.get("content-type"))) {
+        throw new Error("unexpected guide type");
+      }
+    } catch (error) {
+      // Validation failed before the body iterator could close the stream.
+      await res.body?.cancel().catch(() => {});
+      throw error;
     }
     const expected = files.get(name);
     let at = 0;
