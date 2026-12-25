@@ -63,6 +63,14 @@ func (b body) expect(index int, expected string) {
 	}
 }
 func main() {
+	network := read("params/ghost/testnet.go", "dac348cfb964872a8dc7d06ecb41575e46bfb86016e404db931f4d3214e16ef8")
+	genesis := read("core/genesis.go", "87a684b8d960c35284d720921e3148b04b24a00d06f50b6a413736bee9f3b82f")
+	network["TestNetGenesis"].expect(0, `return &genesisT.Genesis{Config: profileChainConfig(TestNetChainID), Timestamp: TestNetTimestamp, ExtraData: []byte(TestNetExtraData), GasLimit: InternalNetGasLimit, Difficulty: big.NewInt(TestNetStartDifficulty), BaseFee: big.NewInt(vars.InitialBaseFee), Alloc: genesisT.GenesisAlloc{}}`)
+	network["TestNetParams"].expect(0, `launch := ghostrules.Launch30s()`)
+	genesis["GenesisToBlock"].expect(1, `root, err := gaHash(&g.Alloc, g.IsVerkle())`)
+	genesis["GenesisToBlock"].expect(3, `err = gaFlush(&g.Alloc, triedb.NewDatabase(db, nil), db)`)
+	genesis["CommitGenesis"].expect(0, `block := GenesisToBlock(g, db)`)
+
 	commit := read("core/ghostpriv/commit.go", "2765ca84f495fe5bfcc966f8521be4b9d896eed063f62bb38217eb7587f62947")
 	reveal := read("core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
 	policy_reveal := read("core/ghostpriv/policy_reveal.go", "e7bc761bc3d3a621b56c4f30cacf008324e902e9027dbad98a686deb890ae1e3")
