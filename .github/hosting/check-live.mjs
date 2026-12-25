@@ -29,9 +29,15 @@ export async function checkLive(site, dir, request = fetch, pause = wait) {
     const response = await request(origins[site] + "/" + name, {
       cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30000),
     });
-    if (response.status !== 200) throw new Error("unexpected HTTP status for /" + name);
-    for (const [header, value] of Object.entries(headers)) {
-      if (response.headers.get(header) !== value) throw new Error("unexpected " + header + " for /" + name);
+    try {
+      if (response.status !== 200) throw new Error("unexpected HTTP status for /" + name);
+      for (const [header, value] of Object.entries(headers)) {
+        if (response.headers.get(header) !== value) throw new Error("unexpected " + header + " for /" + name);
+      }
+    } catch (error) {
+      // Release the unread body before the next attempt starts.
+      await response.body?.cancel().catch(() => {});
+      throw error;
     }
     let at = 0;
     for await (const data of response.body) {
@@ -44,8 +50,15 @@ export async function checkLive(site, dir, request = fetch, pause = wait) {
   for (let attempt = 1; ; attempt++) {
     try {
       await check(manifest);
-      await check("");
-      for (const name of names) await check(name);
+      // Keep the manifest reads as barriers. Drain each batch, even on
+      // failure, so no file check can outlive its attempt.
+      const paths = ["", ...names];
+      const batchSize = 8;
+      for (let i = 0; i < paths.length; i += batchSize) {
+        const results = await Promise.allSettled(paths.slice(i, i + batchSize).map(check));
+        const failure = results.find(result => result.status === "rejected");
+        if (failure) throw failure.reason;
+      }
       await check(manifest);
       return names.length;
     } catch (error) {
