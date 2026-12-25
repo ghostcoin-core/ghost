@@ -18,7 +18,7 @@
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, win32 } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { inflateSync } from "node:zlib";
 
@@ -68,14 +68,14 @@ const OLD = [
 export const attrs = (tag) => Object.fromEntries([...tag.matchAll(/([\w:-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
 const same = (a, b) => String(a ?? "").toUpperCase() === String(b).toUpperCase();
 
+const SHAPE = /<(rect|path|circle|ellipse|polygon|polyline|line|use|image|text|foreignObject)\b[^>]*>/g;
+
 // The problems with `svg` (a document or the inside of a symbol) as the
 // glyph: the body path first, then the 19 cells, each followed by its
 // outline. Other shapes are not allowed among them.
 export function glyphProblems(svg, where) {
   const out = [];
-  const shapes = [...svg.matchAll(/<(rect|path|circle|ellipse|polygon|polyline|line|use|image|text)\b[^>]*>/g)]
-    .map((m) => ({ tag: m[1], a: attrs(m[0]) }))
-    .filter((s) => !(s.tag === "rect" && s.a.width !== "20" && s.a.width !== "16") && s.tag !== "circle");
+  const shapes = [...svg.matchAll(SHAPE)].map((m) => ({ tag: m[1], a: attrs(m[0]) }));
   const [body, ...rest] = shapes;
   if (!body || body.tag !== "path") return [`${where}: the body path is not drawn first`];
   if (body.a.d !== BODY) out.push(`${where}: the body path is ${JSON.stringify(body.a.d)}`);
@@ -116,11 +116,12 @@ export const showsGlyph = (box) => !!box && box[0] <= -3 && box[1] <= -3 && box[
 // The problems with `svg` as the small cut: its one path, no outline.
 export function smallProblems(svg, where) {
   const out = [];
-  const paths = [...svg.matchAll(/<path\b[^>]*>/g)].map((m) => attrs(m[0]));
-  if (paths.length !== 1 || paths[0].d !== SMALL) out.push(`${where}: not the small cut's one path`);
+  const shapes = [...svg.matchAll(SHAPE)];
+  const path = shapes.length === 1 && shapes[0][1] === "path" ? attrs(shapes[0][0]) : null;
+  if (!path || path.d !== SMALL) out.push(`${where}: not the small cut's one path`);
   else {
-    if (paths[0]["fill-rule"] !== "evenodd") out.push(`${where}: the small cut is not fill-rule evenodd`);
-    if (!same(paths[0].fill, SMALL_FILL)) out.push(`${where}: the small cut is not ${SMALL_FILL}`);
+    if (path["fill-rule"] !== "evenodd") out.push(`${where}: the small cut is not fill-rule evenodd`);
+    if (!same(path.fill, SMALL_FILL)) out.push(`${where}: the small cut is not ${SMALL_FILL}`);
   }
   if (/stroke|<rect\b/.test(svg)) out.push(`${where}: has outlines or cells; the small cut has neither`);
   if (viewBox(svg)?.join(" ") !== "0 0 16 16") out.push(`${where}: viewBox is not 0 0 16 16`);
@@ -145,6 +146,7 @@ export function pngPixels(buf) {
   }
   const raw = inflateSync(Buffer.concat(chunks));
   const stride = w * 4;
+  if (raw.length !== h * (stride + 1)) throw new Error("wrong PNG scanline length");
   const px = Buffer.alloc(stride * h);
   for (let y = 0; y < h; y++) {
     const filter = raw[y * (stride + 1)];
@@ -196,13 +198,20 @@ export function smallPngProblems(buf, size, where) {
 export function icoSizes(buf) {
   if (buf.length < 6 || buf.readUInt16LE(0) !== 0 || buf.readUInt16LE(2) !== 1) return null;
   const n = buf.readUInt16LE(4);
-  return Array.from({ length: n }, (_, i) => buf[6 + 16 * i] || 256);
+  if (buf.length < 6 + n * 16) return null;
+  const sizes = [];
+  for (let i = 0; i < n; i++) {
+    const at = 6 + 16 * i;
+    if (buf[at] !== buf[at + 1]) return null;
+    sizes.push(buf[at] || 256);
+  }
+  return sizes;
 }
 
 // The size a kit PNG's name gives it: -WxH, -N (square, or N wide for a
 // lockup), or one of the two named ones.
 export function expectedSize(file) {
-  const name = file.split("/").pop();
+  const name = win32.basename(file);
   const named = { "apple-touch-icon.png": [180, 180], "ghost-x-profile.png": [400, 400] };
   if (named[name]) return named[name];
   let m = /-(\d+)x(\d+)\.png$/.exec(name);
@@ -240,9 +249,11 @@ export function check() {
   const x = `${KIT}/social/ghost-x-profile.svg`;
   if (need(x)) {
     const svg = read(x);
-    const circle = /<circle\b[^>]*>/.exec(svg);
-    if (!circle || !same(attrs(circle[0]).fill, "#FFFFFF")) problems.push(`${x}: no white circle`);
-    problems.push(...glyphProblems(svg, x));
+    const first = svg.matchAll(SHAPE).next().value;
+    const circle = first?.[1] === "circle" ? attrs(first[0]) : null;
+    if (!circle || !same(circle.fill, "#FFFFFF") || circle.cx !== "400" || circle.cy !== "400" || circle.r !== "400")
+      problems.push(`${x}: missing white background circle`);
+    problems.push(...glyphProblems(circle ? svg.replace(first[0], "") : svg, x));
   }
   need(`${KIT}/social/ghost-x-profile.png`);
 

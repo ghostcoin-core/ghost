@@ -14,11 +14,11 @@ import { expectedSize, icoSizes, pngSize, smallPngProblems } from "./check-pixel
 
 const script = fileURLToPath(new URL("./build-brand-kit.sh", import.meta.url));
 const kit = fileURLToPath(new URL("../design/brand-kit-v1", import.meta.url));
-const tools = ["/usr/bin/rsvg-convert", "/usr/bin/convert"].every((t) => existsSync(t));
+const hasRsvg = existsSync("/usr/bin/rsvg-convert");
+const tools = hasRsvg && existsSync("/usr/bin/convert");
 
 const pngs = (dir) =>
   readdirSync(dir, { recursive: true })
-    .map(String)
     .filter((f) => f.endsWith(".png"))
     .toSorted();
 
@@ -42,7 +42,7 @@ test("the build renders every PNG of the kit, the favicons from the small cut", 
   assert.deepEqual(icoSizes(readFileSync(join(out, "favicon/favicon.ico")))?.toSorted((a, b) => a - b), [16, 32, 48]);
 });
 
-test("the small-cut pixel check rejects the outlined logo scaled down to 16 px", { skip: !tools && "no rsvg-convert" }, () => {
+test("the small-cut pixel check rejects the outlined logo scaled down to 16 px", { skip: !hasRsvg && "no rsvg-convert" }, () => {
   const png = execFileSync("/usr/bin/rsvg-convert", ["--width", "16", join(kit, "svg/ghost-logo-primary.svg")]);
   assert.notDeepEqual(smallPngProblems(png, 16, "primary at 16"), []);
 });
