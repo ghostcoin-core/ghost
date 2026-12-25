@@ -1321,7 +1321,10 @@ class Checker:
         rows = {}
         for line in lines:
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
-            if len(cells) == 5 and cells[0] in MEASURED_ROWS.values():
+            if cells[0] in MEASURED_ROWS.values():
+                if len(cells) != 5:
+                    self.fail(f"section 10.2: malformed measurement for {cells[0]}")
+                    continue
                 if cells[0] in rows:
                     self.fail(f"section 10.2: duplicate measurement for {cells[0]}")
                     continue

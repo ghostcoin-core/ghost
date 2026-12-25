@@ -866,7 +866,7 @@ def check_salt_pairs(vectors):
 def _table_rows(body):
     """The tag table rows as dictionaries keyed by its header."""
     rows = [[c.strip() for c in line.strip().strip("|").split("|")]
-            for line in body.splitlines() if line.startswith("|")]
+            for line in body.splitlines() if re.match(r"^ {0,3}\|", line)]
     if len(rows) < 3:
         return []
     return [dict(zip(rows[0], cells)) for cells in rows[2:]]

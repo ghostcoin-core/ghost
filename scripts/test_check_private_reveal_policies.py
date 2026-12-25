@@ -342,6 +342,7 @@ class CheckerTest(unittest.TestCase):
         for row, extra, fragment in (
                 ("| `B` (binding) | 5 |", "| `B` | 9 | |", "duplicate hash B"),
                 ("| Total | 47 |", "| Total | 9 | |", "duplicate hash Total"),
+                ("| `S4` | 1,000 |", "| `S4` | 1,000 | 1,000 | 9 |", "malformed measurement"),
                 ("| `S4` | 1,000 |", "| `S4` | 1,000 | 1,000 | 9 | 440,000 |", "duplicate measurement")):
             with self.subTest(row=row):
                 self.assert_gap(self.damaged(row, extra + "\n" + row), fragment)

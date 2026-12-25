@@ -144,7 +144,8 @@ class CheckerTest(unittest.TestCase):
         row = next(line for line in self.text.splitlines() if line.startswith("| " + tag))
         wrong = row.replace("Keccak-256", "SHA3-256")
         for replacement, expected in ((tag, "not listed"), (wrong, "expected Keccak-256"),
-                                      (wrong + "\n" + row, "duplicate tag")):
+                                      (wrong + "\n" + row, "duplicate tag"),
+                                      (" " + row.replace("/v2", "/v1") + "\n" + row, "not known")):
             errors = checker.check_tag_table(self.text.replace(row, replacement))
             self.assertTrue(any(expected in error for error in errors), errors)
 
