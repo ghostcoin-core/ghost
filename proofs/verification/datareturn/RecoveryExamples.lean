@@ -4,6 +4,16 @@ import RecoveryObserved
 
 namespace Ghost.Recovery
 
+theorem readerFrames :
+    readFrames.length = 7 ∧ readFrames.all (fun (n, count, bytes) =>
+      requestBytes n == count && ((label.length :: label) ++ RootWire.idBytes n) == bytes) =
+      true := by decide +kernel
+
+set_option maxHeartbeats 5000000 in
+theorem readerCases :
+    readRows.length = 40 ∧ readRows.all (fun (n, steps, result) =>
+      decide (streamedInput n steps = result)) = true := by decide +kernel
+
 def sizeResult (n : Nat) :=
   if n/64 < 2^32-1 ∧ copyBytes n < 2^64 then copyBytes n else 0
 
@@ -74,6 +84,8 @@ theorem changedPurpose :
 
 end Ghost.Recovery
 
+#print axioms Ghost.Recovery.readerFrames
+#print axioms Ghost.Recovery.readerCases
 #print axioms Ghost.Recovery.memoryLimit
 #print axioms Ghost.Recovery.refreshCases
 #print axioms Ghost.Recovery.associatedBytes

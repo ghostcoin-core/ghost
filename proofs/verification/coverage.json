@@ -89,7 +89,7 @@
       "name": "datareturn",
       "level": "L1",
       "ci_job": "reveal-conservation",
-      "summary": "Data commitment recovery and release vs revocation receipt reporting"
+      "summary": "Bounded reader and file fingerprint equivalence, data recovery and release vs revocation receipts"
     },
     {
       "name": "display",
