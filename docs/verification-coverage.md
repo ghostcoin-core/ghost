@@ -10,10 +10,10 @@ check in one command with `scripts/verify-release.sh`.
 | Metric | Value |
 | --- | --- |
 | Pinned node commit | `3f80470e1ac7d0f073ceac8ce492c8140a71718c` |
-| Lean verification packages | 52 |
-| Lean source files | 581 |
-| Lean lines | 81449 |
-| Checked theorems and lemmas | 4753 |
+| Lean verification packages | 53 |
+| Lean source files | 589 |
+| Lean lines | 82360 |
+| Checked theorems and lemmas | 4787 |
 | Forbidden constructs (`sorry`, `admit`, custom `axiom`, `native_decide`) | 0 |
 | Threat-model claims with Lean proofs (`L1`–`L4`) | 38 / 48 |
 | Chain entry points and precompiles with Lean proofs (`L1`–`L4`) | 15 / 15 |
@@ -73,6 +73,7 @@ check in one command with `scripts/verify-release.sh`.
 | [`registry`](../proofs/verification/registry/README.md) | `L1` | `escrow-ledger` | 6 | 598 | 35 | Public-root key registry binding, cursor consumption, and rescue sunset check |
 | [`restore`](../proofs/verification/restore/README.md) | `L1` | `escrow-ledger` | 15 | 1080 | 95 | Private restore (PIR) multi-word query sum, carry, and modulus arithmetic |
 | [`retry`](../proofs/verification/retry/README.md) | `L1` | `reveal-conservation` | 7 | 635 | 38 | Wallet payment retry identity pinning across fee updates and replacement blocks |
+| [`rollback`](../proofs/verification/rollback/README.md) | `L1` | `protocol-verification` | 8 | 911 | 34 | StateDB revision search, descending journal replay, nested rollback and observable state effects |
 | [`rootbatch`](../proofs/verification/rootbatch/README.md) | `L1` | `reveal-conservation` | 8 | 922 | 67 | First-height root index publication and orphan-branch exclusion |
 | [`rootwire`](../proofs/verification/rootwire/README.md) | `L1` | `reveal-conservation` | 6 | 375 | 33 | Round-trip wire encoding from node ordered root inputs to proof library decoders |
 | [`security`](../proofs/verification/security/README.md) | `L4` | `security-verification` | 8 | 2639 | 147 | Mechanized cryptographic game-hopping reductions and exact rational advantage bounds for S1-S6, S6r, A1-A2, B0a-B3, Z1-Z2, and R1-R4 |
@@ -133,7 +134,7 @@ check in one command with `scripts/verify-release.sh`.
 | `C21` (Digits alone restore everything without leaking linkage) | `L1` | `lookup`, `restore`, `quota`, `display`, `pir`, `clientcrypto` | `Ghost.Lookup.orderedEq`, `Ghost.PIR.checkedRows`, `Ghost.Quota.alwaysBounded`, `Ghost.Display.amountCountOnce`, `Ghost.PIRProtocol.distinctTargetSameObservation`, `Ghost.ClientCrypto.distinct_roles_disjoint_preimage` | History availability (A9) and Ring-LWE ciphertext indistinguishability. |
 | `C22` (Coin commitments arise only from deposits, issuance, or conserving reveals; data cannot mint) | `L4` | `(root)`, `chain`, `stock`, `security`, `circuits` | `Ghost.conservation`, `Ghost.Opening.fromDeposit`, `Ghost.Opening.separateDomains`, `Ghost.Supply.completeSupply`, `Ghost.Stock.coveredParts`, `Ghost.Security.Coin.s1_membership`, `Ghost.Security.Coin.s5_cross_type_binding`, `Ghost.Security.Branch.b3_whole_branch_security`, `Ghost.Security.Branch.b3_with_bundles_security`, `Ghost.Circuits.L7_crossType_disjoint`, `Ghost.Circuits.coinRevealV2_L1_L6`, `Ghost.Circuits.coinRevealV2_C1_complete` | Primitive hardness in CryptoAssumptions (A1, A2); applied recursive bundles explicitly charge recExtract + poseidon2Coll. |
 | `C23` (Public GHOST burned on commit and minted on reveal; no custodian reserve) | `L1` | `(root)`, `chain` | `Ghost.Opening.fromDeposit`, `Ghost.Opening.sharedBalance`, `Ghost.Supply.completeSupply` | Go state transition correspondence (A5) and STARK soundness (A2). |
-| `C24` (Node binds burned public amount into computed coin commitment) | `L1` | `(root)`, `units` | `Ghost.Opening.fromDeposit`, `Ghost.Units.parseIff` | Keccak commitment binding (A1) and Go deposit handler equivalence. |
+| `C24` (Node binds burned public amount into computed coin commitment) | `L1` | `(root)`, `units`, `rollback` | `Ghost.Opening.fromDeposit`, `Ghost.Units.parseIff`, `Ghost.Rollback.snapshotIsolation`, `Ghost.Rollback.fundingConservation` | Keccak commitment binding (A1) and Go deposit handler equivalence. Rollback covers projected journal effects. The compiled coin and data deposit amounts are examples. |
 | `C25` (No contract address can mint; only native reveal rule mints) | `L1` | `chain`, `writes`, `guard`, `txgate` | `Ghost.Supply.completeSupply`, `Ghost.Writes.preserved`, `Ghost.Guard.runtimeExact`, `Ghost.TxGate.checkerBalancesUnchanged` | Built-in EVM isolation and Go state transition correspondence. |
 | `C26` (Partial reveals conserve value across arbitrary sequences with fresh remainders) | `L3` | `(root)`, `amounts`, `claim`, `codeproofs`, `circuits` | `Ghost.sequenceConservation`, `Ghost.emptyCannotPay`, `Ghost.Opening.consumesChange`, `Ghost.Opening.changeBudget`, `Ghost.Amounts.exactGates`, `Ghost.Claim.afterClaim`, `Ghost.CodeProofs.Rust.amount_is_valid_iff`, `Ghost.CodeProofs.Rust.conservation_carries_implies_equation`, `Ghost.CodeProofs.Go.readAmount_rust_go_equiv`, `Ghost.CodeProofs.Differential.diff_rust_carries`, `Ghost.Circuits.coinRevealV2_L1_L6`, `Ghost.Circuits.conservation_nat_sound`, `Ghost.Circuits.honestTrace_C1_complete` | Fresh random salt/blinding per remainder (A6), STARK PCS/FRI soundness (A2), and Rust/Go compiler correctness. |
 | `C27` (Public hidden total counter bounds maximum mintable value as backstop) | `L1` | `(root)`, `chain`, `stock` | `Ghost.Opening.sharedBalance`, `Ghost.Supply.completeSupply`, `Ghost.Stock.coveredParts` | Go counter arithmetic correspondence (A5). |

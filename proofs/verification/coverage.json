@@ -242,6 +242,12 @@
       "summary": "Wallet payment retry identity pinning across fee updates and replacement blocks"
     },
     {
+      "name": "rollback",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "StateDB revision search, descending journal replay, nested rollback and observable state effects"
+    },
+    {
       "name": "rootbatch",
       "level": "L1",
       "ci_job": "reveal-conservation",
@@ -1125,13 +1131,16 @@
       "level": "L1",
       "packages": [
         "(root)",
-        "units"
+        "units",
+        "rollback"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
-        "Ghost.Units.parseIff"
+        "Ghost.Units.parseIff",
+        "Ghost.Rollback.snapshotIsolation",
+        "Ghost.Rollback.fundingConservation"
       ],
-      "assumptions": "Keccak commitment binding (A1) and Go deposit handler equivalence."
+      "assumptions": "Keccak commitment binding (A1) and Go deposit handler equivalence. Rollback covers projected journal effects. The compiled coin and data deposit amounts are examples."
     },
     {
       "id": "C25",
