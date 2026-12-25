@@ -1,0 +1,57 @@
+"""Regenerate the typed validator projection and independent Go observations."""
+
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+HERE = Path(__file__).resolve().parent
+PINS = {
+    "core/block_validator.go": "02a79fff9ba16fbc953495095c4b4c251aa250f9b27fd5a3961023f57c823c9f",
+    "core/ghosttree/headerfields.go": "aa5e3627cdca926b2776fe0eba1f0963b988fb491d84cc95bf1217765d32efb4",
+    "core/ghosttree/tree.go": "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7",
+    "core/types/block.go": "c0c0326354344fa22d6b691b1f29b4d8ca2513c48ddd51f896f57cdcdaa2189e",
+    "core/blockchain_reader.go": "7f6725b691b6bebd0851731cf3e2f41d4b7e42357999270f41652d35436cfc6e",
+    "consensus/randomx/consensus.go": "0d05c15b9ed4ca6e15e95ef163830803c41e908c643a145b19417c5e3beaf045",
+    "params/vars/protocol_params.go": "508450c5dc472d2485699a045ded55a259695db9c3176cd3129a2abcca0dd292",
+    "params/ghost/policy.go": "04c49d7dd0ec2dfd82eb4f0c818ae761353ffa787b7147852a6aeed7a34ca334",
+    "params/ghost/internalnet.go": "dd60ebf403086820fbe6f6fd5cb9c76841882a27916151033af0de83b6fa732f",
+}
+
+
+def project(node, work):
+    for name, digest in PINS.items():
+        if sha256((node / name).read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"Review the validator mapping for {name}")
+    work.mkdir(parents=True, exist_ok=True)
+    layout = work / "ValidationLayout.lean"
+    output = subprocess.check_output(["go", "run", "-mod=readonly", HERE / "project.go"], cwd=node)
+    if output != (HERE / layout.name).read_bytes():
+        raise SystemExit("Validator gates or source types changed")
+    layout.write_bytes(output)
+    target = node / "consensus/randomx/projection_validation_test.go"
+    if target.exists():
+        raise SystemExit("Validation overlay already present")
+    with TemporaryDirectory(dir=work) as tmp:
+        overlay = Path(tmp) / "overlay.json"
+        overlay.write_text(json.dumps({"Replace": {str(target): str(HERE / "record_test.go")}}))
+        rows = Path(tmp) / "ValidationRows.lean"
+        result = subprocess.run([
+            "go", "test", "-mod=readonly", "-count=1", "-v", "-overlay", overlay,
+            "-run", "^TestValidationProjection$", "./consensus/randomx",
+        ], cwd=node, env={**os.environ, "GHOST_VALIDATION_ROWS": str(rows)},
+            stdout=subprocess.PIPE, text=True, check=False)
+        print(result.stdout, end="", flush=True)
+        result.check_returncode()
+        if result.stdout.count("--- PASS: TestValidationProjection (") != 1:
+            raise SystemExit("Expected exactly one compiled validator test")
+        if rows.read_bytes() != (HERE / rows.name).read_bytes():
+            raise SystemExit("Compiled validator observations changed")
+        (work / rows.name).write_bytes(rows.read_bytes())
+
+
+if __name__ == "__main__":
+    project(*(Path(arg).resolve() for arg in sys.argv[1:]))
