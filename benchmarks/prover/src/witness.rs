@@ -172,7 +172,6 @@ mod tests {
         let w = Witness::primary(7, true);
         assert_eq!(w.amount, w.amount_out + w.remainder_amount + w.fee);
         assert!(w.amount < 1u128 << AMOUNT_BITS);
-        // The amounts use the full width of the limbs.
         assert!(amount_limbs(w.amount).iter().filter(|&&l| l > 0).count() >= 3);
     }
 

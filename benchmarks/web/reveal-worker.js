@@ -11,15 +11,9 @@
 // Every proof and its public fields go back to the page as hex, so they can
 // be verified again natively (ghost-reveal-verify).
 
-const BUILD = "wasm-single";
+import { outcomeOf } from "./worker-utils.mjs";
 
-function outcomeOf(err) {
-  const text = String(err && (err.message || err));
-  if (err instanceof RangeError || /out of memory|memory access|allocation/i.test(text)) {
-    return "out_of_memory";
-  }
-  return "failed";
-}
+const BUILD = "wasm-single";
 
 function hex(bytes) {
   let out = "";
@@ -31,33 +25,36 @@ self.onmessage = async (ev) => {
   const job = ev.data;
   if (job.type !== "run") return;
 
-  const t0 = performance.now();
-  const { instance } = await WebAssembly.instantiateStreaming(
-    fetch(new URL("./reveal-pkg/ghost_reveal_bench.wasm", import.meta.url)),
-    {},
-  );
-  const startupMs = performance.now() - t0;
-  const w = instance.exports;
-  const bytesAt = (ptr, len) => new Uint8Array(w.memory.buffer, ptr, len).slice();
-  const text = (ptr, len) => new TextDecoder().decode(bytesAt(ptr, len));
-  const error = () => text(w.ghost_error_ptr(), w.ghost_error_len());
-
   const common = {
     build: BUILD,
     threads_used: false,
     simd_used: true,
-    module_startup_ms: startupMs,
   };
 
-  if (w.ghost_session(job.witnessSeed, job.sameKey ? 1 : 0) !== 0) {
+  let w, fields, zkPtr;
+  const bytesAt = (ptr, len) => new Uint8Array(w.memory.buffer, ptr, len).slice();
+  const text = (ptr, len) => new TextDecoder().decode(bytesAt(ptr, len));
+  const error = () => text(w.ghost_error_ptr(), w.ghost_error_len());
+
+
+  const t0 = performance.now();
+  try {
+    const { instance } = await WebAssembly.instantiateStreaming(
+      fetch(new URL("./reveal-pkg/ghost_reveal_bench.wasm", import.meta.url)),
+      {},
+    );
+    common.module_startup_ms = performance.now() - t0;
+    w = instance.exports;
+    if (w.ghost_session(job.witnessSeed, job.sameKey ? 1 : 0) !== 0) throw new Error(error());
+    fields = JSON.parse(text(w.ghost_fields_ptr(), w.ghost_fields_len()));
+    zkPtr = w.ghost_alloc(32);
+  } catch (err) {
     self.postMessage({
       type: "record",
-      record: { ...common, run_index: 0, run_kind: "cold", outcome: "refused", reason: error() },
+      record: { ...common, run_index: 0, run_kind: "cold", outcome: "refused", reason: String(err?.message || err) },
     });
     return;
   }
-  const fields = JSON.parse(text(w.ghost_fields_ptr(), w.ghost_fields_len()));
-  const zkPtr = w.ghost_alloc(32);
 
   for (let run = 0; run <= job.warm; run += 1) {
     const record = {
@@ -67,7 +64,7 @@ self.onmessage = async (ev) => {
       run_kind: run === 0 ? "cold" : "warm",
       start_time_unix_ms: Date.now(),
       // Recorded on the cold run only, as the plan asks.
-      module_startup_ms: run === 0 ? startupMs : null,
+      module_startup_ms: run === 0 ? common.module_startup_ms : null,
     };
     let proof = null;
     try {

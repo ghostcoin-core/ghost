@@ -562,10 +562,8 @@ impl<AB: AirBuilder<F = F>> Air<AB> for RevealAir {
         let e = |v: AB::Var| -> AB::Expr { v.into() };
         let c = |x: u32| AB::Expr::from(F::from_u32(x));
 
-        // Every row is one permutation.
         eval_permutation(builder, &local);
 
-        // Gate `sel * (a - b) = 0`.
         let gate = |builder: &mut AB, sel: &AB::Expr, a: AB::Expr, b: AB::Expr| {
             builder.assert_zero(sel.clone() * (a - b));
         };

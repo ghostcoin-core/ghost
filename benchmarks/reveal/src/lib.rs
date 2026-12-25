@@ -19,6 +19,8 @@
 //! Zero-knowledge randomness always comes from the caller (the browser's
 //! `crypto.getRandomValues` in the worker); it is never seeded here.
 
+mod json;
+
 use ghost_proofs::{
     ChainParams, CoinReveal, EMPTY_RULE, NOTE_BYTES, PROTOCOL_VERSION_1, Proof, ProofError, RevealRequest,
     SALT_BYTES, SaltedCoinOpening, SaltedCoinRemainder, TREE_DEPTH, Tree, amount_word, coin_commitment_v2,
@@ -176,7 +178,7 @@ pub fn decode_reveal(bytes: &[u8]) -> Option<CoinReveal> {
 }
 
 fn json_str(out: &mut String, key: &str, value: &str) {
-    out.push_str(&format!("\"{key}\":\"{}\",", value.replace('\\', "\\\\").replace('"', "\\\"")));
+    out.push_str(&format!("\"{key}\":{},", json::quote(value)));
 }
 
 fn json_num(out: &mut String, key: &str, value: u64) {

@@ -44,7 +44,8 @@ def main():
         print("note: web/pkg is missing; build it with: benchmarks/run.sh --web")
     handler = functools.partial(IsolatedHandler, directory=str(HERE))
     with http.server.ThreadingHTTPServer((args.bind, args.port), handler) as server:
-        print(f"serving {HERE} at http://localhost:{args.port}/ (cross-origin isolated)")
+        host, port = server.server_address
+        print(f"serving {HERE} at http://{host}:{port}/ (cross-origin isolated)")
         server.serve_forever()
 
 

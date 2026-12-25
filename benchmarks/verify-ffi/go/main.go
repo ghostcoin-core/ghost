@@ -25,6 +25,7 @@ import (
 	"encoding/binary"
 	"flag"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -65,7 +66,7 @@ func main() {
 	blowup := flag.Uint("blowup", 3, "log2 of the blowup the fixture was proven with")
 	runs := flag.Int("runs", 10, "calls per case")
 	flag.Parse()
-	if *fixture == "" || *runs < 1 {
+	if *fixture == "" || *runs < 1 || *blowup > math.MaxUint32 {
 		flag.Usage()
 		os.Exit(2)
 	}
@@ -74,9 +75,13 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	if len(proof) < 2 {
+		fmt.Fprintln(os.Stderr, "proof.bin: expected at least two bytes")
+		os.Exit(1)
+	}
 	raw, err := os.ReadFile(filepath.Join(*fixture, "public_inputs.bin"))
-	if err != nil || len(raw)%4 != 0 {
-		fmt.Fprintln(os.Stderr, "public_inputs.bin: unreadable or not whole u32 values")
+	if err != nil || len(raw) == 0 || len(raw)%4 != 0 {
+		fmt.Fprintln(os.Stderr, "public_inputs.bin: unreadable, empty or not whole u32 values")
 		os.Exit(1)
 	}
 	pis := make([]uint32, len(raw)/4)
@@ -109,16 +114,21 @@ func main() {
 	for _, c := range cases {
 		times := make([]float64, 0, *runs)
 		var status int32
+		failed := false
 		for i := 0; i < *runs; i++ {
 			start := time.Now()
-			status = verify(uint32(*blowup), c.pis, c.proof)
+			result := verify(uint32(*blowup), c.pis, c.proof)
 			times = append(times, float64(time.Since(start).Nanoseconds())/1e6)
+			if !failed {
+				status = result
+				failed = (status == C.GHOST_VERIFY_ACCEPTED) != c.accept || status == C.GHOST_VERIFY_PANICKED
+			}
 		}
 		sort.Float64s(times)
-		if (status == C.GHOST_VERIFY_ACCEPTED) != c.accept || status == C.GHOST_VERIFY_PANICKED {
+		if failed {
 			wrongOutcomes++
 		}
-		fmt.Printf("| %s | %d | %.2f | %.2f |\n", c.name, status, times[len(times)/2], times[len(times)-1])
+		fmt.Printf("| %s | %d | %.2f | %.2f |\n", c.name, status, (times[(len(times)-1)/2]+times[len(times)/2])/2, times[len(times)-1])
 	}
 	fmt.Printf("\nProcess peak resident memory: %d KiB\n", peakKiB())
 	if wrongOutcomes > 0 {

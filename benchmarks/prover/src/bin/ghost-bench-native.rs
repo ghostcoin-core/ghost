@@ -52,8 +52,12 @@ fn parse_args() -> Args {
                 args.candidates = vec![HashCandidate::parse(&value).unwrap_or_else(|| usage())];
             }
             "--blowup" if value == "all" => args.blowups = vec![1, 2, 3],
-            "--blowup" => args.blowups = vec![value.parse().unwrap_or_else(|_| usage())],
-            "--sessions" => args.sessions = value.parse().unwrap_or_else(|_| usage()),
+            "--blowup" if matches!(value.as_str(), "1" | "2" | "3") => {
+                args.blowups = vec![value.parse().unwrap_or_else(|_| usage())];
+            }
+            "--sessions" => {
+                args.sessions = value.parse::<std::num::NonZeroUsize>().unwrap_or_else(|_| usage()).get();
+            }
             "--warm" => args.warm = value.parse().unwrap_or_else(|_| usage()),
             "--seed" => args.seed = value.parse().unwrap_or_else(|_| usage()),
             "--repo-commit" => args.repo_commit = value,

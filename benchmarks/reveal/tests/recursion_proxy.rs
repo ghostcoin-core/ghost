@@ -19,6 +19,9 @@
 //! size are modeled from it. Records go to `GHOST_SCALE_RECORDS_DIR`, or to
 //! the cargo target directory, as `recursion-proxy.jsonl`.
 
+#[path = "../src/json.rs"]
+mod json;
+
 use std::cell::Cell;
 use std::time::Instant;
 
@@ -506,17 +509,12 @@ impl Json {
     }
 
     fn str(mut self, key: &str, value: &str) -> Self {
-        let value = value.replace('\\', "\\\\").replace('"', "\\\"");
-        self.0.push_str(&format!("\"{key}\":\"{value}\","));
-        self
-    }
-
-    fn num(mut self, key: &str, value: impl std::fmt::Display) -> Self {
+        let value = json::quote(value);
         self.0.push_str(&format!("\"{key}\":{value},"));
         self
     }
 
-    fn raw(mut self, key: &str, value: &str) -> Self {
+    fn num(mut self, key: &str, value: impl std::fmt::Display) -> Self {
         self.0.push_str(&format!("\"{key}\":{value},"));
         self
     }
@@ -543,7 +541,7 @@ fn base(layer: &str, permutations: usize, rows: usize, label: &str, quick: bool)
         .num("trace_rows", rows)
         .num("trace_width", NUM_KECCAK_COLS)
         .str("label", label)
-        .raw("quick", if quick { "true" } else { "false" })
+        .num("quick", quick)
         .str("cpu_model", &cpu_model())
         .num("threads", machine_threads())
         .num("prover_threads", 1)
@@ -583,7 +581,7 @@ fn modeled_record(
     anchor: &str,
 ) -> Json {
     let json = base(layer, permutations, keccak_rows(permutations), "modeled", false)
-        .raw("proof_bytes", "null")
+        .num("proof_bytes", "null")
         .num("median_seconds", format!("{seconds:.6}"))
         .num("slowest_seconds", format!("{seconds:.6}"))
         .num("repeats", 0)

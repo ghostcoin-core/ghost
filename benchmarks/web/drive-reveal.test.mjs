@@ -5,16 +5,17 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { drive, parseOptions } from "./drive-reveal.mjs";
+
 const DRIVER = path.join(path.dirname(fileURLToPath(import.meta.url)), "drive-reveal.mjs");
 const OWN_TAB = "driver-tab-1";
-const USER_TAB = "user-tab-0";
 const PAGE_SESSION = "page-session-1";
 const WORKER_SESSION = "worker-session-1";
 
@@ -60,10 +61,9 @@ function frame(opcode, payload) {
   return Buffer.concat([head, payload]);
 }
 
-// The fake browser: one tab of the user's already open, the tab the driver
-// creates, and a page whose session finishes on the second poll after start.
-function fakeBrowser() {
-  const state = { messages: [], targets: new Set([USER_TAB]), closed: [], created: [] };
+// The fake page finishes on the second poll after start.
+function fakePage() {
+  const state = { messages: [], closed: [], created: [] };
   let started = false;
   let pollsAfterStart = 0;
   let deviceClass = null;
@@ -84,14 +84,12 @@ function fakeBrowser() {
     const p = msg.params ?? {};
     switch (msg.method) {
       case "Target.createTarget":
-        state.targets.add(OWN_TAB);
         state.created.push(OWN_TAB);
         return reply({ targetId: OWN_TAB });
       case "Target.attachToTarget":
         return reply({ sessionId: PAGE_SESSION });
       case "Target.closeTarget":
         state.closed.push(p.targetId);
-        state.targets.delete(p.targetId);
         return reply({ success: true });
       case "Target.setAutoAttach":
       case "Emulation.setCPUThrottlingRate":
@@ -135,6 +133,11 @@ function fakeBrowser() {
     }
   }
 
+  return { state, answer };
+}
+
+function fakeBrowser() {
+  const { state, answer } = fakePage();
   const sockets = new Set();
   const server = http.createServer((req, res) => {
     if (req.url === "/json/version") {
@@ -248,7 +251,6 @@ test("phone: opens its own tab, throttles 4x, collects one result and closes onl
 
   assert.deepEqual(state.created, [OWN_TAB]);
   assert.deepEqual(state.closed, [OWN_TAB]);
-  assert.ok(state.targets.has(USER_TAB), "the user's tab is still open");
   const methods = state.messages.map((m) => m.method);
   assert.ok(!methods.some((m) => m.startsWith("Browser.")), `no browser-wide command: ${methods}`);
   assert.ok(methods.indexOf("Target.closeTarget") > methods.lastIndexOf("Runtime.evaluate"), "the tab is closed after the results are read");
@@ -301,4 +303,128 @@ test("desktop: no throttling (rate 1) and records for the Mac Studio", async () 
   assert.equal(r.device_class, "mac-studio");
   assert.equal(r.cpu_throttling, "none");
   assert.equal(r.cpu_throttling_rate_applied, 1);
+});
+
+const args = ["--devtools", "ws://fake.invalid", "--page", "http://fake.invalid", "--mode", "phone", "--sessions", "1"];
+
+test("session numbers stay distinct and timer delays fit Node timers", () => {
+  const max = String(Number.MAX_SAFE_INTEGER);
+  assert.equal(parseOptions([...args, "--first-session", max]).firstSession, Number.MAX_SAFE_INTEGER);
+  assert.throws(() => parseOptions([...args, "--first-session", "9007199254740993"]), /safe integer/);
+  assert.throws(() => parseOptions([...args, "--first-session", max, "--sessions", "2"]), /range/);
+  for (const [flag, value] of [["--rest", "2147484"], ["--timeout", "2147484"], ["--poll-ms", "2147483648"]]) {
+    assert.throws(() => parseOptions([...args, flag, value]), /timer limit/);
+  }
+});
+
+// Reuse the fake page without opening a socket so replies can be dropped or changed.
+function session(t, intercept, options = {}) {
+  const { answer, state } = fakePage();
+  const original = globalThis.WebSocket;
+  t.after(() => { globalThis.WebSocket = original; });
+  let socket;
+  globalThis.WebSocket = class extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor() {
+      super();
+      socket = this;
+      queueMicrotask(() => this.dispatchEvent(new Event("open")));
+    }
+    send(text) {
+      const msg = JSON.parse(text);
+      const send = (data) => this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(data) }));
+      const response = intercept(msg);
+      if (response === undefined) answer(msg, send);
+      else if (response !== null) send({ id: msg.id, ...response });
+    }
+    close() {
+      this.readyState = 3;
+      this.dispatchEvent(new Event("close"));
+    }
+  };
+  const out = path.join(outDir, t.name);
+  const logs = [];
+  const result = drive({ ...parseOptions(args), out, pollMs: 1, timeoutMs: 1000, ...options }, (line) => {
+    logs.push(line);
+    if (line.startsWith("resting")) socket.close();
+  });
+  return { state, result, out, logs };
+}
+
+test("disconnect during rest rejects the next session", async (t) => {
+  const { result, state } = session(t, () => {}, { sessions: 2, restMs: 1 });
+  await assert.rejects(result, /connection closed/);
+  assert.deepEqual(state.created, [OWN_TAB]);
+});
+
+test("a thrown socket send rejects the command", async (t) => {
+  const { result } = session(t, () => { throw new Error("send failed"); });
+  await assert.rejects(result, /send failed/);
+});
+
+test("an unanswered probe times out with the last page status", async (t) => {
+  let probes = 0;
+  const { result, state } = session(t, ({ params }) => {
+    if (params.expression?.startsWith("/*drive:probe*/") && ++probes === 3) return null;
+  }, { timeoutMs: 75 });
+  await assert.rejects(result, /timed out waiting for session 0 to finish .*running/);
+  assert.equal(probes, 3);
+  assert.deepEqual(state.closed, [OWN_TAB]);
+});
+
+test("a long poll sleep is interrupted by the session deadline", async (t) => {
+  const { result } = session(t, () => {}, { timeoutMs: 50, pollMs: 10000 });
+  await assert.rejects(result, /timed out waiting for session 0 to finish .*running/);
+});
+
+test("resume failure identifies the child", async (t) => {
+  const { result } = session(t, ({ method }) => {
+    if (method === "Runtime.runIfWaitingForDebugger") return { error: { message: "still paused" } };
+  });
+  await assert.rejects(result, /worker-session-1.*still paused/);
+});
+
+test("worker throttling is optional but closing the tab is required", async (t) => {
+  const { result, out } = session(t, ({ method, sessionId }) => {
+    if (method === "Emulation.setCPUThrottlingRate" && sessionId === WORKER_SESSION) return { error: { message: "unsupported" } };
+    if (method === "Target.closeTarget") return { result: { success: false } };
+  });
+  await assert.rejects(result, /could not close tab/);
+  const record = JSON.parse(await readFile(path.join(out, "emulated-phone-coin-reveal-session0.jsonl"), "utf8"));
+  assert.equal(record.cpu_throttling_worker, false);
+});
+
+test("navigation error precedes probing and survives a rejected close", async (t) => {
+  const { result, logs } = session(t, ({ method }) => {
+    if (method === "Page.navigate") return { result: { errorText: "page unavailable" } };
+    if (method === "Target.closeTarget") return { error: { message: "close failed" } };
+    assert.notEqual(method, "Runtime.evaluate");
+  });
+  await assert.rejects(result, /Page.navigate: page unavailable/);
+  assert.match(logs.at(-1), /close failed/);
+});
+
+test("missing requested proofs preserve completed records and clear stale proofs", async (t) => {
+  const dir = path.join(outDir, t.name);
+  await mkdir(dir);
+  await writeFile(path.join(dir, "emulated-phone-coin-reveal-session0.proofs"), "old proofs");
+  const { result, out } = session(t, ({ params }) => {
+    if (params.expression?.startsWith("/*drive:proofs*/")) return { result: { result: { value: "" } } };
+  }, { proofs: true });
+  await assert.rejects(result, /exported no proofs/);
+  assert.deepEqual(await readdir(out), ["emulated-phone-coin-reveal-session0.jsonl"]);
+});
+
+test("loading the page and running the session share one timeout", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let probes = 0;
+  const { result, state } = session(t, ({ params }) => {
+    if (params.expression?.startsWith("/*drive:probe*/")) {
+      t.mock.timers.tick(++probes === 1 ? 600 : 400);
+      if (probes === 2) return null;
+    }
+  });
+  await assert.rejects(result, /timed out waiting for session 0 to finish/);
+  assert.deepEqual(state.closed, [OWN_TAB]);
 });

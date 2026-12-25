@@ -91,32 +91,25 @@ impl HashCandidate {
     /// Public-input groups, for reporting and for the tests that change each
     /// public input in turn.
     pub fn public_input_groups(self) -> [(&'static str, core::ops::Range<usize>); 7] {
-        match self {
+        let [root, marker, remainder, out, fee, binding, tag, end] = match self {
             Self::Poseidon2 => {
                 use poseidon2::*;
-                [
-                    ("tree root", PI_ROOT..PI_MARKER),
-                    ("marker", PI_MARKER..PI_REMAINDER),
-                    ("remainder commitment", PI_REMAINDER..PI_OUT),
-                    ("amount out", PI_OUT..PI_FEE),
-                    ("fee", PI_FEE..PI_BINDING),
-                    ("binding digest", PI_BINDING..PI_TYPE),
-                    ("type tag", PI_TYPE..NUM_PUBLIC),
-                ]
+                [PI_ROOT, PI_MARKER, PI_REMAINDER, PI_OUT, PI_FEE, PI_BINDING, PI_TYPE, NUM_PUBLIC]
             }
             Self::Keccak256 => {
                 use keccak::*;
-                [
-                    ("tree root", PI_ROOT..PI_MARKER),
-                    ("marker", PI_MARKER..PI_REMAINDER),
-                    ("remainder commitment", PI_REMAINDER..PI_OUT),
-                    ("amount out", PI_OUT..PI_FEE),
-                    ("fee", PI_FEE..PI_BINDING),
-                    ("binding digest", PI_BINDING..PI_TYPE),
-                    ("type tag", PI_TYPE..NUM_PUBLIC),
-                ]
+                [PI_ROOT, PI_MARKER, PI_REMAINDER, PI_OUT, PI_FEE, PI_BINDING, PI_TYPE, NUM_PUBLIC]
             }
-        }
+        };
+        [
+            ("tree root", root..marker),
+            ("marker", marker..remainder),
+            ("remainder commitment", remainder..out),
+            ("amount out", out..fee),
+            ("fee", fee..binding),
+            ("binding digest", binding..tag),
+            ("type tag", tag..end),
+        ]
     }
 }
 
@@ -170,9 +163,7 @@ impl fmt::Display for BenchError {
 impl std::error::Error for BenchError {}
 
 pub(crate) fn fill_periodic(column: &mut [BabyBear], rows: RangeInclusive<usize>, value: BabyBear) {
-    for row in rows {
-        column[row] = value;
-    }
+    column[rows].fill(value);
 }
 
 /// Run the security gate for a configuration.
@@ -317,11 +308,32 @@ pub fn trace_commitment(plan: &SecurityPlan, proof: &[u8]) -> Result<Vec<u8>, Be
 /// build takes its seed from `crypto.getRandomValues` instead.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn os_seed() -> [u8; 32] {
-    use std::io::Read;
     let mut seed = [0u8; 32];
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut seed))
-        .expect("the operating system's random source");
+    #[cfg(windows)]
+    {
+        #[link(name = "bcrypt")]
+        unsafe extern "system" {
+            fn BCryptGenRandom(handle: *mut core::ffi::c_void, buf: *mut u8, len: u32, flags: u32) -> i32;
+        }
+        const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 2;
+        // SAFETY: the system RNG takes a null handle and writes exactly seed.len() bytes.
+        let status = unsafe {
+            BCryptGenRandom(
+                std::ptr::null_mut(),
+                seed.as_mut_ptr(),
+                seed.len() as u32,
+                BCRYPT_USE_SYSTEM_PREFERRED_RNG,
+            )
+        };
+        assert!(status >= 0, "system random source failed: {status:#x}");
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut seed))
+            .expect("the operating system's random source");
+    }
     seed
 }
 
