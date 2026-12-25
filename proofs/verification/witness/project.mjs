@@ -10,7 +10,7 @@ import { PUBLIC_ENDPOINTS, PUBLIC_CHAIN_ID } from "../../../webapp/src/rpc.mjs";
 const read = (file) => readFileSync(new URL("../../../" + file, import.meta.url), "utf8");
 const fileHash = {
   "webapp/src/app.mjs": "2255e2007acc5694a5e340a8821257cd1c787c8e8f25ea4bfe204f3aa7a79141",
-  "webapp/src/flow.mjs": "ce2f81820a1577c070ae2502f283436afbd868bdb8eee022aa4cd040e71b9b9d",
+  "webapp/src/flow.mjs": "2143d348d67795158193ffca43273a5505e22e6bd2c9867a7222f1c98aada18f",
   "webapp/src/header.mjs": "9986478171f1e622ca1f7dc51a927f9ceb0925bd1fb6df555b310ba266f5414a",
   "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
   "webapp/src/rpc.mjs": "1e816166bc44eff672f7744bbf09313cbb53a581fc94944558b271fa30a07273",

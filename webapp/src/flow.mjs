@@ -1489,6 +1489,7 @@ export function createFlow({
         }
       : { header: rlp };
     const startChain = async () => {
+      const workerGeneration = prover?.generation;
       let started;
       try {
         started = await prover.request("chainStart", { params: network.params, start });
@@ -1517,6 +1518,7 @@ export function createFlow({
         records: new Map(),
         saved: new Map(),
         coverSaved: false,
+        workerGeneration,
         reconcileDone: true,
       };
     };
@@ -1537,8 +1539,9 @@ export function createFlow({
       }
       hc = await startChain();
     }
-    // A saved-header timeout can restart the chain on a replacement worker.
-    generation = prover?.generation;
+    // The worker can stop even while storage is returning an empty entry.
+    if (hc.workerGeneration !== prover?.generation) hc = await startChain();
+    generation = hc.workerGeneration;
     previousScan = null;
     headerChain = hc;
     return headerChain;
