@@ -184,13 +184,14 @@ function fakeFetch(files, status = {}) {
   return { asked, fetchImpl };
 }
 
+const signedShellFiles = {
+  "install.sh": FIXTURES["install.sh"],
+  "install.sh.sig": signature(keys.privateKey, FIXTURES["install.sh"]),
+};
+
 test("without GET_RELEASE_DIR the scripts come from the latest release's download URLs only", async (t) => {
   assert.equal(RELEASE_URL, "https://github.com/ghostcoin-core/ghost-node/releases/latest/download");
-  const files = {
-    "install.sh": FIXTURES["install.sh"],
-    "install.sh.sig": signature(keys.privateKey, FIXTURES["install.sh"]),
-  };
-  const { asked, fetchImpl } = fakeFetch(files);
+  const { asked, fetchImpl } = fakeFetch(signedShellFiles);
   const rel = makeRelease({ privateKey: keys.privateKey, scripts: [] });
   t.after(rel.cleanup);
   const { checked } = await build({ release: releaseFromUrl(RELEASE_URL, fetchImpl), publicKey: keys.publicPem, out: rel.out });
@@ -204,11 +205,7 @@ test("without GET_RELEASE_DIR the scripts come from the latest release's downloa
 });
 
 test("a download error other than not found stops the build rather than serving a stub", async (t) => {
-  const files = {
-    "install.sh": FIXTURES["install.sh"],
-    "install.sh.sig": signature(keys.privateKey, FIXTURES["install.sh"]),
-  };
-  const { fetchImpl } = fakeFetch(files, { "install.ps1": 503 });
+  const { fetchImpl } = fakeFetch(signedShellFiles, { "install.ps1": 503 });
   const rel = makeRelease({ privateKey: keys.privateKey, scripts: [] });
   t.after(rel.cleanup);
   await assert.rejects(
@@ -260,7 +257,6 @@ test("build refuses symlinks inside pageDir", async (t) => {
     rel.cleanup();
     rmSync(fakePage, { recursive: true, force: true });
   });
-  mkdirSync(join(fakePage, "src"), { recursive: true });
   mkdirSync(join(fakePage, "fonts"), { recursive: true });
   symlinkSync(join(getDir, "index.html"), join(fakePage, "index.html"));
   await assert.rejects(

@@ -42,9 +42,7 @@ function makeSandbox(t, { latestTag = "v0.1.0", mainCommit = SHA_A, liveTag = "v
   mkdirSync(binDir, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
 
-  if (deployedCommit !== null) {
-    writeFileSync(join(stateDir, "deployed-get-commit"), `${deployedCommit}\n`);
-  }
+  writeFileSync(join(stateDir, "deployed-get-commit"), `${deployedCommit}\n`);
 
   writeExecutable(
     join(binDir, "gh"),
@@ -203,12 +201,7 @@ test("pinned_tag rejects prerelease, malformed, wrong-repo, and missing tags", (
 });
 
 test("--check passes when release tag and get/ commit match, with zero writes or deploys", (t) => {
-  const sb = makeSandbox(t, {
-    latestTag: "v0.1.0",
-    mainCommit: SHA_A,
-    liveTag: "v0.1.0",
-    deployedCommit: SHA_A,
-  });
+  const sb = makeSandbox(t);
 
   const before = readdirSync(sb.stateDir).toSorted();
   const res = sb.run(["--check"]);
@@ -221,12 +214,7 @@ test("--check passes when release tag and get/ commit match, with zero writes or
 });
 
 test("--check fails with clear stale message when release tag differs, with zero writes or deploys", (t) => {
-  const sb = makeSandbox(t, {
-    latestTag: "v0.2.0",
-    mainCommit: SHA_A,
-    liveTag: "v0.1.0",
-    deployedCommit: SHA_A,
-  });
+  const sb = makeSandbox(t, { latestTag: "v0.2.0" });
 
   const before = readdirSync(sb.stateDir).toSorted();
   const res = sb.run(["--check"]);
@@ -239,12 +227,7 @@ test("--check fails with clear stale message when release tag differs, with zero
 });
 
 test("--check fails with clear stale message when get/ commit differs and creates nothing when state dir is absent", (t) => {
-  const sb = makeSandbox(t, {
-    latestTag: "v0.1.0",
-    mainCommit: SHA_B,
-    liveTag: "v0.1.0",
-    deployedCommit: SHA_A,
-  });
+  const sb = makeSandbox(t, { mainCommit: SHA_B });
 
   const before = readdirSync(sb.stateDir).toSorted();
   const res = sb.run(["--check"]);
@@ -264,12 +247,7 @@ test("--check fails with clear stale message when get/ commit differs and create
 });
 
 test("deploy mode fails cleanly before touching anything live when Vercel config is unset, and deduplicates NOTIFY_CMD per (tag, get_commit)", (t) => {
-  const sb = makeSandbox(t, {
-    latestTag: "v0.2.0",
-    mainCommit: SHA_A,
-    liveTag: "v0.1.0",
-    deployedCommit: SHA_A,
-  });
+  const sb = makeSandbox(t, { latestTag: "v0.2.0" });
 
   const notifyLog = join(sb.root, "notify.log");
   const notifyScript = join(sb.binDir, "notify-stub");
@@ -392,12 +370,7 @@ test("version_gte enforces monotonic semver upgrades and refuses downgrades", ()
 });
 
 test("redeploy.sh refuses release downgrades in both --check and deploy modes without touching git or vercel", (t) => {
-  const sb = makeSandbox(t, {
-    latestTag: "v0.1.0",
-    mainCommit: SHA_A,
-    liveTag: "v0.2.0",
-    deployedCommit: SHA_A,
-  });
+  const sb = makeSandbox(t, { liveTag: "v0.2.0" });
 
   const checkRes = sb.run(["--check"]);
   assert.equal(checkRes.status, 1);
@@ -522,16 +495,20 @@ else
   exit 1
 fi
 `);
+    writeExecutable(join(sb.binDir, "sleep"), `#!/usr/bin/env bash
+echo "$1" >>"$STATE_DIR/sleeps"
+`);
     writeExecutable(join(publisher, "vercel"), `#!/usr/bin/env bash
 set -eu
 [[ "$VERCEL_TOKEN" == fixture && -s .vercel/output/static/GUIDE.json ]] || exit 99
 echo published >"$STATE_DIR/published"
 `);
     const result = sb.run([], {
-      STUB_STEP: step, POLL_ATTEMPTS: "1", POLL_INTERVAL_SECONDS: "0", TRUSTED_GET_DIR: sb.root,
+      STUB_STEP: step, POLL_ATTEMPTS: "1", POLL_INTERVAL_SECONDS: "60", TRUSTED_GET_DIR: sb.root,
       VERCEL_TOKEN: "fixture", VERCEL_PROJECT_ID: "project", VERCEL_ORG_ID: "org",
     });
     assert.equal(result.status, step === "complete" ? 0 : 1, result.stdout + result.stderr);
+    assert.equal(existsSync(join(sb.stateDir, "sleeps")), false, step);
     assert.equal(existsSync(join(sb.stateDir, "published")), step !== "manifest", result.stdout);
     assert.equal(readFileSync(join(sb.stateDir, "deployed-get-commit"), "utf8").trim(), step === "complete" ? SHA_A : SHA_B);
   }

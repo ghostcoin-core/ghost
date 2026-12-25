@@ -475,7 +475,9 @@ main() {
       confirmed=true
       break
     fi
-    sleep "$POLL_INTERVAL_SECONDS"
+    if (( attempt < POLL_ATTEMPTS )); then
+      sleep "$POLL_INTERVAL_SECONDS"
+    fi
   done
   [[ $live == "$latest" ]] || fail "deployed ${url:-(no url)} from $SITE_REPO main $commit, but $SITE_URL still pins ${live:-nothing} after polling" "$latest"
   [[ $confirmed == true ]] || fail "deployed ${url:-(no url)} from $SITE_REPO main $commit, but $SITE_URL did not pass $mismatch checks after polling" "$latest"

@@ -24,7 +24,7 @@ export async function verifyGuide(tag, request = fetch) {
       for (const [header, value] of Object.entries(config.routes[0].headers)) {
         if (res.headers.get(header) !== value) throw new Error("unexpected " + header + " for " + name);
       }
-      if (path === "" && !res.headers.get("vary")?.toLowerCase().split(/,\s*/).includes("user-agent")) {
+      if (path === "" && !res.headers.get("vary")?.toLowerCase().split(",").some(token => token.trim() === "user-agent")) {
         throw new Error("missing root user-agent variation");
       }
       const retired = ["install.sh", "win", "cmd"].includes(name);
