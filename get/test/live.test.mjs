@@ -69,6 +69,27 @@ test("both origins must serve the guide, all its assets and refusals with their 
   await assert.rejects(verify((input, path) => { if (path.startsWith("/fonts/")) input.bytes = "other"; }), /different bytes/);
 });
 
+test("guide checks bound concurrent requests and drain a failed batch", async () => {
+  const active = new Map(origins.map(base => [base, 0]));
+  const peaks = new Map();
+  let started = 0;
+  await assert.rejects(verifyGuide(tag, async target => {
+    const { origin } = new URL(target);
+    active.set(origin, active.get(origin) + 1);
+    peaks.set(origin, Math.max(peaks.get(origin) ?? 0, active.get(origin)));
+    const first = ++started === 1;
+    if (first) await Promise.resolve();
+    else await new Promise(resolve => setImmediate(resolve));
+    active.set(origin, active.get(origin) - 1);
+    throw new Error(first ? "first request failed" : "later request failed");
+  }), /first request failed/);
+  assert.equal(started, 12);
+  for (const origin of origins) {
+    assert.equal(peaks.get(origin), 6);
+    assert.equal(active.get(origin), 0);
+  }
+});
+
 test("the signed inventory is verified on a protected hosted push before deployment", () => {
   const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
   const ci = read("../../.github/workflows/ci.yml").split("\n  installer-guide:\n")[1].split("\n  required-files:")[0];
