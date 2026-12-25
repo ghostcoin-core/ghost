@@ -44,7 +44,8 @@ export function trie(hash, pairs) {
       return { raw: rlpList([compact(one.path.slice(depth), true), rlpString(one.value)]) };
     }
     let i = depth;
-    while (items.every((item) => item.path[i] === one.path[i])) i += 1;
+    while (i < one.path.length && items.every((item) => item.path[i] === one.path[i])) i += 1;
+    if (i === one.path.length) throw new Error("duplicate trie path");
     const ref = (node) => !node ? zero : node.raw.length < 32 ? node.raw : rlpString(hash(node.raw));
     if (i > depth) {
       const next = build(items, i);
@@ -85,8 +86,10 @@ export function stateOf(ghost, address, leaves) {
     }
     slots.set(4 + level, node);
   }
-  const storage = trie(hash, [...slots].map(([i, bytes]) =>
-    [word(i), rlpString(bytes.slice(bytes.findIndex((b) => b !== 0)))]));
+  const storage = trie(hash, [...slots].flatMap(([i, bytes]) => {
+    const first = bytes.findIndex((b) => b !== 0);
+    return first < 0 ? [] : [[word(i), rlpString(bytes.slice(first))]];
+  }));
   const account = rlpList([Uint8Array.of(1), zero, rlpString(storage.hash), rlpString(hash(empty))]);
   const state = trie(hash, leaves.length ? [[fromHex(address), account]] : []);
   return {

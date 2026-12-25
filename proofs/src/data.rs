@@ -342,16 +342,16 @@ pub struct DataRevealRequest {
 
 /// Prove S2 for a salted (version 2) commitment. The salt is a private
 /// witness: neither the returned public fields nor the proof hold it. Refuses
-/// a non-empty rule and a commitment that is not the leaf at `position` under
-/// `root`; a wrong salt makes another commitment, which is not the leaf under
-/// `root`.
+/// a non-empty rule, an invalid or above-reserve fee, and a commitment that
+/// is not the leaf at `position` under `root`. A wrong salt makes another
+/// commitment, which is not the leaf under `root`.
 pub fn prove_salted_data_reveal(
     params: &ChainParams,
     opening: &SaltedDataOpening,
     request: &DataRevealRequest,
     zk_randomness: [u8; 32],
 ) -> Result<(DataReveal, Proof), ProofError> {
-    use crate::hash::{EMPTY_RULE, Tree, merkle_root};
+    use crate::hash::{DATA_RESERVE, EMPTY_RULE, Tree, merkle_root};
 
     let w = DataSecrets::reveal(opening);
     if request.rule != EMPTY_RULE {
@@ -359,6 +359,10 @@ pub fn prove_salted_data_reveal(
     }
     if merkle_root(Tree::Data, &w.commitment(&request.rule), w.position, w.path) != request.root {
         return Err(ProofError::NotInTree);
+    }
+    let fee = amount_value(&request.fee).ok_or(ProofError::AmountOutOfRange)?;
+    if fee > DATA_RESERVE {
+        return Err(ProofError::FeeAboveReserve);
     }
     let tx = DataReveal {
         purpose: request.purpose,

@@ -233,6 +233,20 @@ class Privacy(unittest.TestCase):
 
 
 class SpentStatus(unittest.TestCase):
+    def test_distinct_markers_and_complete_status(self):
+        for seed in range(5):
+            chain = rs.generate_chain(3, owned=(0, 1), spent=(0, 1), spent_disconnected=(), seed=seed)
+            result = run(rs.BASELINE, chain=chain)
+            self.assertEqual(result.status, {0: "spent", 1: "spent"})
+            del result.status[0]
+            self.assertTrue(rs.audit(result))
+
+    def test_empty_chain_and_shared_page(self):
+        empty = rs.generate_chain(0, owned=(), spent=(), spent_disconnected=())
+        self.assertEqual(run(rs.BASELINE, chain=empty).costs["excluded_fraction"], 0)
+        estimate = rs.analytic(rs.BUCKETS, 4, owned_pages=1, owned_notes=3)
+        self.assertEqual(estimate["trial_decryptions"], 4)
+
     def test_status_follows_the_canonical_chain(self):
         for design in SIM_DESIGNS:
             with self.subTest(design=design.key):
@@ -276,7 +290,6 @@ class Analytic(unittest.TestCase):
         self.assertEqual(year["label"], "modeled")
         self.assertEqual(day["leaf_and_note_bytes"], 4_120_000_000)
         self.assertEqual(year["leaf_and_note_bytes"], 1_503_800_000_000)
-        self.assertEqual(round(year["leaf_and_note_bytes"] / 1e9, 1), 1_503.8)
 
     def test_one_year(self):
         leaves = 3_650_000_000

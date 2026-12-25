@@ -40,57 +40,9 @@ const CEILING_GIB: f64 = 128.0;
 const PER_BATCH: usize = layers::REVEALS_PER_BATCH;
 const BATCHES: usize = layers::BATCHES_PER_ROOT;
 
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
-
-fn proc_file(path: &str) -> String {
-    std::fs::read_to_string(path).unwrap_or_default()
-}
-
-/// The machine's total memory in bytes (MemTotal).
-fn machine_bytes() -> f64 {
-    let kib: f64 = proc_file("/proc/meminfo")
-        .lines()
-        .find(|l| l.starts_with("MemTotal:"))
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.0);
-    kib * 1024.0
-}
-
-/// The machine: CPU model (or the CPU implementer when the kernel names no
-/// model), core count, total memory and hostname.
-fn machine() -> String {
-    let cpuinfo = proc_file("/proc/cpuinfo");
-    let field = |name: &str| {
-        cpuinfo
-            .lines()
-            .find(|l| l.starts_with(name))
-            .and_then(|l| l.split(':').nth(1))
-            .map(|v| v.trim().to_string())
-    };
-    let model = field("model name")
-        .or_else(|| field("CPU implementer").map(|i| format!("CPU implementer {i}")))
-        .unwrap_or_else(|| "unknown CPU".into());
-    let cores = cpuinfo.lines().filter(|l| l.starts_with("processor")).count();
-    let host = proc_file("/proc/sys/kernel/hostname");
-    format!(
-        "{} ({model}, {cores} cores, {:.1} GiB, {})",
-        host.trim(),
-        machine_bytes() / GIB,
-        std::env::consts::ARCH
-    )
-}
-
-/// The process's peak resident memory in GiB (VmHWM).
-fn peak_gib() -> f64 {
-    let kib: f64 = proc_file("/proc/self/status")
-        .lines()
-        .find(|l| l.starts_with("VmHWM:"))
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.0);
-    kib / 1024.0 / 1024.0
-}
+#[path = "support/machine.rs"]
+mod machine;
+use machine::{GIB, machine, machine_bytes, peak_gib};
 
 fn permutation_ns() -> f64 {
     let perm = default_babybear_poseidon2_24();
@@ -106,16 +58,9 @@ fn permutation_ns() -> f64 {
     t.elapsed().as_nanos() as f64 / f64::from(n)
 }
 
-fn path() -> [[u8; 32]; TREE_DEPTH] {
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut empty = empty_leaf();
-    for (level, sibling) in path.iter_mut().enumerate() {
-        *sibling = empty;
-        empty = tree_node(Tree::Coin, level as u8, &empty, &empty);
-    }
-    path[0] = [9; 32];
-    path
-}
+#[path = "support/coin_path.rs"]
+mod coin_path;
+use coin_path::path;
 
 /// Reveal `i`: a plain salted coin of 1,000,000 revealed for 600,000 with a
 /// fee of `21 + i`.
@@ -179,8 +124,12 @@ fn reveal_inputs(i: u8) -> (SaltedCoinOpening, SaltedCoinRemainder, CoinRevealV2
 
 /// Whether a stage of `modeled` prover bytes fits the machine; prints the
 /// reason when it does not.
-fn fits(stage: &str, modeled: usize, machine: f64) -> bool {
+fn fits(stage: &str, modeled: usize, machine: Option<f64>) -> bool {
     let need = modeled as f64 / GIB;
+    let Some(machine) = machine else {
+        println!("not yet established: {stage} needs about {need:.1} GiB (modeled), machine memory unknown");
+        return false;
+    };
     if modeled as f64 <= machine {
         println!("modeled: {stage} needs about {need:.1} GiB, within the machine's {:.1} GiB", machine / GIB);
         true
@@ -197,7 +146,7 @@ fn fits(stage: &str, modeled: usize, machine: f64) -> bool {
 fn measured(stage: &str, t: Instant, bytes: Option<usize>) {
     let bytes = bytes.map_or(String::new(), |b| format!(", {b} bytes"));
     println!(
-        "measured: {stage} in {:.1} s{bytes}, peak {:.2} GiB of the {CEILING_GIB} GiB ceiling",
+        "measured: {stage} in {:.1} s{bytes}, peak {} of the {CEILING_GIB} GiB ceiling",
         t.elapsed().as_secs_f64(),
         peak_gib()
     );
@@ -234,7 +183,7 @@ fn time_verification(key: &layers::LayerKey, binding: &layers::Binding, claim: &
     println!(
         "measured: shrink verification over {VERIFY_RUNS} runs: median {median:.1} ms, worst {worst:.1} ms \
          (machine: {})",
-        machine()
+        machine(machine_bytes())
     );
     (median, worst)
 }
@@ -288,6 +237,14 @@ fn finish_shrink(
     timing
 }
 
+fn testnet1() -> ChainParams {
+    ChainParams {
+        chain_id: *b"testnet1",
+        version: PROTOCOL_VERSION_2,
+        domain: [0x47; 32],
+    }
+}
+
 /// The same timing and writing at the small test shape: one reveal through a
 /// batch, a root and a shrink, with the files reloaded and verified through
 /// the node's interface.
@@ -301,11 +258,7 @@ fn layers_benchmark_small() {
         log_blowup: 2,
         num_queries: 1,
     };
-    let params = ChainParams {
-        chain_id: *b"testnet1",
-        version: PROTOCOL_VERSION_2,
-        domain: [0x47; 32],
-    };
+    let params = testnet1();
     let binding = layers::Binding::of(&params);
     let child = layers::RevealChild::new(SMALL_QUERIES);
     let (tx, proof) = reveal_small(&params, 0);
@@ -355,14 +308,10 @@ fn layers_benchmark_small() {
 #[ignore = "the layers benchmark: run with -- --ignored --nocapture"]
 fn layers_benchmark() {
     let machine_mem = machine_bytes();
-    println!("machine: {}", machine());
+    println!("machine: {}", machine(machine_mem));
     println!("measured: {:.1} ns per Poseidon2 permutation (one core)", permutation_ns());
 
-    let params = ChainParams {
-        chain_id: *b"testnet1",
-        version: PROTOCOL_VERSION_2,
-        domain: [0x47; 32],
-    };
+    let params = testnet1();
     let binding = layers::Binding::of(&params);
     let child = layers::RevealChild::new(SCALE_NUM_QUERIES);
 

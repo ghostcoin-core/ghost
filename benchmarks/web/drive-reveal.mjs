@@ -9,8 +9,9 @@
 // docs/benchmarks/reveal-results/. Node 22 or later, no dependencies: the
 // built-in fetch and WebSocket.
 
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -62,8 +63,15 @@ class UsageError extends Error {}
 function positiveInt(name, text, min) {
   if (!/^\d+$/.test(text ?? "")) throw new UsageError(`--${name} must be a whole number, got ${JSON.stringify(text)}`);
   const n = Number(text);
+  if (!Number.isSafeInteger(n)) throw new UsageError(`--${name} must be a safe integer`);
   if (n < min) throw new UsageError(`--${name} must be at least ${min}, got ${n}`);
   return n;
+}
+
+function duration(name, text, min, unit) {
+  const ms = positiveInt(name, text, min) * unit;
+  if (ms > 2147483647) throw new UsageError(`--${name} exceeds the timer limit of 2147483647 ms`);
+  return ms;
 }
 
 function url(name, text, protocols) {
@@ -108,24 +116,27 @@ export function parseOptions(argv) {
     if (values[name] === undefined) throw new UsageError(`--${name} is required (see --help)`);
   }
   if (!Object.hasOwn(MODES, values.mode)) throw new UsageError(`--mode must be desktop or phone, got ${JSON.stringify(values.mode)}`);
+  const sessions = positiveInt("sessions", values.sessions, 1);
+  const firstSession = positiveInt("first-session", values["first-session"], 0);
+  if (!Number.isSafeInteger(firstSession + (sessions - 1))) {
+    throw new UsageError("--first-session and --sessions exceed the safe session number range");
+  }
   return {
     help: false,
     devtools: url("devtools", values.devtools, ["http:", "https:", "ws:", "wss:"]),
     page: url("page", values.page, ["http:", "https:", "file:"]),
-    sessions: positiveInt("sessions", values.sessions, 1),
+    sessions,
     mode: values.mode,
-    firstSession: positiveInt("first-session", values["first-session"], 0),
+    firstSession,
     warm: positiveInt("warm", values.warm, 0),
     commit: values.commit,
     out: values.out,
     proofs: values.proofs,
-    restMs: positiveInt("rest", values.rest, 0) * 1000,
-    timeoutMs: positiveInt("timeout", values.timeout, 1) * 1000,
-    pollMs: positiveInt("poll-ms", values["poll-ms"], 1),
+    restMs: duration("rest", values.rest, 0, 1000),
+    timeoutMs: duration("timeout", values.timeout, 1, 1000),
+    pollMs: duration("poll-ms", values["poll-ms"], 1, 1),
   };
 }
-
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // A DevTools protocol connection to the browser target, with flattened
 // sessions for the tabs and workers it attaches to.
@@ -172,14 +183,23 @@ class Cdp {
     }
   }
 
-  send(method, params = {}, sessionId = undefined) {
+  async send(method, params = {}, sessionId, signal) {
+    signal?.throwIfAborted();
+    if (this.ws.readyState !== WebSocket.OPEN) throw new Error("DevTools connection closed");
     const id = this.nextId++;
     const msg = { id, method, params };
     if (sessionId) msg.sessionId = sessionId;
-    return new Promise((resolve, reject) => {
-      this.pending.set(id, { resolve, reject, method });
-      this.ws.send(JSON.stringify(msg));
-    });
+    const abort = () => this.pending.get(id)?.reject(signal.reason);
+    try {
+      return await new Promise((resolve, reject) => {
+        this.pending.set(id, { resolve, reject, method });
+        signal?.addEventListener("abort", abort, { once: true });
+        this.ws.send(JSON.stringify(msg));
+      });
+    } finally {
+      signal?.removeEventListener("abort", abort);
+      this.pending.delete(id);
+    }
   }
 
   on(listener) {
@@ -192,8 +212,8 @@ class Cdp {
   }
 }
 
-async function evaluate(cdp, sessionId, expression) {
-  const { result, exceptionDetails } = await cdp.send(
+async function evaluate(send, sessionId, expression) {
+  const { result, exceptionDetails } = await send(
     "Runtime.evaluate",
     { expression, returnByValue: true, awaitPromise: true },
     sessionId,
@@ -229,30 +249,37 @@ function startExpression(settings) {
   set("commit", s.commit);
   document.getElementById("newkey").checked = s.newKey;
   document.getElementById("run").click();
-  return true;
 })(${JSON.stringify(settings)})`;
 }
 
 const RECORDS = `/*drive:records*/ document.getElementById("records").textContent`;
 const PROOFS = `/*drive:proofs*/ (self.revealProofLines || []).join("\\n")`;
 
-async function waitFor(cdp, sessionId, test, opts, what) {
-  const deadline = Date.now() + opts.timeoutMs;
-  for (;;) {
-    const state = JSON.parse(await evaluate(cdp, sessionId, PROBE));
-    if (test(state)) return state;
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what} (status: ${JSON.stringify(state.status)})`);
-    await sleep(opts.pollMs);
-  }
-}
-
 async function runSession(cdp, opts, session, log) {
   const mode = MODES[opts.mode];
-  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const controller = new AbortController();
+  const { signal } = controller;
+  const send = (method, params, id) => cdp.send(method, params, id, signal);
+  let waitingFor = `session ${session}`;
+  const timer = setTimeout(() => controller.abort(new Error(`timed out waiting for ${waitingFor}`)), opts.timeoutMs);
+
+  async function waitFor(sessionId, test, what) {
+    waitingFor = what;
+    for (;;) {
+      const state = JSON.parse(await evaluate(send, sessionId, PROBE));
+      waitingFor = `${what} (status: ${JSON.stringify(state.status)})`;
+      if (test(state)) return state;
+      await sleep(opts.pollMs, undefined, { signal });
+    }
+  }
+
+  let targetId;
+  let failed = false;
   const workers = [];
   let stopListening = () => {};
   try {
-    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+    ({ targetId } = await send("Target.createTarget", { url: "about:blank" }));
+    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten: true });
 
     // Workers the page starts (the prover runs in one) are attached paused,
     // given the same CPU throttling when Chrome accepts it there, and resumed.
@@ -260,13 +287,14 @@ async function runSession(cdp, opts, session, log) {
       if (msg.method !== "Target.attachedToTarget" || msg.sessionId !== sessionId) return;
       const child = msg.params.sessionId;
       const type = msg.params.targetInfo?.type;
-      const resume = () => cdp.send("Runtime.runIfWaitingForDebugger", {}, child).catch(() => {});
+      const resume = () => send("Runtime.runIfWaitingForDebugger", {}, child).catch((err) => {
+        controller.abort(new Error(`could not resume ${child}: ${err.message}`, { cause: err }));
+      });
       if (type !== "worker") {
         resume();
         return;
       }
-      const entry = cdp
-        .send("Emulation.setCPUThrottlingRate", { rate: mode.cpuRate }, child)
+      const entry = send("Emulation.setCPUThrottlingRate", { rate: mode.cpuRate }, child)
         .then(() => true, () => false)
         .then(async (throttled) => {
           await resume();
@@ -274,16 +302,17 @@ async function runSession(cdp, opts, session, log) {
         });
       workers.push(entry);
     });
-    await cdp.send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId);
+    await send("Target.setAutoAttach", { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId);
 
-    await cdp.send("Emulation.setCPUThrottlingRate", { rate: mode.cpuRate }, sessionId);
-    await cdp.send("Network.enable", {}, sessionId);
-    await cdp.send("Network.emulateNetworkConditions", NETWORK_CONDITIONS, sessionId);
-    await cdp.send("Page.enable", {}, sessionId);
-    await cdp.send("Page.navigate", { url: opts.page }, sessionId);
-    await waitFor(cdp, sessionId, (s) => s.ready, opts, "the page to load");
+    await send("Emulation.setCPUThrottlingRate", { rate: mode.cpuRate }, sessionId);
+    await send("Network.enable", {}, sessionId);
+    await send("Network.emulateNetworkConditions", NETWORK_CONDITIONS, sessionId);
+    await send("Page.enable", {}, sessionId);
+    const { errorText } = await send("Page.navigate", { url: opts.page }, sessionId);
+    if (errorText) throw new Error(`Page.navigate: ${errorText}`);
+    await waitFor(sessionId, (s) => s.ready, "the page to load");
 
-    await evaluate(cdp, sessionId, startExpression({
+    await evaluate(send, sessionId, startExpression({
       device: mode.deviceClass,
       session,
       warm: opts.warm,
@@ -291,10 +320,10 @@ async function runSession(cdp, opts, session, log) {
       newKey: session % 2 === 1,
     }));
     log(`session ${session}: running in tab ${targetId}`);
-    const state = await waitFor(cdp, sessionId, (s) => s.done, opts, `session ${session} to finish`);
+    const state = await waitFor(sessionId, (s) => s.done, `session ${session} to finish`);
 
     const workerThrottled = (await Promise.all(workers)).some(Boolean);
-    const text = (await evaluate(cdp, sessionId, RECORDS)) ?? "";
+    const text = (await evaluate(send, sessionId, RECORDS)) ?? "";
     const records = text.split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line));
     if (records.length === 0) throw new Error(`session ${session}: the page produced no records (status: ${JSON.stringify(state.status)})`);
     const lines = records.map((r) => JSON.stringify({
@@ -310,19 +339,52 @@ async function runSession(cdp, opts, session, log) {
     }));
 
     await mkdir(opts.out, { recursive: true });
-    const file = path.join(opts.out, `${mode.deviceClass}-coin-reveal-session${session}.jsonl`);
+    const base = path.join(opts.out, `${mode.deviceClass}-coin-reveal-session${session}`);
+    const file = `${base}.jsonl`;
+    const proofFile = `${base}.proofs`;
+    // Invalidate the previous export before publishing new records, even if fetching proofs fails.
+    await rm(proofFile, { force: true });
     await writeFile(file, lines.join("\n") + "\n");
     log(`session ${session}: ${state.status}, ${records.length} records in ${file}`);
     if (opts.proofs) {
-      const proofs = (await evaluate(cdp, sessionId, PROOFS)) ?? "";
-      const proofFile = path.join(opts.out, `${mode.deviceClass}-coin-reveal-session${session}.proofs`);
+      const proofs = (await evaluate(send, sessionId, PROOFS)) ?? "";
+      const completed = records.filter((r) => r.outcome === "completed");
+      if (!proofs.trim() && completed.length) {
+        throw new Error(`session ${session}: --proofs requested but this page exported no proofs`);
+      }
+      const labels = new Set();
+      for (const line of proofs.split("\n")) {
+        const [label, fields, proof] = line.split("\t");
+        if (label && fields && proof) labels.add(label);
+      }
+      for (const record of completed) {
+        if (!labels.has(record.proof_label)) {
+          throw new Error(`session ${session}: missing proof for ${record.proof_label || "completed record without a label"}`);
+        }
+      }
       await writeFile(proofFile, proofs ? proofs + "\n" : "");
     }
+    signal.throwIfAborted();
     return state.ok;
+  } catch (err) {
+    failed = true;
+    throw signal.reason ?? err;
   } finally {
+    clearTimeout(timer);
     stopListening();
-    // Only the tab this session opened is closed.
-    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+    controller.abort();
+    // Even after a timeout, give the owned tab a bounded chance to close.
+    if (targetId) {
+      try {
+        const cleanup = AbortSignal.timeout(Math.min(opts.timeoutMs, 5000));
+        const { success } = await cdp.send("Target.closeTarget", { targetId }, undefined, cleanup);
+        if (success === false) throw new Error("Target.closeTarget returned false");
+      } catch (err) {
+        const message = `could not close tab ${targetId}: ${err.message}`;
+        if (!failed) throw new Error(message, { cause: err });
+        log(message);
+      }
+    }
   }
 }
 

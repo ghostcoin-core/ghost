@@ -112,7 +112,7 @@ const treeParams = () => ({
 });
 const restore = (key) =>
   ghost.guardRestore({ chainId: CHAIN_ID, policy: POLICY, key, records: concat(tree.records), salts: tree.salts, markers: concat(tree.markers) });
-const verify = (envelope) => ghost.accountTxVerify({ chainId: CHAIN_ID, genesis: fromHex(GENESIS), envelope: fromHex(envelope) });
+const verify = (envelope, genesis = fromHex(GENESIS)) => ghost.accountTxVerify({ chainId: CHAIN_ID, genesis, envelope: fromHex(envelope) });
 
 // A plain coin of another key, so the Guard coins are not alone.
 const stranger = ghost.commit({ chainId: CHAIN_ID, amount: 5_000n, seed: new Uint8Array(32).fill(0x21), key: ghost.newKey(new Uint8Array(32).fill(0x22)) });
@@ -621,7 +621,7 @@ test("on a pinned network, Guard spends require PoW-verified anchorHeaders commi
     const commitReply = await w.ask(guardCommit({ genesisHash: net.genesisHash }, 80));
     assert.equal(commitReply.error, undefined, commitReply.error?.message);
     const guardKey = w.ui.key.join(" ");
-    const signed = verifyWithGenesis(commitReply.result.envelope, net.genesisHash);
+    const signed = verify(commitReply.result.envelope, fromHex(net.genesisHash, 32));
     node.leaves.push({
       commitment: fromHex(commitReply.result.commitment, 32),
       note: signed.data.slice(50, 430),
@@ -706,7 +706,3 @@ test("Guard spends refuse a fee above MAX_REVEAL_FEE before showing any approval
   assert.match(wordsOnlyRefused.error.message, /maximum reveal fee/);
   assert.equal(w.ui.log.length, before, "no screen shown when ghost_guardWordsOnlySpend fee exceeds cap");
 });
-
-function verifyWithGenesis(envelope, genesisHex) {
-  return ghost.accountTxVerify({ chainId: CHAIN_ID, genesis: fromHex(genesisHex, 32), envelope: fromHex(envelope) });
-}

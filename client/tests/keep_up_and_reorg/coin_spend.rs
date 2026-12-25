@@ -353,21 +353,7 @@ fn partial_payment_can_keep_its_proof_only_on_a_checked_unspent_ancestor() {
         Some(Refusal::RecordMismatch)
     );
 
-    let mut different = HeaderSampler::new(
-        &Branch::genesis().drafts[0].rlp(),
-        ChainParams {
-            future_drift: CHAIN.future_drift + 1,
-            ..CHAIN
-        },
-        SampleSettings {
-            tail_headers: TAIL,
-            check: HeaderCheck::Sampled {
-                attacker_ratio: 0.5,
-                assurance_bits: 4.0,
-            },
-        },
-    )
-    .unwrap();
+    let mut different = alternate_sampler();
     let (different, fresh) = checked(&mut different, &holder, &entries);
     assert_eq!(different.tip_hash(), current.tip_hash());
     assert_eq!(

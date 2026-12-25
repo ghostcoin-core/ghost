@@ -147,8 +147,14 @@ pub fn restore_coins_by_tags<B: NoteBuckets>(
             notes_tried = notes_tried.saturating_add(bucket.len() as u64);
             leaves.extend(bucket.into_iter().map(|note| (note.position, note.leaf)));
         }
-        // Position order, and a note served twice is tried once.
-        leaves.sort_by_key(|(position, _)| *position);
+        // Group identical leaves even when a conflicting leaf at the same
+        // position came between them. Each distinct leaf still needs checking.
+        leaves.sort_by(|(p, a), (q, b)| {
+            p.cmp(q)
+                .then_with(|| a.commitment.as_bytes().cmp(b.commitment.as_bytes()))
+                .then_with(|| a.note.cmp(&b.note))
+                .then_with(|| a.salt.as_ref().map(|s| s.as_bytes()).cmp(&b.salt.as_ref().map(|s| s.as_bytes())))
+        });
         leaves.dedup();
         let restored = restore_coins_at(key, chain_id, tree_index, &leaves, spent)?;
         let more = restored.found.iter().any(|coin| coin.number == last);

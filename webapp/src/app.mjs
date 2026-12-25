@@ -150,7 +150,7 @@ function vanishAct(step, run) {
 // formatted, the payout address it names, the connected wallet's address
 // and the warnings it shows.
 let summonOpening = false;
-let summonLoud = false;
+let queuedOpen = null; // Whether to show errors for the latest request, or null if none.
 let summonConfirm = null;
 let summonSending = false;
 let summonBefore = null;
@@ -159,6 +159,7 @@ let summonAmount = "";
 let summonDone = null;
 let summonRecheck = null;
 let summonError = null;
+let summonAmountError = null;
 
 // The payout field: pre-filled, once per connected wallet and per Summon,
 // with a fresh address of that wallet (flow.newReceiveAddress), or with the
@@ -416,7 +417,7 @@ function renderSummon(state) {
 
   const spent = Boolean(s && !summonOpening && (s.status === "claimed" || (s.current && s.current.amount === 0n)));
   const refused = Boolean(s && s.status === "refused");
-  $("summon-error").textContent = summonError || (refused ? REFUSED : spent && screen === "form" ? SPENT : "");
+  $("summon-error").textContent = summonError || summonAmountError || (refused ? REFUSED : spent && screen === "form" ? SPENT : "");
 }
 
 // Runs a flow step from a user action; errors are shown from the state.
@@ -903,7 +904,8 @@ $("vanish-form").addEventListener(
   vanishAct("start", async () => {
     const w = flow.state.wallet;
     if (!w) return openPanel("wallet-panel");
-    const amount = parseGhost($("vanish-amount").value);
+    const text = $("vanish-amount").value;
+    const amount = parseGhost(text);
     if (w.balance !== null && amount > maxVanish(w.balance)) {
       throw new Error("the wallet holds less than the amount and the most the gas can cost");
     }
@@ -912,7 +914,7 @@ $("vanish-form").addEventListener(
     const min = await flow.minVanish();
     if (amount > 0n && amount < min) throw new VanishTooSmall(min);
     vanishShowAgain = false;
-    await flow.vanishStart($("vanish-amount").value);
+    await flow.vanishStart(text);
     // The tab was left while the key was made: it goes at once.
     if ($("card").dataset.tab !== "vanish") forgetVanish();
     else flow.prepareVanishHeaders();
@@ -1001,7 +1003,8 @@ function forgetSummon() {
   summonPending = null;
   summonRecheck = null;
   summonError = null;
-  summonLoud = false;
+  summonAmountError = null;
+  queuedOpen = null;
   flow.summonClose();
 }
 
@@ -1020,35 +1023,44 @@ function keyComplete(text) {
 async function openKey(loud) {
   const text = $("summon-key").value;
   if (summonOpening) {
-    summonLoud ||= loud;
+    queuedOpen ||= loud;
     return;
   }
+  const changed = () => normalKey(text) !== normalKey($("summon-key").value);
   const s = flow.state.summon;
   if (!text.trim() || (s && s.key === normalKey(text))) return;
   if (s) flow.summonClose();
   errorOwner = "summon";
   summonError = null;
-  summonLoud = loud;
   summonOpening = true;
   render(flow.state);
   try {
     await flow.summonOpen(text);
   } catch (err) {
-    if (summonLoud || flow.state.summon) summonError = summonErrorText(err, "open");
+    if (!changed() && (loud || queuedOpen || flow.state.summon)) {
+      summonError = summonErrorText(err, "open");
+    }
     // A key whose chain could not be read is closed, to be opened again.
     if (flow.state.summon && flow.state.summon.status === "scanning") flow.summonClose();
   } finally {
     summonOpening = false;
   }
+  const retry = queuedOpen;
+  queuedOpen = null;
   const now = flow.state.summon;
   // The tab was left while the key opened: it goes at once. A key edited
   // meanwhile is closed, to be checked again.
   if ($("card").dataset.tab !== "summon") forgetSummon();
-  else if (now && now.key !== normalKey($("summon-key").value)) flow.summonClose();
+  else if (changed()) {
+    if (now) flow.summonClose();
+    if (retry !== null && $("summon-key").value.trim()) return openKey(retry);
+  }
   render(flow.state);
 }
 
 $("summon-key").addEventListener("input", (event) => {
+  queuedOpen = null;
+  summonAmountError = null;
   summonError = null;
   const s = flow.state.summon;
   if (s && !summonOpening && s.key !== normalKey($("summon-key").value)) flow.summonClose();
@@ -1097,15 +1109,15 @@ $("summon-form").addEventListener("submit", (event) => {
   } catch {
     out = null;
   }
-  if (out === null || out === 0n) summonError = NO_AMOUNT;
-  else if (out > s.available) summonError = holdsText(s, out);
+  summonAmountError = null;
+  if (out === null || out === 0n) summonAmountError = NO_AMOUNT;
+  else if (out > s.available) summonAmountError = holdsText(s, out);
+  if (summonAmountError) return render(flow.state);
   let to = null;
-  if (!summonError) {
-    try {
-      to = parseAddress($("summon-payout").value);
-    } catch {
-      summonError = NO_PAYOUT;
-    }
+  try {
+    to = parseAddress($("summon-payout").value);
+  } catch {
+    summonError = NO_PAYOUT;
   }
   if (!summonError && /^0x0{40}$/.test(to)) summonError = ZERO_PAYOUT;
   if (!summonError) {
@@ -1119,15 +1131,20 @@ $("summon-form").addEventListener("submit", (event) => {
   }
   render(flow.state);
 });
+function summonAmountChanged() {
+  summonAmountError = null;
+  render(flow.state);
+}
 $("summon-max").addEventListener("click", () => {
   const s = flow.state.summon;
   if (s && s.current) $("summon-amount").value = formatGhost(s.available);
-  render(flow.state);
+  summonAmountChanged();
 });
-$("summon-amount").addEventListener("input", () => render(flow.state));
+$("summon-amount").addEventListener("input", summonAmountChanged);
 // A typed payout is the user's: it is never replaced by a fresh address.
 $("summon-payout").addEventListener("input", () => {
   payoutTyped = true;
+  summonAmountError = null;
   summonError = null;
   render(flow.state);
 });

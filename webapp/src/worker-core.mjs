@@ -254,7 +254,10 @@ export function createWorker(loadBytes, post, open = loadGhost) {
       if (!Object.hasOwn(OPS, op)) throw new Error(`unknown request ${op}`);
       if (!ghost) {
         progress("loading the prover");
-        ghost = loadBytes().then(open);
+        ghost = loadBytes().then(open).catch((err) => {
+          ghost = null;
+          throw err;
+        });
       }
       const result = OPS[op](await ghost, args || {}, progress);
       post({ id, type: "result", result });

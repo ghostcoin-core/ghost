@@ -9,11 +9,11 @@ import { PUBLIC_ENDPOINTS, PUBLIC_CHAIN_ID } from "../../../webapp/src/rpc.mjs";
 
 const read = (file) => readFileSync(new URL("../../../" + file, import.meta.url), "utf8");
 const fileHash = {
-  "webapp/src/app.mjs": "e23bf64ce7a8ff4dd6fb8104f7067bbb9ee581926311645ef7a09d5738f90392",
-  "webapp/src/flow.mjs": "caaa8280097bb31fa13f403dee06ec97881ce5fd7bc8b2d575cb9b0b47d0362b",
-  "webapp/src/header.mjs": "20d3273d529c424b0ba08a9e3f4feb56e6278bcbf20110933176ea78bac87e80",
+  "webapp/src/app.mjs": "2255e2007acc5694a5e340a8821257cd1c787c8e8f25ea4bfe204f3aa7a79141",
+  "webapp/src/flow.mjs": "2143d348d67795158193ffca43273a5505e22e6bd2c9867a7222f1c98aada18f",
+  "webapp/src/header.mjs": "9986478171f1e622ca1f7dc51a927f9ceb0925bd1fb6df555b310ba266f5414a",
   "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
-  "webapp/src/rpc.mjs": "8436a0b7932c3eb20edeb005d2f1dc539e7c26cf644aa7205fd62535330a2f5d",
+  "webapp/src/rpc.mjs": "1e816166bc44eff672f7744bbf09313cbb53a581fc94944558b271fa30a07273",
   "client/src/seal.rs": "d03c73ff713e3877b1ec5b393dc068ffbcaae213ce327e88dd2b01ced5145191",
 };
 for (const [name, expected] of Object.entries(fileHash)) {

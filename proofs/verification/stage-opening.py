@@ -92,13 +92,19 @@ def stage(node, library, dest, pinned):
     with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod expand_check { include!("project-expand.rs"); }\n')
         f.write('\nmod wire_check { include!("project-root-wire.rs"); }\n')
-    shutil.copyfile(HERE / "project-root-wire.rs", src / "air/project-root-wire.rs")
-    shutil.copyfile(HERE / "rootwire/frames.txt", src / "air/frames.txt")
-    shutil.copyfile(HERE / "project-expand.rs", src / "air/project-expand.rs")
-    with (src / "air/amount_check.rs").open("a") as f:
         f.write('\nmod opening_check { include!("project-opening.rs"); }\n')
         f.write('\nmod hint_check { include!("project-hint.rs"); }\n')
-    shutil.copyfile(HERE / "project-hint.rs", src / "air/project-hint.rs")
+        f.write('\nmod signed_check { include!("project-signatures.rs"); }\n')
+        f.write('\nmod variant_check { include!("project-amounts.rs"); }\n')
+        f.write('\nmod bit_check { include!("project-bits.rs"); }\n')
+        f.write('\nmod layer_check { include!("project-layers.rs"); }\n')
+    for name in ("project-root-wire.rs", "project-expand.rs", "project-hint.rs",
+                 "project-signatures.rs", "project-opening.rs", "project-layers.rs",
+                 "project-bits.rs", "project-amounts.rs", "project-frames.rs", "project-rule.rs",
+                 "project-cases.rs", "node-cases.txt", "node-receipts.txt", "node-path.txt",
+                 "node-deposits.txt"):
+        shutil.copyfile(HERE / name, src / "air" / name)
+    shutil.copyfile(HERE / "rootwire/frames.txt", src / "air/frames.txt")
     with (src / "mldsa/tables.rs").open("a") as f:
         f.write("""
 #[cfg(test)]
@@ -126,39 +132,16 @@ pub(crate) fn observed_hint(w: u32, h: bool) -> Option<u32> {
                      "    (tr, mu_in)\n}\n\n#[cfg(test)]\n" +
                      "pub(crate) fn observe_lane(c: &mut Circuit, bytes: &[Byte; 8]) -> Wire {\n" +
                      "    lane_from_bytes(c, bytes)\n}\n")
-    with (src / "air/amount_check.rs").open("a") as f:
-        f.write('\nmod signed_check { include!("project-signatures.rs"); }\n')
-    shutil.copyfile(HERE / "project-signatures.rs", src / "air/project-signatures.rs")
-    shutil.copyfile(HERE / "project-opening.rs", src / "air/project-opening.rs")
-    with (src / "air/amount_check.rs").open("a") as f:
-        f.write('\nmod variant_check { include!("project-amounts.rs"); }\n')
-        f.write('\nmod bit_check { include!("project-bits.rs"); }\n')
-        f.write('\nmod layer_check { include!("project-layers.rs"); }\n')
-    shutil.copyfile(HERE / "project-layers.rs", src / "air/project-layers.rs")
-    shutil.copyfile(HERE / "project-bits.rs", src / "air/project-bits.rs")
-    shutil.copyfile(HERE / "project-amounts.rs", src / "air/project-amounts.rs")
     with (src / "air/project-opening.rs").open("a") as f:
         f.write('\nmod rule_check { include!("project-rule.rs"); }\n')
         f.write('\nmod frame_check { include!("project-frames.rs"); }\n')
-    shutil.copyfile(HERE / "project-frames.rs", src / "air/project-frames.rs")
     extra = decoder(source, "POLICY_REVEAL_BYTES", "policy_reveal_from_bytes")
     extra += decoder(source, "ACTION_STATEMENT_BYTES", "know_action_from_bytes")
     extra += decoder(source, "PREIMAGE_STATEMENT_BYTES", "know_preimage_from_bytes")
     (src / "air/domain-adapter.rs").write_text(extra)
-    shutil.copyfile(HERE / "project-rule.rs", src / "air/project-rule.rs")
     with (src / "reveal_v2.rs").open("a") as f:
         f.write("\n" + (HERE / "example-rule.rs").read_text())
-    (src / "air/adapter.rs").write_text(body)
-    # Access the private public-value constructors without changing the
-    # code that defines or calls them.
-    for name, arg, result in (("data", "DataReveal", "Vec<u8>"),
-                              ("reveal", "CoinReveal", "Vec<u8>"),
-                              ("hold", "HoldContext", "Result<Vec<u8>, ProofError>")):
-        with (src / f"{name}.rs").open("a") as f:
-            f.write(f"\n#[cfg(test)]\npub(crate) fn observed(p: &ChainParams, x: &{arg}) -> {result} "
-                    "{ public_values(p, x) }\n")
-    # The ordinary checked constructor uses private Witness and carry types.
-    with (src / "reveal_v2.rs").open("a") as f:
+        # The ordinary checked constructor uses private Witness and carry types.
         f.write("""
 #[cfg(test)]
 pub(crate) fn observed_trace(params: &ChainParams, opening: &SaltedCoinOpening,
@@ -176,6 +159,15 @@ pub(crate) fn observed_trace(params: &ChainParams, opening: &SaltedCoinOpening,
     assignment(params, &w, &tx, carries)
 }
 """)
+    (src / "air/adapter.rs").write_text(body)
+    # Access the private public-value constructors without changing the
+    # code that defines or calls them.
+    for name, arg, result in (("data", "DataReveal", "Vec<u8>"),
+                              ("reveal", "CoinReveal", "Vec<u8>"),
+                              ("hold", "HoldContext", "Result<Vec<u8>, ProofError>")):
+        with (src / f"{name}.rs").open("a") as f:
+            f.write(f"\n#[cfg(test)]\npub(crate) fn observed(p: &ChainParams, x: &{arg}) -> {result} "
+                    "{ public_values(p, x) }\n")
     with (src / "data.rs").open("a") as f:
         f.write("""
 #[cfg(test)]
@@ -192,9 +184,6 @@ pub(crate) fn observed_trace(params: &ChainParams, opening: &SaltedDataOpening,
         carried: w.carried_values(), free, dirs }
 }
 """)
-    for name in ("project-cases.rs", "node-cases.txt", "node-receipts.txt", "node-path.txt",
-                 "node-deposits.txt"):
-        shutil.copyfile(HERE / name, src / "air" / name)
 
 
 if __name__ == "__main__":

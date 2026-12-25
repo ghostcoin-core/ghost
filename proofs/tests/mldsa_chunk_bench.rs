@@ -10,15 +10,13 @@
 //! verification from the built tables, then builds the key of a chunk of the
 //! design's 32 verifications at blowup 2^3 with 96 queries and proves one
 //! chunk of 32 valid signatures (the 32-byte known-answer vectors, repeated),
-//! printing its seconds and the process's peak memory (VmHWM), labelled
-//! measured. A chunk whose modeled prover memory exceeds the machine's is not
-//! proven: it prints not yet established with the modeled figure.
+//! printing measured seconds and peak memory (VmHWM) when available.
+//! If machine memory is unknown or below the modeled requirement, it skips
+//! proving and reports the modeled figure.
 //!
-//! Seconds per block of 350 public transactions (the design's 1 million a
-//! day) is 11 chunks times the measured seconds per chunk plus the fold
-//! seconds of the recursion benchmark (proofs/tests/layers_bench.rs) on the
-//! same machine, a sum of measured figures; it is printed only when every
-//! part was measured. The 11 chunks fill batches of the chosen shape's
+//! For 350 public transactions per block (1 million a day), the subtotal is
+//! 11 times the measured seconds per chunk. The total also needs the fold time
+//! from layers_bench.rs on the same machine. The 11 chunks fill batches of
 //! `layers::REVEALS_PER_BATCH` slots, the last one padded.
 
 use std::time::Instant;
@@ -26,87 +24,25 @@ use std::time::Instant;
 use ghost_proofs::layers::{self, LayerShape};
 use ghost_proofs::mldsa::{self, SignedTx};
 
-const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+#[path = "support/machine.rs"]
+mod machine;
+use machine::{GIB, machine, machine_bytes, peak_gib};
+
 /// Public transactions a block holds at 1 million a day, the chunks of 32
 /// they fill, and the batches of the chosen shape those chunks fill.
 const BLOCK_TXS: usize = 350;
 const BLOCK_CHUNKS: usize = BLOCK_TXS.div_ceil(mldsa::DESIGN_CHUNK);
 const BLOCK_BATCHES: usize = BLOCK_CHUNKS.div_ceil(layers::REVEALS_PER_BATCH);
 
-const VECTORS: &str = include_str!("data/ml_dsa_44_vectors.txt");
-
-fn proc_file(path: &str) -> String {
-    std::fs::read_to_string(path).unwrap_or_default()
-}
-
-fn machine_bytes() -> f64 {
-    let kib: f64 = proc_file("/proc/meminfo")
-        .lines()
-        .find(|l| l.starts_with("MemTotal:"))
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.0);
-    kib * 1024.0
-}
-
-/// The machine: CPU model (or implementer), cores, memory, hostname.
-fn machine() -> String {
-    let cpuinfo = proc_file("/proc/cpuinfo");
-    let field = |name: &str| {
-        cpuinfo
-            .lines()
-            .find(|l| l.starts_with(name))
-            .and_then(|l| l.split(':').nth(1))
-            .map(|v| v.trim().to_string())
-    };
-    let model = field("model name")
-        .or_else(|| field("CPU implementer").map(|i| format!("CPU implementer {i}")))
-        .unwrap_or_else(|| "unknown CPU".into());
-    let cores = cpuinfo.lines().filter(|l| l.starts_with("processor")).count();
-    let host = proc_file("/proc/sys/kernel/hostname");
-    format!(
-        "{} ({model}, {cores} cores, {:.1} GiB, {})",
-        host.trim(),
-        machine_bytes() / GIB,
-        std::env::consts::ARCH
-    )
-}
-
-fn peak_gib() -> f64 {
-    let kib: f64 = proc_file("/proc/self/status")
-        .lines()
-        .find(|l| l.starts_with("VmHWM:"))
-        .and_then(|l| l.split_whitespace().nth(1))
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.0);
-    kib / 1024.0 / 1024.0
-}
-
-fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-}
-
-fn hash_vectors() -> Vec<SignedTx> {
-    let mut out = Vec::new();
-    let (mut pk, mut msg) = (None, None);
-    for line in VECTORS.lines() {
-        if let Some(h) = line.strip_prefix("pk ") {
-            pk = Some(unhex(h));
-        } else if let Some(h) = line.strip_prefix("msg ") {
-            msg = Some(unhex(h));
-        } else if let Some(h) = line.strip_prefix("sig ") {
-            let account = [out.len() as u8 + 1; 20];
-            out.push(SignedTx::new(account, pk.take().unwrap(), msg.take().unwrap(), unhex(h)));
-        }
-    }
-    out.retain(|t| t.message.len() == mldsa::TX_HASH_BYTES);
-    out
-}
+#[path = "support/vectors.rs"]
+mod vectors;
+use vectors::hash_vectors;
 
 #[test]
 #[ignore = "the benchmark: run with -- --ignored --nocapture"]
 fn chunk_benchmark() {
-    println!("machine: {} (measured from /proc/cpuinfo and /proc/meminfo)", machine());
+    let memory = machine_bytes();
+    println!("machine: {} (from /proc/cpuinfo and /proc/meminfo)", machine(memory));
     let cost = mldsa::verification_cost(mldsa::TX_HASH_BYTES);
     println!(
         "per verification: {} Keccak-f[1600] permutations and {} main-trace cells (measured from the built tables; \
@@ -117,19 +53,19 @@ fn chunk_benchmark() {
     let t = Instant::now();
     let key = mldsa::chunk_key(mldsa::DESIGN_CHUNK, mldsa::TX_HASH_BYTES, shape).unwrap();
     println!(
-        "chunk key of {} verifications: {:.1} s, table heights {:?}, peak {:.2} GiB (measured)",
+        "chunk key of {} verifications: {:.1} s (measured), table heights {:?}, peak {}",
         mldsa::DESIGN_CHUNK,
         t.elapsed().as_secs_f64(),
         key.table_heights(),
         peak_gib()
     );
     let need = key.modeled_prover_bytes() as f64 / GIB;
-    if need > machine_bytes() / GIB {
-        println!(
-            "not yet established: seconds per chunk, whose prover needs about {need:.1} GiB (modeled), more than the \
-             machine's {:.1} GiB",
-            machine_bytes() / GIB
+    if memory.is_none_or(|bytes| need > bytes / GIB) {
+        let reason = memory.map_or_else(
+            || "machine memory unknown".into(),
+            |bytes| format!("more than the machine's {:.1} GiB", bytes / GIB),
         );
+        println!("not yet established: seconds per chunk, whose prover needs about {need:.1} GiB (modeled), {reason}");
         println!("not yet established: seconds per block of {BLOCK_TXS} transactions, which needs the chunk first");
         return;
     }
@@ -144,7 +80,7 @@ fn chunk_benchmark() {
     let proof = mldsa::prove_chunk(&key, &binding, 0, &layers::START_DIGEST, &txs, [1; 32]).unwrap();
     let secs = t.elapsed().as_secs_f64();
     println!(
-        "chunk of {}: {secs:.1} s, a proof of {} bytes, peak {:.2} GiB (measured; modeled prover memory {need:.1} GiB)",
+        "chunk of {}: {secs:.1} s (measured), a proof of {} bytes, peak {} (modeled prover memory {need:.1} GiB)",
         mldsa::DESIGN_CHUNK,
         proof.len(),
         peak_gib()

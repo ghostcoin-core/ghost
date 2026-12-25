@@ -14,7 +14,6 @@ PINS = {
     "core/types/tx_ghost_public_root.go": "d725896c2eb9a00b9cbef0cbc297438d6e90d23054ffba95036801bbf378a451",
     "core/ghostpriv/ghostpriv.go": "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf",
 }
-TESTS = ("RootFrameBytes",)
 
 
 def project(node, work):
@@ -29,13 +28,12 @@ def project(node, work):
     overlay.write_text(json.dumps({"Replace": {str(test): str(HERE / "record_test.go")}}))
     data = subprocess.run(
         ["go", "test", "-mod=readonly", "-count=1", "-v", "-overlay", str(overlay),
-         "-run", "^Test(" + "|".join(TESTS) + ")$", "./core/ghostpriv"], cwd=node, text=True,
+         "-run", "^TestRootFrameBytes$", "./core/ghostpriv"], cwd=node, text=True,
         stdout=subprocess.PIPE, env=dict(os.environ, GHOST_ROOT_FRAMES=str(work / "frames.txt")))
     print(data.stdout, end="")
     data.check_returncode()
-    for name in TESTS:
-        if f"--- PASS: Test{name} (" not in data.stdout:
-            raise SystemExit(f"Missing frame result for {name}")
+    if "--- PASS: TestRootFrameBytes (" not in data.stdout:
+        raise SystemExit("Missing frame result for RootFrameBytes")
     if (work / "frames.txt").read_bytes() != (HERE / "frames.txt").read_bytes():
         raise SystemExit("Root input frames changed")
 

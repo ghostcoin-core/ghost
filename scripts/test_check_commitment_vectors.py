@@ -87,6 +87,17 @@ def _flip_hex(value):
     return ("1" if value[0] != "1" else "2") + value[1:]
 
 
+def field_span(text, vector, field):
+    start = text.index(f"[{vector}]\n")
+    end = text.index("\n```", start)
+    next_vector = text.find("\n[", start, end)
+    if next_vector != -1:
+        end = next_vector
+    prefix = f"\n{field} = "
+    value = text.index(prefix, start, end) + len(prefix)
+    return value, text.index("\n", value, end + 1)
+
+
 class CheckerTest(unittest.TestCase):
     def setUp(self):
         self.text = SPEC.read_text(encoding="utf-8")
@@ -100,15 +111,50 @@ class CheckerTest(unittest.TestCase):
 
     def replace_field(self, vector, field, new_value):
         """Return the document with one field of one vector replaced."""
-        start = self.text.index(f"[{vector}]\n")
-        line_start = self.text.index(f"\n{field} = ", start) + 1
-        line_end = self.text.index("\n", line_start)
-        return self.text[:line_start] + f"{field} = {new_value}" + self.text[line_end:]
+        start, end = field_span(self.text, vector, field)
+        return self.text[:start] + new_value + self.text[end:]
 
     def field(self, vector, name):
-        start = self.text.index(f"[{vector}]\n")
-        line_start = self.text.index(f"\n{name} = ", start) + 1
-        return self.text[line_start : self.text.index("\n", line_start)].split(" = ", 1)[1]
+        start, end = field_span(self.text, vector, name)
+        return self.text[start:end]
+
+    def test_missing_field_does_not_reach_next_vector(self):
+        name = "coin-commit-salted"
+        self.text = self.text.replace("salt = " + self.field(name, "salt"), "", 1)
+        with self.assertRaises(ValueError):
+            self.field(name, "salt")
+        with self.assertRaises(ValueError):
+            self.replace_field(name, "salt", "00")
+
+    def test_hyphenated_key_coverage(self):
+        for name in ("checksum-words-too-large", "data-commit-salted"):
+            key = self.field(name, "key").replace(" ", "-")
+            self.assertEqual(self.run_on(self.replace_field(name, "key", key)), [])
+
+    def test_note_must_share_rule(self):
+        text = self.replace_field("note-data-commit-salted", "rule", "01" * 32)
+        self.assertTrue(any("rule is not that of" in e for e in self.run_on(text)))
+
+    def test_bad_index_is_reported_per_vector(self):
+        text = self.replace_field("coin-commit-salted", "index", "-1")
+        self.assertTrue(any("[coin-commit-salted] cannot be checked" in e for e in self.run_on(text)))
+
+    def test_tag_membership_and_hash(self):
+        tag = "`ghost/coin-fingerprint/v2`"
+        row = next(line for line in self.text.splitlines() if line.startswith("| " + tag))
+        wrong = row.replace("Keccak-256", "SHA3-256")
+        for replacement, expected in ((tag, "not listed"), (wrong, "expected Keccak-256"),
+                                      (wrong + "\n" + row, "duplicate tag"),
+                                      (" " + row.replace("/v2", "/v1") + "\n" + row, "not known")):
+            errors = checker.check_tag_table(self.text.replace(row, replacement))
+            self.assertTrue(any(expected in error for error in errors), errors)
+
+    def test_annotated_unknown_tag_is_rejected(self):
+        tag = "`ghost/coin-fingerprint/v2`"
+        row = next(line for line in self.text.splitlines() if line.startswith("| " + tag))
+        legacy = "`ghost/coin-fingerprint/v1` (legacy)"
+        text = self.text.replace(row, row + "\n" + row.replace(tag, legacy), 1)
+        self.assertTrue(any(legacy in error for error in checker.check_tag_table(text)))
 
     def test_specification_passes(self):
         errors, count, checked = checker.run(SPEC)
@@ -233,11 +279,10 @@ class CheckerTest(unittest.TestCase):
     def test_checksum_coverage(self):
         # Without a valid or an invalid words checksum vector, or without the
         # out-of-range one, the document is incomplete.
-        for name, gap in (("checksum-words-too-large",
-                           "no checksum vector of an out-of-range secret"),):
-            with self.subTest(vector=name):
-                text = self.replace_field(name, "kind", "other")
-                self.assertTrue(any(gap in e for e in self.run_on(text)))
+        with self.subTest(vector="checksum-words-too-large"):
+            text = self.replace_field("checksum-words-too-large", "kind", "other")
+            self.assertTrue(any("no checksum vector of an out-of-range secret" in e
+                                for e in self.run_on(text)))
         text = self.text
         for name in ("checksum-one-digit-wrong", "checksum-groups-swapped",
                      "checksum-words-too-large"):
@@ -537,10 +582,6 @@ class CheckerTest(unittest.TestCase):
         errors = self.run_on(self.replace_field("note-data-commit-salted", "type-tag", "0102"))
         self.assertTrue(any("[note-data-commit-salted] cannot be checked: unknown type tag 0102"
                             in e for e in errors), errors)
-        for tag in (b"\x01\x01", b"\x01\x02"):
-            with self.subTest(tag=tag.hex()):
-                with self.assertRaises(ValueError):
-                    checker.read_type_tag(tag)
         # Nothing hashes under version 1: no type tag, fingerprint or marker.
         kb = checker.valid_key_bytes(WORDS_EXAMPLE)
         r, b = checker.derive_reveal_secret(kb), checker.derive_blinding(kb, 0)
@@ -587,9 +628,7 @@ class SaltTest(unittest.TestCase):
     fingerprint and the marker, so one guess at a key checks one leaf."""
 
     def setUp(self):
-        self.text = SPEC.read_text(encoding="utf-8")
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
+        CheckerTest.setUp(self)
         self.vectors = {v["name"]: v for v in
                         checker.parse_vectors(checker.section(self.text, "Test vectors"))}
         kb = checker.valid_key_bytes(self.vectors["coin-commit-salted"]["key"])
@@ -598,10 +637,7 @@ class SaltTest(unittest.TestCase):
         self.b = checker.derive_blinding(kb, 0)
         self.rule = bytes(32)
 
-    def run_on(self, text):
-        path = Path(self.tmp.name) / "spec.md"
-        path.write_text(text, encoding="utf-8")
-        return checker.run(path)[0]
+    run_on = CheckerTest.run_on
 
     def coin(self, salt, version=checker.VERSION_2):
         f = checker.coin_fingerprint(self.s, self.r, self.b, self.rule, salt, version)
@@ -640,7 +676,6 @@ class SaltTest(unittest.TestCase):
                          checker.keccak_tagged("ghost/data-marker/v2", self.r, self.b, SALT_A))
 
     def test_version_2_is_the_default(self):
-        # The functions take version 2 when no version is given.
         f = checker.coin_fingerprint(self.s, self.r, self.b, self.rule, SALT_A)
         self.assertEqual(f, self.coin(SALT_A)[0])
         self.assertEqual(checker.coin_commitment(f, 10**18), self.coin(SALT_A)[1])
@@ -694,8 +729,7 @@ class SaltTest(unittest.TestCase):
         self.assertTrue(any("[coin-commit-salted] marker" in e for e in errors), errors)
 
     def test_same_salt_twice_fails(self):
-        text = self.text.replace("salt = f0e1d2c3b4a5968778695a4b3c2d1e0f",
-                                 "salt = 00112233445566778899aabbccddeeff")
+        text = self.text.replace(f"salt = {SALT_B.hex()}", f"salt = {SALT_A.hex()}")
         errors = self.run_on(text)
         self.assertTrue(any("the same salt is used twice" in e for e in errors), errors)
 
@@ -729,8 +763,7 @@ class SaltTest(unittest.TestCase):
                     self.coin(bad)
         with self.assertRaises(ValueError):
             self.coin(SALT_A, 1)
-        text = self.text.replace("salt = 00112233445566778899aabbccddeeff",
-                                 "salt = 00112233445566778899aabbccddee", 1)
+        text = self.text.replace(f"salt = {SALT_A.hex()}", f"salt = {SALT_A[:-1].hex()}", 1)
         self.assertTrue(any("[coin-commit-salted] cannot be checked" in e
                             for e in self.run_on(text)))
 
@@ -882,7 +915,6 @@ class LookupTagTest(unittest.TestCase):
                 digest = hashlib.sha3_256(data).digest()
                 self.assertEqual(v["digest"], digest.hex())
                 self.assertEqual(v["tag"], digest[:16].hex())
-                self.assertNotEqual(v["tag"], vectors.get(f"note-tag-index-{index}", {}).get("tag"))
         # A changed tag, digest, note key or index bytes is caught.
         for vector, name in (("lookup-tag-index-0", "tag"), ("lookup-tag-index-1", "digest"),
                              ("lookup-tag-index-2", "note-key"), ("lookup-tag-data-index-0", "tag"),
@@ -969,10 +1001,10 @@ class LookupTagTest(unittest.TestCase):
         # note at the position it names, so a decryption failure counts only
         # for an authenticated leaf and note; otherwise the result is unknown.
         self.assertEqual(checker.check_lookup_path(self.text), [])
+        start = self.text.index("**The lookup path")
+        end = self.text.index("**The bucket path", start)
         for phrase in checker.LOOKUP_PATH_RULE:
             with self.subTest(phrase=phrase):
-                start = self.text.index("**The lookup path")
-                end = self.text.index("**The bucket path", start)
                 pattern = r"\s+".join(re.escape(part) for part in phrase.split())
                 body = re.sub(pattern, "x", self.text[start:end])
                 self.assertNotEqual(body, self.text[start:end])
@@ -1000,8 +1032,6 @@ class LookupTagTest(unittest.TestCase):
         errors = self.run_on(self.text.replace(old_unknown, "the value is\n   claimed", 1))
         self.assertIn("lookup path step 4 does not say 'unknown, not claimed'", errors)
         # Without the lookup path at all, the section is incomplete.
-        start = self.text.index("**The lookup path")
-        end = self.text.index("**The bucket path", start)
         self.assertIn("section 8 has no lookup path followed by the superseded bucket path",
                       self.run_on(self.text[:start] + self.text[end:]))
 

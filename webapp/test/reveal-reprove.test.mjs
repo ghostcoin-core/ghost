@@ -55,6 +55,7 @@ async function summonAgainstStaleEnvelope({ step, proveBlocks }) {
   // Every proof is of the first input coin, and every envelope spends the
   // same marker.
   assert.ok(node.proofs.length >= 2 && node.proofs.length <= HEAD_MOVED_PROOFS, `proved again, within the bound (${node.proofs.length} proofs)`);
+  assert.equal(node.proofs.length, 2);
   assert.ok(
     node.proofs.every((p) => p.number === coin.number && p.position === coin.position && p.amount === coin.amount),
     "every proof is of the first input coin",
@@ -63,20 +64,18 @@ async function summonAgainstStaleEnvelope({ step, proveBlocks }) {
 
   assert.equal(flow.state.error, null);
   assert.equal(flow.state.summon.current.amount, GHOST - GHOST / 4n - node.reveals[0].fee);
-  return { node, refused };
+  return refused;
 }
 
 test("a Summon whose first proof the node refuses on every send is proved again and goes through, from the first coin only", async () => {
   // About 6 s of 20 ms blocks while the worker proves, 12 between two looks.
-  const { node, refused } = await summonAgainstStaleEnvelope({ step: 12, proveBlocks: 300 });
+  const refused = await summonAgainstStaleEnvelope({ step: 12, proveBlocks: 300 });
   assert.ok(refused[0].depth > STALE_ROOT_DEPTH, "the first proof's root was far below the tip when it was sent");
   assert.equal(refused.length, 1, "a root that far behind is proved again after one refusal, not sent again");
-  assert.equal(node.proofs.length, 2);
 });
 
 test("a Summon whose quick first proof the node refuses on all 5 sends is proved again and goes through", async () => {
-  const { node, refused } = await summonAgainstStaleEnvelope({ step: 1, proveBlocks: 2 });
+  const refused = await summonAgainstStaleEnvelope({ step: 1, proveBlocks: 2 });
   assert.equal(refused.length, HEAD_MOVED_SENDS, "every send of the first proof refused, at most 5 of them");
   assert.ok(refused.every((s) => s.depth <= STALE_ROOT_DEPTH), "sent again only while its root was near the tip");
-  assert.equal(node.proofs.length, 2);
 });

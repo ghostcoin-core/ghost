@@ -287,10 +287,22 @@ pub fn verify_mmr_path(root: &[u8; 32], index: u64, leaf: &MmrNode, path: &MmrPa
 /// after its fork is at most `attacker_ratio` of the honest work, when the
 /// tail carries the share `delta` of the work:
 /// `-log2(1 - ln(1/c) / ln(1/delta))`. Infinite when one sample always hits
-/// (`c <= delta`); not a number when an input is out of range.
+/// (`c <= delta`). Returns NaN unless `0 < c < 1` and `0 < delta <= 1`.
 pub fn bits_per_sample(attacker_ratio: f64, delta: f64) -> f64 {
-    let hit = (1.0 / attacker_ratio).ln() / (1.0 / delta).ln();
-    if hit >= 1.0 { f64::INFINITY } else { -(1.0 - hit).log2() }
+    if !(attacker_ratio > 0.0 && attacker_ratio < 1.0 && delta > 0.0 && delta <= 1.0) {
+        return f64::NAN;
+    }
+    if attacker_ratio <= delta {
+        return f64::INFINITY;
+    }
+    let log_delta = delta.ln();
+    let hit = attacker_ratio.ln() / log_delta;
+    if hit > 0.5 {
+        // Compute the miss directly because adjacent inputs can have identical logarithms.
+        let miss = ((attacker_ratio - delta) / delta).ln_1p() / -log_delta;
+        return -miss.log2();
+    }
+    -(-hit).ln_1p() / core::f64::consts::LN_2
 }
 
 /// The samples that reach `assurance_bits` against `attacker_ratio` when the
@@ -1211,6 +1223,9 @@ impl HeaderSampler {
             }
             U256::from(self.chain.start_difficulty)
         } else {
+            if fields.timestamp >= TIMESTAMP_LIMIT {
+                return Err(Fault::Timestamp);
+            }
             self.required(&fields).ok_or(Fault::Difficulty)?
         };
         let work = to_u128(difficulty).ok_or(Fault::Difficulty)?;

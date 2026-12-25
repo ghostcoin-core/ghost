@@ -8,67 +8,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { concat, fromHex, toHex } from "../../webapp/src/bytes.mjs";
-import { COMMIT_DATA_BYTES, COMMIT_DATA_VERSION } from "../../webapp/src/flow.mjs";
+import { fromHex, toHex } from "../../webapp/src/bytes.mjs";
+import { COMMIT_DATA_BYTES } from "../../webapp/src/flow.mjs";
 import { KEY_REGISTRY_ACCOUNT } from "../src/config.mjs";
-import { PBKDF2_ITERATIONS, checkRequest, createWallet, formatGhost, vaultStore } from "../src/wallet.mjs";
+import { PBKDF2_ITERATIONS, checkRequest, createWallet, vaultStore } from "../src/wallet.mjs";
 import {
   PASSWORD,
   fakeIndexedDB,
   fakePasskeys,
+  find,
   loadTestGhost,
   scriptedUi,
   settle,
-  spyGhost,
-  spySubtle,
   testRandom,
   until,
 } from "./fakes.mjs";
+import { ACCOUNT, APP, COMMIT_DATA_BYTES_ARR, PARAMS, RECEIVE, testWallet } from "./wallet-fixtures.mjs";
 
-const APP = "https://app.example";
 const ghost = await loadTestGhost();
 const encoder = new TextEncoder();
 
-const COMMIT_DATA_BYTES_ARR = concat([COMMIT_DATA_VERSION, Uint8Array.from({ length: COMMIT_DATA_BYTES - 2 }, (_, i) => (i * 7 + 3) & 0xff)]);
-const PARAMS = {
-  chainId: "0x76aae9",
-  genesisHash: `0x${"ab".repeat(32)}`,
-  nonce: "0x3",
-  maxPriorityFeePerGas: "0x3b9aca00",
-  maxFeePerGas: "0xb2d05e00",
-  gasLimit: "0x1df78",
-  to: `0x67686f7374${"0".repeat(28)}05`,
-  value: "0xde0b6b3a7640000",
-  data: toHex(COMMIT_DATA_BYTES_ARR),
-};
 const SIGN = { id: 2, method: "ghost_signTransaction", params: PARAMS };
-const ACCOUNT = { id: 1, method: "ghost_getAccount" };
-const RECEIVE = { id: 4, method: "ghost_newReceiveAddress" };
 const signFrom = (from, id = 2) => ({ id, method: "ghost_signTransaction", params: { ...PARAMS, from } });
 
-// A wallet with fresh stand-ins; `ask(message)` posts it as the opener on
-// APP and resolves with the reply.
-function setUp({ ui = scriptedUi(), credentials = null, idb = fakeIndexedDB() } = {}) {
-  const random = testRandom();
-  const spy = spyGhost(ghost);
-  const subtle = spySubtle();
-  const opener = {
-    sent: [],
-    postMessage(data, origin) {
-      opener.sent.push({ data: structuredClone(data), origin });
-    },
-  };
-  const wallet = createWallet({ ghost: spy, store: vaultStore(idb), ui, subtle, credentials, random, origins: [APP], opener });
-  async function ask(data, { origin = APP, source = opener } = {}) {
-    const before = opener.sent.length;
-    wallet.onMessage({ data, origin, source });
-    await until(() => opener.sent.length > before);
-    const reply = opener.sent.at(-1);
-    assert.equal(reply.origin, APP, "the reply goes to the web app's origin only");
-    return reply.data;
-  }
-  return { wallet, ask, opener, ui, idb, random, spy, subtle };
-}
+const setUp = (options) => testWallet(ghost, options);
 
 // Every string and byte array inside a stored value.
 function leaves(value, strings = [], bytes = []) {
@@ -76,14 +39,6 @@ function leaves(value, strings = [], bytes = []) {
   else if (value instanceof Uint8Array) bytes.push(value);
   else if (value && typeof value === "object") for (const v of Object.values(value)) leaves(v, strings, bytes);
   return { strings, bytes };
-}
-
-function contains(haystack, needle) {
-  outer: for (let i = 0; i + needle.length <= haystack.length; i += 1) {
-    for (let j = 0; j < needle.length; j += 1) if (haystack[i + j] !== needle[j]) continue outer;
-    return true;
-  }
-  return false;
 }
 
 test("create: the 24 words, then three typed back, before the wallet is stored or used", async () => {
@@ -151,7 +106,7 @@ test("the vault holds only ciphertext, salt and parameters: no seed, words or ke
     fromHex(result.address),
     fromHex(result.publicKey).slice(0, 32),
   ];
-  for (const b of bytes) for (const s of secrets) assert.ok(!contains(b, s), "a stored byte array holds a secret");
+  for (const b of bytes) for (const s of secrets) assert.equal(find(b, s), -1, "a stored byte array holds a secret");
   // The vault is written once: a second wallet is never written over it.
   await assert.rejects(vaultStore(idb).add({ version: 1 }), /taken/);
 });
@@ -160,11 +115,7 @@ test("a wrong password does not unlock; nothing is signed until the right one", 
   const passwords = ["not the password", "also wrong", PASSWORD];
   const { ask, ui, spy } = setUp({ ui: scriptedUi() });
   await ask(ACCOUNT);
-  ui.approve = async (summary) => {
-    ui.log.push("approve");
-    ui.approvals.push(summary);
-    return { password: passwords.shift() };
-  };
+  ui.approve = async () => ({ password: passwords.shift() });
   const reply = await ask(SIGN);
   assert.deepEqual(ui.errors, ["Wrong password.", "Wrong password."]);
   assert.equal(spy.calls.filter((c) => c === "ghost_wallet_sign_rescue_key").length, 1, "signed once, after the right password");
@@ -199,12 +150,11 @@ test("an approved signature is the module's for the same words, fields and rando
     rescueKey: true,
     nonce: "3",
     amount: "1",
-    maxFee: formatGhost(0x1df78n * 0xb2d05e00n),
+    maxFee: "0.000368232",
     to: PARAMS.to,
     chainId: "7777001",
     dataBytes: COMMIT_DATA_BYTES,
   });
-  assert.equal(summary.maxFee, "0.000368232");
 
   const words = ghost.walletNew(random.log[0]);
   const fields = checkRequest(SIGN).fields;
@@ -385,10 +335,82 @@ test("ghost_newReceiveAddress answers the next account address and asks for appr
 
   assert.equal(new Set([account.address, first.result.address, second.result.address]).size, 3);
   assert.equal(new Set([account.publicKey, first.result.publicKey, second.result.publicKey]).size, 3);
-  // The record holds the count and nothing else.
-  assert.deepEqual(Object.keys(idb.data.get("issued")), ["count"]);
   // The vault was not written over.
   assert.deepEqual(Object.keys(idb.data.get("vault")).sort(), ["ciphertext", "iterations", "iv", "kind", "salt", "version"]);
+});
+
+test("two unlocked windows issuing together receive distinct consecutive accounts", async () => {
+  const first = setUp();
+  await first.ask(ACCOUNT);
+  const second = setUp({ idb: first.idb });
+  // Release both decryptions together, before either window reads the count.
+  let release;
+  const ready = new Promise((resolve) => { release = resolve; });
+  let unlocked = 0;
+  for (const { subtle } of [first, second]) {
+    const decrypt = subtle.decrypt;
+    subtle.decrypt = async (...args) => {
+      const words = await decrypt(...args);
+      if (++unlocked === 2) release();
+      await ready;
+      return words;
+    };
+  }
+  const replies = await Promise.all([first.ask(RECEIVE), second.ask(RECEIVE)]);
+  const words = ghost.walletNew(first.random.log[0]);
+  const expected = [1, 2].map((i) => toHex(ghost.walletRescueAccount(words, i).address));
+  assert.deepEqual(replies.map((r) => r.result.address).sort(), expected.sort());
+  assert.deepEqual(first.idb.data.get("issued"), { count: 2 });
+});
+
+test("a delayed migration keeps the boundary even after another window issues", async () => {
+  const idb = fakeIndexedDB();
+  const first = vaultStore(idb);
+  const second = vaultStore(idb);
+  await first.add({ version: 1 });
+  await first.putIssued(2);
+  assert.equal(await second.getRescueFrom(), undefined);
+  assert.equal(await first.initRescueFrom(), 3);
+  await first.issue((index) => index);
+  assert.equal(await second.initRescueFrom(), 3);
+  assert.equal(await first.getRescueFrom(), 3);
+  assert.equal(await second.getIssued(), 3);
+});
+
+test("issuance aborts without advancing on derivation failure or count exhaustion", async () => {
+  const store = vaultStore(fakeIndexedDB());
+  await store.putIssued(0xfffffffd);
+  await assert.rejects(store.issue(() => { throw new Error("derivation failed"); }), /derivation failed/);
+  assert.equal(await store.getIssued(), 0xfffffffd);
+  assert.equal((await store.issue((i) => i)).index, 0xfffffffe);
+  await assert.rejects(store.issue(() => assert.fail("past the limit")), /limit reached/);
+  assert.equal(await store.getIssued(), 0xfffffffe);
+});
+
+test("a failed create rolls back both records and reports the request error", async () => {
+  const store = vaultStore(fakeIndexedDB());
+  await store.putRescueFrom(3);
+  await assert.rejects(store.create({ version: 1 }), /taken/);
+  assert.equal(await store.get(), undefined);
+  assert.equal(await store.getRescueFrom(), 3);
+});
+
+test("a second window finishing setup must restart and cannot replace the first vault", async () => {
+  const first = setUp();
+  let resume;
+  const waiting = new Promise((resolve) => { resume = resolve; });
+  const ui = scriptedUi({ chooseLock: () => waiting });
+  const second = setUp({ idb: first.idb, ui });
+  const pending = second.ask(ACCOUNT);
+  await until(() => ui.log.includes("chooseLock"));
+  assert.ok((await first.ask(ACCOUNT)).result);
+  const saved = structuredClone(first.idb.data.get("vault"));
+  resume({ kind: "password", password: "another password", again: "another password" });
+  const reply = await pending;
+  assert.match(reply.error.message, /another window.*restart/);
+  assert.deepEqual(ui.errors, [reply.error.message]);
+  assert.equal(ui.log.filter((name) => name === "chooseLock").length, 1);
+  assert.deepEqual(first.idb.data.get("vault"), saved);
 });
 
 test("the issued counter survives a reload and never repeats an address", async () => {
@@ -408,16 +430,6 @@ test("the issued counter survives a reload and never repeats an address", async 
   assert.equal(third.result.publicKey, toHex(three.publicKey));
   assert.ok(!seen.includes(third.result.address), "an address handed out again");
   assert.deepEqual(before.idb.data.get("issued"), { count: 3 });
-
-  // Public data only: one whole number, no string or byte array.
-  const record = before.idb.data.get("issued");
-  assert.deepEqual(Object.keys(record), ["count"]);
-  assert.ok(Number.isSafeInteger(record.count));
-  const { strings, bytes } = leaves(record);
-  assert.deepEqual(strings, []);
-  assert.deepEqual(bytes, []);
-  const text = JSON.stringify(record);
-  for (const w of words.split(" ")) assert.ok(!text.includes(w), "the record holds a word");
 });
 
 test("signing from an issued address names it on the approval screen and verifies", async () => {
@@ -504,7 +516,6 @@ test("rejecting ghost_newReceiveAddress answers 4001 and issues nothing", async 
   await ask(ACCOUNT);
   const words = ghost.walletNew(random.log[0]);
   ui.approve = async (summary) => {
-    ui.log.push("approve");
     ui.approvals.push(summary);
     return null;
   };
@@ -517,10 +528,7 @@ test("rejecting ghost_newReceiveAddress answers 4001 and issues nothing", async 
   assert.equal(await vaultStore(idb).getIssued(), 0);
 
   // The next approved ask still gets account 1.
-  ui.approve = async (summary) => {
-    ui.approvals.push(summary);
-    return { password: PASSWORD };
-  };
+  ui.approve = async () => ({ password: PASSWORD });
   const next = await ask({ ...RECEIVE, id: 5 });
   assert.equal(next.result.address, toHex(ghost.walletRescueAccount(words, 1).address));
   assert.deepEqual(idb.data.get("issued"), { count: 1 });

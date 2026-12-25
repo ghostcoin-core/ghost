@@ -15,14 +15,9 @@ use ghost_proofs::*;
 
 const HEADER: &str = include_str!("../include/ghost_proofs.h");
 
-/// Example chain constants, not Ghost's.
-fn params() -> ChainParams {
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_1,
-        domain: [0x47; 32],
-    }
-}
+#[path = "support/example.rs"]
+mod example;
+use example::params;
 
 static PROVING: Mutex<()> = Mutex::new(());
 
@@ -37,29 +32,37 @@ struct Fixture {
     proof: Vec<u8>,
 }
 
+#[path = "support/coin_path.rs"]
+mod coin_path;
+
+fn coin_parts() -> (SaltedCoinOpening, SaltedCoinRemainder) {
+    let opening = SaltedCoinOpening {
+        s: [1; 32],
+        r: [2; 32],
+        b: [3; 32],
+        salt: [0x5c; SALT_BYTES],
+        v: amount_word(1_000_000),
+        position: 5,
+        path: coin_path::path(),
+    };
+    let remainder = SaltedCoinRemainder {
+        s: [1; 32],
+        r: [2; 32],
+        b: [4; 32],
+        salt: [0xc5; SALT_BYTES],
+        v: amount_word(1_000_000 - 600_000 - 21),
+    };
+    (opening, remainder)
+}
+
 /// One honest reveal of a salted (version 2) coin of 1,000,000 at position 5
 /// of a coin tree whose other leaves are empty but one, revealed for 600,000
 /// and a fee of 21.
 fn fixture() -> &'static Fixture {
     static FIXTURE: OnceLock<Fixture> = OnceLock::new();
     FIXTURE.get_or_init(|| {
-        let mut path = [[0u8; 32]; TREE_DEPTH];
-        let mut empty = empty_leaf();
-        for (level, sibling) in path.iter_mut().enumerate() {
-            *sibling = empty;
-            empty = tree_node(Tree::Coin, level as u8, &empty, &empty);
-        }
-        path[0] = [9; 32];
+        let (opening, remainder) = coin_parts();
         let _one = one_at_a_time();
-        let opening = SaltedCoinOpening {
-            s: [1; 32],
-            r: [2; 32],
-            b: [3; 32],
-            salt: [0x5c; SALT_BYTES],
-            v: amount_word(1_000_000),
-            position: 5,
-            path,
-        };
         let f = coin_fingerprint_v2(&opening.s, &opening.r, &opening.b, &opening.salt, &EMPTY_RULE);
         let leaf = coin_commitment_v2(&f, &opening.v);
         let request = RevealRequest {
@@ -69,13 +72,6 @@ fn fixture() -> &'static Fixture {
             fee: amount_word(21),
             rule: EMPTY_RULE,
             remainder_note: [0x33; NOTE_BYTES],
-        };
-        let remainder = SaltedCoinRemainder {
-            s: [1; 32],
-            r: [2; 32],
-            b: [4; 32],
-            salt: [0xc5; SALT_BYTES],
-            v: amount_word(1_000_000 - 600_000 - 21),
         };
         // Test-only zero-knowledge randomness.
         let (tx, proof) =
@@ -89,19 +85,18 @@ fn fixture() -> &'static Fixture {
     })
 }
 
-fn call(params: &[u8], statement: &[u8], proof: &[u8]) -> i32 {
+type VerifyFn = unsafe extern "C" fn(*const u8, usize, *const u8, usize, *const u8, usize) -> i32;
+
+fn call_verifier(verify: VerifyFn, params: &[u8], statement: &[u8], proof: &[u8]) -> i32 {
     let status = unsafe {
-        ghost_verify_coin_reveal(
-            params.as_ptr(),
-            params.len(),
-            statement.as_ptr(),
-            statement.len(),
-            proof.as_ptr(),
-            proof.len(),
-        )
+        verify(params.as_ptr(), params.len(), statement.as_ptr(), statement.len(), proof.as_ptr(), proof.len())
     };
     assert_ne!(status, GHOST_PROOFS_PANICKED, "the verifier panicked");
     status
+}
+
+fn call(params: &[u8], statement: &[u8], proof: &[u8]) -> i32 {
+    call_verifier(ghost_verify_coin_reveal, params, statement, proof)
 }
 
 fn rejects(status: i32) -> bool {
@@ -164,6 +159,16 @@ fn the_header_agrees_with_the_crate() {
     assert!(HEADER.contains("int32_t ghost_verify_coin_reveal_v2(const uint8_t *params, size_t params_len,"));
 }
 
+fn check_layout(bytes: &[u8], fields: &[(&str, usize, usize)], expected_len: usize) {
+    let mut end = 0;
+    for (k, &(name, offset, width)) in fields.iter().enumerate() {
+        assert_eq!(offset, end, "{name}");
+        assert!(bytes[offset..offset + width].iter().all(|&b| b == k as u8 + 1), "{name}");
+        end = offset + width;
+    }
+    assert_eq!(end, expected_len);
+}
+
 #[test]
 fn the_layout_is_the_documented_one() {
     let tx = CoinReveal {
@@ -177,13 +182,7 @@ fn the_layout_is_the_documented_one() {
         rule: [8; 32],
     };
     let bytes = coin_reveal_to_bytes(&tx);
-    let mut end = 0;
-    for (k, (name, offset, width)) in STATEMENT_FIELDS.into_iter().enumerate() {
-        assert_eq!(offset, end, "{name}");
-        assert!(bytes[offset..offset + width].iter().all(|&b| b == k as u8 + 1), "{name}");
-        end = offset + width;
-    }
-    assert_eq!(end, COIN_REVEAL_BYTES);
+    check_layout(&bytes, &STATEMENT_FIELDS, COIN_REVEAL_BYTES);
     assert_eq!(coin_reveal_from_bytes(&bytes), tx);
 
     let p = params();
@@ -395,13 +394,7 @@ const STATEMENT_V2_FIELDS: [(&str, usize, usize); 8] = [
 fn fixture_v2() -> &'static Fixture {
     static FIXTURE: OnceLock<Fixture> = OnceLock::new();
     FIXTURE.get_or_init(|| {
-        let mut path = [[0u8; 32]; TREE_DEPTH];
-        let mut empty = empty_leaf();
-        for (level, sibling) in path.iter_mut().enumerate() {
-            *sibling = empty;
-            empty = tree_node(Tree::Coin, level as u8, &empty, &empty);
-        }
-        path[0] = [9; 32];
+        let (opening, remainder) = coin_parts();
         let _one = one_at_a_time();
         let secret = [0x0e; 32];
         let policy = || PolicyRule {
@@ -413,15 +406,6 @@ fn fixture_v2() -> &'static Fixture {
             action_salt: [0; 32],
         };
         let rule = policy().rule();
-        let opening = SaltedCoinOpening {
-            s: [1; 32],
-            r: [2; 32],
-            b: [3; 32],
-            salt: [0x5c; SALT_BYTES],
-            v: amount_word(1_000_000),
-            position: 5,
-            path,
-        };
         let f = coin_fingerprint_v2(&opening.s, &opening.r, &opening.b, &opening.salt, &rule);
         let leaf = coin_commitment_v2(&f, &opening.v);
         let request = CoinRevealV2Request {
@@ -431,13 +415,6 @@ fn fixture_v2() -> &'static Fixture {
             fee: amount_word(21),
             remainder_note: [0x33; NOTE_V3_BYTES],
         remainder_tag: [0x5a; REMAINDER_TAG_BYTES],
-        };
-        let remainder = SaltedCoinRemainder {
-            s: [1; 32],
-            r: [2; 32],
-            b: [4; 32],
-            salt: [0xc5; SALT_BYTES],
-            v: amount_word(1_000_000 - 600_000 - 21),
         };
         let input = InputRule::with_override(policy(), secret);
         // Test-only zero-knowledge randomness.
@@ -453,18 +430,7 @@ fn fixture_v2() -> &'static Fixture {
 }
 
 fn call_v2(params: &[u8], statement: &[u8], proof: &[u8]) -> i32 {
-    let status = unsafe {
-        ghost_verify_coin_reveal_v2(
-            params.as_ptr(),
-            params.len(),
-            statement.as_ptr(),
-            statement.len(),
-            proof.as_ptr(),
-            proof.len(),
-        )
-    };
-    assert_ne!(status, GHOST_PROOFS_PANICKED, "the verifier panicked");
-    status
+    call_verifier(ghost_verify_coin_reveal_v2, params, statement, proof)
 }
 
 #[test]
@@ -480,13 +446,7 @@ fn the_v2_layout_is_the_documented_one() {
         remainder_tag: [8; REMAINDER_TAG_BYTES],
     };
     let bytes = coin_reveal_v2_to_bytes(&tx);
-    let mut end = 0;
-    for (k, (name, offset, width)) in STATEMENT_V2_FIELDS.into_iter().enumerate() {
-        assert_eq!(offset, end, "{name}");
-        assert!(bytes[offset..offset + width].iter().all(|&b| b == k as u8 + 1), "{name}");
-        end = offset + width;
-    }
-    assert_eq!(end, COIN_REVEAL_V2_BYTES);
+    check_layout(&bytes, &STATEMENT_V2_FIELDS, COIN_REVEAL_V2_BYTES);
     assert_eq!(coin_reveal_v2_from_bytes(&bytes), tx);
 }
 

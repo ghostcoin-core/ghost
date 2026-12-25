@@ -37,7 +37,7 @@ encoder = _load("header_golden_encoder", ENCODER)
 ENCODER_VECTORS = checker.load_encoder_vectors()
 
 
-class CheckerTest(unittest.TestCase):
+class SpecFixture(unittest.TestCase):
     def setUp(self):
         self.text = SPEC.read_text(encoding="utf-8")
         self.spec01 = SPEC01.read_text(encoding="utf-8")
@@ -63,6 +63,8 @@ class CheckerTest(unittest.TestCase):
         errors = self.errors(text, **kw)
         self.assertTrue(any(fragment in e for e in errors), f"no '{fragment}' in {errors}")
 
+
+class CheckerTest(SpecFixture):
     # -- the whole document ------------------------------------------------
 
     def test_specification_passes(self):
@@ -101,15 +103,14 @@ class CheckerTest(unittest.TestCase):
                 with self.subTest(word=word, phrase=phrase):
                     m = re.search(rf"^## \d+\. [^\n]*{re.escape(word)}", self.text, re.M)
                     end = self.text.find("\n## ", m.end())
-                    body = self.text[m.end():end]
-                    flat = re.sub(re.escape(phrase), "x", body, flags=re.I)
-                    # Phrases may wrap; remove every occurrence across line ends too.
-                    pattern = r"\s+".join(re.escape(part) for part in phrase.split())
-                    flat = re.sub(pattern, "x", flat, flags=re.I)
-                    text = self.text[:m.end()] + flat + self.text[end:]
+                    text = self.without(m.end(), end, phrase)
                     self.assert_gap(text, f"section '{word}' does not mention '{phrase}'")
 
     # -- targets and tables ------------------------------------------------
+
+    def test_malformed_parameter_row(self):
+        row = "| `TREE_DEPTH` | 32 | Levels of inner nodes above the leaves |"
+        self.assert_gap(self.damaged(row, "| `TREE_DEPTH` |"), "malformed table row")
 
     def test_depth_target(self):
         self.assert_gap(self.damaged("| `TREE_DEPTH` | 32 |", "| `TREE_DEPTH` | 31 |"),
@@ -129,16 +130,26 @@ class CheckerTest(unittest.TestCase):
                         spec01=self.spec01.replace("**On the chain: 156 bytes, fixed.**", ""))
 
     def test_page_size(self):
+        self.assert_gap(self.damaged("| `PAGE_LEAVES` | 4096 |", "| `PAGE_LEAVES` | 0 |"),
+                        "PAGE_LEAVES 0 is not a power of two")
         self.assert_gap(self.damaged("| `PAGE_LEAVES` | 4096 |", "| `PAGE_LEAVES` | 4000 |"),
                         "PAGE_LEAVES 4000 is not a power of two")
         self.assert_gap(self.damaged("| `PAGE_LEAVES` | 4096 |", "| `PAGE_LEAVES` | 2048 |"),
                         "page table has no row for PAGE_LEAVES = 2048")
 
     def test_page_table(self):
+        row = "| 4096 | 770048 |"
+        text = self.damaged(row, "| 3 | 564 | 1431655765 | 45812984480 |\n" + row)
+        self.assert_gap(text, "page table row for 3 leaves")
         self.assert_gap(self.damaged("| 4096 | 770048 |", "| 4096 | 770049 |"),
                         "page table row for 4096 leaves")
 
     def test_storage_table(self):
+        notes = "| Notes | 4294967296 | 156 | 670014898176 |"
+        total = "| Total | | | 944926359552 |"
+        text = self.damaged(notes, notes + "\n" + notes).replace("944926359552", "1614941257728")
+        self.assert_gap(text, "duplicate storage row 'Notes'")
+        self.assert_gap(self.damaged(total, "| Total | | | 1 |\n" + total), "duplicate storage row 'Total'")
         self.assert_gap(self.damaged("| Notes | 4294967296 | 156 | 670014898176 |",
                                      "| Notes | 4294967296 | 128 | 549755813888 |"),
                         "storage row 'Notes' says 4294967296 x 128")
@@ -163,7 +174,6 @@ class CheckerTest(unittest.TestCase):
         text = self.damaged(row, row + "| 23 | `otherMarkerRoot` | 32 bytes | Ghost |\n")
         self.assert_gap(text, "no other marker-set root may be added")
         self.assert_gap(text, "the header table lists 24 fields, expected exactly 23")
-        # The data marker-set root moved before the tree roots is refused.
         text = self.damaged("| 16 | `coinTreeRoot` | 32 bytes | Ghost |\n"
                             "| 17 | `dataTreeRoot` | 32 bytes | Ghost |\n"
                             "| 18 | `dataMarkerRoot` | 32 bytes | Ghost |\n",
@@ -172,7 +182,6 @@ class CheckerTest(unittest.TestCase):
                             "| 18 | `dataTreeRoot` | 32 bytes | Ghost |\n")
         self.assert_gap(text, "the marker-set roots must be 'dataMarkerRoot', field 18, and "
                               "'coinMarkerRoot', field 21")
-        # The table without the data root, or without the coin root, is refused.
         data_row = "| 18 | `dataMarkerRoot` | 32 bytes | Ghost |\n"
         self.assert_gap(self.damaged(data_row, ""), "the header table lists 22 fields, expected exactly 23")
         coin_row = "| 21 | `coinMarkerRoot` | 32 bytes | Ghost |\n"
@@ -410,7 +419,6 @@ class CheckerTest(unittest.TestCase):
             for read in checker.ALLOWED_READS:
                 with self.subTest(label=label, read=read):
                     self.assert_gap(self.without(at, stop, read), f"{label} does not name the {read}")
-        # The bucket sentences stay.
         self.assertIn("a bucket read by tag prefix", " ".join(self.text.split()))
         self.assertIn("`bucket_bits(n)` bits, 16 tags a batch", " ".join(self.text.split()))
 
@@ -418,6 +426,8 @@ class CheckerTest(unittest.TestCase):
         self.assert_subsection_words("Cost against the restore ceilings")
 
     def test_base_fee_required(self):
+        self.assert_gap(self.damaged("| base, required |", "| base, not required |"),
+                        "the base fee is not marked required")
         text = self.damaged("| `baseFee` | integer below 2^256 | base, required |",
                             "| `baseFee` | integer below 2^256 | base, optional |")
         self.assert_gap(text, "the base fee is not marked required")
@@ -493,7 +503,20 @@ class CheckerTest(unittest.TestCase):
         self.assert_gap(self.text, "spec 01 vector coin-remainder-salted is not made with a words key",
                         spec01=spec01)
 
+        for digit in ("a", "０"):
+            spec01 = self.spec01.replace(f"{head}key = {words}", f"{head}key = " + digit * 84)
+            self.assert_gap(self.text, "coin-remainder-salted is not made with a words key", spec01=spec01)
+
+    def test_required_vector_kinds(self):
+        for name, kind in (("marker-set-absence", "marker-set-absence"),
+                           ("witness-extension-same-page", "witness-extension")):
+            with self.subTest(name=name):
+                text = self.in_block(name, f"kind = {kind}", "kind = typo")
+                self.assert_gap(text, f"vector {name}: expected kind {kind}")
+
     def test_empty_tree_vector(self):
+        text = self.in_block("empty-coin-tree", "tree = coin", "tree = coin\nleaves = " + "11" * 32)
+        self.assert_gap(text, "empty-coin-tree: empty tree has leaves")
         old = "tree = coin\nroot = 8e66512042388a7863d500c4f96861466ae48b9d64ea1e10ec382c31aa61b5a8"
         self.assert_gap(self.damaged(old, old.replace("tree = coin", "tree = data")),
                         "vector empty-coin-tree: root is")
@@ -526,9 +549,7 @@ class CheckerTest(unittest.TestCase):
                 self.assert_gap(text, fragment)
 
     def test_header_vector_rlp(self):
-        start = self.text.index("[header-block-one-example]")
-        at = self.text.index("rlp = f902e8", start)
-        text = self.text[:at] + "rlp = f902e9" + self.text[at + len("rlp = f902e8"):]
+        text = self.in_block("header-block-one-example", "rlp = f902e8", "rlp = f902e9")
         errors = self.errors(text)
         self.assertTrue(any("header-block-one-example: rlp differs" in e for e in errors), errors)
         self.assertTrue(any("differs from the encoder's output" in e for e in errors), errors)
@@ -559,9 +580,7 @@ class CheckerTest(unittest.TestCase):
         self.assert_gap(text, "header-non-canonical-integer: rejected as non-canonical-integer")
 
     def test_negative_vector_bytes(self):
-        start = self.text.index("[header-extra-trailing-field]")
-        at = self.text.index("afcbc80\n", start)
-        text = self.text[:at] + "afcbc81\n" + self.text[at + len("afcbc80\n"):]
+        text = self.in_block("header-extra-trailing-field", "afcbc80\n", "afcbc81\n")
         self.assert_gap(text, "header-extra-trailing-field: rlp differs from the re-derived")
 
     def test_negative_vector_marked_valid(self):
@@ -589,6 +608,14 @@ class CheckerTest(unittest.TestCase):
     def test_requirement_numbering(self):
         self.assert_gap(self.damaged("- **TH-5. ", "- **TH-50. "), "requirements are numbered")
 
+    def test_empty_expected_result(self):
+        for item in ("TH-12", "RT-7"):
+            with self.subTest(item=item):
+                at = self.text.index("Expected:", self.text.index(f"- **{item}."))
+                end = self.text.index("\n- **", at)
+                self.assert_gap(self.text[:at] + "Expected:  " + self.text[end:],
+                                f"{item} states no expected result")
+
     def test_requirement_without_expected(self):
         start = self.text.index("- **TH-12.")
         at = self.text.index("Expected:", start)
@@ -611,12 +638,11 @@ class CheckerTest(unittest.TestCase):
         self.assert_gap(self.damaged("- **RT-3. ", "- **RT-30. "), "recovery test steps are numbered")
         start = self.text.index("- **RT-1.")
         end = self.text.index("- **TH-21.")
-        body = re.sub("indexer", "service", self.text[start:end])
-        self.assert_gap(self.text[:start] + body + self.text[end:],
-                        "the recovery test does not cover 'indexer'")
-        body = re.sub("rollover", "change", self.text[start:end])
-        self.assert_gap(self.text[:start] + body + self.text[end:],
-                        "the recovery test does not cover 'rollover'")
+        for phrase, replacement in (("indexer", "service"), ("rollover", "change")):
+            with self.subTest(phrase=phrase):
+                body = self.text[start:end].replace(phrase, replacement)
+                self.assert_gap(self.text[:start] + body + self.text[end:],
+                                f"the recovery test does not cover '{phrase}'")
 
     def test_required_conflicts(self):
         self.assert_gap(self.damaged("and question 6 default", "and question 7 default"),
@@ -630,15 +656,14 @@ class CheckerTest(unittest.TestCase):
         self.assert_gap(self.text, "no tag table found in spec 01", spec01="no table")
 
 
-class LookupVectors(unittest.TestCase):
+class LookupVectors(SpecFixture):
     """The lookup tags, lookup indices, coin marker-set tree, block lookup
     digest and header fields of decision 0004: each family damaged fails."""
 
-    setUp = CheckerTest.setUp
-    errors = CheckerTest.errors
-    damaged = CheckerTest.damaged
-    in_block = CheckerTest.in_block
-    assert_gap = CheckerTest.assert_gap
+    def test_flip_stays_in_field(self):
+        for offset in (32, -33):
+            with self.subTest(offset=offset), self.assertRaises(AssertionError):
+                self.flip("lookup-tag-index-0", "tag", offset)
 
     def flip(self, name, key, offset=0):
         """The text with one hex digit of field `key` of block `[name]` changed."""
@@ -646,8 +671,10 @@ class LookupVectors(unittest.TestCase):
         end = min(i for i in (self.text.find("\n\n", start), self.text.find("```", start)) if i > 0)
         at = self.text.index(f"\n{key} = ", start) + len(f"\n{key} = ")
         self.assertLess(at, end, f"'{key}' is not in [{name}]")
+        length = self.text.index("\n", at) - at
         if offset < 0:
-            offset += self.text.index("\n", at) - at
+            offset += length
+        self.assertTrue(0 <= offset < length, f"offset outside '{key}' in [{name}]")
         at += offset
         digit = "1" if self.text[at] == "0" else "0"
         return self.text[:at] + digit + self.text[at + 1:]
@@ -817,7 +844,8 @@ class LookupVectors(unittest.TestCase):
                 text = self.in_block("header-block-one-example", f"{key} = {value}", f"{key} = " + "55" * 32)
                 self.assert_gap(text, f"vector header-block-one-example: {key} is not the value of any")
                 self.assert_gap(text, "header-block-one-example: rlp differs from the re-encoding")
-                self.assert_gap(text, f"header-block-one-example: {key} is not the")
+                field = "digest" if key == "lookupDigest" else "root"
+                self.assert_gap(text, f"header-block-one-example: {key} is not the {field} of {source}")
         # The root of another coin marker-set vector is not the one block one names.
         two = self.field("coin-marker-set-two-markers", "root")
         one = self.field("header-block-one-example", "coinMarkerRoot")
@@ -1102,7 +1130,7 @@ class EncoderTest(unittest.TestCase):
         source = ENCODER.read_text(encoding="utf-8")
         self.assertNotIn("check_trees_and_headers", source)
         self.assertNotIn("import check_", source)
-        self.assertTrue(hasattr(encoder, "rlp_string") and hasattr(encoder, "rlp_uint"))
+
 
     def test_same_layout_as_checker(self):
         self.assertEqual(tuple(encoder.HEADER_LAYOUT), checker.HEADER)

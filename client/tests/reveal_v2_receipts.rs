@@ -9,11 +9,11 @@
 use ghost_client::hash::k;
 use ghost_client::receipts::{
     check_block_receipts, check_leaves, check_markers, receipts_root, CheckedBlock, CoinRecord, ReceiptError,
-    COIN_TREE_ACCOUNT, POLICY_REVEAL_LOG_BYTES, REVEAL_LOG_BYTES, REVEAL_V2_LOG_BYTES, TAG_POLICY_REVEAL_RECEIPT,
+    POLICY_REVEAL_LOG_BYTES, REVEAL_LOG_BYTES, REVEAL_V2_LOG_BYTES, TAG_POLICY_REVEAL_RECEIPT,
     TAG_REVEAL_RECEIPT,
 };
 use ghost_client::{
-    encrypt_note, restore_coins, Amount, Capsule, Commitment, Current, Marker, NoteContents, PhantomKey, Rule, Salt,
+    encrypt_note, restore_coins, Amount, Capsule, CoinCommit, Commitment, Current, Marker, NoteContents, PhantomKey, Rule, Salt,
     TreeLeaf, NOTE_BYTES, REVEAL_NOTE_BYTES, SALT_BYTES,
 };
 use rand::rngs::StdRng;
@@ -24,55 +24,15 @@ use rand::SeedableRng;
 const DIGITS: &str = "0000 0001 7807 3186 0627 7000 4496 0722 5683 7659 2200 7423 2963 7303 1997 5454 7598 3699 7944 0671 6812";
 const CHAIN_ID: u64 = 1234;
 
-fn rlp_length(out: &mut Vec<u8>, len: usize, short: u8) {
-    if len < 56 {
-        out.push(short + len as u8);
-    } else {
-        let be = len.to_be_bytes();
-        let skip = be.iter().take_while(|&&b| b == 0).count();
-        out.push(short + 55 + (be.len() - skip) as u8);
-        out.extend_from_slice(&be[skip..]);
-    }
-}
-
-fn rlp_bytes(b: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    if b.len() == 1 && b[0] < 0x80 {
-        out.push(b[0]);
-    } else {
-        rlp_length(&mut out, b.len(), 0x80);
-        out.extend_from_slice(b);
-    }
-    out
-}
-
-fn rlp_uint(v: u64) -> Vec<u8> {
-    let be = v.to_be_bytes();
-    let skip = be.iter().take_while(|&&b| b == 0).count();
-    rlp_bytes(&be[skip..])
-}
-
-fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
-    let payload: Vec<u8> = items.concat();
-    let mut out = Vec::new();
-    rlp_length(&mut out, payload.len(), 0xc0);
-    out.extend_from_slice(&payload);
-    out
-}
-
-fn log(topics: &[[u8; 32]], data: &[u8]) -> Vec<u8> {
-    let topics: Vec<Vec<u8>> = topics.iter().map(|t| rlp_bytes(t)).collect();
-    rlp_list(&[rlp_bytes(&COIN_TREE_ACCOUNT), rlp_list(&topics), rlp_bytes(data)])
-}
-
-fn receipt(logs: &[Vec<u8>]) -> Vec<u8> {
-    let body = rlp_list(&[rlp_uint(1), rlp_uint(21_000), rlp_bytes(&[0u8; 256]), rlp_list(logs)]);
-    [vec![0x50], body].concat()
-}
-
-fn commit_data(position: u32, leaf: &Commitment, note: &[u8], salt: &Salt) -> Vec<u8> {
-    [&0u32.to_be_bytes()[..], &position.to_be_bytes(), leaf.as_bytes(), &[0x05; 32], note, salt.as_bytes()].concat()
-}
+#[path = "support/receipt_rlp.rs"]
+mod receipt_rlp;
+#[path = "support/coin_logs.rs"]
+mod coin_logs;
+use coin_logs::{log, receipt};
+#[path = "support/commit_log.rs"]
+mod commit_log;
+use commit_log::commit_data;
+use receipt_rlp::{rlp_bytes, rlp_list, rlp_uint};
 
 fn reveal_data(position: u32, leaf: &Commitment, note: &[u8]) -> Vec<u8> {
     [&0u32.to_be_bytes()[..], &position.to_be_bytes(), leaf.as_bytes(), note, &[0x22; 20], &[0x01; 32]].concat()
@@ -87,11 +47,38 @@ fn reveal_topic() -> [u8; 32] {
     k(TAG_REVEAL_RECEIPT, &[])
 }
 
+fn commit_and_remainder(
+    key: &PhantomKey,
+    value: Amount,
+    left: Amount,
+    remainder_salt: Salt,
+    rng: &mut StdRng,
+) -> (CoinCommit, [u8; NOTE_BYTES], CoinCommit, [u8; NOTE_BYTES]) {
+    let commit = key.salted_coin_commit(0, value, Rule::EMPTY, rng).unwrap();
+    let note = encrypt_note(
+        &key.note_key(),
+        CHAIN_ID,
+        &commit.commitment,
+        &NoteContents::salted_coin(0, value, Rule::EMPTY, commit.salt),
+        &Capsule::empty(),
+        rng,
+    );
+    let remainder = key.coin_commit_with_salt(1, left, Rule::EMPTY, remainder_salt).unwrap();
+    let remainder_note = encrypt_note(
+        &key.note_key(),
+        CHAIN_ID,
+        &remainder.commitment,
+        &NoteContents::salted_coin(1, left, Rule::EMPTY, remainder_salt),
+        &Capsule::empty(),
+        rng,
+    );
+    (commit, note, remainder, remainder_note)
+}
+
 #[test]
 fn a_version_2_reveal_log_carries_the_whole_note() {
     assert_eq!(TAG_REVEAL_RECEIPT, "ghost/reveal-receipt/v1");
     assert_eq!(REVEAL_V2_LOG_BYTES, 4 + 4 + 32 + 380 + 20 + 32);
-    assert_eq!(REVEAL_V2_LOG_BYTES, 472);
     assert_eq!(REVEAL_LOG_BYTES, 248, "the version 1 log keeps its length");
 
     let key = PhantomKey::parse(DIGITS).unwrap_or_else(|_| panic!("the example key parses"));
@@ -101,33 +88,19 @@ fn a_version_2_reveal_log_carries_the_whole_note() {
     // Position 0: the key's salted commit. Position 1: the remainder a
     // version 2 reveal of it made, its note a note version 3 with the empty
     // rule's capsule, 380 bytes, and no salt beside the leaf.
-    let commit = key.salted_coin_commit(0, value, Rule::EMPTY, &mut rng).unwrap();
-    let note = encrypt_note(
-        &key.note_key(),
-        CHAIN_ID,
-        &commit.commitment,
-        &NoteContents::salted_coin(0, value, Rule::EMPTY, commit.salt),
-        &Capsule::empty(),
-        &mut rng,
-    );
     let left = Amount::new(400_000_000).unwrap();
     let remainder_salt = Salt::from_bytes([0x31; SALT_BYTES]);
-    let remainder = key.coin_commit_with_salt(1, left, Rule::EMPTY, remainder_salt).unwrap();
-    let remainder_note = encrypt_note(
-        &key.note_key(),
-        CHAIN_ID,
-        &remainder.commitment,
-        &NoteContents::salted_coin(1, left, Rule::EMPTY, remainder_salt),
-        &Capsule::empty(),
-        &mut rng,
-    );
+    let (commit, note, remainder, remainder_note) = commit_and_remainder(&key, value, left, remainder_salt, &mut rng);
     assert!(remainder_note[REVEAL_NOTE_BYTES..].iter().any(|&b| b != 0), "a whole note, not a padded one");
     let marker = *commit.marker.as_bytes();
 
     let reveal_log = reveal_data(1, &remainder.commitment, &remainder_note);
     assert_eq!(reveal_log.len(), REVEAL_V2_LOG_BYTES);
     let receipts = vec![
-        receipt(&[log(&[k("ghost/commit-receipt/v1", &[])], &commit_data(0, &commit.commitment, &note, &commit.salt))]),
+        receipt(&[log(
+            &[k("ghost/commit-receipt/v1", &[])],
+            &commit_data(0, &commit.commitment, &note, Some(&commit.salt)),
+        )]),
         receipt(&[log(&[reveal_topic(), marker], &reveal_log)]),
     ];
     let block = check(&receipts).expect("an honest block checks");
@@ -206,26 +179,9 @@ fn a_policy_reveal_log_is_verified_and_feeds_leaves_and_markers() {
     let key = PhantomKey::parse(DIGITS).unwrap();
     let mut rng = StdRng::seed_from_u64(504);
     let value = Amount::new(2_000_000_000).unwrap();
-    let commit = key.salted_coin_commit(0, value, Rule::EMPTY, &mut rng).unwrap();
-    let note = encrypt_note(
-        &key.note_key(),
-        CHAIN_ID,
-        &commit.commitment,
-        &NoteContents::salted_coin(0, value, Rule::EMPTY, commit.salt),
-        &Capsule::empty(),
-        &mut rng,
-    );
     let left = Amount::new(500_000_000).unwrap();
     let rem_salt = Salt::from_bytes([0x61; SALT_BYTES]);
-    let remainder = key.coin_commit_with_salt(1, left, Rule::EMPTY, rem_salt).unwrap();
-    let rem_note = encrypt_note(
-        &key.note_key(),
-        CHAIN_ID,
-        &remainder.commitment,
-        &NoteContents::salted_coin(1, left, Rule::EMPTY, rem_salt),
-        &Capsule::empty(),
-        &mut rng,
-    );
+    let (commit, note, remainder, rem_note) = commit_and_remainder(&key, value, left, rem_salt, &mut rng);
     let policy_addr = [0x47; 20];
     let out_word = [0x02; 32];
     let instr_word = [0x99; 32];
@@ -244,7 +200,10 @@ fn a_policy_reveal_log_is_verified_and_feeds_leaves_and_markers() {
     let policy_topic = k(TAG_POLICY_REVEAL_RECEIPT, &[]);
     let marker = *commit.marker.as_bytes();
     let receipts = vec![
-        receipt(&[log(&[k("ghost/commit-receipt/v1", &[])], &commit_data(0, &commit.commitment, &note, &commit.salt))]),
+        receipt(&[log(
+            &[k("ghost/commit-receipt/v1", &[])],
+            &commit_data(0, &commit.commitment, &note, Some(&commit.salt)),
+        )]),
         {
             let body = rlp_list(&[
                 rlp_uint(1),

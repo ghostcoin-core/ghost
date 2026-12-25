@@ -107,9 +107,7 @@ test("make-pin refuses a header that does not hash, another genesis, and a node 
 
     node.dishonest.header = (json) => (json.number === "0x7" ? { ...json, gasUsed: "0x1" } : json);
     await assert.rejects(makePin({ endpoints: [node.url], networks, depth: 5 }), /block 7 does not hash to the hash the node returned/);
-    node.dishonest.header = null;
 
-    // The other node's chain is not this build's genesis.
     await assert.rejects(makePin({ endpoints: [other.url], networks, depth: 5 }), /block 0 is not this build's genesis/);
   } finally {
     await node.close();
@@ -478,7 +476,6 @@ test("make-pin enforces ASERT difficulty, prior-pin continuity, and multi-endpoi
       return forged;
     };
     await assert.rejects(makePin({ endpoints: [node.url], networks, depth: 5 }), /does not match ASERT required difficulty/);
-    node.dishonest.header = null;
 
     // Non-monotonic timestamp with a valid self-consistent header hash must be
     // rejected.
@@ -491,7 +488,6 @@ test("make-pin enforces ASERT difficulty, prior-pin continuity, and multi-endpoi
       return forged;
     };
     await assert.rejects(makePin({ endpoints: [node.url], networks, depth: 5 }), /is not after parent timestamp/);
-    node.dishonest.header = null;
   } finally {
     await node.close();
   }

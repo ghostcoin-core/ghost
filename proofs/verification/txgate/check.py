@@ -57,46 +57,26 @@ def main(work):
     bad.mkdir(exist_ok=True)
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "LegacyType.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : admittedTxType 0x02 = true := by decide\n")
-    bridge["must_reject"](bad, "LegacyType.lean", "admitting legacy EIP-1559 type 0x02")
-    (bad / "DirectReveal.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : admittedTxType 0x58 = true := by decide\n")
-    bridge["must_reject"](bad, "DirectReveal.lean", "admitting direct reveal type 0x58")
-    (bad / "RescueSunset.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : schemeAdmittedAt (some 100) 100 nodeGhostSchemeMLDSA44Rescue = true := by decide\n")
-    bridge["must_reject"](bad, "RescueSunset.lean", "admitting scheme 0x0003 at rescue sunset height")
-    (bad / "SigVerifyTxCtx.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : sigVerifyContextAllowed nodeGhostAccountTxContext = true := by decide\n")
-    bridge["must_reject"](bad, "SigVerifyTxCtx.lean", "precompile 0x51 accepting ghost/tx/v1 context")
-    (bad / "SigVerifySLH.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : (sigVerifySizes nodeGhostSchemeSLHDSA).isSome = true := by decide\n")
-    bridge["must_reject"](bad, "SigVerifySLH.lean", "precompile 0x51 accepting scheme 0x0002")
-    (bad / "CheckerPanicZero.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : (evalStatementChecker samplePanicCheckerReq initialCheckerState).ret = some 0 := by decide\n")
-    bridge["must_reject"](bad, "CheckerPanicZero.lean", "precompile 0x61 returning 0 on verifier panic")
-    (bad / "CheckerBadCode.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : (evalStatementChecker { sampleValidCheckerReq with stmtCode := 0x05 } initialCheckerState).outcome = .ok := by decide\n")
-    bridge["must_reject"](bad, "CheckerBadCode.lean", "precompile 0x61 admitting unknown statement code 0x05")
-    (bad / "FactoryCtorCall.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : (evalPolicyFactory { sampleValidFactoryReq with ctorOps := [codeCALL] } initialFactoryState).registered = true := by decide\n")
-    bridge["must_reject"](bad, "FactoryCtorCall.lean", "policy factory 0x62 allowing CALL in constructor")
-    (bad / "FactoryReserved.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : (evalPolicyFactory { sampleValidFactoryReq with derivedAddr := nodePolicyFactoryAddress } initialFactoryState).registered = true := by decide\n")
-    bridge["must_reject"](bad, "FactoryReserved.lean", "policy factory 0x62 registering a reserved address")
-    (bad / "RevealWrongSize.lean").write_text(
-        "import TxGateCases\nopen Ghost.TxGate\n"
-        "example : decodeReveal nodeGhostRevealV1EnvelopeSize nodeRevealVersion false = some .v2 := by decide\n")
-    bridge["must_reject"](bad, "RevealWrongSize.lean", "decoding a v1 reveal envelope as v2")
+    bridge["reject_examples"](bad, "import TxGateCases\nopen Ghost.TxGate\n", (
+        ("LegacyType", "admittedTxType 0x02 = true", "admitting legacy EIP-1559 type 0x02"),
+        ("DirectReveal", "admittedTxType 0x58 = true", "admitting direct reveal type 0x58"),
+        ("RescueSunset", "schemeAdmittedAt (some 100) 100 nodeGhostSchemeMLDSA44Rescue = true",
+         "admitting scheme 0x0003 at rescue sunset height"),
+        ("SigVerifyTxCtx", "sigVerifyContextAllowed nodeGhostAccountTxContext = true",
+         "precompile 0x51 accepting ghost/tx/v1 context"),
+        ("SigVerifySLH", "(sigVerifySizes nodeGhostSchemeSLHDSA).isSome = true",
+         "precompile 0x51 accepting scheme 0x0002"),
+        ("CheckerPanicZero", "(evalStatementChecker samplePanicCheckerReq initialCheckerState).ret = some 0",
+         "precompile 0x61 returning 0 on verifier panic"),
+        ("CheckerBadCode", "(evalStatementChecker { sampleValidCheckerReq with stmtCode := 0x05 } initialCheckerState).outcome = .ok",
+         "precompile 0x61 admitting unknown statement code 0x05"),
+        ("FactoryCtorCall", "(evalPolicyFactory { sampleValidFactoryReq with ctorOps := [codeCALL] } initialFactoryState).registered = true",
+         "policy factory 0x62 allowing CALL in constructor"),
+        ("FactoryReserved", "(evalPolicyFactory { sampleValidFactoryReq with derivedAddr := nodePolicyFactoryAddress } initialFactoryState).registered = true",
+         "policy factory 0x62 registering a reserved address"),
+        ("RevealWrongSize", "decodeReveal nodeGhostRevealV1EnvelopeSize nodeRevealVersion false = some .v2",
+         "decoding a v1 reveal envelope as v2"),
+    ))
     print(f"Checked {len(seen)} transaction gate, scheme and precompile results.")
 
 

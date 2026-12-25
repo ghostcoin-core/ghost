@@ -2,15 +2,14 @@
 """Verify the Lean proof coverage matrix against the codebase and threat model."""
 
 import argparse
-import glob
 import json
-import os
 from pathlib import Path
 import re
-import sys
+import runpy
 
 ROOT = Path(__file__).resolve().parents[2]
 VERIF = ROOT / "proofs" / "verification"
+strip_lean_comments = runpy.run_path(str(VERIF / "lean_source.py"))["strip_lean_comments"]
 COVERAGE_PATH = VERIF / "coverage.json"
 DOC_PATH = ROOT / "docs" / "verification-coverage.md"
 THREAT_MODEL = ROOT / "docs" / "threat-model.md"
@@ -41,60 +40,15 @@ def fail(msg: str) -> None:
     raise SystemExit(f"coverage check failed: {msg}")
 
 
-def strip_lean_comments(text: str) -> list[tuple[int, str]]:
-    """Return (line_no, code_without_comments) lines for Lean 4 files."""
-    out = []
-    block_depth = 0
-    for lineno, raw in enumerate(text.splitlines(), 1):
-        if not block_depth and '"' not in raw and "--" not in raw and "/-" not in raw:
-            out.append((lineno, raw))
-            continue
-        i = 0
-        n = len(raw)
-        buf = []
-        in_str = False
-        while i < n:
-            if block_depth > 0:
-                if i + 1 < n and raw[i : i + 2] == "/-":
-                    block_depth += 1
-                    i += 2
-                elif i + 1 < n and raw[i : i + 2] == "-/":
-                    block_depth -= 1
-                    i += 2
-                else:
-                    i += 1
-                continue
-            if in_str:
-                if raw[i] == "\\" and i + 1 < n:
-                    i += 2
-                elif raw[i] == '"':
-                    in_str = False
-                    i += 1
-                else:
-                    i += 1
-                continue
-            if raw[i] == '"':
-                in_str = True
-                buf.append('""')
-                i += 1
-            elif i + 1 < n and raw[i : i + 2] == "--":
-                break
-            elif i + 1 < n and raw[i : i + 2] == "/-":
-                block_depth += 1
-                i += 2
-            else:
-                buf.append(raw[i])
-                i += 1
-        out.append((lineno, "".join(buf)))
-    return out
-
-
 def parse_ci_jobs() -> set[str]:
     """Return all top-level job IDs defined in .github/workflows/ci.yml."""
     text = CI_WORKFLOW.read_text(encoding="utf-8")
     jobs = set()
     in_jobs = False
     for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        line = re.sub(r"\s+#.*$", "", line)
         if re.match(r"^jobs:\s*$", line):
             in_jobs = True
             continue
@@ -127,7 +81,7 @@ def scan_lean_packages():
             raw = f.read_text(encoding="utf-8")
             lines = strip_lean_comments(raw)
             total_lines += len(lines)
-            ns_stack: list[str] = []
+            scopes = []
             for lineno, code in lines:
                 s = code.strip()
                 if not s:
@@ -148,18 +102,22 @@ def scan_lean_packages():
                     or re.search(r";\s*admit(?:\s*[;)\]}]|$)", s)
                 ):
                     fail(f"forbidden 'admit' tactic in {f.relative_to(ROOT)}:{lineno}")
-                if not s.startswith(("theorem", "lemma", "private", "protected", "namespace", "end", "#print")):
+                if s.startswith("@["):
+                    s = re.sub(r"^(?:@\[[^]]*\]\s*)+", "", s)
+                if not s.startswith(("section", "noncomputable section", "theorem", "lemma", "private",
+                                     "protected", "namespace", "end", "#print")):
                     continue
                 if re.match(r"^(?:private\s+|protected\s+)?(?:theorem|lemma)\s+", s):
                     theorems += 1
-                m_ns = re.match(r"^namespace\s+([\w.]+)", s)
-                if m_ns:
-                    ns_stack.append(m_ns.group(1))
-                m_end = re.match(r"^end\s+([\w.]+)", s)
-                if m_end and ns_stack and ns_stack[-1] == m_end.group(1):
-                    ns_stack.pop()
-                m_ax = re.match(r"^#print\s+axioms\s+([\w.]+)", s)
+                scope = re.fullmatch(r"(namespace|(?:noncomputable\s+)?section)(?:\s+([\w.']+))?", s)
+                if scope:
+                    scopes.append((scope[1], scope[2]))
+                end = re.fullmatch(r"end(?:\s+([\w.']+))?", s)
+                if end and scopes and (not end[1] or scopes[-1][1] == end[1]):
+                    scopes.pop()
+                m_ax = re.match(r"^#print\s+axioms\s+([\w.']+)", s)
                 if m_ax:
+                    ns_stack = [name for kind, name in scopes if kind == "namespace" and name]
                     name = m_ax.group(1)
                     if ns_stack and not name.startswith(ns_stack[0] + ".") and name != ns_stack[0]:
                         full = ".".join(ns_stack) + "." + name
@@ -179,11 +137,7 @@ def scan_lean_packages():
 def parse_threat_model_claims():
     text = THREAT_MODEL.read_text(encoding="utf-8")
     found = re.findall(r"^\|\s*(C\d+)\s*\|", text, re.M)
-    seen = []
-    for c in found:
-        if c not in seen:
-            seen.append(c)
-    return seen
+    return list(dict.fromkeys(found))
 
 
 def render_markdown(data, stats) -> str:
@@ -304,7 +258,12 @@ def main() -> None:
     if data.get("node_commit") != expected_commit:
         fail(f"node_commit {data.get('node_commit')!r} != NODE_COMMIT {expected_commit!r}")
 
-    registered_pkgs = {p["name"]: p for p in data.get("packages", [])}
+    registered_pkgs = {}
+    for package in data.get("packages", []):
+        name = package["name"]
+        if name in registered_pkgs:
+            fail(f"duplicate package: {name}")
+        registered_pkgs[name] = package
     actual_pkgs = set(stats.keys())
     if set(registered_pkgs.keys()) != actual_pkgs:
         missing = sorted(actual_pkgs - set(registered_pkgs.keys()))

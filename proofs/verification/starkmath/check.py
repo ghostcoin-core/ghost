@@ -76,10 +76,7 @@ FORBIDDEN_PATTERNS = [
 ]
 
 
-def strip_lean_comments(text):
-    text = re.sub(r"/-.*?-/", "", text, flags=re.S)
-    text = re.sub(r"--[^\n]*", "", text)
-    return text
+strip_lean_comments = runpy.run_path(str(HERE.parent / "lean_source.py"))["lean_code"]
 
 
 def check_source_hygiene(name, text):

@@ -145,35 +145,16 @@ REQUIRED = {
 FORBIDDEN_TOKEN_RE = re.compile(r"\b(sorry|admit|axiom|native_decide)\b")
 
 
-def strip_lean_comments(text):
-    out = []
-    i = 0
-    n = len(text)
-    depth = 0
-    while i < n:
-        if depth == 0 and text[i : i + 2] == "--":
-            j = text.find("\n", i)
-            if j == -1:
-                break
-            out.append("\n")
-            i = j + 1
-        elif text[i : i + 2] == "/-":
-            depth += 1
-            i += 2
-        elif depth > 0 and text[i : i + 2] == "-/":
-            depth -= 1
-            i += 2
-        elif depth == 0:
-            out.append(text[i])
-            i += 1
-        else:
-            i += 1
-    return "".join(out)
+scan_lean = runpy.run_path(str(HERE.parent / "lean_source.py"))["strip_lean_comments"]
+
+
+def strip_lean_comments(text, *, mask_strings=False):
+    lines = scan_lean(text, mask_strings=mask_strings)
+    return "\n".join(line for _, line in lines) + ("\n" if text.endswith("\n") else "")
 
 
 def check_no_forbidden_tokens(path):
-    stripped = strip_lean_comments(path.read_text(encoding="utf-8"))
-    for line_no, line in enumerate(stripped.splitlines(), 1):
+    for line_no, line in scan_lean(path.read_text(encoding="utf-8")):
         # Allow Lean's `#print axioms ...` diagnostic commands only.
         if line.lstrip().startswith("#print axioms "):
             continue
@@ -198,7 +179,6 @@ def run_mutated_module(work, subdir, mod_name, target, replacement, check_name, 
 def run_negative_controls(work):
     # --- Part A: Source mutations of AST-extracted Rust & Go modules ---
 
-    # 1. Mutate Rust byte offset in COIN_REVEAL_V2_LAYOUT (`out`: 163 -> 164).
     run_mutated_module(
         work,
         "mut-rust-offset",
@@ -211,7 +191,6 @@ def run_negative_controls(work):
         "a mutated Rust byte offset in COIN_REVEAL_V2_LAYOUT",
     )
 
-    # 2. Drop high-byte coverage in ExtractedRust (`AMOUNT_HIGH_BYTES`: 20 -> 19).
     run_mutated_module(
         work,
         "mut-rust-amount",
@@ -224,7 +203,6 @@ def run_negative_controls(work):
         "dropping high-byte byte 19 from ExtractedRust.amount_is_valid",
     )
 
-    # 3. Corrupt BabyBear Montgomery shift in ExtractedRust.
     run_mutated_module(
         work,
         "mut-rust-monty",
@@ -237,7 +215,6 @@ def run_negative_controls(work):
         "corrupting BabyBear Montgomery conversion in ExtractedRust",
     )
 
-    # 4. Mutate Go fee burn guard (`burn > f.total` -> `burn > f.total + 100`).
     run_mutated_module(
         work,
         "mut-go-fee",
@@ -250,7 +227,6 @@ def run_negative_controls(work):
         "relaxing the Go fee-cover burn ceiling in ExtractedGo",
     )
 
-    # 5. Mutate Go tail reward floor (`else p.tailReward` -> `else 0`).
     run_mutated_module(
         work,
         "mut-go-tail",
@@ -263,7 +239,6 @@ def run_negative_controls(work):
         "dropping the Go tail reward floor in ExtractedGo",
     )
 
-    # 6. Mutate Go escrow non-underflow check (`amount > s.remaining` -> `amount > s.remaining + 1`).
     run_mutated_module(
         work,
         "mut-go-escrow",

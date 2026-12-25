@@ -37,42 +37,23 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Empty.lean").write_text(
-        "import ClaimExamples\nopen Ghost.Claim\n"
-        "example : plan first quote (.claim 2 none) = some ⟨0,0,⟨2,0,96⟩⟩ := by decide\n")
-    bridge["must_reject"](bad, "Empty.lean", "a native claim without a backup")
-    (bad / "Same.lean").write_text(
-        "import ClaimExamples\nopen Ghost.Claim\n"
-        "example : plan first quote (.claim 1 (some 1)) = some ⟨0,0,⟨1,0,96⟩⟩ := by decide\n")
-    bridge["must_reject"](bad, "Same.lean", "a claim to the old key")
-    (bad / "Different.lean").write_text(
-        "import ClaimExamples\nopen Ghost.Claim\n"
-        "example : plan first quote (.claim 2 (some 3)) = some ⟨0,0,⟨2,0,96⟩⟩ := by decide\n")
-    bridge["must_reject"](bad, "Different.lean", "a backup of another key")
-    (bad / "Wrapped.lean").write_text(
-        "import ClaimExamples\nopen Ghost.Claim\n"
-        "example : plan last quote (.full 7) = some ⟨7,96,⟨1,0,0⟩⟩ := by decide\n")
-    bridge["must_reject"](bad, "Wrapped.lean", "a wrapped payment number")
-    (bad / "Fee.lean").write_text(
-        "import ClaimExamples\nopen Ghost.Claim\n"
-        "example : plan first ⟨4,3⟩ (.full 7) = some ⟨7,96,⟨1,1,0⟩⟩ := by decide\n")
-    bridge["must_reject"](bad, "Fee.lean", "exceeding the approved fee")
-    (bad / "Lost.lean").write_text(
-        "import ClaimExamples\nopen Ghost.Claim\n"
-        "example : plan first quote (.claim 2 (some 2)) = some ⟨0,0,⟨2,0,95⟩⟩ := by decide\n")
-    bridge["must_reject"](bad, "Lost.lean", "losing one unit on a claim")
-    (bad / "Out.lean").write_text(
-        "import ClaimExamples\nopen Ghost.Claim\n"
-        "example : plan first quote (.claim 2 (some 2)) = some ⟨1,1,⟨2,0,95⟩⟩ := by decide\n")
-    bridge["must_reject"](bad, "Out.lean", "paying out on a high-level claim")
-    (bad / "Prompt.lean").write_text(
-        "import ClaimExamples\nopen Ghost.Claim\n"
-        "example : wrong ⟨1,17,24⟩ id (fun i => if i = 17 then 0 else i) = [] := by decide\n")
-    bridge["must_reject"](bad, "Prompt.lean", "accepting a wrong prompted word")
-    (bad / "All.lean").write_text(
-        "import ClaimExamples\nopen Ghost.Claim\n"
-        "example : wrong ⟨1,17,24⟩ id (fun i => if i = 12 then 0 else i) = [12] := by decide\n")
-    bridge["must_reject"](bad, "All.lean", "assuming all words were checked")
+    bridge["reject_examples"](bad, "import ClaimExamples\nopen Ghost.Claim\n", (
+        ("Empty", "plan first quote (.claim 2 none) = some ⟨0,0,⟨2,0,96⟩⟩",
+         "a native claim without a backup"),
+        ("Same", "plan first quote (.claim 1 (some 1)) = some ⟨0,0,⟨1,0,96⟩⟩", "a claim to the old key"),
+        ("Different", "plan first quote (.claim 2 (some 3)) = some ⟨0,0,⟨2,0,96⟩⟩",
+         "a backup of another key"),
+        ("Wrapped", "plan last quote (.full 7) = some ⟨7,96,⟨1,0,0⟩⟩", "a wrapped payment number"),
+        ("Fee", "plan first ⟨4,3⟩ (.full 7) = some ⟨7,96,⟨1,1,0⟩⟩", "exceeding the approved fee"),
+        ("Lost", "plan first quote (.claim 2 (some 2)) = some ⟨0,0,⟨2,0,95⟩⟩",
+         "losing one unit on a claim"),
+        ("Out", "plan first quote (.claim 2 (some 2)) = some ⟨1,1,⟨2,0,95⟩⟩",
+         "paying out on a high-level claim"),
+        ("Prompt", "wrong ⟨1,17,24⟩ id (fun i => if i = 17 then 0 else i) = []",
+         "accepting a wrong prompted word"),
+        ("All", "wrong ⟨1,17,24⟩ id (fun i => if i = 12 then 0 else i) = [12]",
+         "assuming all words were checked"),
+    ))
     print(f"Checked {len(seen)} claim and payout results.")
 
 

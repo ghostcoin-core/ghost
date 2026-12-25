@@ -10,8 +10,10 @@ fn main() {
         .arg("--version")
         .output()
         .ok()
+        .filter(|out| out.status.success())
         .and_then(|out| String::from_utf8(out.stdout).ok())
         .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=GHOST_REVEAL_RUSTC_VERSION={version}");
 

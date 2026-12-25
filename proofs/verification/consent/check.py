@@ -34,33 +34,20 @@ def main(work):
         seen.update(bridge["check_axioms"](output, name))
     require(REQUIRED == seen, f"Changed kernel results {sorted(REQUIRED ^ seen)}")
     bad = work / "negative"
-    bad.mkdir()
+    bad.mkdir(exist_ok=True)
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "UnboundedTip.lean").write_text(
-        "import ApprovalExamples\nopen Ghost.Approval\n"
-        "example : tip boundary = 2000000001 := by decide\n")
-    bridge["must_reject"](bad, "UnboundedTip.lean", "a higher tip")
-    (bad / "OneGas.lean").write_text(
-        "import ApprovalExamples\nopen Ghost.Approval\n"
-        "example : Allowed {boundary with estimate := 436745} := by decide\n")
-    bridge["must_reject"](bad, "OneGas.lean", "one gas above the estimate limit")
-    (bad / "ShortBalance.lean").write_text(
-        "import ApprovalExamples\nopen Ghost.Approval\n"
-        "example : Allowed {boundary with balance := boundary.balance-1} := by decide\n")
-    bridge["must_reject"](bad, "ShortBalance.lean", "one unit too little")
-    (bad / "Cancelled.lean").write_text(
-        "import ApprovalExamples\nopen Ghost.Approval\n"
-        "example : (replay .cancelSend boundary).submissions.length = 1 := by decide\n")
-    bridge["must_reject"](bad, "Cancelled.lean", "submission after cancellation")
-    (bad / "Changed.lean").write_text(
-        "import ApprovalExamples\nopen Ghost.Approval\n"
-        "example : (replay .wrongCheck boundary).waitForReceipt = true := by decide\n")
-    bridge["must_reject"](bad, "Changed.lean", "trusting a different transaction hash")
-    (bad / "Duplicate.lean").write_text(
-        "import ApprovalExamples\nopen Ghost.Approval\n"
-        "example : (replay .lookupFail boundary).submissions.length = 2 := by decide\n")
-    bridge["must_reject"](bad, "Duplicate.lean", "a second send after a lost reply")
+    bridge["reject_examples"](bad, "import ApprovalExamples\nopen Ghost.Approval\n", (
+        ("UnboundedTip", "tip boundary = 2000000001", "a higher tip"),
+        ("OneGas", "Allowed {boundary with estimate := 436745}", "one gas above the estimate limit"),
+        ("ShortBalance", "Allowed {boundary with balance := boundary.balance-1}", "one unit too little"),
+        ("Cancelled", "(replay .cancelSend boundary).submissions.length = 1",
+         "submission after cancellation"),
+        ("Changed", "(replay .wrongCheck boundary).waitForReceipt = true",
+         "trusting a different transaction hash"),
+        ("Duplicate", "(replay .lookupFail boundary).submissions.length = 2",
+         "a second send after a lost reply"),
+    ))
     print(f"Checked {len(seen)} commit approval results.")
 
 

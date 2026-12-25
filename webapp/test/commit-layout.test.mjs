@@ -41,7 +41,6 @@ test("the module's commit payload is version 3: version, F, salt, a 380-byte not
   const fingerprint = commit.payload.slice(2, 34);
   const salt = commit.payload.slice(34, 50);
   const note = commit.payload.slice(50, 430);
-  assert.equal(note.length, 380);
   assert.equal(NOTE_BYTES, 380);
   assert.equal(LEAF_RECORD_BYTES, 32 + 380);
   // After the note, the key's lookup tag of number 0: decision 0004's vector.
@@ -54,16 +53,11 @@ test("the module's commit payload is version 3: version, F, salt, a 380-byte not
   assert.equal(toHex(ghost.coinCommitment(fingerprint, AMOUNT, 2)), toHex(commit.commitment));
   // The same seed gives the same commit: the salt comes from it alone.
   assert.equal(toHex(makeCommit().payload), toHex(commit.payload));
-  // The note carries the same salt: restore finds the coin from it alone.
-  const records = concat([commit.commitment, note]);
-  const found = ghost.restore({ chainId: CHAIN_ID, key: KEY, records, markers: new Uint8Array(0) });
-  assert.equal(found.length, 1);
-  assert.equal(toHex(found[0].salt), toHex(salt));
-  assert.equal(toHex(found[0].marker), toHex(commit.marker));
 });
 
 test("the note opens with the key at its chain only", () => {
   const commit = makeCommit();
+  // The note carries the same salt: restore finds the coin from it alone.
   const records = concat([commit.commitment, commit.payload.slice(50, 430)]);
   const found = ghost.restore({ chainId: CHAIN_ID, key: KEY, records, markers: new Uint8Array(0) });
   assert.equal(found.length, 1);
@@ -71,8 +65,8 @@ test("the note opens with the key at its chain only", () => {
   assert.equal(found[0].amount, AMOUNT);
   assert.equal(found[0].position, 0);
   assert.equal(toHex(found[0].salt), toHex(commit.payload.slice(34, 50)));
+  assert.equal(toHex(found[0].marker), toHex(commit.marker));
   assert.equal(ghost.restore({ chainId: CHAIN_ID + 1n, key: KEY, records, markers: new Uint8Array(0) }).length, 0);
-  // Another key does not open it.
   const other = ghost.newKey(crypto.getRandomValues(new Uint8Array(32)));
   assert.equal(ghost.restore({ chainId: CHAIN_ID, key: other, records, markers: new Uint8Array(0) }).length, 0);
 });

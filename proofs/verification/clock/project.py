@@ -83,20 +83,28 @@ end Ghost.Clock
 
 
 def rows(work, records):
-    cases, times = [], []
+    cases = []
+    positive = [0, 0]
+    times = [[], []]
     for r in records:
         if r[0] == "row":
-            profile = (".fast", ".slow")[int(r[1])]
+            index = int(r[1])
+            profile = (".fast", ".slow")[index]
             require(len(r) == 10, "Missing ASERT value")
+            if int(r[3]) > 0:
+                positive[index] += 1
             cases.append("⟨" + profile + ", " + ", ".join(map(str, map(int, r[2:]))) + "⟩")
-        elif r[0] == "time" and r[1] == "0":
-            times.append("⟨" + ", ".join(map(str, map(int, r[2:5]))) + ", ." + r[5] + "⟩")
-    require(len(cases) == len(set(cases)) == 92 and len(times) == len(set(times)) == 14,
+        elif r[0] == "time":
+            times[int(r[1])].append("⟨" + ", ".join(map(str, map(int, r[2:5]))) + ", ." + r[5] + "⟩")
+    require(len(cases) == len(set(cases)) == 92 and positive == [44, 44],
             "Unexpected header case coverage")
+    require(len(times[0]) == len(set(times[0])) == len(times[1]) == 14
+            and set(times[0]) == set(times[1]), "Mismatched timestamp coverage")
     body = "import ClockCase\n\nnamespace Ghost.Clock\n\n"
-    for name, ty, values in (("examples", "Case", cases), ("times", "TimeCase", times)):
+    for name, ty, values in (("examples", "Case", cases), ("times", "TimeCase", times[0])):
         body += f"def {name} : List {ty} := [\n  " + ",\n  ".join(values) + "]\n\n"
     (work / "ClockRows.lean").write_text(body + "end Ghost.Clock\n")
+    return sum(positive), sum(map(len, times))
 
 
 def main(node, work):
@@ -106,8 +114,8 @@ def main(node, work):
     compare(work, raw)
     records = [line.split() for line in raw.decode("ascii").splitlines()]
     params(work, records)
-    rows(work, records)
-    print("Matched 88 positive-height difficulty and 28 timestamp comparisons in the two profiles.")
+    positive, timestamps = rows(work, records)
+    print(f"Matched {positive} positive-height difficulty and {timestamps} timestamp comparisons in the two profiles.")
 
 
 if __name__ == "__main__":

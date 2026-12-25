@@ -144,11 +144,6 @@ code {
   user-select: all;
 }
 
-code::selection {
-  color: var(--text);
-  background: var(--highlight);
-}
-
 .source {
   color: var(--quiet);
   font-size: 0.9rem;

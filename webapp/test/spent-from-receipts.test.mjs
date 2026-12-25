@@ -11,57 +11,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { concat, toHex } from "../src/bytes.mjs";
-import { DEFAULT_COMMIT_ENTRY, createFlow, heldMarkers } from "../src/flow.mjs";
-import { loadModule, nodeProver, openTestWallet } from "./support/env.mjs";
-import { startFakeNode } from "./support/fake-node.mjs";
+import { heldMarkers } from "../src/flow.mjs";
+import { answersFor, seen } from "./support/flow-setup.mjs";
+import { chainWithCoin, freshFlow } from "./support/receipt-setup.mjs";
 
 const RECIPIENT = "0x2222222222222222222222222222222222222222";
-
-const answersFor = (key, positions) => positions.map((p) => key.split(" ")[p - 1]);
-
-// A flow with its own worker on `node`, recording the worker's requests.
-function freshFlow(node) {
-  const worker = nodeProver();
-  const ops = [];
-  const prover = {
-    request(op, args, onProgress) {
-      ops.push(op);
-      return worker.request(op, args, onProgress);
-    },
-  };
-  const flow = createFlow({
-    prover,
-    endpoint: node.url,
-    networks: node.networks(),
-    pollMs: 5,
-    maxPolls: 20,
-    sleep: async () => node.mine(),
-  });
-  return { flow, ops, close: () => worker.terminate() };
-}
-
-// A stand-in whose tree holds strangers' coins around the key's coin, and
-// the key; `position` is the key's leaf.
-async function chainWithCoin() {
-  const ghost = await loadModule();
-  const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY });
-  node.foreignCommits(2);
-  const { flow, close } = freshFlow(node);
-  try {
-    await openTestWallet(flow, node);
-    const key = await flow.vanishStart("1");
-    assert.equal((await flow.vanishCheck(answersFor(key, flow.vanishSaved()))).ok, true);
-    const position = node.leaves.findIndex((l) => toHex(l.commitment) === toHex(node.commits[0].commitment));
-    node.foreignCommits(2);
-    node.mineTo(node.tip() + 3);
-    return { ghost, node, key, position };
-  } finally {
-    close();
-  }
-}
-
-// The endpoint's requests as (method, params), with no JSON-RPC id.
-const seen = (node, from) => node.requests.slice(from).map((r) => JSON.stringify([r.method, r.params]));
 
 // Opens `key` on a fresh page: what the endpoint saw, the worker's steps and
 // the outcome, with the coins it shows and which of them are spent.
@@ -88,15 +42,20 @@ const isMarkerPage = (request) => request.startsWith('["ghost_getTreePage",["coi
 // A key whose coin a partial reveal has spent, with its remainder unspent.
 async function chainWithPartialReveal() {
   const { node, key } = await chainWithCoin();
-  const { flow, close } = freshFlow(node);
+  let page;
   try {
+    page = freshFlow(node);
+    const { flow } = page;
     assert.equal((await flow.summonOpen(key)).status, "unclaimed");
     await flow.summonReveal({ amount: "0.25", recipient: RECIPIENT });
     assert.equal(node.spent.length, 1);
     node.mineTo(node.tip() + 3);
     return { node, key, marker: toHex(node.spent[0].marker) };
+  } catch (error) {
+    await node.close();
+    throw error;
   } finally {
-    close();
+    page?.close();
   }
 }
 
@@ -112,7 +71,6 @@ test("a scan never asks the endpoint for a marker page", async () => {
       "the spent coin shows spent, from the markers of the reveal receipts",
     );
     assert.equal(opened.outcome.current.number, 1n, "the key opens on its remainder");
-    assert.deepEqual(opened.requests.filter(isMarkerPage), [], "no marker page is asked for");
     assert.ok(!opened.requests.some((r) => r.includes('"coin-markers"')), "no request names the marker pages");
     // Headers, page roots and pages, then the receipts: nothing of the tree
     // is asked once the receipts are.
@@ -164,19 +122,20 @@ test("a hidden or invented marker list changes neither the requests nor the resu
 
 test("a fully claimed key shows claimed from the markers of the reveal receipts", async () => {
   const { node, key } = await chainWithCoin();
-  const { flow, close } = freshFlow(node);
-  let newKey;
   try {
-    assert.equal((await flow.summonOpen(key)).status, "unclaimed");
-    newKey = await flow.claimStart();
-    const claimed = await flow.claimCheck(answersFor(newKey, flow.claimSaved()));
-    assert.equal(claimed.ok, true);
-    assert.equal(node.reveals.length, 1, "the claim is in a block");
-    assert.equal(flow.state.summon.status, "claimed");
-  } finally {
-    close();
-  }
-  try {
+    const { flow, close } = freshFlow(node);
+    let newKey;
+    try {
+      assert.equal((await flow.summonOpen(key)).status, "unclaimed");
+      newKey = await flow.claimStart();
+      const claimed = await flow.claimCheck(answersFor(newKey, flow.claimSaved()));
+      assert.equal(claimed.ok, true);
+      assert.equal(node.reveals.length, 1, "the claim is in a block");
+      assert.equal(flow.state.summon.status, "claimed");
+    } finally {
+      close();
+    }
+
     node.mineTo(node.tip() + 3);
     // The endpoint hides the claim's marker: the receipts still hold it.
     node.dishonest.markers = () => [];

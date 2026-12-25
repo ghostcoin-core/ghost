@@ -410,8 +410,6 @@ def r1_ordered_list_collision (absorb : Nat → Nat → Nat) (init : Nat) :
   | [], _ :: _, hlen, _, _ => by simp at hlen
   | _ :: _, [], hlen, _, _ => by simp at hlen
   | x :: xs, y :: ys, hlen, hne, hdig => by
-    -- Peel from the right by reversing or inspect head via induction on length.
-    -- Use snoc decomposition cleanly via `List.reverse` on `xs` and `ys`:
     exact
       let rec go : ∀ (n : Nat) (a b : List Nat),
           a.length = n → b.length = n → a ≠ b →

@@ -1,6 +1,7 @@
 package ghostpir
 
 import (
+	"bytes"
 	"fmt"
 	"math/big"
 	"math/bits"
@@ -42,15 +43,12 @@ end Ghost.PIR
 	if err := os.WriteFile(filepath.Join(dir, "Parameters.lean"), []byte(params), 0600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := os.Create(filepath.Join(dir, "RestoreRows.lean"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fmt.Fprintln(out, "-- Recorded at the fixed-width Go boundary.\nnamespace Ghost.PIR\n\nstructure Sample where")
+	var out bytes.Buffer
+	fmt.Fprintln(&out, "-- Recorded at the fixed-width Go boundary.\nnamespace Ghost.PIR\n\nstructure Sample where")
 	for _, name := range []string{"left", "right", "sum", "difference", "product", "factor", "fixed", "high", "low", "rounded", "answer"} {
-		fmt.Fprintf(out, "  %s : Nat\n", name)
+		fmt.Fprintf(&out, "  %s : Nat\n", name)
 	}
-	fmt.Fprintln(out, "\ndef cases : List Sample := [")
+	fmt.Fprintln(&out, "\ndef cases : List Sample := [")
 	xs := []uint64{0, 1, Q - 1, Q - 2, Q / 2, Q/2 + 1, 1 << (64 - AnswerBits), 1<<(64-AnswerBits) - 1, 1 << (QBits - AnswerBits - 1), 1<<(QBits-AnswerBits-1) - 1, Q - (1 << (QBits - AnswerBits - 1)), Q - (1 << (QBits - AnswerBits - 1)) + 1}
 	ys := []uint64{Q - 1, 1, Q - 1, Q - 2, Q / 2, 0, Q - 1, Delta, 5, 4096, Q - 1234567, ntt.nInv}
 	q := new(big.Int).SetUint64(Q)
@@ -67,12 +65,12 @@ end Ghost.PIR
 			t.Fatalf("arithmetic mismatch in row %d", i)
 		}
 		if i > 0 {
-			fmt.Fprintln(out, ",")
+			fmt.Fprintln(&out, ",")
 		}
-		fmt.Fprintf(out, "  ⟨%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d⟩", x, y, addMod(x, y), subMod(x, y), mulMod(x, y), shoup(y), mulShoup(x, y, shoup(y)), hi, lo, quotient, switchModulus(x))
+		fmt.Fprintf(&out, "  ⟨%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d⟩", x, y, addMod(x, y), subMod(x, y), mulMod(x, y), shoup(y), mulShoup(x, y, shoup(y)), hi, lo, quotient, switchModulus(x))
 	}
-	fmt.Fprintln(out, "]\n\nend Ghost.PIR")
-	if err := out.Close(); err != nil {
+	fmt.Fprintln(&out, "]\n\nend Ghost.PIR")
+	if err := os.WriteFile(filepath.Join(dir, "RestoreRows.lean"), out.Bytes(), 0666); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -140,7 +140,6 @@ theorem externalLinear_congr {s₁ s₂ : Nat → Nat} (h : ∀ i < 24, s₁ i =
   rw [hm i hi, hm (i % 4) (by omega), hm (4 + i % 4) (by omega), hm (8 + i % 4) (by omega),
       hm (12 + i % 4) (by omega), hm (16 + i % 4) (by omega), hm (20 + i % 4) (by omega)]
 
--- Internal linear layer `state[i] := sum(state) + diag[i] * state[i]`.
 def internalLinear (diag : Nat → Nat) (s : Nat → Nat) (i : Nat) : Nat :=
   (sumN s 24 + s i * diag i) % modulus
 

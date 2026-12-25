@@ -108,14 +108,7 @@ fn the_digits_restore_the_published_data_commitment_without_the_file() {
     assert!(!item.matches_content(&Content::new(bytes)));
 
     assert!(matches!(item.status_at(&after), Err(DataMarkerError::WrongTip)));
-    let mut other_rules = HeaderSampler::new(
-        &Branch::genesis().drafts[0].rlp(),
-        ChainParams { future_drift: CHAIN.future_drift + 1, ..CHAIN },
-        SampleSettings {
-            tail_headers: TAIL,
-            check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 },
-        },
-    ).unwrap();
+    let mut other_rules = alternate_sampler();
     let other = checked(&mut other_rules, root, false);
     assert_eq!(before.tip_hash(), other.tip_hash());
     assert!(matches!(item.status_at(&other), Err(DataMarkerError::WrongTip)));

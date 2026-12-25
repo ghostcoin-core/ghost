@@ -380,7 +380,7 @@ export function publisherStart(bootstrap, candidate) {
 
 async function main(argv) {
   const endpoints = [];
-  let depth = DEFAULT_DEPTH;
+  let depth = null;
   let height = null;
   let out = null;
   let check = null;
@@ -403,6 +403,8 @@ async function main(argv) {
     else if (arg === "--check") check = argv[i + 1] && !argv[i + 1].startsWith("--") ? argv[++i] : "";
     else throw new Error(`unknown argument ${arg}`);
   }
+  if (depth !== null && height !== null) throw new Error("choose either --depth or --height");
+  depth ??= DEFAULT_DEPTH;
   const log = (line) => process.stderr.write(`${line}\n`);
   const list = endpoints.length > 0 ? endpoints : PUBLIC_ENDPOINTS;
   const minAgreed = allowSingle ? 1 : 2;
@@ -431,7 +433,7 @@ async function main(argv) {
   else process.stdout.write(text);
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch((err) => {
     process.stderr.write(`make-pin: ${err.message}\n`);
     process.exit(1);

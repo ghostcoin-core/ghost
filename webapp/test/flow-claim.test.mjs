@@ -24,22 +24,10 @@ import {
   RECIPIENT,
   answersFor,
   setUp,
-  relative,
+  readyToClaim,
   vanish,
   isRevealSend,
 } from "./support/flow-setup.mjs";
-
-// A key with a coin old enough to claim, opened, and a new key whose save
-// check is under way; the right answers for it.
-async function readyToClaim(node, flow) {
-  const key = await vanish(flow, "1");
-  node.mineTo(40);
-  node.foreignCommits(1);
-  node.mineTo(80);
-  assert.equal((await flow.summonOpen(key)).status, "unclaimed");
-  const newKey = await flow.claimStart();
-  return answersFor(newKey, flow.claimSaved());
-}
 
 test("headers whose coin root was altered under their real hash are refused", async () => {
   const { node, flow, done } = await setUp();
@@ -123,7 +111,6 @@ test("a coin nobody committed after is summoned once its own block is 2 deep", a
 test("the reveal waits for the next fee window", async () => {
   const GWEI = 10n ** 9n;
   let node = null;
-  // The node's tip at each reveal send.
   const sentAt = [];
   const fetch = async (url, init) => {
     if (isRevealSend(JSON.parse(init.body))) sentAt.push(node.tip());
@@ -132,7 +119,6 @@ test("the reveal waits for the next fee window", async () => {
   const set = await setUp({ fetch });
   ({ node } = set);
   const { flow, hooks, done } = set;
-  // The node's tip at each proof.
   const provedAt = [];
   hooks.prove = (args) => {
     provedAt.push(node.tip());

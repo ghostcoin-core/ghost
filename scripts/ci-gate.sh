@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Runs the same checks as CI, one step or all of them. CI calls this script
-# for each job, so a local run and CI share one list of commands.
+# Runs the shared CI steps, one step or all of them.
 #
 # Usage: scripts/ci-gate.sh [step]
 #   step: required-files, markdown-lint, shell-lint, rust-proofs, rust-client
@@ -112,13 +111,24 @@ proofs_separate_test() {
 
 # Include new tests by default. The same list drives CI.
 proofs_fast_tests() {
-  local f name
-  for f in proofs/tests/*.rs; do
-    name="$(basename "$f" .rs)"
-    if ! proofs_separate_test "$name"; then
-      echo "$name"
+  local names name
+  local fast=()
+  need_tool cargo rust-proofs
+  need_tool jq rust-proofs
+  names="$(cargo metadata --locked --manifest-path proofs/Cargo.toml --no-deps --format-version 1 | jq -er '
+    if (.packages | length) != 1 then error("expected the proofs package alone") else . end
+    | .packages[0].targets[] | select(.kind == ["test"]) | .name
+  ')" || return 1
+  while IFS= read -r name; do
+    if [ -n "$name" ] && ! proofs_separate_test "$name"; then
+      fast+=("$name")
     fi
-  done
+  done <<<"$names"
+  if [ "${#fast[@]}" -eq 0 ]; then
+    echo "ci-gate: no proofs integration tests selected" >&2
+    return 1
+  fi
+  printf '%s\n' "${fast[@]}"
 }
 
 # The proofs crate's fast tests only: the library, doc and fast integration
@@ -126,12 +136,12 @@ proofs_fast_tests() {
 # build with the parallel feature, as that job does: proving is
 # single-threaded without it.
 rust_proofs_fast() {
-  need_tool cargo rust-proofs
-  local name
+  local names name
   local tests=()
+  names="$(proofs_fast_tests)" || return 1
   while IFS= read -r name; do
     tests+=(--test "$name")
-  done < <(proofs_fast_tests)
+  done <<<"$names"
   echo "integration tests: ${tests[*]}"
   cargo test --release --locked --features parallel --manifest-path proofs/Cargo.toml --lib "${tests[@]}"
   cargo test --release --locked --features parallel --manifest-path proofs/Cargo.toml --doc

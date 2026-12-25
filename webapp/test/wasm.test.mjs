@@ -134,7 +134,6 @@ test("a header's RLP and hash match ghost-node's 23-item vector of spec 05's blo
   );
   assert.equal(toHex(ghost.keccak256(rlp)), BLOCK_ONE_HASH);
   assert.notEqual(BLOCK_ONE_HASH, SPEC_05_BLOCK_ONE_HASH);
-  // Any changed field changes the hash: a coin root, a base fee.
   const otherRoot = { ...BLOCK_ONE, coinTreeRoot: BLOCK_ONE.coinTreeRoot.replace(/5$/, "4") };
   assert.notEqual(toHex(ghost.keccak256(readHeader(otherRoot).rlp)), BLOCK_ONE_HASH);
   assert.throws(() => readHeader({ ...BLOCK_ONE, dataTreeRoot: undefined }), /no dataTreeRoot/);
@@ -322,13 +321,11 @@ test("a coin without a salt is refused by the prover", () => {
 });
 
 test("a commit is of data version 3 by default, its note 380 bytes, its salt fresh each time", () => {
-  const seed = () => crypto.getRandomValues(new Uint8Array(32));
-  const a = ghost.commit({ chainId: 7n, amount: 10n ** 18n, seed: seed(), key: VECTOR_KEY });
-  const b = ghost.commit({ chainId: 7n, amount: 10n ** 18n, seed: seed(), key: VECTOR_KEY });
+  const a = ghost.commit({ chainId: 7n, amount: 10n ** 18n, seed: random(32), key: VECTOR_KEY });
+  const b = ghost.commit({ chainId: 7n, amount: 10n ** 18n, seed: random(32), key: VECTOR_KEY });
   assert.equal(a.payload.length, ghost.constants().commitPayloadBytes);
   assert.equal(a.payload.length, 446);
   assert.equal(toHex(a.payload.slice(0, 2)), "0x0003");
-  assert.equal(a.payload.slice(50, 430).length, 380);
   assert.notEqual(toHex(a.payload.slice(34, 50)), toHex(b.payload.slice(34, 50)), "a fresh salt");
   assert.notEqual(toHex(a.commitment), toHex(b.commitment), "so a fresh commitment from the same key");
   assert.notEqual(toHex(a.marker), toHex(b.marker));
@@ -539,7 +536,6 @@ test("a malformed envelope is refused before any proof work", () => {
 const EMPTY_TRIE = "0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421";
 const COIN_TREE_ACCOUNT = "0x67686f7374000000000000000000000000000001";
 const tagTopic = (tag) => toHex(ghost.keccak256(concat([Uint8Array.of(tag.length), new TextEncoder().encode(tag)])));
-const be32 = (n) => Uint8Array.of(n >>> 24, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff);
 
 test("a receipt from eth_getBlockReceipts is encoded as its block's receiptsRoot covers it", () => {
   // A legacy receipt with no log: 0xf90108, status 0x01, gas 0x825208, the
@@ -593,10 +589,10 @@ function receiptsChain() {
       { address: COIN_TREE_ACCOUNT, topics, data: toHex(data) },
     ],
   });
-  const commit = receipt([tagTopic("ghost/commit-receipt/v1")], concat([be32(0), be32(0), leaf, word(5n), note, salt]), "0x1");
+  const commit = receipt([tagTopic("ghost/commit-receipt/v1")], concat([u32(0), u32(0), leaf, word(5n), note, salt]), "0x1");
   const reveal = receipt(
     [tagTopic("ghost/reveal-receipt/v1"), toHex(marker)],
-    concat([be32(0), be32(1), remainder, remainderNote, new Uint8Array(20).fill(0x22), word(1n)]),
+    concat([u32(0), u32(1), remainder, remainderNote, new Uint8Array(20).fill(0x22), word(1n)]),
     "0x2",
   );
   const receipts = [commit, reveal].map(receiptBytes);

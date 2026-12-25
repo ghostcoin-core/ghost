@@ -164,7 +164,7 @@ fn signature_of(envelope: &[u8], len: usize) -> &[u8] {
 #[test]
 fn slh_dsa_matches_the_independent_vectors() {
     let message: [u8; 32] = core::array::from_fn(|i| i as u8);
-    for v in &VECTORS {
+    for (index, v) in VECTORS.iter().enumerate() {
         let out: [u8; 80] = unhex(v.out80);
         let pk_seed: [u8; 16] = out[64..].try_into().unwrap();
         let key = slh_dsa::SigningKey::from_seeds(
@@ -194,18 +194,14 @@ fn slh_dsa_matches_the_independent_vectors() {
         bad[7_000] ^= 0x10;
         assert!(!slh_dsa::verify(&pk, &message, CONTEXT, &bad[..]));
         assert!(!slh_dsa::verify(&pk, &message, CONTEXT, &sig[..7_855]));
-    }
 
-    // Hedged: other randomness gives another signature, which verifies too.
-    let out: [u8; 80] = unhex(VECTORS[0].out80);
-    let key = slh_dsa::SigningKey::from_seeds(
-        out[32..48].try_into().unwrap(),
-        out[48..64].try_into().unwrap(),
-        out[64..80].try_into().unwrap(),
-    );
-    let hedged = key.sign(&message, CONTEXT, &mut StdRng::from_seed([3; 32])).unwrap();
-    assert_ne!(hex(&Sha256::digest(&hedged[..])), VECTORS[0].sig_sha256);
-    assert!(slh_dsa::verify(&key.public_key(), &message, CONTEXT, &hedged[..]));
+        // Hedged: other randomness gives another signature, which verifies too.
+        if index == 0 {
+            let hedged = key.sign(&message, CONTEXT, &mut StdRng::from_seed([3; 32])).unwrap();
+            assert_ne!(hex(&Sha256::digest(&hedged[..])), v.sig_sha256);
+            assert!(slh_dsa::verify(&pk, &message, CONTEXT, &hedged[..]));
+        }
+    }
 }
 
 #[test]
@@ -271,23 +267,16 @@ fn rescue_transaction_verifies_with_the_ml_dsa_half_removed() {
     assert_eq!(verify_envelope(&mixed, tx.chain_id, &GENESIS).err(), Some(AccountTxError::Signature));
 
     // QS-13: any one field changed is refused.
-    let mut changes = Vec::new();
-    let mut t = tx.clone();
-    t.nonce += 1;
-    changes.push(t);
-    let mut t = tx.clone();
-    t.to = Some([0x5b; 20]);
-    changes.push(t);
-    let mut t = tx.clone();
-    t.value += 1;
-    changes.push(t);
-    let mut t = tx.clone();
-    t.data.push(0);
-    changes.push(t);
-    let mut t = tx.clone();
-    t.max_fee_per_gas += 1;
-    changes.push(t);
-    for changed in changes {
+    let changes: [fn(&mut AccountTx); 5] = [
+        |t| t.nonce += 1,
+        |t| t.to = Some([0x5b; 20]),
+        |t| t.value += 1,
+        |t| t.data.push(0),
+        |t| t.max_fee_per_gas += 1,
+    ];
+    for change in changes {
+        let mut changed = tx.clone();
+        change(&mut changed);
         let forged = changed.envelope(SCHEME_RESCUE, account.public_key(), signature);
         assert_eq!(verify_envelope(&forged, tx.chain_id, &GENESIS).err(), Some(AccountTxError::Signature));
     }

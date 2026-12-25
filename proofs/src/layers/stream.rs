@@ -833,7 +833,6 @@ fn commit_root(polys: Vec<Poly>, cursor: &mut SaltCursor, budget: usize) -> Com 
     }
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(KEY_THREADS);
     let c = unhashed(polys, blocks * parts, blocks * parts, cursor);
-    // Every matrix's columns, in slices of at least KEY_SLICE_COLUMNS.
     let slices: Vec<(usize, core::ops::Range<usize>)> = mats
         .iter()
         .enumerate()

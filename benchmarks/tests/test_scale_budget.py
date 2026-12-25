@@ -42,7 +42,6 @@ class Private(unittest.TestCase):
 
     def test_proof_bytes(self):
         self.assertEqual(budget.private_proof_bytes_per_block(), 350 * 1_310_720)
-        self.assertEqual(budget.private_proof_bytes_per_block(), 458_752_000)
         self.assertEqual(budget.private_proof_bytes_per_day(), 1_310_720_000_000)
         self.assertEqual(budget.private_envelope_bytes_per_day(), 1_311_067_000_000)
 

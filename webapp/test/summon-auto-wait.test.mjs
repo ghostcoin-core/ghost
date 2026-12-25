@@ -11,7 +11,7 @@
 // app.mjs against a stand-in page and a stand-in flow, with nothing built.
 
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import test from "node:test";
 
 import { toHex } from "../src/bytes.mjs";
@@ -19,6 +19,9 @@ import { SETTLE_DEPTH, formatGhost, parseAddress, parseGhost } from "../src/chai
 import { DEFAULT_COMMIT_ENTRY, WALLET_APPROVAL, WaitError, createFlow, settleWait } from "../src/flow.mjs";
 import { loadModule, nodeProver, openTestWallet, wasmPath } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
+import { createDocument, elementClass } from "./support/dom.mjs";
+import { vanish } from "./support/flow-setup.mjs";
+import { FEE, KEY, WALLET, normalKey, settle, source, tags } from "./support/summon-page.mjs";
 
 const BUILT = existsSync(wasmPath) ? false : `no WebAssembly module built at ${wasmPath}`;
 const GHOST = 10n ** 18n;
@@ -55,19 +58,16 @@ async function setUp() {
       if (s.progress && stages.at(-1) !== s.progress.stage) stages.push(s.progress.stage);
     },
   });
-  await openTestWallet(flow, node);
   const done = async () => {
-    worker.terminate();
-    await node.close();
+    await Promise.all([worker.terminate(), node.close()]);
   };
+  try {
+    await openTestWallet(flow, node);
+  } catch (error) {
+    await done();
+    throw error;
+  }
   return { node, flow, chain, proofs, stages, done };
-}
-
-async function vanish(flow, amount) {
-  const key = await flow.vanishStart(amount);
-  const sent = await flow.vanishCheck(flow.vanishSaved().map((p) => key.split(" ")[p - 1]));
-  assert.equal(sent.ok, true);
-  return key;
 }
 
 test("one wallet Vanishes and Summons at once: the Summon waits for its block by itself and goes on", { timeout: 600_000, skip: BUILT }, async () => {
@@ -207,106 +207,16 @@ test("the requests before a Summon's send do not depend on the coin's block", { 
 
 // --- The page: app.mjs on a stand-in page with a stand-in flow ---
 
-const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
-const tags = new Map([...html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
-const WALLET = `0x3a${"0".repeat(34)}091c`;
-const KEY = Array.from({ length: 24 }, (_, i) => `word${String.fromCharCode(97 + i)}`).join(" ");
-const FEE = 10n ** 14n;
 const BLOCK = 9;
 
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type, extra = {}) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined, ...extra });
-  }
-}
-
-const settle = async (n = 4) => {
-  for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
-};
+const Element = elementClass({ eventExtras: true });
 
 // Starts app.mjs with a stand-in flow whose key holds a coin in block
 // BLOCK, not yet 2 deep. Its reveal reports the real flow's plain line
 // (settleWait) for `polls` polls, each step released by `next()`, then
 // proves, sends and is Done.
 function startPage({ polls = 2 } = {}) {
-  const elements = new Map();
-  const document = {
-    getElementById(id) {
-      if (!tags.has(id)) return null;
-      if (!elements.has(id)) {
-        const el = new Element("x", id);
-        el.hidden = /\shidden[\s>]/.test(tags.get(id));
-        el.disabled = /\sdisabled[\s>]/.test(tags.get(id));
-        for (const m of tags.get(id).matchAll(/\sdata-([a-z]+)="([^"]*)"/g)) el.dataset[m[1]] = m[2];
-        elements.set(id, el);
-      }
-      return elements.get(id);
-    },
-    createElement: (tag) => new Element(tag),
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
+  const { document } = createDocument(Element, tags, { parseDisabled: true });
   const $ = (id) => document.getElementById(id);
   const screens = () => ["form", "confirm", "waiting", "done"].filter((s) => !$(`summon-${s}`).hidden);
   const log = { reveals: 0, seen: [] };
@@ -405,7 +315,7 @@ function startPage({ polls = 2 } = {}) {
     formatGhost,
     parseGhost,
     createFlow,
-    (text) => String(text).trim().split(/\s+/).join(" "),
+    normalKey,
     () => [],
     DEFAULT_COMMIT_ENTRY,
     10n ** 16n,

@@ -9,11 +9,11 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PINS = {
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
-    "webapp/src/flow.mjs": "caaa8280097bb31fa13f403dee06ec97881ce5fd7bc8b2d575cb9b0b47d0362b",
+    "webapp/src/flow.mjs": "2143d348d67795158193ffca43273a5505e22e6bd2c9867a7222f1c98aada18f",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
-    "webapp/src/header.mjs": "20d3273d529c424b0ba08a9e3f4feb56e6278bcbf20110933176ea78bac87e80",
+    "webapp/src/header.mjs": "9986478171f1e622ca1f7dc51a927f9ceb0925bd1fb6df555b310ba266f5414a",
     "webapp/src/wallet-connect.mjs": "4cb6be790233218da6618b0378a02a06afbba5710399bad1c225a1e902b158ff",
-    "webapp/wasm/src/lib.rs": "a0b4761c3154fd23511fb75c4554c74a092a6b084c9bd2b7b0924d1214ada693",
+    "webapp/wasm/src/lib.rs": "18dcea834d7645140112ee91f603d09afee2eb655824a43b822bdea67e252a39",
     "client/src/account.rs": "1a293d78457206a2977cfd20b558971b174dc5fa6c506765fe20adb87b151227",
     "client/src/commit.rs": "c991cec46833ec008739aa9ff03dc1fed3eb96e994723f87ea95a7e12447bb6b",
 }

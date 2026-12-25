@@ -89,7 +89,7 @@ test("the save check takes three typed words", async () => {
     short[0] = short[0].slice(0, -1);
     assert.deepEqual(await flow.vanishCheck(short), { ok: false, wrong: [positions[0]] });
     const groups = digits.split(" ");
-    assert.deepEqual((await flow.vanishCheck(positions.map((p) => groups[p - 1]))).wrong, positions);
+    assert.deepEqual((await flow.vanishCheck(groups.slice(0, 3))).wrong, positions);
     assert.equal(flow.state.vanish.stage, "check");
     assert.equal(node.accountTxs.length, 0);
     assert.equal(node.commits.length, 0);

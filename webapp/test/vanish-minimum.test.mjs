@@ -9,10 +9,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-import { MIN_VANISH_FEES, formatGhost, minVanishFor, parseGhost } from "../src/chain.mjs";
-import { DEFAULT_COMMIT_ENTRY, MAX_COMMIT_FEE, WALLET_APPROVAL, createFlow, normalKey, wrongWords } from "../src/flow.mjs";
+import { MIN_VANISH_FEES, formatGhost, minVanishFor } from "../src/chain.mjs";
+import { DEFAULT_COMMIT_ENTRY, createFlow } from "../src/flow.mjs";
 import { TEST_WALLET_ADDRESS, loadModule, nodeProver, testConnector } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
+import { elementClass } from "./support/dom.mjs";
+import { startVanishPage, until } from "./support/vanish-page.mjs";
 
 const GHOST = 10n ** 18n;
 const GWEI = 10n ** 9n;
@@ -20,14 +22,6 @@ const HALF_FULL = { gasUsed: 15_000_000n, gasLimit: 30_000_000n };
 
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
-
-async function until(what, ready, ms = 120_000) {
-  const end = Date.now() + ms;
-  while (!ready()) {
-    if (Date.now() > end) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
 
 // A flow on the node stand-in. `prover` defaults to one that fails any
 // request: the minimum needs none.
@@ -66,7 +60,6 @@ test("the Vanish minimum is four Summon fees", async () => {
   // ordinary fees of 32,937,268,942,836,272 wei (spec 07's own worked number
   // is version 1's).
   assert.equal(minVanishFor({ baseFee: GWEI, ...HALF_FULL }), 4n * 32_937_268_942_836_272n);
-  assert.equal(minVanishFor({ baseFee: GWEI, ...HALF_FULL }), 131749075771345088n);
   // The next block's base fee, not the tip's: a full tip raises it 12.5%.
   const full = minVanishFor({ baseFee: GWEI, gasUsed: 30_000_000n, gasLimit: 30_000_000n });
   assert.equal(full, minVanishFor({ baseFee: GWEI + GWEI / 8n, ...HALF_FULL }));
@@ -103,131 +96,10 @@ test("the Vanish minimum is four Summon fees", async () => {
 
 const tags = new Map([...html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
 
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined });
-  }
-}
+const Element = elementClass();
 
-// Starts app.mjs on a stand-in page whose flow is the real one, made by
-// `make` against the node stand-in. Returns the page and that flow.
 function startPage(make) {
-  const elements = new Map();
-  const document = {
-    getElementById(id) {
-      if (!tags.has(id)) return null;
-      if (!elements.has(id)) {
-        const el = new Element("x", id);
-        el.hidden = /\shidden[\s>]/.test(tags.get(id));
-        for (const m of tags.get(id).matchAll(/\sdata-([a-z]+)="([^"]*)"/g)) el.dataset[m[1]] = m[2];
-        elements.set(id, el);
-      }
-      return elements.get(id);
-    },
-    createElement: (tag) => new Element(tag),
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
-  const window = new Element("window");
-  const $ = (id) => document.getElementById(id);
-  const visible = () => ["form", "key", "check", "waiting", "done", "after"].filter((s) => !$(`vanish-${s}`).hidden);
-  let flow = null;
-  // The page stays on the fake node: no public test node is asked.
-  const pageFlow = ({ onChange }) => {
-    flow = make(onChange);
-    flow.usePublicNode = async () => null;
-    return flow;
-  };
-
-  const body = source.replace(/^import .*;$/gm, "");
-  const names = ["document", "window", "navigator", "setInterval", "formatGhost", "parseGhost", "createFlow", "normalKey"];
-  const more = ["wrongWords", "DEFAULT_COMMIT_ENTRY", "MAX_COMMIT_FEE", "WALLET_APPROVAL", "DEFAULT_ENDPOINT", "browserProver", "downloadKeyImage"];
-  const local = ["createHeaderStore", "INSTALL_LINES", "INSTALL_SITE", "probeLocalNode", "systemOf"];
-  new Function(...names, ...more, ...local, body)(
-    document,
-    window,
-    { clipboard: { writeText: async () => {} } },
-    () => 0,
-    formatGhost,
-    parseGhost,
-    pageFlow,
-    normalKey,
-    wrongWords,
-    DEFAULT_COMMIT_ENTRY,
-    MAX_COMMIT_FEE,
-    WALLET_APPROVAL,
-    "http://127.0.0.1:8545",
-    () => ({}),
-    async () => {},
-    // No header store, and a look for a local node that finds none without
-    // reaching the network.
-    () => null,
-    { Linux: "" },
-    "",
-    async () => false,
-    () => "Linux",
-  );
-  return { $, visible, flow };
+  return startVanishPage(source, tags, Element, make);
 }
 
 test("a Vanish below the minimum is refused with one plain line", async () => {

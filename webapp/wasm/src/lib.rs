@@ -289,7 +289,13 @@ fn amount(word: [u8; 32]) -> Result<Amount, String> {
 }
 
 fn key(text: &str) -> Result<PhantomKey, String> {
-    PhantomKey::parse(text).map_err(|e| format!("not a valid Phantom Key: {e}"))
+    PhantomKey::parse(text).map_err(|error| match error {
+        ghost_client::KeyError::WrongLength { digits } => format!(
+            "not a valid Phantom Key: a key shown as digits has {} digits, not {digits}",
+            ghost_client::KeyFormat::DEFAULT.digit_count()
+        ),
+        _ => format!("not a valid Phantom Key: {error}"),
+    })
 }
 
 fn rng(seed: [u8; 32]) -> StdRng {

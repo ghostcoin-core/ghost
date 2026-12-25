@@ -169,14 +169,13 @@ def emission_report():
 
         # Checks against a decimal evaluation of the same curve.
         ideal = Decimal(r0) * Decimal(half) / Decimal(2).ln()
-        for y in range(1, 13):
-            if y <= 10:
-                lo = Decimal(2) ** (-Decimal(y - 1) / 2)
-                hi = Decimal(2) ** (-Decimal(y) / 2)
-                expect = ideal * (lo - hi)
-                dev = abs(Decimal(yearly[y - 1]) - expect) / expect
-                check(dev < Decimal("1e-6"),
-                      f"year {y} at {bt}s deviates from the continuous curve by {dev}")
+        for y in range(1, 11):
+            lo = Decimal(2) ** (-Decimal(y - 1) / 2)
+            hi = Decimal(2) ** (-Decimal(y) / 2)
+            expect = ideal * (lo - hi)
+            dev = abs(Decimal(yearly[y - 1]) - expect) / expect
+            check(dev < Decimal("1e-6"),
+                  f"year {y} at {bt}s deviates from the continuous curve by {dev}")
         check(reward(cross_height, bt) == tail and reward(cross_height - 1, bt) > tail,
               f"tail start at {bt}s is not the first tail block")
         check(reward(1, bt) == r0, f"first reward at {bt}s")
@@ -292,10 +291,9 @@ def alternatives_report():
                  f"{r0_c * 2 * year_blocks / ln2 * (1 - 2 ** -0.5) / area * 100:.1f}%",
                  f"{r0_c * 2 * year_blocks / ln2 * 0.75 / area * 100:.1f}%"))
 
-    r0_d = area * ln2 / (2 * year_blocks)
-    y1, y4 = shares(r0_d, 2, "additive")
+    y1, y4 = shares(r0_a, 2, "additive")
     rows.append(("D. Add the 0.2 tail on top of the decaying curve from block one",
-                 f"{r0_d + tail:.3f}", "2.00", "none (no switch)",
+                 f"{r0_a + tail:.3f}", "2.00", "none (no switch)",
                  f"{y1 * 100:.1f}%", f"{y4 * 100:.1f}%"))
 
     r0_e = tail + area * ln2 / (2 * year_blocks)
@@ -483,14 +481,11 @@ def start_report():
     for name, hps in (("1 desktop CPU", 10_000), ("10 desktop CPUs", 100_000),
                       ("50 desktop CPUs", 500_000), ("300 desktop CPUs", 3_000_000),
                       ("A large pool or redirected hashrate", 25_000_000)):
-        rate0 = hps / D_START
-        k = rate0 * HALF_LIFE_ASERT / LN2
-
-        def p(w, k=k):
-            return math.exp(-k * (2 ** (w / HALF_LIFE_ASERT) - 1))
-        mean = mean_wait(p, 40 * HALF_LIFE_ASERT)
-        # blocks issued while the difficulty is too low: about tau*log2(ratio)/B
         ratio = hps * BLOCK_TIME / D_START
+        # Survival falls at least as fast as at the initial constant rate.
+        upper = 40 * min(HALF_LIFE_ASERT, D_START / hps)
+        mean = mean_wait(lambda w: p_lever(w, ratio), upper)
+        # blocks issued while the difficulty is too low: about tau*log2(ratio)/B
         excess = HALF_LIFE_ASERT * math.log2(ratio) / BLOCK_TIME if ratio > 1 else 0
         rows.append((name, f"{hps:,}", f"{ratio:.2f}", hm(mean),
                      f"{excess:,.0f}" if excess else "0"))
@@ -504,9 +499,8 @@ def halflife_report():
     for tau in (900, 1800, 3600, 7200, 21600):
         sd = math.sqrt(BLOCK_TIME * LN2 / (2 * tau))
         f = 0.01
-        k = f * tau / (BLOCK_TIME * LN2)
-        p2 = math.exp(-k * (2 ** (7200 / tau) - 1))
-        mean = mean_wait(lambda w: math.exp(-k * (2 ** (w / tau) - 1)), 40 * tau)
+        p2 = p_lever(7200, f, tau)
+        mean = mean_wait(lambda w: p_lever(w, f, tau), 40 * tau)
         gain = 100 * (2 ** (FUTURE_DRIFT / tau) - 1)
         rows.append((f"{tau} s ({tau // BLOCK_TIME} blocks)", f"{sd * 100:.1f}%",
                      f"{gain:.2f}%", hm(mean), sci(p2)))
@@ -540,9 +534,10 @@ def mc_report():
     mean_w = sum(waits) / len(waits)
     check(abs(mean_w - b) < 0.5, "Monte Carlo mean block time should be near 30 s")
     # departure to 1%
+    # Start at lag b so the initial intensity is exactly c/b.
     trials = 200_000
-    over2h = sum(1 for _ in range(trials) if next_wait(0.0, 0.01) > 7200)
-    over1h = sum(1 for _ in range(trials) if next_wait(0.0, 0.01) > 3600)
+    over2h = sum(1 for _ in range(trials) if next_wait(b, 0.01) > 7200)
+    over1h = sum(1 for _ in range(trials) if next_wait(b, 0.01) > 3600)
     check(abs(over2h / trials - p_lever(7200, 0.01)) < 0.002, "Monte Carlo P(over 2 h)")
     return "\n".join([
         f"Steady state, full hashrate: mean block time {mean_w:.2f} s; spread of ln(difficulty) "
@@ -580,6 +575,8 @@ def main():
     ap.add_argument("--skip-emission", action="store_true")
     ap.add_argument("--section", choices=sorted(SECTIONS))
     args = ap.parse_args()
+    if args.section == "emission" and args.skip_emission:
+        ap.error("--section emission conflicts with --skip-emission")
     names = [args.section] if args.section else list(SECTIONS)
     if args.skip_emission and "emission" in names:
         names.remove("emission")

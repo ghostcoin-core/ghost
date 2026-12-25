@@ -18,7 +18,7 @@ PINS = {
     "proofs/src/schedule.rs": "763ab813ca7aaef70b372bbec82a857f5fd1fe4d7892c767dafe99aad9d973e9",
     "proofs/src/reveal.rs": "ee86367d13ddb918f9d495ab261a0bc9358df4c34b342dbf58c44a139f2b61e9",
     "proofs/src/reveal_v2.rs": "fc37fdf32821126ed0c7f52abe59d3407dc557d80c84447874095ddd17b60b79",
-    "proofs/src/data.rs": "0e81e53f7b7d8f2f7fee1d457c3e2434cac3ad41d3aff81d40431a955c15ba9e",
+    "proofs/src/data.rs": "aec0ba2067521a6bdb60a92ef64b2ab2746372d5e42b150321bcb63008406c8d",
     "proofs/src/hold.rs": "7f96073691911f27a9349eb5dc435c940861a315315b2a1ede83275f731becca",
     "proofs/src/policy_reveal.rs": "04821517d41480b354a4643073f0a29c7664ea841c8af3a60f7cf96fc81101c5",
     "proofs/src/native.rs": "3efcb3391ce47fb58b78015d1c9fdfff1bd7b4ed4474d4fc006f5b8cefc75be7",
@@ -36,7 +36,7 @@ PINS = {
     "proofs/src/mldsa/mod.rs": "e39ee2eeda11ceb8ad28da849cfbd3f0e5bbb425886ead5303d9d693e738d03e",
     "proofs/src/mldsa/chunk.rs": "ac623a7ad7afc5c3ec65290a41934fd87075a7c761f6aaa9182ea96b49b7d66e",
     "proofs/src/mldsa/tables.rs": "1b51b44f88d31c6de52518de7512eb8e3def055e01ca04426cbb6fbc90d5ef9f",
-    "proofs/src/mldsa/native.rs": "01da0b3ad951d114f272824c08d79c7c6965bcb37623e65f082697811d96eb73",
+    "proofs/src/mldsa/native.rs": "721732520c2b9bea2c8b61f978a03c20168c8724b92f5d2612c57f514cc7e3fb",
 }
 
 EXPORTS = ("CircuitLayout.lean", "ScheduleSpecs.lean")
@@ -89,7 +89,6 @@ def stage_and_run(work, write_back=False):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            check=False,
         )
         print(res.stdout, end="", flush=True)
         require(res.returncode == 0, "Rust symbolic AIR exporter failed")

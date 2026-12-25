@@ -715,12 +715,10 @@ fn translate_verify_coin_reveal_v2(f: &ItemFn) -> String {
 fn translate_budget_state(imp: &ItemImpl) -> String {
     let ctx = ExprCtx {
         self_name: Some("st"),
-        array_from_fn_len: None,
-        u64_saturating: false,
         deref_vars: &["seq_count"],
+        ..ExprCtx::default()
     };
 
-    // BudgetState::new
     let new_fn = find_impl_fn(imp, "new");
     assert_eq!(new_fn.block.stmts.len(), 1);
     let Stmt::Expr(new_expr, None) = &new_fn.block.stmts[0] else {
@@ -728,20 +726,17 @@ fn translate_budget_state(imp: &ItemImpl) -> String {
     };
     let new_body = tr_expr(new_expr, ctx);
 
-    // BudgetState::enter
     let enter_fn = find_impl_fn(imp, "enter");
     assert_eq!(enter_fn.block.stmts.len(), 3);
     let (enter_guard, _) = extract_guard_return_err(&enter_fn.block.stmts[0], ctx);
     let (enter_field, enter_rhs) = tr_mut_stmt(&enter_fn.block.stmts[1], ctx);
     assert_eq!(enter_field, "st.depth");
 
-    // BudgetState::leave
     let leave_fn = find_impl_fn(imp, "leave");
     assert_eq!(leave_fn.block.stmts.len(), 1);
     let (leave_field, leave_rhs) = tr_mut_stmt(&leave_fn.block.stmts[0], ctx);
     assert_eq!(leave_field, "st.depth");
 
-    // BudgetState::charge_seq
     let cseq_fn = find_impl_fn(imp, "charge_seq");
     assert_eq!(cseq_fn.block.stmts.len(), 4);
     let (cseq_g1, _) = extract_guard_return_err(&cseq_fn.block.stmts[0], ctx);
@@ -757,7 +752,6 @@ fn translate_budget_state(imp: &ItemImpl) -> String {
     assert_eq!(if_let.then_branch.stmts.len(), 1);
     let (cseq_g2, _) = extract_guard_return_err(&if_let.then_branch.stmts[0], ctx);
 
-    // BudgetState::charge_elem
     let celem_fn = find_impl_fn(imp, "charge_elem");
     assert_eq!(celem_fn.block.stmts.len(), 4);
     let (celem_g1, _) = extract_guard_return_err(&celem_fn.block.stmts[0], ctx);
@@ -810,9 +804,8 @@ fn translate_guard_seq_size_hint(imp: &ItemImpl) -> String {
 fn translate_header_guards(imp: &ItemImpl) -> String {
     let ctx = ExprCtx {
         self_name: Some("chain"),
-        array_from_fn_len: None,
         u64_saturating: true,
-        deref_vars: &[],
+        ..ExprCtx::default()
     };
     let ext_fn = find_impl_fn(imp, "extension");
     let (g_num_cond, g_num_err) = extract_guard_return_err(&ext_fn.block.stmts[0], ctx);

@@ -37,6 +37,17 @@ buildModuleIfMissing(wasmPath);
 const ghost = await loadModule();
 const TREE_LEAVES = 3;
 
+const words = (flow, key) => flow.vanishSaved().map((p) => key.split(" ")[p - 1]);
+
+function recordingProver(worker, ops) {
+  return {
+    request(op, args, onProgress) {
+      ops.push(op);
+      return worker.request(op, args, onProgress);
+    },
+  };
+}
+
 // The worker's tree requests over the built module itself, counted.
 function treeProver() {
   const ops = [];
@@ -161,12 +172,7 @@ test("a real prefix at the wrong block is refused before restore, even before a 
     for (const pinAt of [6, 0]) {
       const worker = nodeProver();
       const ops = [];
-      const prover = {
-        request(op, args, onProgress) {
-          ops.push(op);
-          return worker.request(op, args, onProgress);
-        },
-      };
+      const prover = recordingProver(worker, ops);
       try {
         const flow = createFlow({ prover, endpoint: node.url, networks: node.networks({ pinAt }) });
         await assert.rejects(flow.summonOpen(key), /coin root after 2 leaves differs/);
@@ -195,7 +201,7 @@ test("a fresh scan finds a full earlier tree whose final block predates the pin"
       await openTestWallet(flow, node);
       node.foreignCommits(2);
       const key = await flow.vanishStart("1");
-      assert.equal((await flow.vanishCheck(flow.vanishSaved().map((p) => key.split(" ")[p - 1]))).ok, true);
+      assert.equal((await flow.vanishCheck(words(flow, key))).ok, true);
       const filled = node.tip();
       node.foreignCommitsInOneBlock(3);
       node.foreignCommits(1);
@@ -314,7 +320,6 @@ test("fetchTrees refuses a page or a tree that is not the one asked for", async 
     node.dishonest.page = null;
     node.dishonest.pageRoots = (roots, k) => (k === 1 ? [toHex(node.blocks[1].coinTreeRoot)] : roots);
     await assert.rejects(read(), /does not give the header's coin root|does not match/);
-    node.dishonest.pageRoots = null;
 
     // Tree 0 cut short at an earlier block's tree, whose root a header does
     // carry: a tree that is not full is the anchor's, so it must give the
@@ -366,12 +371,7 @@ test("the flow follows a commit into a later tree, and finds a coin in either tr
   await withNode({ treeLeaves: TREE_LEAVES }, async (node) => {
     const prover = nodeProver();
     const asked = [];
-    const watched = {
-      request(op, args, onProgress) {
-        asked.push(op);
-        return prover.request(op, args, onProgress);
-      },
-    };
+    const watched = recordingProver(prover, asked);
     // Each poll mines a block; once one holds a commit from the pool,
     // `afterPool` can add a stranger's commit after it, so the tip can be in
     // a later tree than the commit.
@@ -384,7 +384,6 @@ test("the flow follows a commit into a later tree, and finds a coin in either tr
     try {
       const flow = createFlow({ prover: watched, endpoint: node.url, networks: node.networks(), pollMs: 5, sleep, treeLeaves: TREE_LEAVES });
       await openTestWallet(flow, node);
-      const words = (key) => flow.vanishSaved().map((p) => key.split(" ")[p - 1]);
 
       // A commit that fills tree 0, and a stranger's that starts tree 1
       // before the app looks: the commit is found in the full tree 0.
@@ -396,7 +395,7 @@ test("the flow follows a commit into a later tree, and finds a coin in either tr
         afterPool = () => {};
       };
       let key = await flow.vanishStart("1");
-      let sent = await flow.vanishCheck(words(key));
+      let sent = await flow.vanishCheck(words(flow, key));
       assert.equal(sent.ok, true);
       assert.equal(node.leaves.length, 4, "tree 0 full and tree 1 started");
       assert.equal(toHex(node.leaves[2].commitment), toHex(node.commits.at(-1).commitment), "the commit filled tree 0");
@@ -404,13 +403,12 @@ test("the flow follows a commit into a later tree, and finds a coin in either tr
 
       // A commit at position 0 of tree 1, in the block that started nothing
       // else: its parent's root is tree 0's final root.
-      const fresh = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY, treeLeaves: TREE_LEAVES });
-      try {
+      await withNode({ treeLeaves: TREE_LEAVES }, async (fresh) => {
         const flow2 = createFlow({ prover: watched, endpoint: fresh.url, networks: fresh.networks(), pollMs: 5, sleep: async () => fresh.mine(), treeLeaves: TREE_LEAVES });
         await openTestWallet(flow2, fresh);
         fresh.foreignCommits(3);
         key = await flow2.vanishStart("1");
-        sent = await flow2.vanishCheck(flow2.vanishSaved().map((p) => key.split(" ")[p - 1]));
+        sent = await flow2.vanishCheck(words(flow2, key));
         assert.equal(sent.ok, true);
         assert.equal(fresh.leaves.length, 4);
         assert.equal(toHex(fresh.leaves[3].commitment), toHex(fresh.commits.at(-1).commitment), "the commit is tree 1's first leaf");
@@ -430,27 +428,22 @@ test("the flow follows a commit into a later tree, and finds a coin in either tr
         assert.equal(flow2.state.chainRefused, null);
         const indices = new Set(fresh.requests.filter((r) => r.method === "ghost_getPageRoots").map((r) => r.params[1]));
         assert.deepEqual([...indices], ["0x0", "0x1"], "both trees were read, and no other");
-      } finally {
-        await fresh.close();
-      }
+      });
 
       // A chain whose tree 0 is just full, with nothing in tree 1: one tree,
       // so the scan goes on and finds the coin that filled it.
-      const full = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY, treeLeaves: TREE_LEAVES });
-      try {
+      await withNode({ treeLeaves: TREE_LEAVES }, async (full) => {
         const flow3 = createFlow({ prover: watched, endpoint: full.url, networks: full.networks(), pollMs: 5, sleep: async () => full.mine(), treeLeaves: TREE_LEAVES });
         await openTestWallet(flow3, full);
         full.foreignCommits(2);
         key = await flow3.vanishStart("1");
-        sent = await flow3.vanishCheck(flow3.vanishSaved().map((p) => key.split(" ")[p - 1]));
+        sent = await flow3.vanishCheck(words(flow3, key));
         assert.equal(sent.ok, true);
         assert.equal(full.leaves.length, TREE_LEAVES);
         const s = await flow3.summonOpen(key);
         assert.equal(s.status, "unclaimed", "the coin in the full tree 0 is found");
         assert.equal(s.current.position, 2);
-      } finally {
-        await full.close();
-      }
+      });
     } finally {
       prover.terminate();
     }
@@ -475,7 +468,7 @@ test("restore is asked with each tree's own index", async () => {
       // Tree 0 filled by strangers; the key's commit is tree 1's first leaf.
       node.foreignCommits(3);
       const key = await flow.vanishStart("1");
-      const sent = await flow.vanishCheck(flow.vanishSaved().map((p) => key.split(" ")[p - 1]));
+      const sent = await flow.vanishCheck(words(flow, key));
       assert.equal(sent.ok, true);
       assert.equal(node.leaves.length, TREE_LEAVES + 1);
 
@@ -576,7 +569,7 @@ test("a coin of a full earlier tree is revealed against that tree's final root, 
       await openTestWallet(original, node);
       node.foreignCommits(1);
       const key = await original.vanishStart("1");
-      assert.equal((await original.vanishCheck(original.vanishSaved().map((p) => key.split(" ")[p - 1]))).ok, true);
+      assert.equal((await original.vanishCheck(words(original, key))).ok, true);
       assert.equal(toHex(node.leaves[1].commitment), toHex(node.commits.at(-1).commitment), "the coin is leaf 1 of tree 0");
       // A stranger fills tree 0 and another starts tree 1.
       node.foreignCommits(2);
@@ -635,18 +628,13 @@ test("a scan of a rolled-over chain refuses a note or salt the receipts do not s
   await withNode({ treeLeaves: TREE_LEAVES }, async (node) => {
     const prover = nodeProver();
     const asked = [];
-    const watched = {
-      request(op, args, onProgress) {
-        asked.push(op);
-        return prover.request(op, args, onProgress);
-      },
-    };
+    const watched = recordingProver(prover, asked);
     try {
       const flow = createFlow({ prover: watched, endpoint: node.url, networks: node.networks(), pollMs: 5, sleep: async () => node.mine(), treeLeaves: TREE_LEAVES });
       await openTestWallet(flow, node);
       node.foreignCommits(4);
       const key = await flow.vanishStart("1");
-      assert.equal((await flow.vanishCheck(flow.vanishSaved().map((p) => key.split(" ")[p - 1]))).ok, true);
+      assert.equal((await flow.vanishCheck(words(flow, key))).ok, true);
       node.mineTo(node.tip() + 2);
       const honest = await flow.summonOpen(key);
       assert.deepEqual([honest.current.treeIndex, honest.current.position], [1, 1], "the honest chain restores the coin at tree 1, position 1");
@@ -741,7 +729,6 @@ test("on a node of 14-level trees the flow checks, follows and restores across t
       const options = { prover, endpoint: node.url, networks: node.networks(), pollMs: 5, sleep: async () => node.mine(), treeDepth: SMALL_DEPTH };
       const flow = createFlow(options);
       await openTestWallet(flow, node);
-      const words = (f, key) => f.vanishSaved().map((p) => key.split(" ")[p - 1]);
       // Strangers' coins in one block, then key KB's coin as tree 0's
       // second to last leaf; one more fills tree 0, the next starts tree 1.
       node.foreignCommitsInOneBlock(SMALL_LEAVES - 2);

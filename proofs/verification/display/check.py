@@ -43,7 +43,7 @@ def main(work):
     samples = (HERE / "CoinSamples.lean").read_text()
     (work / "CoinSamples.lean").write_text(samples)
     run([*bridge["LEAN"], "CoinSamples.lean"], work, LEAN_PATH=str(work))
-    for label, statement, reason in (
+    bridge["reject_examples"](bad, samples + "\n", (
         ("WrappedCounter", "readBlocks ⟨0,2^32-1⟩ [[last]] = some ⟨0,0⟩",
          "a wrapped full-tree count"),
         ("RolloverMidBlock", "(readBlocks ⟨0,2^32-1⟩ [[last,nextTree]]).isSome",
@@ -80,10 +80,7 @@ def main(work):
          "an intermediate marker mismatch despite a correct final root"),
         ("SaltOmitted", "restoreCoins view start [paid,spent] = some (spent,[original,{remainder with appended := {remainder.appended with salt := none}}])",
          "dropping a receipt salt from the remainder"),
-    ):
-        file = f"{label}.lean"
-        (bad / file).write_text(samples + f"\nexample : {statement} := by decide\n")
-        bridge["must_reject"](bad, file, reason)
+    ))
     resume = "import CoinResume\n" + samples + """
 def again := atSlot 0 2
 def priorTip : CoinHeader := ⟨14,13,3,(11,12,10),3⟩
@@ -111,7 +108,7 @@ example : amountCount values 40 [start,paid] + amountCount values 40 tailBlocks 
 """
     (work / "ResumeCases.lean").write_text(resume)
     run([*bridge["LEAN"], "ResumeCases.lean"], work, LEAN_PATH=str(work))
-    for label, statement, reason in (
+    bridge["reject_examples"](bad, resume + "\n", (
         ("OtherBoundary", "(continued (fun n => if n = 1 then some {paid with id := 71} else bestAt n) tailBlocks).isSome",
          "resuming past a replaced settled block"),
         ("OtherOldTip", "(continued (fun n => if n = 3 then some {priorTip with id := 72} else bestAt n) tailBlocks).isSome",
@@ -129,10 +126,7 @@ example : amountCount values 40 [start,paid] + amountCount values 40 tailBlocks 
          "omitting a new match from the holder's results"),
         ("CountOverlap", "amountCount values 40 [start,paid,spent,priorTip] + amountCount values 40 tailBlocks = 2",
          "counting through the old tip and then counting its last two blocks again"),
-    ):
-        file = f"{label}.lean"
-        (bad / file).write_text(resume + f"\nexample : {statement} := by decide\n")
-        bridge["must_reject"](bad, file, reason)
+    ))
     (bad / "OldSalt.lean").write_text(
         "import CheckedPages\nopen Ghost.Display\n"
         "example : matchesReceipts [⟨0,0,[1],[2],some [3]⟩] [⟨0,0,[1],[2],none⟩] = true := by decide\n")

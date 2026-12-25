@@ -5,24 +5,15 @@
 // small stand-in page and a stand-in flow that logs every call made of it.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { formatGhost, parseAddress, parseGhost } from "../src/chain.mjs";
 import { WALLET_APPROVAL } from "../src/flow.mjs";
-
-const normalKey = (text) => String(text).trim().split(/\s+/).join(" ");
-
-const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
+import { createDocument, elementClass } from "./support/dom.mjs";
+import { FEE, FRESH, KEY, WALLET, html, normalKey, settle, source, tagsWithDigits as tags } from "./support/summon-page.mjs";
 
 const GHOST = 10n ** 18n;
-const FEE = 10n ** 14n;
-const WALLET = `0x3a${"0".repeat(34)}091c`;
 const OTHER_WALLET = `0x5b${"0".repeat(34)}077e`;
-// The fresh address the stand-in wallet hands out for the payout.
-const FRESH = `0x7c${"0".repeat(34)}044d`;
-const KEY = Array.from({ length: 24 }, (_, i) => `word${String.fromCharCode(97 + i)}`).join(" ");
 
 // The markup of the element with `id`, its closing tag included.
 function element(id) {
@@ -40,101 +31,14 @@ function element(id) {
 
 // --- A stand-in page: one element for each id of index.html ---
 
-const tags = new Map([...html.matchAll(/<[a-z0-9]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
-
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.title = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type, extra = {}) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined, ...extra });
-  }
-}
-
-const settle = async (n = 4) => {
-  for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
-};
+const Element = elementClass({ eventExtras: true, title: true });
 
 // Starts app.mjs with a stand-in flow whose key holds 2 GHOST. Every call
 // made of the flow is logged by name in `log.calls`; the reveal waits until
 // `release()` when `hold` is set. The wallet's fresh address is `fresh`, or
 // none (null) for a wallet without the request.
 function startPage({ hold = false, fresh = FRESH } = {}) {
-  const elements = new Map();
-  const document = {
-    getElementById(id) {
-      if (!tags.has(id)) return null;
-      if (!elements.has(id)) {
-        const el = new Element("x", id);
-        el.hidden = /\shidden[\s>]/.test(tags.get(id));
-        el.disabled = /\sdisabled[\s>]/.test(tags.get(id));
-        for (const m of tags.get(id).matchAll(/\sdata-([a-z]+)="([^"]*)"/g)) el.dataset[m[1]] = m[2];
-        elements.set(id, el);
-      }
-      return elements.get(id);
-    },
-    createElement: (tag) => new Element(tag),
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
+  const { document } = createDocument(Element, tags, { parseDisabled: true });
   const window = new Element("window");
   const $ = (id) => document.getElementById(id);
   const screens = () => ["form", "confirm", "waiting", "done"].filter((s) => !$(`summon-${s}`).hidden);

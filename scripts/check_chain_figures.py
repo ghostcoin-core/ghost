@@ -24,7 +24,13 @@ import sys
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 
-DEFAULT_RESULTS = Path(__file__).resolve().parent.parent / "docs" / "benchmarks" / "results.md"
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
+from spec_markdown import sections  # noqa: E402
+
+DEFAULT_RESULTS = HERE.parent / "docs" / "benchmarks" / "results.md"
 
 BLOCK_INTERVAL_S = 30
 SECONDS_PER_YEAR = 365 * 24 * 3600              # 31,536,000
@@ -47,18 +53,6 @@ S_SHAPE = "Cost of identical size and shape"
 
 class Mismatch(Exception):
     pass
-
-
-def sections(text):
-    """Map each '## ' heading to the lines under it, up to the next one."""
-    out, name = {}, None
-    for line in text.splitlines():
-        if line.startswith("## "):
-            name = line[3:].strip()
-            out[name] = []
-        elif name is not None:
-            out[name].append(line)
-    return out
 
 
 def tables(lines):
@@ -106,9 +100,16 @@ def keyed(rows, key_columns, expected_keys, what):
 
 def num(cell, what):
     try:
-        return Decimal(cell.replace(",", "").rstrip("%").strip())
+        return Decimal(cell.replace(",", "").strip())
     except InvalidOperation:
         raise Mismatch(f"{what}: '{cell}' is not a number") from None
+
+
+def byte_count(cell, what):
+    value = num(cell, what)
+    if not value.is_finite() or value != value.to_integral_value():
+        raise Mismatch(f"{what}: '{cell}' is not a whole byte count")
+    return int(value)
 
 
 def floor_div(a, b):
@@ -134,6 +135,8 @@ class Checker:
             ok = cell == expected
         else:
             try:
+                if column == "Padding share of median":
+                    cell = cell.removesuffix("%")
                 ok = num(cell, what) == Decimal(expected)
             except Mismatch as e:
                 self.failures.append(str(e))
@@ -159,7 +162,7 @@ class Checker:
                             ("Blocks per year", BLOCKS_PER_YEAR),
                             ("Verification budget (ms)", BUDGET_MS)):
             self.expect(const[(name,)], "Value", value, f"constants, {name}")
-        public_inputs = int(num(const[("Public inputs (bytes)",)]["Value"], "public inputs"))
+        public_inputs = byte_count(const[("Public inputs (bytes)",)]["Value"], "public inputs")
 
         # Stated measurements: the inputs of everything below.
         rows = find_table(self.secs, S_NATIVE, (
@@ -174,16 +177,17 @@ class Checker:
             measured[b] = dict(
                 median_ms=num(r["Verification median (ms)"], what),
                 largest_ms=num(r["Verification largest (ms)"], what),
-                median_bytes=int(num(r["Proof bytes median"], what)),
-                largest_bytes=int(num(r["Proof bytes largest"], what)))
+                median_bytes=byte_count(r["Proof bytes median"], what),
+                largest_bytes=byte_count(r["Proof bytes largest"], what))
 
         # Proof sizes repeated in the size section must match the measurements.
         rows = find_table(self.secs, S_SIZE, ("Candidate", "Blowup", "Proof bytes median"))
         for b in BLOWUPS:
-            for r in rows:
-                if r["Candidate"] == CANDIDATE and r["Blowup"] == b:
-                    self.expect(r, "Proof bytes median", measured[b]["median_bytes"],
-                                f"proof size table {b}")
+            match = [r for r in rows if r["Candidate"] == CANDIDATE and r["Blowup"] == b]
+            if len(match) != 1:
+                raise Mismatch(f"proof size table: expected one {CANDIDATE} {b} row")
+            self.expect(match[0], "Proof bytes median", measured[b]["median_bytes"],
+                        f"proof size table {b}")
 
         # Verification budget
         rows = find_table(self.secs, S_NATIVE, (

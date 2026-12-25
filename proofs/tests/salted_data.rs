@@ -7,21 +7,20 @@
 //! fields, the binding digest nor the proof bytes hold the salt. A version 1
 //! data commitment, made without a salt, neither opens nor can be held.
 //!
-//! The S3 test helpers require the `unsettled-points-test` feature, so
-//! the file is built with it. Every negative test starts from the honest proof, asserted to
-//! verify, and changes one thing. Proving runs one test at a time to bound
-//! memory.
+//! The S3 test helpers require the `unsettled-points-test` feature.
+//! Tests using cached proofs verify them before changing the claim.
+//! Proving runs one test at a time to bound memory.
 
-use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::OnceLock;
 
 use ghost_proofs::*;
 
-static PROVING: Mutex<()> = Mutex::new(());
+#[path = "support/proving.rs"]
+mod proving;
+use proving::one_at_a_time;
 
-fn one_at_a_time() -> MutexGuard<'static, ()> {
-    PROVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
+#[path = "support/trace.rs"]
+mod trace;
 
 /// Test-only zero-knowledge randomness; a real prover draws it from a secure
 /// random source.
@@ -31,14 +30,9 @@ fn zk(n: u8) -> [u8; 32] {
     seed
 }
 
-/// Example chain constants, not Ghost's.
-fn params() -> ChainParams {
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_1,
-        domain: [0x47; 32],
-    }
-}
+#[path = "support/example.rs"]
+mod example;
+use example::params;
 
 /// An example salt, fixed so the test repeats; a wallet draws every salt
 /// fresh.
@@ -219,31 +213,13 @@ fn honest_hold() -> &'static Proof {
     })
 }
 
-/// Whether `haystack` holds `needle` as bytes, or as one BabyBear element
-/// (four little-endian bytes) per byte, the way the proof encodes a trace
-/// value.
-fn holds(haystack: &[u8], needle: &[u8]) -> bool {
-    let as_elements: Vec<u8> = needle.iter().flat_map(|&b| u32::from(b).to_le_bytes()).collect();
-    haystack.windows(needle.len()).any(|w| w == needle)
-        || haystack.windows(as_elements.len()).any(|w| w == as_elements)
-}
+#[path = "support/encoding.rs"]
+mod encoding;
+use encoding::holds;
 
-/// A lying prover's proof does not verify. In a release build the prover
-/// makes bytes and the verifier rejects them; with debug assertions on,
-/// Plonky3 checks every constraint before it proves and panics on the broken
-/// one, so no proof exists at all.
-fn lying_proof_fails(
-    prove: impl FnOnce() -> Result<Proof, ProofError>,
-    verify: impl FnOnce(&Proof) -> Result<(), ProofError>,
-) {
-    match catch_unwind(AssertUnwindSafe(prove)) {
-        Ok(proof) => {
-            let proof = proof.expect("the lying prover still produces bytes");
-            assert_eq!(verify(&proof), Err(ProofError::Rejected));
-        }
-        Err(_) => assert!(cfg!(debug_assertions), "only the debug constraint check may stop the prover"),
-    }
-}
+#[path = "support/claim.rs"]
+mod claim;
+use claim::lying_proof_fails;
 
 // ---------------------------------------------------------------------------
 // S2: the data reveal.
@@ -351,15 +327,10 @@ fn a_version_1_data_leaf_does_not_open() {
         assert_eq!(refused.err(), Some(ProofError::NotInTree), "salt {salt:?}");
     }
 
-    let req = request(DataPurpose::Reveal, v1_root);
     let claimed = DataReveal {
-        purpose: req.purpose,
         root: v1_root,
         marker: tagged("ghost/data-marker/v1", &[&o.r, &o.b]),
-        party: req.party,
-        fee: req.fee,
-        rule: req.rule,
-        cf: o.cf,
+        ..claimed_reveal(v1_root)
     };
     lying_proof_fails(
         || prove_salted_data_reveal_claiming(&params(), &o, &claimed, zk(7)),
@@ -382,6 +353,18 @@ fn the_data_leaf_holds_the_reserve() {
     assert_eq!(root_of(&leaf), salted_root());
 }
 
+fn check_wrong_reserve(o: &SaltedDataOpening, root: [u8; 32], honest_seed: u8, claimed_seed: u8) {
+    assert_ne!(root, salted_root());
+    let refused = prove_salted_data_reveal(&params(), o, &request(DataPurpose::Reveal, root), zk(honest_seed));
+    assert_eq!(refused.err(), Some(ProofError::NotInTree));
+
+    let claimed = claimed_reveal(root);
+    lying_proof_fails(
+        || prove_salted_data_reveal_claiming(&params(), o, &claimed, zk(claimed_seed)),
+        |proof| verify_salted_data_reveal(&params(), &claimed, proof),
+    );
+}
+
 /// A data leaf built with the old outer hash, without the reserve, sits in
 /// the data tree. The S2 prover refuses to open it, and a lying prover's
 /// reveal under that root does not verify.
@@ -390,15 +373,7 @@ fn a_data_leaf_built_without_the_reserve_does_not_open() {
     let _one = one_at_a_time();
     let o = salted_data();
     let old_root = root_of(&leaf_without_reserve(&o));
-    assert_ne!(old_root, salted_root());
-    let refused = prove_salted_data_reveal(&params(), &o, &request(DataPurpose::Reveal, old_root), zk(20));
-    assert_eq!(refused.err(), Some(ProofError::NotInTree));
-
-    let claimed = claimed_reveal(old_root);
-    lying_proof_fails(
-        || prove_salted_data_reveal_claiming(&params(), &o, &claimed, zk(21)),
-        |proof| verify_salted_data_reveal(&params(), &claimed, proof),
-    );
+    check_wrong_reserve(&o, old_root, 20, 21);
 }
 
 /// A data leaf made with a reserve of `DATA_RESERVE + 1` sits in the data
@@ -410,15 +385,7 @@ fn a_data_reveal_proof_for_a_different_reserve_fails() {
     let _one = one_at_a_time();
     let o = salted_data();
     let other_root = root_of(&leaf_with_reserve(&o, DATA_RESERVE + 1));
-    assert_ne!(other_root, salted_root());
-    let refused = prove_salted_data_reveal(&params(), &o, &request(DataPurpose::Reveal, other_root), zk(22));
-    assert_eq!(refused.err(), Some(ProofError::NotInTree));
-
-    let claimed = claimed_reveal(other_root);
-    lying_proof_fails(
-        || prove_salted_data_reveal_claiming(&params(), &o, &claimed, zk(23)),
-        |proof| verify_salted_data_reveal(&params(), &claimed, proof),
-    );
+    check_wrong_reserve(&o, other_root, 22, 23);
 
     let (tx, proof) = honest_reveal();
     assert_eq!(tx.root, root_of(&leaf_with_reserve(&o, DATA_RESERVE)));
@@ -583,16 +550,8 @@ fn a_version_1_leaf_cannot_be_held() {
 #[test]
 fn the_salt_costs_sixteen_columns_within_the_budget() {
     let config = shipped_configuration().expect("the shipped configuration builds");
-    let trace = |statement: Statement| {
-        config
-            .statements
-            .iter()
-            .find(|(s, _)| *s == statement)
-            .unwrap_or_else(|| panic!("{statement:?} is not in the report"))
-            .1
-    };
     for statement in [Statement::SaltedDataReveal, Statement::SaltedHold] {
-        let v2 = trace(statement);
+        let v2 = trace::estimate(&config, statement);
         assert_eq!(v2.trace_width, 3786 + SALT_BYTES);
         assert_eq!(v2.trace_width, 3802);
         assert!(v2.trace_width <= 3824 && v2.trace_width <= MAX_TRACE_WIDTH);

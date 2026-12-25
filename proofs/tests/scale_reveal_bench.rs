@@ -22,25 +22,12 @@ const CEILING_KIB: u64 = 1 << 20;
 /// random source.
 const ZK: [u8; 32] = [0x7d; 32];
 
-/// Example chain constants of protocol version 2, not Ghost's.
-fn params() -> ChainParams {
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_2,
-        domain: [0x47; 32],
-    }
-}
-
-fn path() -> [[u8; 32]; TREE_DEPTH] {
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut empty = empty_leaf();
-    for (level, sibling) in path.iter_mut().enumerate() {
-        *sibling = empty;
-        empty = tree_node(Tree::Coin, level as u8, &empty, &empty);
-    }
-    path[0] = [9; 32];
-    path
-}
+#[path = "support/coin.rs"]
+mod coin;
+use coin::{opening, remainder};
+#[path = "support/scale.rs"]
+mod scale;
+use scale::params;
 
 /// The process's peak resident set in KiB, `VmHWM` of `/proc/self/status`,
 /// or `None` where there is no such line.
@@ -54,34 +41,9 @@ fn peak_resident_kib() -> Option<u64> {
 
 #[test]
 fn scale_reveal_proving_time_and_peak_memory() {
-    let opening = SaltedCoinOpening {
-        s: [1; 32],
-        r: [2; 32],
-        b: [3; 32],
-        salt: [0xa5; SALT_BYTES],
-        v: amount_word(1_000_000),
-        position: 5,
-        path: path(),
-    };
-    let remainder = SaltedCoinRemainder {
-        s: [1; 32],
-        r: [2; 32],
-        b: [4; 32],
-        salt: [0x3c; SALT_BYTES],
-        v: amount_word(1_000_000 - 600_000 - 21),
-    };
-    let leaf = coin_commitment_v2(
-        &coin_fingerprint_v2(&opening.s, &opening.r, &opening.b, &opening.salt, &EMPTY_RULE),
-        &opening.v,
-    );
-    let request = CoinRevealV2Request {
-        root: merkle_root(Tree::Coin, &leaf, opening.position, &opening.path),
-        recipient: [0x11; 20],
-        out: amount_word(600_000),
-        fee: amount_word(21),
-        remainder_note: [0x33; NOTE_V3_BYTES],
-        remainder_tag: [0x5a; REMAINDER_TAG_BYTES],
-    };
+    let opening = opening();
+    let remainder = remainder();
+    let request = scale::request(&opening);
 
     let start = Instant::now();
     let (tx, proof) =

@@ -42,38 +42,20 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "BinaryCarry.lean").write_text(
-        "import ActiveGates\nopen Ghost.Amounts\n"
-        "example : into triple 3 < 2 := by decide\n")
-    bridge["must_reject"](bad, "BinaryCarry.lean", "a carry restricted to one")
-    (bad / "Beyond.lean").write_text(
-        "import ActiveGates\nopen Ghost.Amounts\n"
-        "example : ({largest with fee := 2} : Parts).sum < 2^96 := by decide\n")
-    bridge["must_reject"](bad, "Beyond.lean", "the first balance past the upper limit")
-    (bad / "DropFee.lean").write_text(
-        "import ActiveGates\nopen Ghost.Amounts\n"
-        "example : largest.pay + largest.rest = 2^96-1 := by decide\n")
-    bridge["must_reject"](bad, "DropFee.lean", "omitting the fee")
-    (bad / "WrongWord.lean").write_text(
-        "import ActiveGates\nopen Ghost.Amounts\n"
-        "example : Ghost.amount (Ghost.hidden (grid triple) 120) = triple.rest := by decide\n")
-    bridge["must_reject"](bad, "WrongWord.lean", "reading change as input")
-    (bad / "WrongOrder.lean").write_text(
-        "import ActiveGates\nopen Ghost.Amounts\n"
-        "example : Ghost.amount (Ghost.published (pub largest) 195) = largest.pay := by decide\n")
-    bridge["must_reject"](bad, "WrongOrder.lean", "swapping public words")
-    (bad / "LostFlag.lean").write_text(
-        "import ActiveGates\nopen Ghost.Amounts\n"
-        "example : grid triple 0 3823 = 0 := by decide\n")
-    bridge["must_reject"](bad, "LostFlag.lean", "suppressing the final internal carry bit")
-    (bad / "Third.lean").write_text(
-        "import ActiveGates\nopen Ghost.Amounts\n"
-        "example : payouts [(100,5),(880,15),(1,0)] + charges [(100,5),(880,15),(1,0)] ≤ 1000 := by decide\n")
-    bridge["must_reject"](bad, "Third.lean", "one more withdrawal than the budget allows")
-    (bad / "MissingLiteral.lean").write_text(
-        "import ActiveGates\nopen Ghost.Amounts\n"
-        "example : fixed 96 9 = some 0 := by decide\n")
-    bridge["must_reject"](bad, "MissingLiteral.lean", "erasing a fixed byte outside the amount rows")
+    bridge["reject_examples"](bad, "import ActiveGates\nopen Ghost.Amounts\n", (
+        ("BinaryCarry", "into triple 3 < 2", "a carry restricted to one"),
+        ("Beyond", "({largest with fee := 2} : Parts).sum < 2^96",
+         "the first balance past the upper limit"),
+        ("DropFee", "largest.pay + largest.rest = 2^96-1", "omitting the fee"),
+        ("WrongWord", "Ghost.amount (Ghost.hidden (grid triple) 120) = triple.rest",
+         "reading change as input"),
+        ("WrongOrder", "Ghost.amount (Ghost.published (pub largest) 195) = largest.pay",
+         "swapping public words"),
+        ("LostFlag", "grid triple 0 3823 = 0", "suppressing the final internal carry bit"),
+        ("Third", "payouts [(100,5),(880,15),(1,0)] + charges [(100,5),(880,15),(1,0)] ≤ 1000",
+         "one more withdrawal than the budget allows"),
+        ("MissingLiteral", "fixed 96 9 = some 0", "erasing a fixed byte outside the amount rows"),
+    ))
     print(f"Checked {len(seen)} amount domain results.")
 
 

@@ -13,6 +13,7 @@
 // returns it) and the envelope. Module start-up (fetch, compile, and for the
 // threaded module starting its thread workers) is recorded separately.
 
+import { outcomeOf } from "./worker-utils.mjs";
 import { Ghost, loadGhost } from "./reveal-pkg/app/src/wasm.mjs";
 import { loadThreadedExports, threadCount } from "./reveal-pkg/app/src/threads.mjs";
 
@@ -30,14 +31,6 @@ const CONFIGURATION = {
   zero_knowledge: true,
 };
 const GHOST = 10n ** 18n;
-
-function outcomeOf(err) {
-  const text = String(err && (err.message || err));
-  if (err instanceof RangeError || /out of memory|memory access|allocation/i.test(text)) {
-    return "out_of_memory";
-  }
-  return "failed";
-}
 
 async function load(build, threads) {
   const response = await fetch(new URL(MODULES[build], import.meta.url));
@@ -113,7 +106,6 @@ self.onmessage = async (ev) => {
       const start = performance.now();
       const made = ghost.prove(args);
       record.proving_ms = performance.now() - start;
-      record.peak_wasm_memory_bytes = ghost.w.memory.buffer.byteLength;
       record.verified = true;
       record.verification_ms = null;
       record.total_bytes = made.envelope.length;
@@ -121,8 +113,8 @@ self.onmessage = async (ev) => {
     } catch (err) {
       record.outcome = outcomeOf(err);
       record.reason = String(err && (err.message || err));
-      record.peak_wasm_memory_bytes = ghost.w.memory.buffer.byteLength;
     }
+    record.peak_wasm_memory_bytes = ghost.w.memory.buffer.byteLength;
     self.postMessage({ type: "record", record, proof: null });
   }
 };

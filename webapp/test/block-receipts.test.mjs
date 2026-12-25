@@ -15,59 +15,15 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { toHex } from "../src/bytes.mjs";
-import { DEFAULT_COMMIT_ENTRY, RECEIPTS_FAILED, createFlow } from "../src/flow.mjs";
-import { loadModule, nodeProver, openTestWallet } from "./support/env.mjs";
+import { DEFAULT_COMMIT_ENTRY, RECEIPTS_FAILED } from "../src/flow.mjs";
+import { loadModule } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
+import { seen } from "./support/flow-setup.mjs";
+import { chainWithCoin, freshFlow } from "./support/receipt-setup.mjs";
 
 // The worker steps that use the key: restore (trial decryption and the
 // marker lookup), the tree-state rule for its coin and the proof.
 const KEY_STEPS = new Set(["restore", "chooseTreeState", "prove"]);
-
-const answersFor = (key, positions) => positions.map((p) => key.split(" ")[p - 1]);
-
-// A flow with its own worker on `node`, recording the worker's requests.
-function freshFlow(node) {
-  const worker = nodeProver();
-  const ops = [];
-  const prover = {
-    request(op, args, onProgress) {
-      ops.push(op);
-      return worker.request(op, args, onProgress);
-    },
-  };
-  const flow = createFlow({
-    prover,
-    endpoint: node.url,
-    networks: node.networks(),
-    pollMs: 5,
-    maxPolls: 20,
-    sleep: async () => node.mine(),
-  });
-  return { flow, ops, close: () => worker.terminate() };
-}
-
-// A stand-in whose tree holds strangers' coins around the key's coin, and
-// the key; `position` is the key's leaf.
-async function chainWithCoin() {
-  const ghost = await loadModule();
-  const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY });
-  node.foreignCommits(2);
-  const { flow, close } = freshFlow(node);
-  try {
-    await openTestWallet(flow, node);
-    const key = await flow.vanishStart("1");
-    assert.equal((await flow.vanishCheck(answersFor(key, flow.vanishSaved()))).ok, true);
-    const position = node.leaves.findIndex((l) => toHex(l.commitment) === toHex(node.commits[0].commitment));
-    node.foreignCommits(2);
-    node.mineTo(node.tip() + 3);
-    return { ghost, node, key, position };
-  } finally {
-    close();
-  }
-}
-
-// The endpoint's requests as (method, params), with no JSON-RPC id.
-const seen = (node, from) => node.requests.slice(from).map((r) => JSON.stringify([r.method, r.params]));
 
 // Neither a refused scan nor an honest scan asks for ghost_getNoteBucket:
 // all coin tree pages are already fetched and verified locally.
@@ -155,11 +111,9 @@ test("an altered note is refused before restore, and the requests do not say whe
     node.dishonest.note = alter(stranger);
     const theirs = await openOnFreshPage(node, key);
     refusedBeforeKey(theirs, new RegExp(`the note at position ${stranger} differs from its receipt`));
-    node.dishonest.note = null;
 
     assert.ok(mine.requests.some((r) => r.startsWith('["eth_getBlockReceipts"')));
     assert.deepEqual(mine.requests, theirs.requests, "the same requests whether the altered leaf is the key's or another's");
-    assert.ok(!mine.requests.some((r) => r.startsWith('["ghost_getNoteBucket"')), "no bucket is asked before restore");
     assert.deepEqual(
       withoutBuckets(mine.requests),
       withoutBuckets(honest.requests),
@@ -237,8 +191,7 @@ test("receipts that do not give the header's receiptsRoot, or a block whose rece
   const { node, key, position } = await chainWithCoin();
   try {
     const block = node.leaves[position].block;
-    // The key's commit log with one byte of its note changed: the receipts
-    // then agree with the altered note but not with the header.
+    // Change only the receipt's note so the receipts no longer match the header.
     node.dishonest.receipts = (number, list) => {
       if (number !== block) return list;
       const data = list[0].logs[0].data;

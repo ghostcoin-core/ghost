@@ -513,12 +513,10 @@ def buildHonestTrace (spec : StatementSpec) (pv : Nat → Nat) (w : HonestWitnes
     else
       w.carried (col - carryBase)
 
--- Helper: `packByte` over bit extraction recovers any byte `< 256`.
 private theorem packByte_extract {b : Nat} (hb : b < 256) :
     packByte (fun z => (b / 2 ^ z) % 2) = b :=
   packBits_extract_bit (n := 8) hb
 
--- Helper: `blockByte` on `firstRow p` of `buildHonestTrace` recovers `w.blocks p i`!
 theorem honestTrace_blockByte {spec : StatementSpec} {pv : Nat → Nat} (w : HonestWitness spec pv)
     {p i : Nat} (hp : p < spec.perms.length) (hi : i < rateBytes) :
     blockByte (buildHonestTrace spec pv w) (firstRow p) i = w.blocks p i := by
@@ -540,7 +538,6 @@ theorem honestTrace_blockByte {spec : StatementSpec} {pv : Nat → Nat} (w : Hon
   rw [packBits_congr hbits]
   exact packByte_extract (w.blocksValid p hp i hi)
 
--- Helper: `preLimb` on `firstRow p` of `buildHonestTrace` recovers `honestPreState spec w.blocks p j`.
 theorem honestTrace_preLimb {spec : StatementSpec} {pv : Nat → Nat} (w : HonestWitness spec pv)
     {p j : Nat} (hj : j < 100) :
     preLimb (buildHonestTrace spec pv w) (firstRow p) j = honestPreState spec w.blocks p j := by
@@ -552,7 +549,6 @@ theorem honestTrace_preLimb {spec : StatementSpec} {pv : Nat → Nat} (w : Hones
   simp only [show ¬(25 + j < 24) by omega, show ¬(25 + j = 24) by omega,
              show 25 + j < 125 by omega, ↓reduceIte, show 25 + j - 25 = j by omega, hdiv]
 
--- Helper: `outLimb` on `lastRow p` of `buildHonestTrace` recovers `honestOutState spec w.blocks p j`.
 theorem honestTrace_outLimb {spec : StatementSpec} {pv : Nat → Nat} (w : HonestWitness spec pv)
     {p j : Nat} (hfit : numRounds * (p + 1) ≤ spec.geometry.height) (hj : j < 100) :
     outLimb (buildHonestTrace spec pv w) (lastRow p) j = honestOutState spec w.blocks p j := by
@@ -577,7 +573,6 @@ theorem honestTrace_C1_complete {spec : StatementSpec} {pv : Nat → Nat}
     (∀ p < spec.perms.length, ∀ i < rateBytes, blockByte t (firstRow p) i = w.blocks p i) ∧
     (∀ p < spec.perms.length, dirBit t (firstRow p) = w.dirs p) ∧
     (∀ r < spec.geometry.height, ∀ c < spec.geometry.carried, t r (carryBase + c) = w.carried c) := by
-  -- Extract well-formedness facts from `hwf`.
   unfold specWellFormed at hwf
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hwf
   obtain ⟨⟨⟨⟨⟨⟨hH_pos, hPerms_fit⟩, hFirst0⟩, hOrdWf⟩, hConsWf⟩, hPermsWf⟩, hSwWf⟩ := hwf
@@ -593,7 +588,6 @@ theorem honestTrace_C1_complete {spec : StatementSpec} {pv : Nat → Nat}
     · intro atOff hprev; have := hp_ok.1.2; rw [hprev] at this; simpa using this
     · intro atOff hnode; have := hp_ok.2; rw [hnode] at this; simpa using this
   let t := buildHonestTrace spec pv w
-  -- Helper: `t r (carryBase + c) = w.carried c` for every `r, c`.
   have hcarry : ∀ r c, t r (carryBase + c) = w.carried c := by
     intro r c
     unfold t buildHonestTrace
@@ -601,7 +595,6 @@ theorem honestTrace_C1_complete {spec : StatementSpec} {pv : Nat → Nat}
     have h2 : ¬(carryBase + c < dirCol) := by unfold carryBase dirCol; omega
     have h3 : ¬(carryBase + c = dirCol) := by unfold carryBase dirCol; omega
     simp only [h1, h2, h3, ↓reduceIte, Nat.add_sub_cancel_left]
-  -- Helper: `dirBit t (firstRow p) = w.dirs p` for `p < spec.perms.length`.
   have hdir : ∀ p < spec.perms.length, dirBit t (firstRow p) = w.dirs p := by
     intro p hp
     unfold dirBit t buildHonestTrace firstRow
@@ -610,7 +603,6 @@ theorem honestTrace_C1_complete {spec : StatementSpec} {pv : Nat → Nat}
     have hdiv : numRounds * p / numRounds = p := Nat.mul_div_right p (by decide)
     have hmod : numRounds * p % numRounds = 0 := Nat.mul_mod_right numRounds p
     simp only [h1, h2, ↓reduceIte, hdiv, hmod, hp, and_self]
-  -- Helper: `KeccakAirSat`.
   have hKeccak : KeccakAirSat spec.geometry.height t :=
     keccakAirSat_of_agree
       (honestKeccak_sat (H := spec.geometry.height) (honestPreState_valid spec w.blocks))
@@ -700,7 +692,6 @@ theorem honestTrace_C1_complete {spec : StatementSpec} {pv : Nat → Nat}
         simp only [heq_p, hfalse] at hmf
         exact absurd hmf (by decide)
       simp only [hne_ord, ↓reduceIte, hp1_lt, ↓reduceDIte, hnot_first]
-  -- Assemble `FullTraceSat spec t pv`!
   have hSat : FullTraceSat spec t pv := by
     refine ⟨w.pvBytes,
             fun r _ c hc => by rw [hcarry r c]; exact w.carriedCanon c hc,

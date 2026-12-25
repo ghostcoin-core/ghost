@@ -10,6 +10,7 @@ fn amount_profiles() {
          \x20 changeAt : Nat\n  payout : Nat\n  fee : Nat\n  empty : Bool\n\n",
     );
     let mut policy_rows = String::new();
+    let output = std::path::PathBuf::from(std::env::var_os("GHOST_PROJECTION").unwrap());
     for (name, air, binding, gates, empty) in [
         (
             "ordinary",
@@ -110,7 +111,6 @@ fn amount_profiles() {
                 }
             }
             lines.push_str("  none\n\nend Ghost.Amounts\n");
-            let output = std::path::PathBuf::from(std::env::var_os("GHOST_PROJECTION").unwrap());
             std::fs::write(output.with_file_name("FixedAmounts.lean"), lines).unwrap();
         }
         let payout = binding.offset("out");
@@ -149,6 +149,5 @@ fn amount_profiles() {
     assert!(!policy_rows.is_empty());
     layouts.push_str("\nend Ghost.Variants\n\n");
     layouts.push_str(&policy_rows);
-    let output = std::path::PathBuf::from(std::env::var_os("GHOST_PROJECTION").unwrap());
     std::fs::write(output.with_file_name("AmountProfiles.lean"), layouts).unwrap();
 }

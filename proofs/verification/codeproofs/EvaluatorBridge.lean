@@ -887,7 +887,6 @@ theorem adjusted_weight_identity {z x invZ invDiff : EF8}
   have h2 : z * (invDiff - invZ) = z * invDiff - 1 := by
     rw [EF8.mul_sub, hz]
   rw [h2, ← h1]
-  -- `z*d - (z*d - x*d) = x*d`
   have hcancel : ∀ a b : EF8, a - (a - b) = b := fun a b => by
     have hneg : -(a - b) = -a + b := by
       have hs : (a - b) + (-a + b) = 0 := by
@@ -1205,7 +1204,6 @@ private theorem hornerBase_factor (r x : BB) (c : BB) (rest : List BB) :
 theorem hornerBase_eq_zero_of_roots (cs : List BB) (hlen : cs.length ≤ p)
     (hroots : ∀ k, k < cs.length → hornerBase (BB.ofNat k) cs = 0) :
     ∀ c ∈ cs, c = 0 := by
-  -- Strong induction on the length `m` of `cs`.
   suffices hgen : ∀ (m : Nat) (l : List BB), l.length = m → m ≤ p →
       (∀ k, k < m → hornerBase (BB.ofNat k) l = 0) → ∀ c ∈ l, c = 0 by
     exact hgen cs.length cs rfl hlen hroots
@@ -1364,7 +1362,6 @@ theorem folder_swap_difference (env : OodEnv) (alpha : EF8) (a b : GatedConstrai
   let ea := evalGated env a
   let eb := evalGated env b
   change (ea * alpha + eb) - (eb * alpha + ea) = (ea - eb) * (alpha - 1)
-  -- `(ea * α + eb) - (eb * α + ea) = (ea - eb) * (α - 1)`
   rw [EF8.mul_sub, EF8.sub_mul, EF8.sub_mul, EF8.mul_one, EF8.mul_one]
   -- Both sides equal `ea * α + eb + -(eb * α) + -ea`.
   have hneg_add : ∀ x y : EF8, -(x + y) = -x + -y := fun x y => by

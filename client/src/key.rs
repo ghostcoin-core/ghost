@@ -90,7 +90,7 @@ pub enum KeyError {
         /// Character position in the input.
         position: usize,
     },
-    /// After removing separators the input has this many digits, not 84.
+    /// The digit count is wrong for the full key or the secret digits.
     WrongLength {
         /// Number of digits found.
         digits: usize,
@@ -133,7 +133,7 @@ impl fmt::Display for KeyError {
                 position + 1
             ),
             Self::WrongLength { digits } => {
-                write!(f, "a key shown as digits has 84 digits, not {digits}")
+                write!(f, "wrong number of digits (received {digits})")
             }
             Self::ChecksumMismatch { group } => {
                 write!(f, "group {group} does not match the digits before it")

@@ -71,8 +71,8 @@ fn secret_to_word_indices(secret: &[u8; 32]) -> [u16; 24] {
     out
 }
 
-fn secret_to_words(secret: &[u8; 32]) -> String {
-    secret_to_word_indices(secret)
+fn words_from_indices(indices: &[u16]) -> String {
+    indices
         .iter()
         .map(|&i| WORDLIST[usize::from(i)])
         .collect::<Vec<_>>()
@@ -96,7 +96,7 @@ fn secret_to_decimal_be(secret: &[u8; 32]) -> String {
 }
 
 fn parse_secret(secret: &[u8; 32]) -> PhantomKey {
-    let words = secret_to_words(secret);
+    let words = words_from_indices(&secret_to_word_indices(secret));
     let key = PhantomKey::parse(&words).expect("valid 24-word key");
     assert_eq!(&key.key_bytes().as_bytes()[1..], secret);
     key
@@ -151,8 +151,6 @@ fn domain_tags_and_derivations_match_client() {
         "ghost/data-copy/v1",
     ];
     assert_eq!(all_tags.len(), 44);
-    let unique: BTreeSet<&str> = all_tags.iter().copied().collect();
-    assert_eq!(unique.len(), 44);
     for (i, a) in all_tags.iter().enumerate() {
         assert!(!a.is_empty() && a.len() < 256);
         assert!(a.bytes().all(|b| (32..127).contains(&b)));
@@ -182,7 +180,6 @@ fn domain_tags_and_derivations_match_client() {
 
     // 3-byte nonce prefix tag vs 16-byte lookup index tag use disjoint tags.
     let nk = kb.note_key();
-    assert_ne!(TAG_NOTE_TAG, TAG_NOTE_LOOKUP);
     let nt0 = nonce_lookup_tag(&nk, 0);
     let nt1 = nonce_lookup_tag(&nk, 1);
     let lk0 = lookup::lookup_tag(&nk, 0);
@@ -249,6 +246,18 @@ fn domain_tags_and_derivations_match_client() {
     );
 }
 
+const FIXED_SECRETS: [[u8; 32]; 5] = [
+    [0x00; 32],
+    {
+        let mut s = [0u8; 32];
+        s[31] = 1;
+        s
+    },
+    [0xff; 32],
+    [0x55; 32],
+    [0xaa; 32],
+];
+
 #[test]
 fn key_encoding_round_trip_and_rejections() {
     assert_eq!(WORD_COUNT, 2048);
@@ -260,17 +269,7 @@ fn key_encoding_round_trip_and_rejections() {
     assert_eq!(KeyFormat::Words.secret_digit_count(), 80);
 
     let mut rng = StdRng::seed_from_u64(20261225);
-    let mut secrets: Vec<[u8; 32]> = vec![
-        [0x00; 32],
-        {
-            let mut s = [0u8; 32];
-            s[31] = 1;
-            s
-        },
-        [0xff; 32],
-        [0x55; 32],
-        [0xaa; 32],
-    ];
+    let mut secrets = FIXED_SECRETS.to_vec();
     for _ in 0..32 {
         let mut s = [0u8; 32];
         rng.fill_bytes(&mut s);
@@ -295,11 +294,7 @@ fn key_encoding_round_trip_and_rejections() {
         let orig_last = idx[23];
         for bit in 0..8u16 {
             idx[23] = orig_last ^ (1 << bit);
-            let bad_words = idx
-                .iter()
-                .map(|&i| WORDLIST[usize::from(i)])
-                .collect::<Vec<_>>()
-                .join(" ");
+            let bad_words = words_from_indices(&idx);
             assert_eq!(PhantomKey::parse(&bad_words).err(), Some(KeyError::WordCheckMismatch));
         }
 
@@ -348,6 +343,18 @@ fn key_encoding_round_trip_and_rejections() {
         PhantomKey::parse(seed_words.as_str()).err(),
         Some(KeyError::WordCheckMismatch)
     );
+}
+
+fn data_note(content: &Content, len: usize, salt: Salt) -> NoteContents {
+    NoteContents {
+        type_tag: DATA_V2,
+        number: 0,
+        amount: Amount::new(0).unwrap(),
+        content_fingerprint: content.fingerprint(),
+        content_length: len as u64,
+        rule: Rule::EMPTY,
+        salt,
+    }
 }
 
 #[test]
@@ -417,15 +424,7 @@ fn note_framing_padding_and_nonce_checks() {
     // 3. Data v3 notes with varying content lengths are all 380 bytes.
     for len in [0usize, 1, 1024, 65536] {
         let content = Content::new(vec![0x7au8; len]);
-        let contents = NoteContents {
-            type_tag: DATA_V2,
-            number: 0,
-            amount: Amount::new(0).unwrap(),
-            content_fingerprint: content.fingerprint(),
-            content_length: len as u64,
-            rule: Rule::EMPTY,
-            salt,
-        };
+        let contents = data_note(&content, len, salt);
         let note = encrypt_note(&nk, chain_id, &leaf, &contents, &Capsule::empty(), &mut rng);
         assert_eq!(note.len(), 380);
         let (out_c, out_cap) = decrypt_note_with_capsule(&nk, chain_id, &leaf, &note).unwrap();
@@ -467,28 +466,22 @@ fn note_framing_padding_and_nonce_checks() {
     assert_eq!(bucket_prefix(&[0xab, 0xcd, 0xef], 24), 0xabcdef);
 }
 
+fn decimal_list<T: ToString>(values: &[T]) -> String {
+    values.iter().map(ToString::to_string).collect::<Vec<_>>().join(", ")
+}
+
 #[test]
 fn export_verified_rows() {
     let Ok(dest) = env::var("CLIENTCRYPTO_ROWS") else {
         return;
     };
 
-    let sample_secrets: [[u8; 32]; 6] = [
-        [0x00; 32],
-        {
-            let mut s = [0u8; 32];
-            s[31] = 1;
-            s
-        },
-        [0xff; 32],
-        [0x55; 32],
-        [0xaa; 32],
-        [
-            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x32, 0x54, 0x76, 0x98, 0xba,
-            0xdc, 0xfe, 0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78, 0x87, 0x96, 0xa5, 0xb4,
-            0xc3, 0xd2, 0xe1, 0xf0,
-        ],
-    ];
+    let mut sample_secrets = FIXED_SECRETS.to_vec();
+    sample_secrets.push([
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x32, 0x54, 0x76, 0x98, 0xba,
+        0xdc, 0xfe, 0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78, 0x87, 0x96, 0xa5, 0xb4,
+        0xc3, 0xd2, 0xe1, 0xf0,
+    ]);
 
     let mut out = String::new();
     out.push_str("-- Recorded from live ghost_client execution.\n");
@@ -526,16 +519,8 @@ fn export_verified_rows() {
             .fold(0, |acc, &d| acc * 10 + u16::from(d));
         let dec = secret_to_decimal_be(secret);
         let sep = if idx + 1 == sample_secrets.len() { "" } else { "," };
-        let w_lit = word_indices
-            .iter()
-            .map(|v| v.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let d_lit = digits
-            .iter()
-            .map(|v| v.to_string())
-            .collect::<Vec<_>>()
-            .join(", ");
+        let w_lit = decimal_list(&word_indices);
+        let d_lit = decimal_list(&digits);
         writeln!(
             out,
             "  {{ secret := {dec}, wordCheck := {word_check}, words := [{w_lit}], digitCheck := {digit_check}, digits := [{d_lit}] }}{sep}"
@@ -570,15 +555,7 @@ fn export_verified_rows() {
 
     for clen in [0usize, 4096] {
         let content = Content::new(vec![0x2b; clen]);
-        let c = NoteContents {
-            type_tag: DATA_V2,
-            number: 0,
-            amount: Amount::new(0).unwrap(),
-            content_fingerprint: content.fingerprint(),
-            content_length: clen as u64,
-            rule: Rule::EMPTY,
-            salt,
-        };
+        let c = data_note(&content, clen, salt);
         let pt = c.to_plaintext(&Capsule::empty());
         let wire = encrypt_note(&nk, chain_id, &leaf, &c, &Capsule::empty(), &mut rng);
         note_rows.push((3, 0, 0, pt.len(), wire.len(), wire.len(), note_lookup_tag(&wire).len()));

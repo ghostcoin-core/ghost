@@ -6,8 +6,7 @@
 //! committed after a challenge. `p3-uni-stark` has none; `p3-batch-stark`
 //! with `p3-lookup` (LogUp) does. These tests prove that the pinned revision
 //! provides one that works with the configuration Ghost ships: Keccak-256
-//! commitments and transcript, hiding FRI, zero knowledge on. Nothing here is
-//! part of the library: the two crates are development dependencies only.
+//! commitments and transcript, hiding FRI, zero knowledge on. This module is test-only.
 //!
 //! The AIR is a range lookup. Column 0 holds the queried values, column 1 the
 //! table `0, 1, ..., n - 1` (fixed by its own constraints), column 2 how many

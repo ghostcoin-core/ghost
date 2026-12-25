@@ -36,8 +36,8 @@ import sys
 
 NO_FIGURE = "<!-- no-figure -->"
 LABEL = re.compile(r"\bmeasured\b|\bmodeled\b|\bnot\s+yet\s+established\b", re.IGNORECASE)
-FENCE = re.compile(r"^\s*(```|~~~)")
-HEADING = re.compile(r"^\s{0,3}#")
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+HEADING = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
 ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 NUMBER = re.compile(r"\d")
 
@@ -51,7 +51,7 @@ NOT_FIGURES = [
     re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),
     # File names and paths: docs/spec/05-trees-and-headers.md, benchmarks/scale/.
     re.compile(r"[\w./-]*[A-Za-z][\w./-]*\.(?:" + EXTENSIONS + r")\b"),
-    re.compile(r"(?:[\w.-]*[A-Za-z][\w.-]*/)+[\w.-]*"),
+    re.compile(r"(?<![\w.])[A-Za-z_][\w.-]*/[\w./-]*"),
     # Version strings: v1, v1.2, 1.99.1, 155.0.8059.85.
     re.compile(r"\bv\d+(?:\.\d+)*\b"),
     re.compile(r"\b\d+\.\d+\.\d+(?:\.\d+)*\b"),
@@ -75,6 +75,21 @@ def has_figure(line):
     return bool(NUMBER.search(strip_non_figures(line)))
 
 
+def _outside_fences(lines):
+    """Replace fenced lines with blanks to preserve line numbers and block boundaries."""
+    fence = None
+    for line in lines:
+        match = FENCE.match(line)
+        if fence is None and not match:
+            yield line
+            continue
+        if fence is None:
+            fence = match.group(1)
+        elif match and match.group(1).startswith(fence) and not line[match.end():].strip():
+            fence = None
+        yield ""
+
+
 def blocks(lines):
     """Group lines outside code fences and headings into checkable blocks.
 
@@ -82,16 +97,9 @@ def blocks(lines):
     continuation lines form one block, a table row is a block of its own, and
     every other line is a block of its own.
     """
-    in_fence = False
     item = None
-    for number, text in enumerate(lines, start=1):
-        if FENCE.match(text):
-            in_fence = not in_fence
-            if item:
-                yield item
-                item = None
-            continue
-        if in_fence or HEADING.match(text) or not text.strip():
+    for number, text in enumerate(_outside_fences(lines), start=1):
+        if HEADING.match(text) or not text.strip():
             if item:
                 yield item
                 item = None
@@ -172,7 +180,7 @@ def tables(lines):
     """Every table: a list of (line number, text) of consecutive table rows."""
     found = []
     current = []
-    for number, text in enumerate(lines, start=1):
+    for number, text in enumerate(_outside_fences(lines), start=1):
         if TABLE_ROW.match(text):
             current.append((number, text))
         elif current:
@@ -190,7 +198,7 @@ def obligations_table(lines):
         if not header or header[0] != "obligation" or "status" not in header:
             continue
         closing = [i for i, h in enumerate(header) if "close" in h]
-        if not closing:
+        if not closing or len(table) < 2 or not SEPARATOR.match(table[1][1]) or len(cells(table[1][1])) != len(header):
             continue
         return table, header.index("status"), closing[0]
     return None
@@ -204,9 +212,7 @@ def check_obligation_lines(lines):
     table, status_col, close_col = found
     failures = []
     seen = {name: [] for name, _ in OBLIGATIONS}
-    for number, text in table[1:]:
-        if SEPARATOR.match(text):
-            continue
+    for number, text in table[2:]:
         row = cells(text)
         name = plain(row[0]) if row else ""
         matches = [o for o, patterns in OBLIGATIONS

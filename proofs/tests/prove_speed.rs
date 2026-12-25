@@ -18,8 +18,7 @@
 //! The tests time real work: run them alone (`--test-threads=1`) and in the
 //! release profile, as the acceptance command does.
 
-use std::sync::{Mutex, MutexGuard};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ghost_proofs::*;
 
@@ -29,12 +28,6 @@ const MEDIAN_BUDGET_MS: f64 = 10000.0;
 /// Proofs timed per test, after the warm-up.
 const PROOFS: u8 = 9;
 
-static PROVING: Mutex<()> = Mutex::new(());
-
-fn one_at_a_time() -> MutexGuard<'static, ()> {
-    PROVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 /// Test-only zero-knowledge randomness; a real prover draws it from a secure
 /// random source.
 fn zk(n: u8) -> [u8; 32] {
@@ -43,25 +36,13 @@ fn zk(n: u8) -> [u8; 32] {
     seed
 }
 
-/// Example chain constants, not Ghost's.
-fn params() -> ChainParams {
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_1,
-        domain: [0x47; 32],
-    }
-}
+#[path = "support/example.rs"]
+mod example;
+use example::params;
 
-fn path() -> [[u8; 32]; TREE_DEPTH] {
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut empty = empty_leaf();
-    for (level, sibling) in path.iter_mut().enumerate() {
-        *sibling = empty;
-        empty = tree_node(Tree::Coin, level as u8, &empty, &empty);
-    }
-    path[0] = [9; 32];
-    path
-}
+#[path = "support/coin.rs"]
+mod coin;
+use coin::{opening, remainder};
 
 /// The request for a coin of 1,000,000 at position 5 under `leaf`, revealed
 /// for 600,000 and a fee of 21.
@@ -78,15 +59,13 @@ fn request(leaf: &[u8; 32], position: u32, path: &[[u8; 32]; TREE_DEPTH]) -> Rev
 
 /// Time `prove` once to warm up and then [`PROOFS`] times, verifying each
 /// proof, and return the median in milliseconds.
-fn median_ms(name: &str, prove: impl Fn(u8) -> bool) -> f64 {
-    assert!(prove(0), "{name}: the warm-up proof does not verify");
+fn median_ms(name: &str, prove: impl Fn(u8) -> (Duration, bool)) -> f64 {
+    assert!(prove(0).1, "{name}: the warm-up proof does not verify");
     let mut times: Vec<f64> = (1..=PROOFS)
         .map(|seed| {
-            let start = Instant::now();
-            let verified = prove(seed);
-            let ms = start.elapsed().as_secs_f64() * 1000.0;
+            let (elapsed, verified) = prove(seed);
             assert!(verified, "{name}: proof {seed} does not verify");
-            ms
+            elapsed.as_secs_f64() * 1000.0
         })
         .collect();
     let every: Vec<String> = times.iter().map(|ms| format!("{ms:.1}")).collect();
@@ -102,30 +81,19 @@ fn median_ms(name: &str, prove: impl Fn(u8) -> bool) -> f64 {
 
 #[test]
 fn salted_coin_reveal_within_budget() {
-    let _guard = one_at_a_time();
-    let opening = SaltedCoinOpening {
-        s: [1; 32],
-        r: [2; 32],
-        b: [3; 32],
-        salt: [0xa5; SALT_BYTES],
-        v: amount_word(1_000_000),
-        position: 5,
-        path: path(),
-    };
+    let opening = opening();
     let fingerprint = coin_fingerprint_v2(&opening.s, &opening.r, &opening.b, &opening.salt, &EMPTY_RULE);
     let leaf = coin_commitment_v2(&fingerprint, &opening.v);
     let request = request(&leaf, opening.position, &opening.path);
-    let remainder = SaltedCoinRemainder {
-        s: [1; 32],
-        r: [2; 32],
-        b: [4; 32],
-        salt: [0x3c; SALT_BYTES],
-        v: amount_word(1_000_000 - 600_000 - 21),
-    };
+    let remainder = remainder();
+    let params = params();
     let median = median_ms("salted coin reveal", |seed| {
+        let randomness = zk(seed);
+        let start = Instant::now();
         let (tx, proof) =
-            prove_salted_coin_reveal(&params(), &opening, &remainder, &request, zk(seed)).expect("honest proof");
-        verify_salted_coin_reveal(&params(), &tx, &proof).is_ok()
+            prove_salted_coin_reveal(&params, &opening, &remainder, &request, randomness).expect("honest proof");
+        let elapsed = start.elapsed();
+        (elapsed, verify_salted_coin_reveal(&params, &tx, &proof).is_ok())
     });
     assert!(median <= MEDIAN_BUDGET_MS, "salted coin reveal: median {median:.1} ms over the budget");
 }

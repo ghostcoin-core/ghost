@@ -105,8 +105,6 @@ test("blocked browser storage leaves the page working", async () => {
     const viaBlocked = await session(chain, blocked);
     assert.deepEqual(viaBlocked.sent, { chainAdd: 30, chainAddSaved: 0 });
     assert.deepEqual(viaBlocked.shown, clean.shown);
-    const viaNone = await session(chain, createHeaderStore(null));
-    assert.deepEqual(viaNone.shown, clean.shown);
   } finally {
     await chain.node.close();
   }

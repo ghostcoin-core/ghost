@@ -8,55 +8,15 @@
 use ghost_client::hash::k;
 use ghost_client::receipts::{
     check_block_receipts, check_leaves, check_markers, receipts_root, CheckedBlock, CoinRecord, ReceiptError,
-    COIN_TREE_ACCOUNT, REVEAL_LOG_BYTES, REVEAL_V2_LOG_BYTES, TAG_REVEAL_RECEIPT,
+    REVEAL_LOG_BYTES, REVEAL_V2_LOG_BYTES, TAG_REVEAL_RECEIPT,
 };
 use ghost_client::{pad_reveal_note, Commitment, Marker, TreeLeaf, NOTE_BYTES, REVEAL_NOTE_BYTES};
 
-fn rlp_length(out: &mut Vec<u8>, len: usize, short: u8) {
-    if len < 56 {
-        out.push(short + len as u8);
-    } else {
-        let be = len.to_be_bytes();
-        let skip = be.iter().take_while(|&&b| b == 0).count();
-        out.push(short + 55 + (be.len() - skip) as u8);
-        out.extend_from_slice(&be[skip..]);
-    }
-}
-
-fn rlp_bytes(b: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    if b.len() == 1 && b[0] < 0x80 {
-        out.push(b[0]);
-    } else {
-        rlp_length(&mut out, b.len(), 0x80);
-        out.extend_from_slice(b);
-    }
-    out
-}
-
-fn rlp_uint(v: u64) -> Vec<u8> {
-    let be = v.to_be_bytes();
-    let skip = be.iter().take_while(|&&b| b == 0).count();
-    rlp_bytes(&be[skip..])
-}
-
-fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
-    let payload: Vec<u8> = items.concat();
-    let mut out = Vec::new();
-    rlp_length(&mut out, payload.len(), 0xc0);
-    out.extend_from_slice(&payload);
-    out
-}
-
-fn log(topics: &[[u8; 32]], data: &[u8]) -> Vec<u8> {
-    let topics: Vec<Vec<u8>> = topics.iter().map(|t| rlp_bytes(t)).collect();
-    rlp_list(&[rlp_bytes(&COIN_TREE_ACCOUNT), rlp_list(&topics), rlp_bytes(data)])
-}
-
-fn receipt(logs: &[Vec<u8>]) -> Vec<u8> {
-    let body = rlp_list(&[rlp_uint(1), rlp_uint(21_000), rlp_bytes(&[0u8; 256]), rlp_list(logs)]);
-    [vec![0x50], body].concat()
-}
+#[path = "support/receipt_rlp.rs"]
+mod receipt_rlp;
+#[path = "support/coin_logs.rs"]
+mod coin_logs;
+use coin_logs::{log, receipt};
 
 fn check(receipts: &[Vec<u8>]) -> Result<CheckedBlock, ReceiptError> {
     check_block_receipts(receipts, &receipts_root(receipts))
@@ -90,7 +50,6 @@ fn one_reveal(data: &[u8]) -> Result<CoinRecord, ReceiptError> {
 #[test]
 fn the_reveal_tag_is_the_nodes_one_topic() {
     assert_eq!(TAG_REVEAL_RECEIPT, "ghost/reveal-receipt/v1");
-    assert_eq!(k(TAG_REVEAL_RECEIPT, &[]), reveal_topic());
     assert_eq!(REVEAL_V2_LOG_BYTES, 472);
     assert_eq!(REVEAL_LOG_BYTES, 248);
     // The reader names no other reveal receipt tag.

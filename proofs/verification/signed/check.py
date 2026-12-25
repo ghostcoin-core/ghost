@@ -38,38 +38,16 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Reversed.lean").write_text(
-        "import SignatureExample\nopen Ghost.Signed\n"
-        "example : limb 0 1 = 1 := by decide\n")
-    bridge["must_reject"](bad, "Reversed.lean", "a byte-order reversal")
-    (bad / "Message.lean").write_text(
-        "import SignatureExample\nopen Ghost.Signed\n"
-        "example : (content tx)[52]? = some 9 := by decide\n")
-    bridge["must_reject"](bad, "Message.lean", "one extra byte of key identity")
-    (bad / "Address.lean").write_text(
-        "import SignatureExample\nopen Ghost.Signed\n"
-        "example : (content tx)[19]? = some 9 := by decide\n")
-    bridge["must_reject"](bad, "Address.lean", "account truncation")
-    (bad / "Padding.lean").write_text(
-        "import SignatureExample\nopen Ghost.Signed\n"
-        "example : (payload publicDigest tx.message).length = 108 := by decide\n")
-    bridge["must_reject"](bad, "Padding.lean", "a lost context byte")
-    (bad / "NoDomain.lean").write_text(
-        "import SignatureExample\nopen Ghost.Signed\n"
-        "example : (payload publicDigest tx.message)[65]? = some 0 := by decide\n")
-    bridge["must_reject"](bad, "NoDomain.lean", "empty transaction context")
-    (bad / "OneOver.lean").write_text(
-        "import SignatureExample\nopen Ghost.Signed\n"
-        "example : limit = 7425 := by decide\n")
-    bridge["must_reject"](bad, "OneOver.lean", "one extra child")
-    (bad / "Ignored.lean").write_text(
-        "import SignatureExample\nopen Ghost.Signed\n"
-        "example : packet.port.count = 32 := by decide\n")
-    bridge["must_reject"](bad, "Ignored.lean", "counting the inactive signature copies")
-    (bad / "Mask.lean").write_text(
-        "import SignatureExample\nopen Ghost.Signed\n"
-        "example : masks[1]? = some (1,1,221) := by decide\n")
-    bridge["must_reject"](bad, "Mask.lean", "a single active trailing slot")
+    bridge["reject_examples"](bad, "import SignatureExample\nopen Ghost.Signed\n", (
+        ("Reversed", "limb 0 1 = 1", "a byte-order reversal"),
+        ("Message", "(content tx)[52]? = some 9", "one extra byte of key identity"),
+        ("Address", "(content tx)[19]? = some 9", "account truncation"),
+        ("Padding", "(payload publicDigest tx.message).length = 108", "a lost context byte"),
+        ("NoDomain", "(payload publicDigest tx.message)[65]? = some 0", "empty transaction context"),
+        ("OneOver", "limit = 7425", "one extra child"),
+        ("Ignored", "packet.port.count = 32", "counting the inactive signature copies"),
+        ("Mask", "masks[1]? = some (1,1,221)", "a single active trailing slot"),
+    ))
     print(f"Checked {len(seen)} signature grouping results.")
 
 

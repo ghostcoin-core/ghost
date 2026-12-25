@@ -10,9 +10,10 @@
 //! ```
 //!
 //! Every reveal creates exactly one remainder commitment with its note, even
-//! a full reveal, so a full reveal looks like any other on the chain. The
-//! remainder number is always one above the number spent, so a retry of a
-//! dropped reveal takes the same number again and numbers have no gaps.
+//! a full reveal, so a full reveal looks like any other on the chain. A
+//! same-key reveal increments the number spent by one. A claim starts at
+//! number zero on the new key. Retrying a dropped reveal uses the same
+//! number again, so numbers have no gaps.
 //!
 //! The root is the caller's: the tree state chosen by
 //! [`choose_tree_state`](crate::tree_state::choose_tree_state), never the root

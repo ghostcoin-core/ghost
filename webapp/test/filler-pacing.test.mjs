@@ -57,7 +57,6 @@ test("the paced helper sends 200 without a refusal", async () => {
   assert.ok(FILLER_BATCH_GAP_MS >= 1100);
   const node = fakeNode();
   const hashes = await sendPaced({ rpc: node.rpc, count: 200, sign, now: node.now, sleep: node.sleep });
-  assert.equal(hashes.length, 200);
   assert.deepEqual(hashes, Array.from({ length: 200 }, (_, i) => `0xhash${i}`));
   assert.deepEqual(node.accepted, Array.from({ length: 200 }, (_, i) => `tx${i}`));
   assert.ok(node.now() >= 3 * FILLER_BATCH_GAP_MS, "four batches, three gaps");
@@ -82,4 +81,24 @@ test("any other send error stops the run with its index", async () => {
     if (raw === "tx2") throw new Error("eth_sendRawTransaction: nonce too low");
   };
   await assert.rejects(sendPaced({ rpc, count: 5, sign, now: () => 0, sleep: async () => {} }), /filler send 2 of 5 refused: .*nonce too low/);
+});
+
+test("slow signatures cannot bunch sends across a batch boundary", async () => {
+  const node = fakeNode();
+  const times = [];
+  await sendPaced({
+    ...node,
+    count: 2 * FILLER_BATCH,
+    sign: async (i) => {
+      if (i === 10) await node.sleep(1000);
+      return sign(i);
+    },
+    rpc: (...args) => {
+      times.push(node.now());
+      return node.rpc(...args);
+    },
+  });
+  for (let i = FILLER_BATCH; i < times.length; i += 1) {
+    assert.ok(times[i] - times[i - FILLER_BATCH] >= FILLER_BATCH_GAP_MS);
+  }
 });

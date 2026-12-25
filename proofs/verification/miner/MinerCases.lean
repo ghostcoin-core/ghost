@@ -114,6 +114,13 @@ def sampleFreshEnv : CandidateEnv SampleState SampleTx Nat :=
 def sampleFreshPolicyHeader : BlockHeader Nat Nat :=
   assembleHeader sampleOps 30000000 99 sampleFreshEnv
 
+example : processAndValidate sampleExec sampleOps sampleInitState
+    { sampleOrdinaryHeader with gasUsed := 0 } [.failDirty 999 123] =
+    .error .executionFailed := by decide
+
+example : processAndValidate sampleExec sampleOps sampleInitState
+    { sampleOrdinaryHeader with gasUsed := 1 } [] = .error .badGasUsed := by decide
+
 theorem sampleParityAndValidation :
     importRun sampleExec sampleInitState 30000000 sampleFinalEnv.txs =
       some ⟨sampleFinalEnv.state, sampleFinalEnv.gasPool, sampleFinalEnv.usedGas, sampleFinalEnv.receipts⟩ ∧

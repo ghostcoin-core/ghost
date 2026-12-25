@@ -20,6 +20,14 @@ export async function loadTestGhost() {
   return loadGhost(await readFile(wasmPath));
 }
 
+export function find(haystack, needle) {
+  outer: for (let i = 0; i + needle.length <= haystack.length; i += 1) {
+    for (let j = 0; j < needle.length; j += 1) if (haystack[i + j] !== needle[j]) continue outer;
+    return i;
+  }
+  return -1;
+}
+
 // The module with every call's name logged: its methods (wasm.mjs) all go
 // through `call`, so those are logged too.
 export function spyGhost(ghost) {
@@ -67,6 +75,7 @@ export function spySubtle() {
 export function fakeIndexedDB() {
   const data = new Map();
   const stores = new Set();
+  const transactions = [];
   const later = (fn) => setImmediate(fn);
   return {
     data,
@@ -78,34 +87,56 @@ export function fakeIndexedDB() {
           close() {},
           transaction(name, mode) {
             assert.ok(stores.has(name), `no object store ${name}`);
-            const tx = {};
+            // One store shared by all connections. Run requests in order,
+            // including writes queued by a read's success handler.
+            const pending = [];
+            const writes = new Map();
+            let aborted = false;
+            const tx = { error: null, abort() { aborted = true; } };
+            function step() {
+              if (!aborted && pending.length) {
+                pending.shift()();
+                later(step);
+                return;
+              }
+              if (aborted) tx.onabort?.();
+              else {
+                for (const [key, value] of writes) data.set(key, value);
+                tx.oncomplete?.();
+              }
+              transactions.shift();
+              if (transactions.length) later(transactions[0]);
+            }
+            transactions.push(step);
+            if (transactions.length === 1) later(step);
             const request = (act) => {
               const r = {};
-              later(() => {
+              pending.push(() => {
                 try {
                   r.result = act();
                 } catch (err) {
-                  tx.error = err;
                   tx.onerror?.();
+                  tx.error = err;
+                  tx.abort();
                   return;
                 }
-                later(() => tx.oncomplete?.());
+                r.onsuccess?.();
               });
               return r;
             };
             tx.objectStore = () => ({
-              get: (key) => request(() => structuredClone(data.get(key))),
+              get: (key) => request(() => structuredClone(writes.has(key) ? writes.get(key) : data.get(key))),
               add: (value, key) =>
                 request(() => {
                   assert.equal(mode, "readwrite");
-                  if (data.has(key)) throw new Error("ConstraintError: the key is taken");
-                  data.set(key, structuredClone(value));
+                  if (writes.has(key) || data.has(key)) throw new Error("ConstraintError: the key is taken");
+                  writes.set(key, structuredClone(value));
                   return key;
                 }),
               put: (value, key) =>
                 request(() => {
                   assert.equal(mode, "readwrite");
-                  data.set(key, structuredClone(value));
+                  writes.set(key, structuredClone(value));
                   return key;
                 }),
             });
@@ -189,7 +220,6 @@ export function fakePasskeys({ prf = true } = {}) {
   return passkeys;
 }
 
-// Waits until `ready()` is true.
 export async function until(ready, what = "the wallet's answer") {
   for (let i = 0; i < 12000; i += 1) {
     if (ready()) return;

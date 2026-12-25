@@ -56,6 +56,15 @@ def parse_bundle_shapes(doc):
     return rows
 
 
+OBLIGATIONS = {
+    "Recursion with the hash inside the circuit": "OB_RECURSION_IN_QROM_OPEN",
+    "Extraction over three layers": "OB_THREE_LAYER_EXTRACTION_OPEN",
+    "Round-by-round soundness of the Plonky3 IOP": "OB_PLONKY3_ROUND_BY_ROUND_OPEN",
+    "Theorem numbers of the cited sources": "OB_CITED_THEOREM_NUMBERS_OPEN",
+    "A published analysis of Poseidon2 over BabyBear, width 24": "OB_POSEIDON2_CRYPTANALYSIS_OPEN",
+}
+
+
 def parse_obligations(doc):
     section = between(doc, "## Proof obligations", "## Obligations no theorem covers")
     statuses = []
@@ -65,8 +74,10 @@ def parse_obligations(doc):
         cells = [c.strip() for c in line.strip("|").split("|")]
         if len(cells) == 4 and cells[0] != "Obligation" and not cells[0].startswith("---"):
             statuses.append((cells[0], cells[1]))
-    if len(statuses) != 5:
+    if len(statuses) != len(OBLIGATIONS):
         raise SystemExit(f"Expected 5 proof obligations in docs/scale/bundle-security.md, found {len(statuses)}")
+    if {name for name, _ in statuses} != set(OBLIGATIONS):
+        raise SystemExit("Missing, duplicate or unknown proof obligation")
     return statuses
 
 
@@ -171,9 +182,8 @@ def render_params(files):
     max_bundle_total = (
         leaf_shape["count"] + batch_shape["count"] + root_shape["count"] + shrink_shape["count"]
     )
-    obligations = parse_obligations(doc)
-    ob_open = [status == "open" for _, status in obligations]
-    open_count = sum(1 for x in ob_open if x)
+    obligations = dict(parse_obligations(doc))
+    open_count = sum(status == "open" for status in obligations.values())
 
     def lean_bool(v):
         return "true" if v else "false"
@@ -262,11 +272,8 @@ def render_params(files):
         "",
         "-- Open mathematical obligations (docs/scale/bundle-security.md)",
         f"def OPEN_OBLIGATION_COUNT : Nat := {open_count}",
-        f"def OB_RECURSION_IN_QROM_OPEN : Bool := {lean_bool(ob_open[0])}",
-        f"def OB_THREE_LAYER_EXTRACTION_OPEN : Bool := {lean_bool(ob_open[1])}",
-        f"def OB_PLONKY3_ROUND_BY_ROUND_OPEN : Bool := {lean_bool(ob_open[2])}",
-        f"def OB_CITED_THEOREM_NUMBERS_OPEN : Bool := {lean_bool(ob_open[3])}",
-        f"def OB_POSEIDON2_CRYPTANALYSIS_OPEN : Bool := {lean_bool(ob_open[4])}",
+        *(f"def {flag} : Bool := {lean_bool(obligations[name] == 'open')}"
+          for name, flag in OBLIGATIONS.items()),
         "",
         "end Ghost.StarkMath",
         "",
@@ -285,10 +292,11 @@ def project(work):
     work.mkdir(parents=True, exist_ok=True)
     rendered = render_params(files)
     out = work / "StarkParams.lean"
-    out.write_bytes(rendered)
     committed = HERE / "StarkParams.lean"
     if not committed.is_file() or committed.read_bytes() != rendered:
         raise SystemExit("Extracted StarkParams.lean differs from the checked source")
+    if not out.exists() or not out.samefile(committed):
+        out.write_bytes(rendered)
     return out
 
 

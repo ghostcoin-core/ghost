@@ -162,7 +162,6 @@ const FROM_THE_WORDS: &[&str] = &[
     "key_words",
 ];
 
-/// The guarded types.
 const GUARDED: &[&str] = &["GuardSecret", "StopRoot"];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -209,16 +208,34 @@ fn item(text: &str, start: usize) -> &str {
     &text[start..]
 }
 
+fn is_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
 fn is_word_start(text: &str, at: usize) -> bool {
-    at == 0 || !text.as_bytes()[at - 1].is_ascii_alphanumeric() && text.as_bytes()[at - 1] != b'_'
+    at == 0 || !is_word_byte(text.as_bytes()[at - 1])
+}
+
+// Skip arrows inside callback parameters, including nested function types.
+fn return_type(signature: &str) -> &str {
+    let mut nest = 0usize;
+    for (i, byte) in signature.bytes().enumerate() {
+        match byte {
+            b'(' | b'[' => nest += 1,
+            b')' | b']' => nest = nest.saturating_sub(1),
+            b'-' if nest == 0 && signature[i..].starts_with("->") => return &signature[i + 2..],
+            _ => {}
+        }
+    }
+    ""
 }
 
 /// Every item of `text` that makes a guarded value: an `impl` block whose
 /// header names a guarded type, and a `fn` whose return type names one.
 fn makers(text: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for (at, _) in text.match_indices("impl") {
-        if !is_word_start(text, at) {
+    for (at, keyword) in text.match_indices("impl") {
+        if !is_word_start(text, at) || text[at + keyword.len()..].bytes().next().is_some_and(is_word_byte) {
             continue;
         }
         let whole = item(text, at);
@@ -233,7 +250,7 @@ fn makers(text: &str) -> Vec<String> {
         }
         let whole = item(text, at);
         let signature = &whole[..whole.find('{').unwrap_or(whole.len())];
-        let returns = signature.split("->").nth(1).unwrap_or("");
+        let returns = return_type(signature);
         if GUARDED.iter().any(|ty| returns.contains(ty)) {
             found.push(whole.to_owned());
         }
@@ -243,6 +260,14 @@ fn makers(text: &str) -> Vec<String> {
 
 fn names_the_words(item: &str) -> Option<&'static str> {
     FROM_THE_WORDS.iter().copied().find(|word| item.contains(word))
+}
+
+#[test]
+fn makers_distinguish_callbacks_and_keyword_prefixes() {
+    let maker = "fn make(f: fn() -> u8) -> StopRoot { todo!() }";
+    assert_eq!(makers(maker), [maker]);
+    assert!(makers("fn take(f: fn() -> StopRoot) {}").is_empty());
+    assert!(makers("fn implementation(x: GuardSecret) {}").is_empty());
 }
 
 #[test]

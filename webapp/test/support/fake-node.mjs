@@ -186,6 +186,8 @@ const u32 = (n) => {
   return out;
 };
 
+export { bigEndian, q, sha256, u32 };
+
 // A receipt's consensus encoding: the type byte (none for type 0), then the
 // RLP of [status, cumulativeGasUsed, logsBloom, logs].
 function receiptRlp({ type, status, cumulativeGasUsed, logsBloom, logs }) {
@@ -199,7 +201,7 @@ function receiptRlp({ type, status, cumulativeGasUsed, logsBloom, logs }) {
 }
 
 // A receipt as geth's JSON-RPC returns it.
-function receiptJson(receipt, { index, blockNumber, blockHash }) {
+function receiptJson(receipt, { index, logOffset, blockNumber, blockHash }) {
   const where = { blockNumber: q(blockNumber), blockHash: toHex(blockHash), transactionHash: receipt.hash, transactionIndex: q(index) };
   return {
     ...where,
@@ -214,7 +216,7 @@ function receiptJson(receipt, { index, blockNumber, blockHash }) {
       address: toHex(log.address),
       topics: log.topics.map(toHex),
       data: toHex(log.data),
-      logIndex: q(i),
+      logIndex: q(logOffset + i),
       removed: false,
     })),
   };
@@ -500,6 +502,7 @@ export async function startFakeNode({
     const transactions = txReceipts.map((r) => r.raw ?? fromHex(r.hash, 32));
     if (transactions.length) json.transactionsRoot = toHex(ghost.receiptsRoot(transactions));
     const hash = ghost.keccak256(headerRlp(json));
+    let logOffset = 0;
     blocks.push({
       number,
       parentHash,
@@ -511,7 +514,11 @@ export async function startFakeNode({
       proof: state?.proof,
       spentCount: spent.length,
       transactions,
-      receipts: txReceipts.map((r, index) => receiptJson(r, { index, blockNumber: heightOf(number), blockHash: hash })),
+      receipts: txReceipts.map((r, index) => {
+        const receipt = receiptJson(r, { index, logOffset, blockNumber: heightOf(number), blockHash: hash });
+        logOffset += r.logs.length;
+        return receipt;
+      }),
     });
     for (const hash of held.keys()) dropped.push(hash);
     held.clear();
@@ -533,6 +540,11 @@ export async function startFakeNode({
     while (spent.length > 0 && spent[spent.length - 1].block >= cut) spent.pop();
     for (const [hash, receipt] of receipts) {
       if (receipt.blockNumber !== undefined && Number(BigInt(receipt.blockNumber)) >= heightOf(cut)) {
+        const tx = accountTxs.find((entry) => entry.hash === hash);
+        if (tx) {
+          nonces.set(tx.from, nonces.get(tx.from) - 1n);
+          balances.set(tx.from, balances.get(tx.from) + tx.value);
+        }
         receipts.delete(hash);
         reorged.push(hash);
       }
@@ -961,7 +973,6 @@ export async function startFakeNode({
     commits,
     accountTxs,
     quirks,
-    // Gives `address` a balance of `wei`.
     fund(address, wei) {
       balances.set(String(address).toLowerCase(), wei);
     },
@@ -1040,7 +1051,10 @@ export async function startFakeNode({
           : {
               hash: toHex(blocks[pinAt].hash),
               height: heightOf(pinAt),
-              totalWork: 1n + BigInt(heightOf(pinAt)) * scheduled,
+              totalWork: blocks.slice(0, pinAt + 1).reduce(
+                (work, block) => work + BigInt(block.json.difficulty),
+                BigInt(heightOf(pinAt) - pinAt) * scheduled,
+              ),
               keyBlocks: [[0, genesisHash]],
             };
       if (pin && heightOffset) {

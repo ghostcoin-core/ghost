@@ -34,14 +34,12 @@ fn candidate(code: u32) -> Option<HashCandidate> {
 fn plan(candidate: HashCandidate, log_blowup: usize) -> Result<SecurityPlan, BenchError> {
     static PLANS: OnceLock<Mutex<HashMap<(HashCandidate, usize), SecurityPlan>>> = OnceLock::new();
     let plans = PLANS.get_or_init(Default::default);
-    if let Some(p) = plans.lock().unwrap_or_else(|e| e.into_inner()).get(&(candidate, log_blowup)) {
+    let mut plans = plans.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(p) = plans.get(&(candidate, log_blowup)) {
         return Ok(p.clone());
     }
     let p = ghost_bench::plan(candidate, log_blowup)?;
-    plans
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert((candidate, log_blowup), p.clone());
+    plans.insert((candidate, log_blowup), p.clone());
     Ok(p)
 }
 

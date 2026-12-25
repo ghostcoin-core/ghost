@@ -312,8 +312,7 @@ fn even_limbs<const N: usize>(bytes: &[u8]) -> [u32; N] {
 
 pub fn generate_trace(w: &Witness, height: usize) -> RowMajorMatrix<F> {
     assert!(height.is_power_of_two() && height >= MIN_HEIGHT);
-    let perms = statement_perms(w);
-    let mut inputs = perms.inputs.clone();
+    let mut inputs = statement_perms(w).inputs;
     inputs.resize(height / NUM_ROUNDS, [0u64; 25]);
     let keccak: RowMajorMatrix<F> = generate_trace_rows(inputs, 0);
     assert_eq!(keccak.values.len(), height * NUM_KECCAK_COLS);
@@ -339,8 +338,7 @@ pub fn generate_trace(w: &Witness, height: usize) -> RowMajorMatrix<F> {
 
     // Second-block message limbs of each commitment.
     let block1 = |remainder: bool| -> [u32; XOR_DATA_LIMBS] {
-        let padded = pad(&commitment_message(w, remainder));
-        even_limbs::<XOR_DATA_LIMBS>(&padded[RATE_BYTES..])
+        even_limbs::<XOR_DATA_LIMBS>(&commitment_message(w, remainder)[RATE_BYTES..])
     };
     let xor_rows = [
         (last_row(PERM_C), block1(false)),
@@ -373,13 +371,11 @@ pub fn generate_trace(w: &Witness, height: usize) -> RowMajorMatrix<F> {
             if i != *xor_row {
                 continue;
             }
-            let outs: Vec<u32> = {
-                let cols: &KeccakCols<F> = row[..NUM_KECCAK_COLS].borrow();
-                (0..RATE_LIMBS).map(|j| out(cols, j).as_canonical_u32()).collect()
-            };
             for j in (0..=PAD_LIMB_LOW).chain([PAD_LIMB_HIGH]) {
+                let cols: &KeccakCols<F> = row[..NUM_KECCAK_COLS].borrow();
+                let limb = out(cols, j).as_canonical_u32();
                 for z in 0..16 {
-                    row[obit(j, z)] = F::from_u32((outs[j] >> z) & 1);
+                    row[obit(j, z)] = F::from_u32((limb >> z) & 1);
                 }
             }
             for (j, &m) in message.iter().enumerate() {
@@ -465,7 +461,6 @@ impl BaseAir<F> for RevealAir {
 
 impl<AB: AirBuilder<F = F>> Air<AB> for RevealAir {
     fn eval(&self, builder: &mut AB) {
-        // Every permutation is Plonky3's Keccak-f circuit.
         {
             let mut sub = SubAirBuilder::<AB, KeccakAir, AB::Var>::new(builder, 0..NUM_KECCAK_COLS);
             KeccakAir {}.eval(&mut sub);
@@ -622,7 +617,6 @@ impl<AB: AirBuilder<F = F>> Air<AB> for RevealAir {
             gate(builder, &per[P_C0], e(local[checked_byte(t)]), recomposed);
         }
 
-        // Type: the coin type.
         gate(builder, &per[P_C0], e(local[C_VT]), pv[PI_TYPE].clone());
         gate(builder, &per[P_C0], pv[PI_TYPE].clone(), c(crate::witness::COIN_TYPE_TAG));
 

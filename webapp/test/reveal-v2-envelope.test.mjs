@@ -77,7 +77,6 @@ function sentEnvelopes(node) {
 function checkEnvelope(node, envelope) {
   assert.equal(envelope.length, V2_ENVELOPE_BYTES, "the version 2 length of spec 10, section 4.1");
   assert.equal(envelope.length, 1_638_987);
-  assert.notEqual(envelope.length, V1_ENVELOPE_BYTES, "not the version 1 length");
   assert.equal(envelope[0], 0x50, "type 0x50");
   assert.deepEqual([...envelope.subarray(1, 3)], [0x00, 0x02], "version 0x0002");
   const where = { chainId: node.chainId, domain: node.blocks[0].hash };

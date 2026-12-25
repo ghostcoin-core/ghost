@@ -18,11 +18,19 @@ export async function checkLive(site, dir, request = fetch, pause = wait) {
   const entries = new Set(names);
   if (site === "webapp") {
     const imports = new Set();
-    for (const [, name] of file("").toString().matchAll(/src="(?:\.\/)?(src\/[\w.-]+\.mjs)"/g)) imports.add(name);
+    let appEntry = false;
+    const page = file("").toString().replace(/<!--[\s\S]*?(?:-->|$)/g, "");
+    for (const [tag] of page.matchAll(/<script\b[^>]*>/gi)) {
+      const name = /\ssrc\s*=\s*(["'])(?:\.\/)?(src\/[\w.-]+\.mjs)\1/i.exec(tag)?.[2];
+      if (!name) continue;
+      imports.add(name);
+      if (name === "src/app.mjs" && /\stype\s*=\s*(["'])module\1/i.test(tag)) appEntry = true;
+    }
+    if (!appEntry) throw new Error("missing app entry in index.html");
     for (const name of names.filter(x => /^src\/[\w.-]+\.mjs$/.test(x))) {
       for (const [, target] of file(name).toString().matchAll(/["']\.\/([\w.-]+\.mjs)["']/g)) imports.add("src/" + target);
     }
-    if (!imports.size || [...imports].some(name => !entries.has(name))) throw new Error("missing module import");
+    if ([...imports].some(name => !entries.has(name))) throw new Error("missing module import");
   }
   async function check(name) {
     const expected = file(name);

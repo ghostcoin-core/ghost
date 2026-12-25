@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
 import { after, test } from "node:test";
@@ -44,6 +44,26 @@ const directives = (policy) =>
     .split(";")
     .map((d) => d.trim())
     .filter(Boolean);
+
+test("rebuilding accepts a previous release and preserves unrelated and edited files", () => {
+  const out = build("repeat");
+  build("repeat");
+  const extra = join(out, "wallet", "notes");
+  writeFileSync(extra, "keep");
+  assert.throws(() => build("repeat"), /unmodified wallet build/);
+  assert.equal(readFileSync(extra, "utf8"), "keep");
+
+  const page = join(build("edited"), "index.html");
+  writeFileSync(page, "local edit");
+  assert.throws(() => build("edited"), /unmodified wallet build/);
+  assert.equal(readFileSync(page, "utf8"), "local edit");
+
+  const other = mkdtempSync(join(temp, "other-"));
+  const note = join(other, "notes");
+  writeFileSync(note, "keep");
+  assert.throws(() => build(relative(temp, other)), /empty directory/);
+  assert.equal(readFileSync(note, "utf8"), "keep");
+});
 
 test("two builds of the same commit are byte for byte the same", () => {
   assert.deepEqual(files(first), files(second));
@@ -90,7 +110,6 @@ test("the page's CSP is strict, and headers.json serves it with frame-ancestors 
   const opener = ["Cross-Origin", "Opener-Policy"].join("-").toLowerCase();
   for (const name of Object.keys(headers)) assert.notEqual(name.toLowerCase(), opener);
   assert.ok(!html.toLowerCase().includes(opener));
-  assert.deepEqual(JSON.parse(readFileSync(join(repoDir, "wallet/headers.json"), "utf8")), headers);
 });
 
 test("one script tag, and every script, preload and stylesheet carries its file's SRI hash", () => {

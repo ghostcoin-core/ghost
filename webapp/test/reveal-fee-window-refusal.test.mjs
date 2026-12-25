@@ -6,8 +6,7 @@
 // proves again, within the same three attempts as a fee that lapsed while
 // proving. The user never sees the refusal.
 //
-// Nothing is built: the endpoint is the in-process stand-in of
-// support/moving-node.mjs and the prover a stub.
+// The endpoint is the in-process stand-in of support/moving-node.mjs and the prover a stub.
 
 import assert from "node:assert/strict";
 import test from "node:test";

@@ -47,19 +47,13 @@
 #                            ghost-node repository); any mirror of it works
 #   GHOST_RECOVERY_HOSTS     more project-run host names to block and probe,
 #                            separated by spaces
-#   GHOST_RECOVERY_WORK      the work directory (default: a new one under TMPDIR)
+#   GHOST_RECOVERY_WORK      work directory. If it exists, use a fresh directory
+#                            inside it (default: a new one under TMPDIR)
 #   GHOST_RECOVERY_KEEP=1    keep the work directory
 #   GHOST_RECOVERY_TREE_LEAVES
-#                            leaves per coin tree of the node built (default
-#                            16384, the ghosttreetest14 node's; spec 05, RT-1
-#                            Part B), told to the test so that the rollover
-#                            and commitment-in-full-tree cases run
+#                            must match the ghosttreetest14 node (16384)
 #   GHOST_RECOVERY_TREE_DEPTH
-#                            levels of that node's coin trees, whose roots its
-#                            headers carry (spec 05, RT-1 Part B: 14 for
-#                            16,384 leaves); by default the depth whose 2^depth
-#                            is GHOST_RECOVERY_TREE_LEAVES, or 32 when that is
-#                            not a power of two
+#                            must match the ghosttreetest14 node (14)
 #
 # Usage: scripts/recovery-blackout.sh [--require-all]
 #   --require-all   fail if any case is skipped (the launch gate runs this)
@@ -87,27 +81,10 @@ node_repo="${GHOST_NODE_REPO:-https://github.com/ghostcoin-core/ghost-node.git}"
 # combined with the release tag, which it does not compile with.
 node_build_tags=ghosttreetest14
 tree_leaves="${GHOST_RECOVERY_TREE_LEAVES:-16384}"
-if [ -n "$tree_leaves" ] &&! [[ "$tree_leaves" =~ ^[1-9][0-9]*$ ]]; then
-  echo "recovery-blackout: GHOST_RECOVERY_TREE_LEAVES is not a leaf count: $tree_leaves" >&2
+tree_depth="${GHOST_RECOVERY_TREE_DEPTH:-14}"
+if [ "$tree_leaves" != 16384 ] || [ "$tree_depth" != 14 ]; then
+  echo "recovery-blackout: $node_build_tags requires GHOST_RECOVERY_TREE_LEAVES=16384 and GHOST_RECOVERY_TREE_DEPTH=14" >&2
   exit 2
-fi
-tree_depth="${GHOST_RECOVERY_TREE_DEPTH:-}"
-if [ -n "$tree_depth" ]; then
-  if ! [[ "$tree_depth" =~ ^[0-9]+$ ]] || [ "$tree_depth" -lt 12 ] || [ "$tree_depth" -gt 32 ]; then
-    echo "recovery-blackout: GHOST_RECOVERY_TREE_DEPTH is not a depth from 12 to 32: $tree_depth" >&2
-    exit 2
-  fi
-  if [ -z "$tree_leaves" ]; then
-    echo "recovery-blackout: GHOST_RECOVERY_TREE_DEPTH needs GHOST_RECOVERY_TREE_LEAVES" >&2
-    exit 2
-  fi
-elif [ -n "$tree_leaves" ]; then
-  tree_depth=32
-  for d in $(seq 12 31); do
-    if [ "$tree_leaves" = "$((1 << d))" ]; then
-      tree_depth=$d
-    fi
-  done
 fi
 
 # The hosts the project runs, or that hold its source and releases: its
@@ -134,8 +111,14 @@ for tool in git go node nft ip setpriv sudo sha256sum getent rustup timeout; do
 done
 sudo -n true 2>/dev/null || say "sudo will ask for a password for the namespace"
 
-work="${GHOST_RECOVERY_WORK:-$(mktemp -d "${TMPDIR:-/tmp}/ghost-recovery.XXXXXX")}"
-mkdir -p "$work"
+# Teardown owns only a directory created by this run.
+work="${GHOST_RECOVERY_WORK:-}"
+if [ -z "$work" ] || [ -d "$work" ]; then
+  work="$(mktemp -d -- "${work:-${TMPDIR:-/tmp}}/ghost-recovery.XXXXXX")"
+else
+  mkdir -p -- "$(dirname -- "$work")"
+  mkdir -- "$work"
+fi
 ns="ghost-rt-$$"
 ns_made=0
 netns_dir_made=0
@@ -167,7 +150,7 @@ teardown() {
   if [ "${GHOST_RECOVERY_KEEP:-0}" = 1 ]; then
     say "work directory kept: $work"
   else
-    rm -rf "$work"
+    rm -rf -- "$work"
   fi
   exit "$status"
 }

@@ -6,8 +6,7 @@ open Journal
 
 namespace Samples
 
--- A trace in which the only metadata key observed here is the total
--- counter, separate from both marker accounts.
+-- Watch only the two marker accounts and request no additional writes.
 def watched : Watch where
   raw p := decide (p.1 = Spend.coinAccount ∨ p.1 = Spend.dataAccount)
   accounts _ h := of_decide_eq_true h

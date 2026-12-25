@@ -42,7 +42,13 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     --web) web=1 ;;
     --no-native) native=0 ;;
-    --native-warm) shift; native_warm="$1" ;;
+    --native-warm)
+      if [[ ! ${2-} =~ ^[0-9]+$ ]]; then
+        sed -n '12p' "$0" >&2
+        exit 2
+      fi
+      native_warm="$2"
+      shift ;;
     --reveal) reveal=1 ;;
     --app) app=1 ;;
     -h|--help) sed -n '2,25p' "$0"; exit 0 ;;
@@ -57,21 +63,26 @@ fi
 step() { printf '\n== %s\n' "$*"; }
 
 step "build: native prover and runner"
-cargo build --release --manifest-path "$manifest" -p ghost-bench --features parallel --bin ghost-bench-native
+cargo build --release --target-dir "$here/target" --manifest-path "$manifest" -p ghost-bench --features parallel --bin ghost-bench-native
 
 step "build: WebAssembly module (wasm32-unknown-unknown, SIMD)"
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+simd128" \
-  cargo build --release --target wasm32-unknown-unknown --manifest-path "$manifest" -p ghost-bench-wasm
+  cargo build --release --target wasm32-unknown-unknown --target-dir "$here/target" --manifest-path "$manifest" -p ghost-bench-wasm
 wasm="$here/target/wasm32-unknown-unknown/release/ghost_bench_wasm.wasm"
 
 if [ "$web" -eq 1 ]; then
   step "build: browser bundle (wasm-bindgen $bindgen_version)"
-  if ! grep -q "version = \"$bindgen_version\"" "$here/Cargo.lock"; then
+  if ! awk -v pin="$bindgen_version" '
+    /^\[\[package\]\]/ { bindgen = 0 }
+    $1 == "name" { bindgen = ($3 == "\"wasm-bindgen\"") }
+    bindgen && $1 == "version" && $3 == "\"" pin "\"" { found = 1 }
+    END { exit !found }
+  ' "$here/Cargo.lock"; then
     echo "Cargo.lock does not lock wasm-bindgen $bindgen_version; update bindgen_version in run.sh" >&2
     exit 1
   fi
   bindgen="$here/.tools/bin/wasm-bindgen"
-  if [ ! -x "$bindgen" ] || ! "$bindgen" --version | grep -q "$bindgen_version"; then
+  if [ ! -x "$bindgen" ] || ! installed="$("$bindgen" --version)" || [ "$installed" != "wasm-bindgen $bindgen_version" ]; then
     cargo install --root "$here/.tools" wasm-bindgen-cli --version "$bindgen_version" --locked
   fi
   "$bindgen" --target web --out-dir "$here/web/pkg" "$wasm"
@@ -82,12 +93,12 @@ if [ "$reveal" -eq 1 ]; then
   reveal_manifest="$here/reveal/Cargo.toml"
   step "build: real coin reveal prover (wasm32-unknown-unknown, SIMD)"
   CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS="-C target-feature=+simd128" \
-    cargo build --release --locked --target wasm32-unknown-unknown --manifest-path "$reveal_manifest" --lib
+    cargo build --release --locked --target wasm32-unknown-unknown --target-dir "$here/reveal/target" --manifest-path "$reveal_manifest" --lib
   mkdir -p "$here/web/reveal-pkg"
   cp "$here/reveal/target/wasm32-unknown-unknown/release/ghost_reveal_bench.wasm" "$here/web/reveal-pkg/"
   step "build and test: native verifier of the browser proofs"
-  cargo test --release --locked --manifest-path "$reveal_manifest"
-  cargo build --release --locked --manifest-path "$reveal_manifest" --bin ghost-reveal-verify
+  cargo test --release --locked --target-dir "$here/reveal/target" --manifest-path "$reveal_manifest"
+  cargo build --release --locked --target-dir "$here/reveal/target" --manifest-path "$reveal_manifest" --bin ghost-reveal-verify
   echo "serve with: python3 $here/web/serve.py, then open http://localhost:8000/reveal.html"
 fi
 
@@ -102,7 +113,7 @@ if [ "$app" -eq 1 ]; then
 fi
 
 step "correctness checks"
-cargo test --release --manifest-path "$manifest"
+cargo test --release --target-dir "$here/target" --manifest-path "$manifest"
 
 mkdir -p "$out_dir"
 if [ "$native" -eq 1 ]; then

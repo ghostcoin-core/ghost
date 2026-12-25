@@ -7,13 +7,11 @@ import assert from "node:assert/strict";
 import { DEFAULT_COMMIT_ENTRY, createFlow } from "../../src/flow.mjs";
 import { loadModule, nodeProver, openTestWallet } from "./env.mjs";
 import { startFakeNode } from "./fake-node.mjs";
+import { vanish } from "./flow-setup.mjs";
 
 export const PIN = 10;
 
-export function answersFor(key, positions) {
-  const groups = key.split(" ");
-  return positions.map((p) => groups[p - 1]);
-}
+export { answersFor } from "./flow-setup.mjs";
 
 // A store in memory with the IndexedDB store's behaviour: records by entry
 // and block number, loaded in number order, a save dropping those above its
@@ -80,21 +78,24 @@ export function countingProver() {
 export async function pinnedChain(blocks) {
   const ghost = await loadModule();
   const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY });
-  node.mineTo(PIN);
-  const networks = node.networks({ pinAt: PIN });
-  const { prover } = countingProver();
-  const flow = createFlow({ prover, endpoint: node.url, networks, pollMs: 5, maxPolls: 20, sleep: async () => node.mine() });
-  let key;
   try {
-    await openTestWallet(flow, node);
-    key = await flow.vanishStart("1");
-    const sent = await flow.vanishCheck(answersFor(key, flow.vanishSaved()));
-    assert.equal(sent.ok, true);
-  } finally {
-    prover.terminate();
+    node.mineTo(PIN);
+    const networks = node.networks({ pinAt: PIN });
+    const { prover } = countingProver();
+    let key;
+    try {
+      const flow = createFlow({ prover, endpoint: node.url, networks, pollMs: 5, maxPolls: 20, sleep: async () => node.mine() });
+      await openTestWallet(flow, node);
+      key = await vanish(flow, "1");
+    } finally {
+      prover.terminate();
+    }
+    node.mineTo(PIN + blocks);
+    return { ghost, node, networks, key };
+  } catch (err) {
+    await node.close();
+    throw err;
   }
-  node.mineTo(PIN + blocks);
-  return { ghost, node, networks, key };
 }
 
 // One page session: a new flow and worker on `store`, the key opened. What

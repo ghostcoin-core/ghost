@@ -344,6 +344,21 @@ fn bucket_bits_follows_the_rule() {
 }
 
 #[test]
+fn interleaved_duplicates_keep_distinct_leaves_at_the_same_position() {
+    let key = key();
+    let (mut notes, _) = hops(&key, &[7], &mut StdRng::seed_from_u64(7));
+    let mut conflict = notes[0].clone();
+    conflict.leaf.salt = Some(Salt::from_bytes([0; 16]));
+    notes.push(conflict);
+    notes.push(notes[0].clone());
+    let mut source = TaggedNotes { notes, asked: Vec::new() };
+    let result = restore_coins_by_tags(&key, CHAIN_ID, 0, 8, &mut source, &[]).unwrap();
+    assert_eq!(result.notes_tried, 3);
+    assert!(matches!(result.restored.current, Current::One(coin) if coin.position == 7));
+    assert_eq!(result.restored.discarded.len(), 1);
+}
+
+#[test]
 fn restore_by_tags_reads_only_the_buckets_it_asks_for() {
     let mut rng = StdRng::seed_from_u64(0xb0c);
     let key = key();
@@ -371,7 +386,6 @@ fn restore_by_tags_reads_only_the_buckets_it_asks_for() {
     assert_eq!(current.number, 2);
     assert_eq!((current.tree_index, current.position), (7, positions[2]));
     let found: Vec<(u64, u32)> = result.restored.found.iter().map(|coin| (coin.number, coin.position)).collect();
-    // In position order.
     let mut expected_found = vec![(0, positions[0]), (1, positions[1]), (2, positions[2])];
     expected_found.sort_by_key(|&(_, position)| position);
     assert_eq!(found, expected_found);

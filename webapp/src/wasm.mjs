@@ -479,11 +479,11 @@ export class Ghost {
     if (hasPath) {
       if (a.leaves !== undefined) throw new Error("supply either leaves or a coin path");
       if (!(a.path instanceof Uint8Array) || a.path.length !== 32 * 32) throw new Error("a coin path must be 32 sibling hashes");
-      // DataView would silently reduce these values modulo 2^32 and 2^64.
-      if (!Number.isInteger(a.position) || a.position < 0 || a.position > 0xffffffff) throw new Error("invalid coin position");
-      if ((typeof a.number !== "bigint" && !Number.isSafeInteger(a.number)) || a.number < 0 || a.number > 0xffffffffffffffffn) {
-        throw new Error("invalid commitment number");
-      }
+    }
+    // DataView would silently reduce these values modulo 2^32 and 2^64.
+    if (!Number.isInteger(a.position) || a.position < 0 || a.position > 0xffffffff) throw new Error("invalid coin position");
+    if ((typeof a.number !== "bigint" && !Number.isSafeInteger(a.number)) || a.number < 0 || a.number > 0xffffffffffffffffn) {
+      throw new Error("invalid commitment number");
     }
     const salt = a.decoy ? new Uint8Array(SALT_BYTES) : (a.salt ?? null);
     const input = new Input()

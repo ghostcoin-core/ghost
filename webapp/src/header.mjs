@@ -255,10 +255,11 @@ const recordNumber = (record) => Number(BigInt(record.number));
 // The store over `indexedDB`, or null when the page has none or opening it
 // throws at once. Opening it later failing or being blocked (another tab
 // holds an older version) makes each call throw instead.
-export function createHeaderStore(indexedDB = globalThis.indexedDB) {
-  if (!indexedDB || typeof indexedDB.open !== "function") return null;
+export function createHeaderStore(indexedDB) {
   let opened;
   try {
+    if (indexedDB === undefined) indexedDB = globalThis.indexedDB;
+    if (!indexedDB || typeof indexedDB.open !== "function") return null;
     const request = indexedDB.open(HEADER_DATABASE, 1);
     request.onupgradeneeded = () => {
       if (!request.result.objectStoreNames.contains(HEADER_RECORDS)) request.result.createObjectStore(HEADER_RECORDS);
@@ -284,9 +285,14 @@ export function createHeaderStore(indexedDB = globalThis.indexedDB) {
       if (records.length === 0) return;
       const db = await opened;
       const tx = db.transaction(HEADER_RECORDS, "readwrite");
-      const store = tx.objectStore(HEADER_RECORDS);
-      for (const record of records) store.put(record, [entry, recordNumber(record)]);
-      store.delete(recordsFrom(entry, recordNumber(records.at(-1)), true));
+      try {
+        const store = tx.objectStore(HEADER_RECORDS);
+        for (const record of records) store.put(record, [entry, recordNumber(record)]);
+        store.delete(recordsFrom(entry, recordNumber(records.at(-1)), true));
+      } catch (err) {
+        tx.abort();
+        throw err;
+      }
       await committed(tx);
     },
 

@@ -133,11 +133,13 @@ fn parse_args() -> Args {
         match flag.as_str() {
             "--candidate" => args.candidate = HashCandidate::parse(&value).unwrap_or_else(|| usage()),
             "--blowup" if value == "all" => args.blowups = vec![1, 2, 3],
-            "--blowup" => args.blowups = vec![number(&value)],
+            "--blowup" if matches!(value.as_str(), "1" | "2" | "3") => {
+                args.blowups = vec![number(&value)];
+            }
             "--runs" => args.runs = number(&value).max(1),
             "--tail" => args.tail = number(&value),
             "--sweep" => args.sweep = number(&value),
-            "--seed" => args.seed = number(&value) as u64,
+            "--seed" => args.seed = value.parse().unwrap_or_else(|_| usage()),
             "--fixture" => args.fixture = Some(value),
             _ => usage(),
         }
@@ -220,7 +222,7 @@ fn measure(
         case: case.to_string(),
         expected,
         outcome: outcome.expect("at least one run"),
-        median_ms: times[times.len() / 2],
+        median_ms: (times[(runs - 1) / 2] + times[runs / 2]) / 2.0,
         largest_ms: times[times.len() - 1],
         peak_bytes,
     }
@@ -245,11 +247,16 @@ fn slowest_alteration(
     let pis = &instance.public_inputs;
     let mut slowest: Option<(usize, f64)> = None;
     for offset in offsets {
-        let (outcome, ms, _) = measure_once(instance, pis, &flip(proof, offset));
+        let (outcome, ms, peak_bytes) = measure_once(instance, pis, &flip(proof, offset));
         if outcome != Outcome::Rejected {
-            let mut row = measure(label, Some(Outcome::Rejected), 1, instance, pis, &flip(proof, offset));
-            row.case = format!("{label} (byte {offset} of {})", proof.len());
-            return row;
+            return Row {
+                case: format!("{label} (byte {offset} of {})", proof.len()),
+                expected: Some(Outcome::Rejected),
+                outcome,
+                median_ms: ms,
+                largest_ms: ms,
+                peak_bytes,
+            };
         }
         if slowest.is_none_or(|(_, t)| ms > t) {
             slowest = Some((offset, ms));

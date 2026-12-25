@@ -27,6 +27,7 @@ _spec.loader.exec_module(checker)
 # (old text, damaged text, a fragment of the gap it must raise). Each old
 # text occurs exactly once in the specification.
 STRUCTURE = (
+    ("### 3.2 The capsule", "### 3.2 Duplicate\n### 3.2 The capsule", "duplicate subsection 3.2"),
     ("## 10. Gas constants and fees", "## 10. Gas", "contains 'Gas constants and fees'"),
     ("## 12. Ghost Guard", "## 13. Ghost Guard", "sections are numbered"),
     ("## 14. Properties", "## Properties", "is not numbered"),
@@ -44,6 +45,7 @@ NOTE = (
     ('rule = K("ghost/reveal-policy/v2",', 'rule = K("ghost/reveal-policy/v3",', "rule tag is"),
 )
 PAYLOADS = (
+    ("PAYLOAD_BYTES  = 2 + 8", "PAYLOAD_BYTES  = 2 + + 8", "section 4.1 payload formula"),
     ("The payload is 1,311,306 bytes", "The payload is 1,311,305 bytes",
      "section 4.1: payload is 1311305"),
     ("+ 32 + 1,310,720 + 380 + 16 = 1,311,306", "+ 32 + 1,310,720 + 156 + 16 = 1,311,306",
@@ -63,6 +65,7 @@ PAYLOADS = (
      "field 'calldata' is 512 bytes, expected 1024"),
 )
 BINDINGS = (
+    ("| 42 | 1 | `statement` | `0x01` |", "| 42 | 1 | `statement` | `bad` |", "invalid statement"),
     ("Total: 623 bytes after the tag", "Total: 622 bytes after the tag",
      "section 4.2 binding: bytes after the tag is 622"),
     ("652 with the 29-byte tag", "652 with the 28-byte tag", "tag bytes is 28"),
@@ -229,6 +232,7 @@ FEES = (
     ("= 7,594,984`", "= 7,594,985`", "section 11: MaxActionBytes is"),
 )
 SLOTS = (
+    ("16 gas each (6,848)", "17 gas each (6,848)", "recommit gas per byte is 17"),
     ("| 3 | `action_debits` (12), `forfeited` (12) | 24 |",
      "| 3 | `action_debits` (12), `forfeited` (12) | 32 |", "word 3 holds 24 bytes"),
     ("`SLOT_OPEN_GAS = 8 * 20,000 = 160,000`", "`SLOT_OPEN_GAS = 7 * 20,000 = 140,000`",
@@ -325,6 +329,53 @@ class CheckerTest(unittest.TestCase):
                 self.assertNotEqual(checker.main(["x", str(path)]), 0)
             self.assertIn("GAP: constant G_PRIV is 21111600", out.getvalue())
 
+    def test_swapped_titles(self):
+        text = self.damaged("## 1. Decisions at a glance", "## 1. What this document corrects")
+        text = text.replace("## 2. What this document corrects", "## 2. Decisions at a glance")
+        self.assert_gap(text, "contains 'Decisions at a glance'")
+
+    def test_duplicate_rows(self):
+        statement = "| `S4` (policy reveal) | `0x04` | `0x01` | `0x05` | Type `0x53` |"
+        text = self.damaged(statement, statement + "\n" + statement.replace("0x05", "0x08"))
+        self.assert_gap(text, "statement code 4 is used twice")
+        self.assert_gap(text, "duplicate row for `S4`")
+        for row, extra, fragment in (
+                ("| `B` (binding) | 5 |", "| `B` | 9 | |", "duplicate hash B"),
+                ("| Total | 47 |", "| Total | 9 | |", "duplicate hash Total"),
+                ("| `S4` | 1,000 |", "| `S4` | 1,000 | 1,000 | 9 |", "malformed measurement"),
+                ("| `S4` | 1,000 |", "| `S4` | 1,000 | 1,000 | 9 | 440,000 |", "duplicate measurement")):
+            with self.subTest(row=row):
+                self.assert_gap(self.damaged(row, extra + "\n" + row), fragment)
+
+    def test_policy_hash_names(self):
+        self.assert_cases((
+            ("Hashes: `RIN` 2", "Hashes: `RIN` 9, `RIN` 2", "duplicate hash RIN"),
+            ("`N0..N31` 32", "`N0` 32", "section 5.4: expected N0..N31"),
+            ("`N0..N31` 32", "`N0typo` 32", "section 5.4: permutations per hash"),
+            ("`N0..N31` 32", "`N0` 9, `N0..N31` 32", "duplicate hash N0"),
+        ))
+
+    def test_missing_or_invalid_numbers(self):
+        self.assert_cases((
+            ("3,824 | 1,056,723 |", "3,824 |", "S1 version 1 proof_length_bound is None"),
+            ("| 43.99 | 440,000 |", "| unknown | 440,000 |", "`S4` slowest ms"),
+            ("| 43.99 | 440,000 |", "| 1/0 | 440,000 |", "`S4` slowest ms"),
+            ("`TIP_DIVISOR` | 4, 1, 10 |", "`TIP_DIVISOR` | 4, 1, 0 |", "constant TIP_DIVISOR is 0"),
+        ))
+
+    def test_trace_width_formula(self):
+        original = "2,633 + 1,088 + 1 + carried columns"
+        self.assertEqual(checker.check_text(self.damaged(original, original + " = 3722 + carried columns")), [])
+        for formula in ("3722", "3722 = 9999", "3722 + carried columns = 9999",
+                        "3722 + carried columns = 9999 + carried columns"):
+            with self.subTest(formula=formula):
+                text = self.damaged(original, formula)
+                self.assert_gap(text, "section 19: trace width")
+
+    def test_vector_stops_at_fence(self):
+        lines = ["```", "[example]", "fee = 1", "```", "```", "fee = 0", "```"]
+        self.assertEqual(checker.vector_blocks(lines), {"example": {"fee": "1"}})
+
     # Each damage is caught
 
     def test_structure_damaged(self):
@@ -338,6 +389,18 @@ class CheckerTest(unittest.TestCase):
 
     def test_bindings_damaged(self):
         self.assert_cases(BINDINGS)
+
+    def test_missing_binding_codes(self):
+        for section, values in (
+            ("4.2", ("`0x01`", "`0x02`", "`0x01` spend")),
+            ("5.1", ("`0x04`", "`0x01`", "`0x05` policy spend")),
+            ("8.2", ("(`0x05`)", "(`0x01`)", "(`0x06`)")),
+        ):
+            for field, value in zip(("statement", "statement_version", "purpose"), values):
+                with self.subTest(section=section, field=field):
+                    prefix = f"`{field}` " if section == "8.2" else f"`{field}` | "
+                    text = self.damaged(prefix + value + " |", prefix + "|")
+                    self.assert_gap(text, f"section {section} binding: missing {field} code")
 
     def test_traces_damaged(self):
         self.assert_cases(TRACES)
@@ -389,6 +452,8 @@ class CheckerTest(unittest.TestCase):
     # The sources beside the specification
 
     def test_benchmark_record_damaged(self):
+        self.assert_gap(self.text, "slowest verification is None",
+                        record="| Run | Verifying times (ms) |\n|---|---|\n| After |")
         record, stark = RECORD.read_text(encoding="utf-8"), STARK.read_text(encoding="utf-8")
         self.assertIn("8.00; 7.94; 8.39; 8.28; 8.08 |", record)
         changed = record.replace("8.00; 7.94; 8.39; 8.28; 8.08 |",
@@ -527,7 +592,6 @@ class CheckerTest(unittest.TestCase):
         self.assertTrue(any("section 10.2: `S1` version 2 charge" in e for e in errors), errors)
 
     def test_measured_slowest_above_its_charge_fails(self):
-        # A measured slowest above the charge the document states.
         self.patched(MEASURED_SLOWEST_MS=dict(checker.MEASURED_SLOWEST_MS,
                                               policy=Fraction(4401, 100)))
         errors = checker.check_text(self.text)
@@ -561,6 +625,8 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(checker.tag_bytes("ghost/coin-reveal-binding/v2"), 29)
 
     def test_evaluate(self):
+        self.assertIsNone(checker.evaluate("True"))
+        self.assertIsNone(checker.evaluate("False"))
         self.assertEqual(checker.evaluate("ceil(947,283 / 1,024) * 1,024"), 948_224)
         self.assertEqual(checker.evaluate("floor((623+29)/136) + 1"), 5)
         self.assertEqual(checker.evaluate("16 * 1,311,291 + 21,000 + 110,000"), 21_111_656)

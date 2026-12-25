@@ -5,26 +5,15 @@
 // needed.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { MIN_VANISH_FEES, formatGhost, parseAddress, parseGhost } from "../src/chain.mjs";
 import { WALLET_APPROVAL } from "../src/flow.mjs";
-
-// A typed key as the flow controller's normalKey gives it to the module: any
-// run of white space made one space.
-const normalKey = (text) => String(text).trim().split(/\s+/).join(" ");
-
-const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
+import { createDocument, elementClass, elementMarkup } from "./support/dom.mjs";
+import { FEE, FRESH, KEY, WALLET, html, normalKey, settle, source, tags } from "./support/summon-page.mjs";
 
 const GHOST = 10n ** 18n;
-const FEE = 10n ** 14n;
-const WALLET = `0x3a${"0".repeat(34)}091c`;
-// The fresh address the stand-in wallet hands out for the payout.
-const FRESH = `0x7c${"0".repeat(34)}044d`;
 const FRESH_2 = `0x8d${"0".repeat(34)}055e`;
-const KEY = Array.from({ length: 24 }, (_, i) => `word${String.fromCharCode(97 + i)}`).join(" ");
 // The id of the old reveal form's payout field, built so this file does not
 // spell it.
 const PAYOUT_FIELD = ["reveal", "to"].join("-");
@@ -32,19 +21,7 @@ const PAYOUT_FIELD = ["reveal", "to"].join("-");
 const NOT_A_KEY = "That doesn't look like a Phantom Key. It should be 24 words.";
 const NO_AMOUNT = "Enter an amount to summon.";
 
-// The markup of the element with `id`, its closing tag included.
-function element(id) {
-  const open = new RegExp(`<([a-z]+)\\b[^>]*\\bid="${id}"[^>]*>`, "i").exec(html);
-  assert.ok(open, `index.html has an element with id ${id}`);
-  const re = new RegExp(`<(/?)${open[1]}\\b[^>]*>`, "gi");
-  re.lastIndex = open.index;
-  let depth = 0;
-  for (let m = re.exec(html); m; m = re.exec(html)) {
-    depth += m[1] ? -1 : 1;
-    if (depth === 0) return html.slice(open.index, m.index + m[0].length);
-  }
-  assert.fail(`the element with id ${id} is closed`);
-}
+const element = (id) => elementMarkup(html, id);
 
 // The words of a piece of markup, with each value the app fills in shown as
 // <value>.
@@ -79,77 +56,7 @@ function fn(name) {
 
 // --- A stand-in page: one element for each id of index.html ---
 
-const tags = new Map([...html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
-
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type, extra = {}) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined, ...extra });
-  }
-}
-
-const settle = async (n = 4) => {
-  for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
-};
+const Element = elementClass({ eventExtras: true });
 
 // Starts app.mjs on a fresh stand-in page with a stand-in flow. The key holds
 // `amount`; `wallet` false starts with no wallet connected; `refuse` makes the
@@ -158,23 +65,7 @@ const settle = async (n = 4) => {
 // addresses are handed out from `fresh` in turn (null: a wallet without the
 // request).
 function startPage({ amount = 2n * GHOST, wallet = true, refuse = null, recheck = null, popup = () => assert.fail("no pop-up wallet"), fresh = [FRESH] } = {}) {
-  const elements = new Map();
-  const document = {
-    getElementById(id) {
-      if (!tags.has(id)) return null;
-      if (!elements.has(id)) {
-        const el = new Element("x", id);
-        el.hidden = /\shidden[\s>]/.test(tags.get(id));
-        el.disabled = /\sdisabled[\s>]/.test(tags.get(id));
-        for (const m of tags.get(id).matchAll(/\sdata-([a-z]+)="([^"]*)"/g)) el.dataset[m[1]] = m[2];
-        elements.set(id, el);
-      }
-      return elements.get(id);
-    },
-    createElement: (tag) => new Element(tag),
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
+  const { document } = createDocument(Element, tags, { parseDisabled: true });
   const window = new Element("window");
   const $ = (id) => document.getElementById(id);
   const screens = () => ["form", "confirm", "waiting", "done"].filter((s) => !$(`summon-${s}`).hidden);
@@ -416,8 +307,6 @@ test("the provisional payment screen shows the amount, payout address and limits
   assert.ok(words(screen).includes("Sent to <value>."), words(screen));
   assert.doesNotMatch(screen, /your wallet/);
   assert.match(element("summon-done-button"), /class="primary[^"]*"[^>]*>Close</);
-  assert.ok(source.includes("SPECTER is still in your key. The same key still works."));
-  assert.ok(source.includes('"This key is now empty."'));
   // The reveal's block can be checked again from Done.
   assert.match(element("summon-recheck"), />Check the summon is still in the chain</);
 });
@@ -528,7 +417,6 @@ test("with no wallet connected the main button reads Connect wallet and opens th
 });
 
 test("Connect wallet lists the Specter wallet only; connected, the button shows the short address", async () => {
-  // Not connected: the list, with the Ghost wallet as the one choice.
   const address = `0x3a${"0".repeat(34)}091c`;
   let made = 0;
   const page = startPage({
@@ -774,4 +662,48 @@ test("a replaced payment with missing evidence leaves Done and checks again with
   assert.match(page.$("summon-recheck-status").textContent, /Payment included provisionally/);
   assert.equal(page.$("summon-inclusion").textContent, "Last seen in block 12.");
   assert.equal(page.log.reveals.length, 1);
+});
+
+test("a replacement key pasted and blurred during opening is checked once", async () => {
+  const page = startPage();
+  const first = KEY.replace("worde", "notaword");
+  const opening = paste(page, first);
+  const replacement = paste(page, KEY);
+  page.$("summon-key").fire("blur");
+  await Promise.all([opening, replacement]);
+  assert.deepEqual(page.log.opens, [first, KEY]);
+  assert.equal(page.$("summon-error").textContent, "");
+  assert.equal(page.$("summon-amount-area").hidden, false);
+});
+
+test("leaving Summon drops both the opening key and its queued replacement", async () => {
+  const page = startPage();
+  const opening = paste(page, KEY);
+  const replacement = paste(page, KEY.replace("worde", "notaword"));
+  page.$("tab-vanish").fire("click");
+  await Promise.all([opening, replacement]);
+  assert.deepEqual(page.log.opens, [KEY]);
+  assert.equal(page.$("summon-key").value, "");
+  assert.equal(page.$("summon-amount-area").hidden, true);
+});
+
+test("editing the amount or pressing Max clears only amount errors", async () => {
+  const page = startPage();
+  await paste(page, KEY);
+  for (const max of [false, true]) {
+    await summon(page, "3");
+    assert.ok(page.$("summon-error").textContent);
+    if (max) page.$("summon-max").fire("click");
+    else {
+      page.$("summon-amount").value = "1";
+      page.$("summon-amount").fire("input");
+    }
+    assert.equal(page.$("summon-error").textContent, "");
+  }
+  page.$("summon-payout").value = "";
+  await summon(page, "1");
+  const error = page.$("summon-error").textContent;
+  assert.ok(error);
+  page.$("summon-max").fire("click");
+  assert.equal(page.$("summon-error").textContent, error);
 });

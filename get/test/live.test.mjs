@@ -50,6 +50,9 @@ test("both origins must serve the guide, all its assets and refusals with their 
     assert.equal(responses.filter(([, p, name]) => p === "/" && name === "win").length, 3);
     for (const name of files.keys()) assert.ok(responses.some(([, p]) => p === "/" + name));
   }
+  assert.equal(await verify((input, path) => {
+    if (path === "/") input.headers.Vary = "User-Agent , Accept-Encoding";
+  }), count);
   await assert.rejects(verify((input, path) => { if (path === "/") input.headers.Vary = "Accept"; }), /variation/);
   await assert.rejects(verify((input, path, name) => {
     if (path === "/" && name === "win") {

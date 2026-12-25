@@ -30,7 +30,7 @@ resolve_dir() {
     echo "verify-release: directory does not exist: $raw" >&2
     exit 1
   fi
-  (cd "$raw" && pwd -P)
+  (CDPATH='' cd -- "$raw" && pwd -P)
 }
 
 if (( $# == 1 )) && { [ "$1" = "-h" ] || [ "$1" = "--help" ]; }; then
@@ -52,7 +52,7 @@ else
   exit 2
 fi
 
-repo_root=$(cd "$(dirname "$0")/.." && pwd -P)
+repo_root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd -P)
 cd "$repo_root"
 
 need_tool() {
@@ -94,7 +94,7 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-work=$(cd "$work" && pwd -P)
+work=$(CDPATH='' cd -- "$work" && pwd -P)
 node_dir="$work/node"
 mkdir "$node_dir"
 
@@ -368,7 +368,9 @@ PY
 scripts/check-production-root-keys-job.sh
 
 if ghost_rev=$(git rev-parse HEAD 2>/dev/null); then
-  if [ -n "$(git status --porcelain --untracked-files=normal 2>/dev/null)" ]; then
+  if ! tree_status=$(git status --porcelain --untracked-files=normal 2>/dev/null); then
+    ghost_rev="$ghost_rev (working tree status unknown)"
+  elif [ -n "$tree_status" ]; then
     ghost_rev="$ghost_rev (dirty working tree)"
   fi
 else

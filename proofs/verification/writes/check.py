@@ -49,34 +49,19 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Sstore.lean").write_text(
-        "import StorageCases\nopen Ghost.Writes\n"
-        "example : codeSSTORE ∈ blocked := by decide\n")
-    bridge["must_reject"](bad, "Sstore.lean", "claiming frozen frames forbid all writes")
-    (bad / "Delegate.lean").write_text(
-        "import StorageCases\nopen Ghost.Writes\n"
-        "example : codeDELEGATECALL ∉ blocked := by decide\n")
-    bridge["must_reject"](bad, "Delegate.lean", "allowing a frozen delegate call")
-    (bad / "Marker.lean").write_text(
-        "import StorageCases\nopen Ghost.Writes\n"
-        "example : (store charged inner.self 17 0 charge.slot).toNat = 0 := by decide\n")
-    bridge["must_reject"](bad, "Marker.lean", "clearing the charged coin with a local contract write")
-    (bad / "Registry.lean").write_text(
-        "import StorageCases\nopen Ghost.Writes\n"
-        "example : accountOf .registry = marker .coin := by decide\n")
-    bridge["must_reject"](bad, "Registry.lean", "placing the key registry in the coin marker account")
-    (bad / "Metadata.lean").write_text(
-        "import StorageCases\nopen Ghost.Writes\n"
-        "example : (domain .coin ++ [0]).head? = (otherDomain .coin .links ++ [0]).head? := by decide\n")
-    bridge["must_reject"](bad, "Metadata.lean", "sharing the index tag with an ordinary marker")
-    (bad / "Local.lean").write_text(
-        "import StorageCases\nopen Ghost.Writes\n"
-        "example : (written 1 0 (inner.self,1)).toNat = 5 := by decide\n")
-    bridge["must_reject"](bad, "Local.lean", "retaining the previous local word after a committed clear")
-    (bad / "Separation.lean").write_text(
-        "import StorageCases\nopen Ghost.Writes\n"
-        "example : marker .data = marker .coin := by decide\n")
-    bridge["must_reject"](bad, "Separation.lean", "aliasing the two marker accounts")
+    bridge["reject_examples"](bad, "import StorageCases\nopen Ghost.Writes\n", (
+        ("Sstore", "codeSSTORE ∈ blocked", "claiming frozen frames forbid all writes"),
+        ("Delegate", "codeDELEGATECALL ∉ blocked", "allowing a frozen delegate call"),
+        ("Marker", "(store charged inner.self 17 0 charge.slot).toNat = 0",
+         "clearing the charged coin with a local contract write"),
+        ("Registry", "accountOf .registry = marker .coin",
+         "placing the key registry in the coin marker account"),
+        ("Metadata", "(domain .coin ++ [0]).head? = (otherDomain .coin .links ++ [0]).head?",
+         "sharing the index tag with an ordinary marker"),
+        ("Local", "(written 1 0 (inner.self,1)).toNat = 5",
+         "retaining the previous local word after a committed clear"),
+        ("Separation", "marker .data = marker .coin", "aliasing the two marker accounts"),
+    ))
     for name, claim, reason in (
         ("Fork", "fork 7 8 = 3", "merging the paths before they agree"),
         ("LastWrite", "value (0,0) 0 [((0,0), 1), ((0,0), 2)] = 1",

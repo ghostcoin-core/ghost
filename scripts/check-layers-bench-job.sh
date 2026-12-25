@@ -65,7 +65,7 @@ value() {
 
 # runs_bench BLOCK: BLOCK's lines that run the layers_bench test file.
 runs_bench() {
-  grep -E -- '--test[[:space:]]+layers_bench([[:space:]]|$)' <<<"$1" || true
+  grep -E -- '--test([[:space:]]+|=)layers_bench([[:space:]]|$)' <<<"$1" || true
 }
 
 # check_workflow WORKFLOW: prints every problem and returns 1 if there is
@@ -164,6 +164,7 @@ must_refuse() {
 in_bench="/^  $bench_job:/,/^  [A-Za-z]/"
 in_rest="/^  $rest_job:/,/^  [A-Za-z]/"
 
+must_refuse "runs --test=layers_bench in $rest_job" "${in_rest}s/--test layers_results/--test layers_results --test=layers_bench/"
 must_refuse "runs layers_bench in $rest_job" "${in_rest}s/--test layers_results/--test layers_results --test layers_bench/"
 must_refuse "runs layers_bench in $rest_job and drops $bench_job" "${in_rest}s/--test layers_results/--test layers_results --test layers_bench/; ${in_bench}{/--test layers_bench/d}"
 must_refuse "has no job $bench_job" "s/^  $bench_job:/  $bench_job-old:/"

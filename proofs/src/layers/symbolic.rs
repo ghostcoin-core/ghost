@@ -409,7 +409,6 @@ pub(crate) fn fold_constraints_linear(
             };
             eval_lin(c, &ext[i], &mut leaf, &mut memo_ext, &mut wires_ext)
         };
-        // acc = acc * alpha + value
         let value_w = value.materialize(c, &mut wires_ext);
         acc = Some(match acc {
             None => value_w,
@@ -452,7 +451,6 @@ pub(crate) fn fold_constraints(
             };
             eval_expr(c, &ext[i], &mut leaf, &mut memo_ext)
         };
-        // acc = acc * alpha + value
         let acc_w = acc.wire(c);
         let value_w = value.wire(c);
         acc = Val::Wire(c.mul_add(acc_w, alpha, value_w));

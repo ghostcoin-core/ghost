@@ -9,6 +9,7 @@ package main
 import (
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"os"
@@ -88,16 +89,27 @@ func typeIdent(e ast.Expr) string {
 	}
 }
 
-func parseGoInt(lit string) string {
-	clean := strings.ReplaceAll(lit, "_", "")
-	if strings.HasPrefix(clean, "0x") || strings.HasPrefix(clean, "0X") {
-		v, err := strconv.ParseUint(clean[2:], 16, 64)
-		if err != nil {
-			panic("parse hex int " + lit + ": " + err.Error())
-		}
-		return strconv.FormatUint(v, 10)
+// Check fixed parts of the model against canonical Go syntax, independent
+// of source spacing and comments. Only use this for single statements or expressions.
+func requireGo(node ast.Node, want string) {
+	var buf strings.Builder
+	if err := format.Node(&buf, token.NewFileSet(), node); err != nil {
+		panic(err)
 	}
-	v, err := strconv.ParseUint(clean, 10, 64)
+	if got := buf.String(); got != want {
+		panic(fmt.Sprintf("expected Go %q, got %q", want, got))
+	}
+}
+
+func requireGuard(g *ast.IfStmt, result string) {
+	if g.Init != nil || g.Else != nil || len(g.Body.List) != 1 {
+		panic("expected a single guarded return")
+	}
+	requireGo(g.Body.List[0], result)
+}
+
+func parseGoInt(lit string) string {
+	v, err := strconv.ParseUint(lit, 0, 64)
 	if err != nil {
 		panic("parse int " + lit + ": " + err.Error())
 	}
@@ -430,6 +442,8 @@ func translateBlockReward(fn *ast.FuncDecl) string {
 	loopInit := loop.Init.(*ast.AssignStmt)
 	loopVar := loopInit.Lhs[0].(*ast.Ident).Name
 	loopStart := trExpr(loopInit.Rhs[0], ctx)
+	requireGo(loop.Cond, loopVar+" > 0")
+	requireGo(loop.Post, loopVar+"--")
 	if len(loop.Body.List) != 4 {
 		panic("BlockReward Horner loop body changed")
 	}
@@ -516,16 +530,37 @@ func translateReadAmount(fn *ast.FuncDecl) string {
 		panic("readAmount statement count changed")
 	}
 	ifLen := stmts[0].(*ast.IfStmt)
+	requireGuard(ifLen, `return nil, fmt.Errorf("%w: %d bytes", ErrAmountRange, len(w))`)
 	lenCond := trExpr(ifLen.Cond, ctx)
 	rng := stmts[1].(*ast.RangeStmt)
 	sliceExpr := trExpr(rng.X, ctx)
 	elemName := rng.Value.(*ast.Ident).Name
+	if len(rng.Body.List) != 1 {
+		panic("readAmount range body changed")
+	}
 	innerIf := rng.Body.List[0].(*ast.IfStmt)
+	requireGuard(innerIf, "return nil, ErrAmountRange")
+	requireGo(stmts[2], "return new(uint256.Int).SetBytes(w), nil")
 	innerCond := trExpr(innerIf.Cond, ctx)
 	return fmt.Sprintf(
 		"def go_readAmount_ok (w : List Nat) : Bool :=\n  if %s then false\n  else (%s).all (fun %s => !%s)\n",
 		lenCond, sliceExpr, elemName, innerCond,
 	)
+}
+
+func overflowArgs(stmt ast.Stmt, op, value, flag string, ctx exprCtx) (string, string) {
+	a := stmt.(*ast.AssignStmt)
+	if a.Tok != token.DEFINE || len(a.Lhs) != 2 || len(a.Rhs) != 1 {
+		panic("expected overflow assignment")
+	}
+	requireGo(a.Lhs[0], value)
+	requireGo(a.Lhs[1], flag)
+	call := a.Rhs[0].(*ast.CallExpr)
+	requireGo(call.Fun, op)
+	if len(call.Args) != 2 || call.Ellipsis.IsValid() {
+		panic("expected two-argument " + op)
+	}
+	return trExpr(call.Args[0], ctx), trExpr(call.Args[1], ctx)
 }
 
 func translateCoverGasExact(fn *ast.FuncDecl) string {
@@ -538,10 +573,7 @@ func translateCoverGasExact(fn *ast.FuncDecl) string {
 	ltCond := trExpr(ifLt.Cond, ctx)
 	ltSet := trExpr(ifLt.Body.List[0].(*ast.AssignStmt).Rhs[0], ctx)
 
-	mulAssign := stmts[4].(*ast.AssignStmt)
-	mulCall := mulAssign.Rhs[0].(*ast.CallExpr)
-	mulA := trExpr(mulCall.Args[0], ctx)
-	mulB := trExpr(mulCall.Args[1], ctx)
+	mulA, mulB := overflowArgs(stmts[4], "new(uint256.Int).MulOverflow", "burn", "overflow", ctx)
 
 	ifOver := stmts[5].(*ast.IfStmt)
 	overCond := trExpr(ifOver.Cond, ctx)
@@ -563,17 +595,23 @@ func translateCoverGasExact(fn *ast.FuncDecl) string {
 }
 
 func translateWindowFeeGas(fn *ast.FuncDecl) string {
-	ctx := exprCtx{
-		identMap: map[string]string{
-			"eight": "8",
-			"div":   "20000",
-			"one":   "1",
-		},
-		fieldMap: map[string]string{},
-	}
+	ctx := exprCtx{identMap: map[string]string{}}
 	stmts := fn.Body.List
 	if len(stmts) != 12 {
 		panic(fmt.Sprintf("WindowFeeGas statement count changed: %d", len(stmts)))
+	}
+	decl := stmts[3].(*ast.DeclStmt).Decl.(*ast.GenDecl)
+	if decl.Tok != token.VAR || len(decl.Specs) != 3 {
+		panic("WindowFeeGas bindings changed")
+	}
+	for i, name := range []string{"eight", "div", "one"} {
+		spec := decl.Specs[i].(*ast.ValueSpec)
+		if len(spec.Names) != 1 || spec.Names[0].Name != name || len(spec.Values) != 1 {
+			panic("expected WindowFeeGas binding " + name)
+		}
+		init := spec.Values[0].(*ast.CallExpr)
+		requireGo(init.Fun, "uint256.NewInt")
+		ctx.identMap[name] = trExpr(init, ctx)
 	}
 	// Stmt 4: for range FeeSteps { next, o1 := AddOverflow(u, Div(u, eight)); ... }
 	rng := stmts[4].(*ast.RangeStmt)
@@ -581,18 +619,16 @@ func translateWindowFeeGas(fn *ast.FuncDecl) string {
 	if len(rng.Body.List) != 5 {
 		panic("WindowFeeGas step loop body changed")
 	}
-	addCall := func(s ast.Stmt) (string, string) {
-		c := s.(*ast.AssignStmt).Rhs[0].(*ast.CallExpr)
-		return trExpr(c.Args[0], ctx), trExpr(c.Args[1], ctx)
-	}
-	a1x, a1y := addCall(rng.Body.List[0])
-	a2x, a2y := addCall(rng.Body.List[1])
-	a3x, a3y := addCall(rng.Body.List[2])
+	step := rng.Body.List
+	a1x, a1y := overflowArgs(step[0], "new(uint256.Int).AddOverflow", "next", "o1", ctx)
+	a2x, a2y := overflowArgs(step[1], "next.AddOverflow", "next", "o2", ctx)
+	a3x, a3y := overflowArgs(step[2], "next.AddOverflow", "next", "o3", ctx)
+	guard := step[3].(*ast.IfStmt)
+	requireGo(guard.Cond, "o1 || o2 || o3")
+	requireGuard(guard, "return Fee{}, ErrBaseFee")
+	requireGo(step[4], "u = next")
 
-	// Stmt 5: base, overflow := MulOverflow(NewInt(gas), u)
-	baseCall := stmts[5].(*ast.AssignStmt).Rhs[0].(*ast.CallExpr)
-	baseA := trExpr(baseCall.Args[0], ctx)
-	baseB := trExpr(baseCall.Args[1], ctx)
+	baseA, baseB := overflowArgs(stmts[5], "new(uint256.Int).MulOverflow", "base", "overflow", ctx)
 
 	// Stmt 7: tip := Div(base, 10)
 	tipInit := trExpr(stmts[7].(*ast.AssignStmt).Rhs[0], ctx)
@@ -602,9 +638,7 @@ func translateWindowFeeGas(fn *ast.FuncDecl) string {
 	tipInc := trExpr(ifTip.Body.List[0].(*ast.ExprStmt).X, ctx)
 
 	// Stmt 9: total, overflow := AddOverflow(base, tip)
-	totCall := stmts[9].(*ast.AssignStmt).Rhs[0].(*ast.CallExpr)
-	totA := trExpr(totCall.Args[0], ctx)
-	totB := trExpr(totCall.Args[1], ctx)
+	totA, totB := overflowArgs(stmts[9], "new(uint256.Int).AddOverflow", "total", "overflow", ctx)
 
 	return fmt.Sprintf(`def go_WindowFeeStep (u : Nat) : Option Nat :=
   let (next, o1) := u256AddOverflow %s %s
@@ -647,9 +681,7 @@ func translateRevealDispatch(isV1Fn, gasFn, decodeFn *ast.FuncDecl) string {
 		identMap: map[string]string{},
 		fieldMap: map[string]string{},
 	}
-	// IsV1
 	isV1Expr := trExpr(isV1Fn.Body.List[0].(*ast.ReturnStmt).Results[0], ctx)
-	// Gas
 	gasIf := gasFn.Body.List[0].(*ast.IfStmt)
 	gasCond := trExpr(gasIf.Cond, ctx)
 	gasThen := trExpr(gasIf.Body.List[0].(*ast.ReturnStmt).Results[0], ctx)
@@ -659,12 +691,24 @@ func translateRevealDispatch(isV1Fn, gasFn, decodeFn *ast.FuncDecl) string {
 	stmts := decodeFn.Body.List
 	wantInit := trExpr(stmts[0].(*ast.AssignStmt).Rhs[0], ctx)
 	sw := stmts[1].(*ast.SwitchStmt)
-	if len(sw.Body.List) != 4 {
+	if sw.Init != nil || sw.Tag != nil || len(sw.Body.List) != 4 {
 		panic("DecodeReveal switch clause count changed")
 	}
 	c0 := sw.Body.List[0].(*ast.CaseClause)
 	c1 := sw.Body.List[1].(*ast.CaseClause)
 	c2 := sw.Body.List[2].(*ast.CaseClause)
+	fallback := sw.Body.List[3].(*ast.CaseClause)
+	if len(c0.List) != 1 || len(c1.List) != 1 || len(c2.List) != 1 || fallback.List != nil ||
+		len(c0.Body) != 1 || len(c1.Body) != 0 || len(c2.Body) != 1 || len(fallback.Body) != 1 {
+		panic("DecodeReveal switch shape changed")
+	}
+	const lengthError = `return nil, fmt.Errorf("%w: %d bytes", ErrRevealLength, len(envelope))`
+	requireGo(c0.List[0], "len(envelope) == 0 || envelope[0] != types.GhostRevealTxType")
+	requireGo(c0.Body[0], lengthError)
+	requireGo(c1.List[0], "len(envelope) == EnvelopeSize")
+	requireGo(c2.List[0], "len(envelope) == EnvelopeSizeV1")
+	requireGo(c2.Body[0], "want = RevealVersionV1")
+	requireGo(fallback.Body[0], lengthError)
 	// Extract the exact envelope size constants from cases 1 and 2.
 	envSizeV2 := trExpr(c1.List[0].(*ast.BinaryExpr).Y, ctx)
 	envSizeV1 := trExpr(c2.List[0].(*ast.BinaryExpr).Y, ctx)
@@ -679,6 +723,10 @@ func translateRevealDispatch(isV1Fn, gasFn, decodeFn *ast.FuncDecl) string {
 	// Tag check stmt 6: if !r.IsV1() && r.RemainderTag.IsZero()
 	ifTag := stmts[6].(*ast.IfStmt)
 	tagAnd := ifTag.Cond.(*ast.BinaryExpr)
+	if tagAnd.Op != token.LAND {
+		panic("expected DecodeReveal tag conjunction")
+	}
+	requireGo(tagAnd.Y, "r.RemainderTag.IsZero()")
 	tagCondLeft := trExpr(tagAnd.X, ctx)
 
 	return fmt.Sprintf(`def go_Reveal_IsV1 (r : GoRevealMeta) : Bool :=
@@ -762,16 +810,7 @@ func translateEscrow(file *ast.File) string {
 	if closedCond != "(!old.open)" {
 		panic("openSlotOf closed-slot condition changed: " + closedCond)
 	}
-	hasClosedErr := false
-	ast.Inspect(closedIf.Body, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok && id.Name == "ErrEscrowSlotClosed" {
-			hasClosedErr = true
-		}
-		return true
-	})
-	if !hasClosedErr {
-		panic("openSlotOf closed-slot branch does not return ErrEscrowSlotClosed")
-	}
+	requireGuard(closedIf, `return nil, nil, fmt.Errorf("%w: %x", ErrEscrowSlotClosed, marker)`)
 
 	assertCallsOpenSlotOf := func(fn *ast.FuncDecl, name string) {
 		if len(fn.Body.List) < 2 {
@@ -786,19 +825,23 @@ func translateEscrow(file *ast.File) string {
 			panic(name + " must start by calling openSlotOf")
 		}
 	}
-	assertHasCall := func(fn *ast.FuncDecl, want string) {
-		found := false
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if c, ok := n.(*ast.CallExpr); ok {
-				if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == want {
-					found = true
-				}
-			}
-			return true
-		})
-		if !found {
-			panic(fn.Name.Name + " missing required call " + want)
+	takeMin := func(fn *ast.FuncDecl, index int, amount, counter string) string {
+		guard := fn.Body.List[index].(*ast.IfStmt)
+		init := guard.Init.(*ast.AssignStmt)
+		if init.Tok != token.DEFINE || len(init.Lhs) != 1 || len(init.Rhs) != 1 || guard.Else != nil || len(guard.Body.List) != 1 {
+			panic(fn.Name.Name + " take guard changed")
 		}
+		requireGo(init.Lhs[0], "err")
+		call := init.Rhs[0].(*ast.CallExpr)
+		if len(call.Args) != 3 || call.Ellipsis.IsValid() {
+			panic("expected three take arguments")
+		}
+		requireGo(call.Fun, "s.take")
+		requireGo(call.Args[0], amount)
+		requireGo(call.Args[2], "s."+counter)
+		requireGo(guard.Cond, "err != nil")
+		requireGo(guard.Body.List[0], "return err")
+		return trExpr(call.Args[1], ctx)
 	}
 
 	// 5. OpenEscrowSlot guard: `s.Out.IsZero() || s.Out.Gt(VMax)`
@@ -813,21 +856,21 @@ func translateEscrow(file *ast.File) string {
 	// 6. PayEscrowSlot openSlotOf, take min argument (1), and closeIfEmpty
 	payFn := findFunc(file, "", "PayEscrowSlot")
 	assertCallsOpenSlotOf(payFn, "PayEscrowSlot")
-	assertHasCall(payFn, "closeIfEmpty")
-	payMin := trExpr(payFn.Body.List[2].(*ast.IfStmt).Init.(*ast.AssignStmt).Rhs[0].(*ast.CallExpr).Args[1], ctx)
+	requireGo(payFn.Body.List[5], "s.closeIfEmpty()")
+	payMin := takeMin(payFn, 2, "amount", "Paid")
 
 	// 7. RecommitEscrowSlot openSlotOf, take min argument (1), and closeIfEmpty
 	recFn := findFunc(file, "", "RecommitEscrowSlot")
 	assertCallsOpenSlotOf(recFn, "RecommitEscrowSlot")
-	assertHasCall(recFn, "closeIfEmpty")
-	recMin := trExpr(recFn.Body.List[2].(*ast.IfStmt).Init.(*ast.AssignStmt).Rhs[0].(*ast.CallExpr).Args[1], ctx)
+	requireGo(recFn.Body.List[7], "s.closeIfEmpty()")
+	recMin := takeMin(recFn, 2, "amount", "Recommitted")
 
 	// 8. DebitEscrowSlot openSlotOf, nonce check, take min argument (0), s.ActionNonce++, and closeIfEmpty
 	debFn := findFunc(file, "", "DebitEscrowSlot")
 	assertCallsOpenSlotOf(debFn, "DebitEscrowSlot")
-	assertHasCall(debFn, "closeIfEmpty")
+	requireGo(debFn.Body.List[6], "s.closeIfEmpty()")
 	debNonceCond := trExpr(debFn.Body.List[2].(*ast.IfStmt).Cond, ctx)
-	debMin := trExpr(debFn.Body.List[3].(*ast.IfStmt).Init.(*ast.AssignStmt).Rhs[0].(*ast.CallExpr).Args[1], ctx)
+	debMin := takeMin(debFn, 3, "debit", "ActionDebits")
 	incStmt, ok := debFn.Body.List[4].(*ast.IncDecStmt)
 	if !ok || incStmt.Tok != token.INC || trExpr(incStmt.X, ctx) != "s.actionNonce" {
 		panic("DebitEscrowSlot missing s.ActionNonce++ increment")
@@ -836,8 +879,8 @@ func translateEscrow(file *ast.File) string {
 	// 9. CloseEscrowSlot openSlotOf, forfeit accounting, Remaining.Clear, and close
 	clsFn := findFunc(file, "", "CloseEscrowSlot")
 	assertCallsOpenSlotOf(clsFn, "CloseEscrowSlot")
-	assertHasCall(clsFn, "Clear")
-	assertHasCall(clsFn, "close")
+	requireGo(clsFn.Body.List[5], "s.Remaining.Clear()")
+	requireGo(clsFn.Body.List[6], "s.close()")
 	clsForfeitAdd := trExpr(clsFn.Body.List[4].(*ast.ExprStmt).X, ctx)
 
 	return fmt.Sprintf(`def go_EscrowSlot_Balanced (s : GoEscrowSlot) : Bool :=

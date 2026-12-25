@@ -6,45 +6,37 @@
 // excludes loading and compiling the module and moving the result to the
 // page; module start-up is recorded separately.
 
+import { outcomeOf } from "./worker-utils.mjs";
 import init, { BenchInstance, libraryRevision } from "./pkg/ghost_bench_wasm.js";
 
 // The build in ./pkg is the single-thread SIMD build unless replaced with a
 // threaded one; the page records which.
 const BUILD = "wasm-single";
 
-function outcomeOf(err) {
-  const text = String(err && (err.message || err));
-  if (err instanceof RangeError || /out of memory|memory access|allocation/i.test(text)) {
-    return "out_of_memory";
-  }
-  return "failed";
-}
-
 self.onmessage = async (ev) => {
   const job = ev.data;
   if (job.type !== "run") return;
-
-  const t0 = performance.now();
-  const wasm = await init({ module_or_path: new URL("./pkg/ghost_bench_wasm_bg.wasm", import.meta.url) });
-  const startupMs = performance.now() - t0;
 
   const common = {
     build: BUILD,
     threads_used: false,
     simd_used: true,
-    module_startup_ms: startupMs,
-    library_revision: libraryRevision(),
     hash_candidate: job.candidate,
     log_blowup: job.logBlowup,
   };
 
+  let wasm;
   let instance;
+  const t0 = performance.now();
   try {
+    wasm = await init({ module_or_path: new URL("./pkg/ghost_bench_wasm_bg.wasm", import.meta.url) });
+    common.module_startup_ms = performance.now() - t0;
+    common.library_revision = libraryRevision();
     instance = new BenchInstance(job.candidate, job.logBlowup, job.witnessSeed, job.sameKey);
   } catch (err) {
     self.postMessage({
       type: "record",
-      record: { ...common, run_index: 0, run_kind: "cold", outcome: "refused", reason: String(err.message || err) },
+      record: { ...common, run_index: 0, run_kind: "cold", outcome: "refused", reason: String(err?.message || err) },
     });
     return;
   }
@@ -59,7 +51,7 @@ self.onmessage = async (ev) => {
       run_kind: run === 0 ? "cold" : "warm",
       start_time_unix_ms: Date.now(),
       // Recorded on the cold run only, as the plan asks.
-      module_startup_ms: run === 0 ? startupMs : null,
+      module_startup_ms: run === 0 ? common.module_startup_ms : null,
     };
     // Fresh zero-knowledge randomness from the browser's secure source on
     // every run; never seeded.

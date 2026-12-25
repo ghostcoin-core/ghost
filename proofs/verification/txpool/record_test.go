@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core"
@@ -355,12 +356,32 @@ func TestTxPoolRecordRows(t *testing.T) {
 	honest11 := fMk.reveal(testMarker(11), recipient(12), 2)
 	gv := &gatedBadRevealVerifier{badHash: slowBad.Hash(), started: make(chan struct{}), release: make(chan struct{})}
 	pMk.verifier = func() ghostpriv.Verifier { return gv }
+	release := sync.OnceFunc(func() { close(gv.release) })
+	defer release()
+	const timeout = 10 * time.Second
 	badDone := make(chan error, 1)
 	go func() { badDone <- addOne(pMk, "mk-slow", slowBad) }()
-	<-gv.started
-	errHonestConcurrent := addOne(pMk, "mk-fast", honest11)
-	close(gv.release)
-	errSlowFinish := <-badDone
+	select {
+	case <-gv.started:
+	case err := <-badDone:
+		t.Fatalf("slow submission returned before verification: %v", err)
+	case <-time.After(timeout):
+		t.Fatal("slow verification did not start")
+	}
+	honestDone := make(chan error, 1)
+	go func() { honestDone <- addOne(pMk, "mk-fast", honest11) }()
+	var errHonestConcurrent, errSlowFinish error
+	select {
+	case errHonestConcurrent = <-honestDone:
+	case <-time.After(timeout):
+		t.Fatal("honest submission blocked during slow verification")
+	}
+	release()
+	select {
+	case errSlowFinish = <-badDone:
+	case <-time.After(timeout):
+		t.Fatal("slow submission did not finish after release")
+	}
 	pMk.verifier = ghostpriv.ActiveVerifier
 	if errHonestConcurrent != nil || !pMk.Has(honest11.Hash()) || pMk.Has(slowBad.Hash()) || errSlowFinish == nil {
 		t.Fatalf("concurrent anti-squat: honest=%v heldHonest=%v heldBad=%v slow=%v",

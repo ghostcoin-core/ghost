@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Checks the message of every commit in a range.
 # Usage: check-commit-range.sh <git revision range or single commit>
-set -u
+set -uo pipefail
+
+if [ "$#" -ne 1 ]; then
+  echo "usage: $0 <git revision range or single commit>" >&2
+  exit 2
+fi
 
 here="$(cd "$(dirname "$0")" && pwd)"
 range="$1"

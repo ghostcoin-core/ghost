@@ -54,7 +54,12 @@ class ThreadWorker {
 
   settle(reply) {
     const waiting = this.waiting;
-    if (!waiting) return;
+    if (!waiting) {
+      // After "running" there is no startup promise left to reject.
+      // Surface a failed thread through browserProver's worker.onerror.
+      if (reply?.op === "error") throw new Error(reply.message || "the thread worker stopped");
+      return;
+    }
     this.waiting = null;
     if (reply && reply.op === waiting.op) waiting.resolve();
     else waiting.reject(new Error((reply && reply.message) || "the thread worker answered out of turn"));

@@ -25,7 +25,7 @@ export async function publisherRun(api, repository, repositoryId) {
   return null;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { GITHUB_REPOSITORY, GITHUB_REPOSITORY_ID, GH_TOKEN, GITHUB_OUTPUT } = process.env;
   const api = async (path) => {
     const response = await fetch("https://api.github.com/repos/" + GITHUB_REPOSITORY + "/actions/" + path, {

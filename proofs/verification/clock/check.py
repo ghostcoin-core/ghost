@@ -45,25 +45,22 @@ def main(work):
         seen.update(bridge["check_axioms"](output, name))
     require(REQUIRED == seen, f"Changed kernel results {sorted(REQUIRED ^ seen)}")
     bad = work / "negative"
-    bad.mkdir()
+    bad.mkdir(exist_ok=True)
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "WrongSide.lean").write_text(
-        "import ClockSamples\nopen Ghost.Clock\n"
-        "example : exponent (-1) = -18 := by decide\n")
-    bridge["must_reject"](bad, "WrongSide.lean", "truncation of a negative one-second lag")
-    (bad / "Early.lean").write_text(
-        "import ClockSamples\nopen Ghost.Clock\n"
-        "example : atLag .fast 25199 = minimum := by decide\n")
-    bridge["must_reject"](bad, "Early.lean", "reaching the difficulty floor one second early")
-    (bad / "Stale.lean").write_text(
-        "import ClockSamples\nopen Ghost.Clock\n"
-        "example : nodeTime 99 99 wordMax = .accept := by decide\n")
-    bridge["must_reject"](bad, "Stale.lean", "a timestamp equal to its parent")
-    (bad / "Wrap.lean").write_text(
-        "import ClientCalculation\nopen Ghost.Clock\n"
-        "example : workAdd maxValue 1 = some 0 := by decide\n")
-    bridge["must_reject"](bad, "Wrap.lean", "accepting a wrapped total work")
+    for module, name, statement, reason in (
+        ("ClockSamples", "WrongSide.lean", "exponent (-1) = -18",
+         "truncation of a negative one-second lag"),
+        ("ClockSamples", "Early.lean", "atLag .fast 25199 = minimum",
+         "reaching the difficulty floor one second early"),
+        ("ClockSamples", "Stale.lean", "nodeTime 99 99 wordMax = .accept",
+         "a timestamp equal to its parent"),
+        ("ClientCalculation", "Wrap.lean", "workAdd maxValue 1 = some 0",
+         "accepting a wrapped total work"),
+    ):
+        (bad / name).write_text(
+            f"import {module}\nopen Ghost.Clock\nexample : {statement} := by decide\n")
+        bridge["must_reject"](bad, name, reason)
     print(f"Checked {len(seen)} header arithmetic results with the node and client.")
 
 

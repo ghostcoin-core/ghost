@@ -15,6 +15,7 @@ import { DEFAULT_COMMIT_ENTRY, MAX_COMMIT_FEE, WALLET_APPROVAL, createFlow, norm
 import { PopupBlocked, popupConnector } from "../src/popup-wallet.mjs";
 import { TEST_WALLET_ADDRESS, loadModule, nodeProver, testConnector, wasmPath } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
+import { elementClass, elementMarkup } from "./support/dom.mjs";
 
 const WALLET = "https://wallet.example";
 const ADDRESS = `0x${"ab".repeat(20)}`;
@@ -32,12 +33,11 @@ const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
 // focus calls and the requests posted to it. Messages from a pop-up are
 // delivered with `say(popup, data)`. The closed flag is polled only every
 // minute here, so a window closed by the test stays unnoticed until show().
-function fakePage({ block = false } = {}) {
+function fakePage() {
   const listeners = new Set();
   const page = {
     windows: [],
     open() {
-      if (block) return null;
       const w = { closed: false, focuses: 0, posts: [], focus: () => (w.focuses += 1), postMessage: (data, to) => w.posts.push({ data, to }), close: () => (w.closed = true) };
       page.windows.push(w);
       return w;
@@ -253,19 +253,7 @@ test("the flow says while the wallet asks to approve a Vanish's commit, and wall
 
 // --- The page ---
 
-// The markup of the element with `id`, its closing tag included.
-function element(id) {
-  const open = new RegExp(`<([a-z]+)\\b[^>]*\\bid="${id}"[^>]*>`, "i").exec(html);
-  assert.ok(open, `index.html has an element with id ${id}`);
-  const re = new RegExp(`<(/?)${open[1]}\\b[^>]*>`, "gi");
-  re.lastIndex = open.index;
-  let depth = 0;
-  for (let m = re.exec(html); m; m = re.exec(html)) {
-    depth += m[1] ? -1 : 1;
-    if (depth === 0) return html.slice(open.index, m.index + m[0].length);
-  }
-  assert.fail(`the element with id ${id} is closed`);
-}
+const element = (id) => elementMarkup(html, id);
 
 test("the card holds one secondary Show wallet button under the status line, hidden at first", () => {
   const buttons = [...html.matchAll(/<button\b[^>]*>\s*Show wallet\s*<\/button>/g)];
@@ -284,71 +272,7 @@ test("the card holds one secondary Show wallet button under the status line, hid
 
 const tags = new Map([...html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
 
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined });
-  }
-}
+const Element = elementClass();
 
 // Starts app.mjs on a stand-in page with a stand-in flow: `ask(what)` puts
 // the flow in a wallet approval ("connect" or "vanish"), `answer()` ends it.

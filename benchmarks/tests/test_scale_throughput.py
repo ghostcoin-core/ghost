@@ -8,6 +8,7 @@ fast and do not depend on a measurement.
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -70,6 +71,62 @@ class BatchArithmetic(unittest.TestCase):
         self.assertEqual(tp.work_bound_machines(tp.resolved(BASE)), 10)
         self.assertEqual(tp.split_machines(40, (0.4, 0.35, 0.25)), [16, 14, 10])
         self.assertEqual(sum(tp.split_machines(41, (0.5, 0.3, 0.2))), 41)
+
+
+class Window(unittest.TestCase):
+    def test_public_only_backlog_drains_after_arrivals(self):
+        result = run(blocks=1, reveals_per_block=0, public_per_block=3500, arrival_window_seconds=0,
+                     random_block_times=False, drain_limit_blocks=5)
+        self.assertEqual(result["public_backlog_at_window_end"], 3500 - result["public_capacity"])
+        self.assertEqual(result["blocks"], 3)
+        self.assertEqual(result["public_p99_delay"], 3 * BASE["block_seconds"])
+
+    def test_raw_public_drain_does_not_extend_private_billing(self):
+        inputs = dict(blocks=1, reveals_per_block=1, arrival_window_seconds=0, random_block_times=False)
+        private = run(**inputs)
+        mixed = run(**inputs, public_per_block=3500)
+        self.assertEqual(mixed["p99_delay"], 60)
+        self.assertEqual(mixed["fleet_seconds"], 60)
+        self.assertEqual(mixed["elapsed_seconds"], 90)
+        self.assertEqual(mixed["public_p99_delay"], 90)
+        self.assertAlmostEqual(mixed["cost_per_reveal"], 40 * 2 * 60 / 3600)
+        self.assertEqual(mixed["cost_per_reveal"], private["cost_per_reveal"])
+
+    def test_distinct_late_ancestors(self):
+        leaves = [tp._Reveal(0, i >= 2, i < 2) for i in range(4)]
+        self.assertEqual(tp._Bundle(leaves, None).stages, [1, 1])
+        leaves.append(tp._Reveal(0, False, True))
+        self.assertEqual(tp._Bundle(leaves, None).stages, [1, 1, 1])
+
+    def test_actual_cutoff_and_mix(self):
+        with patch.object(tp.Simulation, "next_block_interval", return_value=40):
+            result = run(blocks=1, reveals_per_block=3, public_per_block=2)
+        self.assertEqual(result["backlog_at_window_end"], 3)
+        self.assertEqual(result["public_backlog_at_window_end"], 2)
+        self.assertEqual(sum(result["public_per_block_mix"].values()), 2)
+
+    def test_drain_counts_only_blocks_after_cutoff(self):
+        with patch.object(tp.Simulation, "next_block_interval", return_value=5):
+            result = run(blocks=1, reveals_per_block=1, conversion_seconds=100, drain_limit_blocks=3)
+        self.assertEqual(result["blocks_in_window"], 6)
+        self.assertEqual(result["blocks"], 9)
+
+    def test_invalid_work_drains_without_honest_arrivals(self):
+        inputs = dict(blocks=1, reveals_per_block=0, invalid_per_block=1, arrival_window_seconds=0,
+                      random_block_times=False, check_seconds=40)
+        self.assertEqual(run(**inputs)["work"]["invalid"], 40)
+        self.assertEqual(run(**inputs, late_failure_fraction=1)["late_dropped"], 1)
+
+    def test_dropped_reveals_do_not_count_as_included(self):
+        result = run(blocks=1, reveals_per_block=100, queue_limit=0)
+        result.update(included=95, sustained_per_block=95)
+        result["queue_dropped"]["honest"] = 5
+        self.assertFalse(tp.keeps_up(result))
+
+    def test_quick_report_has_no_post_failover_interval(self):
+        small = run(blocks=1, reveals_per_block=2)
+        with patch.object(tp, "simulate", return_value=small):
+            self.assertIn("unavailable after failover", tp.report(quick=True))
 
 
 class Backlog(unittest.TestCase):
@@ -151,7 +208,6 @@ class Failures(unittest.TestCase):
         self.assertAlmostEqual(before, 1_500, delta=300)
         self.assertGreater(after, 0.7 * 1_000)
         self.assertLess(after, 1.1 * 1_000)
-        self.assertLess(after, 1_500)
         # Every five minutes after failover still include private reveals.
         for start in (700, 1000, 1300, 1600):
             self.assertGreater(tp.included_rate(r, start, start + 300), 0)

@@ -9,6 +9,18 @@ use p3_symmetric::Permutation;
 
 type F = BabyBear;
 
+#[test]
+fn joined_claim_counts_must_fit_in_u32() {
+    let claim = |count| Claim {
+        start: layers::START_DIGEST,
+        end: layers::START_DIGEST,
+        count,
+    };
+    assert_eq!(Claim::joined(&[]), None);
+    assert_eq!(Claim::joined(&[claim(u32::MAX - 1), claim(1)]), Some(claim(u32::MAX)));
+    assert_eq!(Claim::joined(&[claim(u32::MAX), claim(1)]), None);
+}
+
 /// Layer proving runs one test at a time to bound memory.
 static PROVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -16,14 +28,9 @@ fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
     PROVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-/// Write a progress line with the process's peak memory to the standard
-/// error, uncaptured, so a run killed for memory shows where it was.
-fn progress(what: &str) {
-    use std::io::Write;
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let peak = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap_or("VmHWM: unknown");
-    let _ = writeln!(std::io::stderr(), "PROGRESS {what}: {}", peak.trim());
-}
+#[path = "support/progress.rs"]
+mod progress;
+use progress::progress;
 
 /// Public values of a stand-in child before its own: the binding it was
 /// made under (chain identifier, protocol version, statement version).
@@ -261,9 +268,8 @@ fn a_batch_is_bound_to_its_binding_and_its_childrens_key() {
         assert!(layers::verify_batch(&key, &binding, 0, &start, &contents, &proof).is_err(), "{binding:?}");
     }
 
-    // A child made under another chain or other versions, batched with an
-    // honest one under this binding: refused by the honest prover, and
-    // refused by the verifier when proven anyway under this binding's tag.
+    // The prover refuses all three mismatched bindings. For the other chain,
+    // the verifier also rejects a batch made with the unchecked prover.
     for binding in [other_chain, other_protocol, other_statement] {
         let (trace, publics) = fib_trace_on(&binding, log_height, 1, 2);
         let foreign = (layers::prove_child(&Fib, trace, &publics, TEST, [11; 32]).unwrap(), publics);
@@ -352,8 +358,7 @@ fn a_bundle_of_32_verifies_and_its_contents_are_fixed() {
     assert!(layers::verify_batch(&key, &BINDING, 3, &other_start, &contents, &proof).is_err());
 }
 
-/// A prover that claims a changed child, a child dropped or one added, and
-/// proves the circuit anyway, is refused against what it claimed.
+/// The verifier rejects a batch claiming a changed public value for one child.
 #[test]
 fn a_batch_claiming_other_children_than_it_verified_fails() {
     let _guard = one_at_a_time();
@@ -466,7 +471,7 @@ fn foreign_chain_reveal_fixture_verifies_and_rejects_wrong_binding() {
     let _guard = one_at_a_time();
     let shape = reveal_fixture::shape();
     let testnet2 = reveal_fixture::testnet2();
-    if std::env::var_os(reveal_fixture::REGENERATE).is_some() {
+    if std::env::var_os(reveal_fixture::REGENERATE).as_deref() == Some(std::ffi::OsStr::new("1")) {
         let (tx, proof) = reveal_fixture::prove(&testnet2, shape);
         let dir = std::path::Path::new(reveal_fixture::TESTNET2_PATH).parent().unwrap();
         std::fs::create_dir_all(dir).unwrap();
@@ -641,7 +646,15 @@ mod reveal_fixture {
         bytes.iter().map(|b| format!("{b:02x}")).collect()
     }
 
+    #[test]
+    fn rejects_non_ascii_hex() {
+        assert!(unhex("aéb").is_err());
+    }
+
     fn unhex(text: &str) -> Result<Vec<u8>, String> {
+        if !text.is_ascii() {
+            return Err("non-ASCII hex input".into());
+        }
         if text.len() % 2 != 0 {
             return Err(format!("odd hex length {}", text.len()));
         }
@@ -886,7 +899,6 @@ fn a_root_and_a_shrink_prove_an_aggregators_batches() {
     let root = layers::prove_layer(&root_key, &batch_key, &BINDING, 0, &batches, [23; 32]).unwrap();
     progress("pipeline: root proven");
     layers::verify_layer(&root_key, &BINDING, 0, &whole, &root).unwrap();
-    // A root of one batch is a root of one batch's claim only.
     let mut short = whole;
     short.count -= 1;
     assert!(layers::verify_layer(&root_key, &BINDING, 0, &short, &root).is_err());

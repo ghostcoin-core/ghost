@@ -11,7 +11,7 @@ Every figure carries one of the labels of workload.md: **measured** (actually ru
 | Wallet restore volume | Private lookups by key-derived lookup tags, by single-server lattice PIR, checked against header-committed indexed trees; a work-sampled proof of the header chain | Full restore 81.8 MB at one year and 138.5 MB at five against a proposed 500 MB; 264 s and 462 s against a proposed 10 minutes; keeping up within 50 MB a month at five checks a month at one year, three at five; full-node growth 241.4 GB a year against a proposed 2 TB, met | modeled; every ceiling a proposal, not yet established |
 | Aggregation cost | Architecture (c) of security.md, Poseidon2 leaves and layers, with wide layers under fixed-shape keys: batches of 8 reveals, a root over up to 29 batches, a shrink | 1.2158 US cents a reveal against 0.1, missed; p99 delay 711.5 s against 5 minutes, missed; 329 machines across the network against the proposed 40, 493 with the spare, missed; every layer's prover peak, planned from the built circuits at this shape, at most 79.3 GiB against 128 GiB, and the real batch measured at 49.14 GiB | modeled, every layer's seconds scaled by the measured batch (13.97 times the cell model) |
 | Whole-bundle proven security bound | A 279-bit Poseidon2 digest, a degree-8 extension of BabyBear, 96 queries in the Johnson regime, three recursive layers | 138.59 classical and 69.82 quantum bits against 128 and 64, the proven extension-field terms included | modeled; proven only with the obligations below, not yet established |
-| Public signature size | Signatures leave the block: ML-DSA-44 verifications proven in chunks and folded by the same layers into one public root a block | 3,595,394 bytes a block before bodies against the 10,485,760-byte cap, 6,890,366 bytes of headroom; at 1 million a day raw signatures would fit too, 2,083 a block | modeled |
+| Public signature size | Signatures leave the block: ML-DSA-44 verifications proven in chunks and folded by the same layers into one public root a block | 3,543,390 bytes a block before bodies against the 10,485,760-byte cap, 6,942,370 bytes of headroom; at 1 million a day raw signatures would fit too, 2,083 a block | modeled |
 
 ## Wallet restore volume
 
@@ -349,16 +349,17 @@ Why this one. At the earlier target raw ML-DSA-44 signatures could not fit: 3,50
 | Cells to prove one ML-DSA-44 verification (modeled) | 7,132,392 |
 | Chunk proofs a block, 32 verifications each, extension of one (modeled) | 11, 21.1 GiB |
 | Machine-seconds a block, and a public transaction (modeled) | 2,170.2 and 6.2006 |
-| Root proof after the shrink, every bundle (modeled) | 859,736 bytes |
+| Private root proof after the shrink, per bundle (modeled) | 859,736 bytes |
+| Public root proof after the shrink (modeled) | 807,732 bytes |
 | Private non-proof parts with lookup tags (modeled) | 127,050 bytes |
 | Three private roots (modeled) | 2,579,208 bytes |
-| Public binding bytes and the public root (modeled) | 889,136 bytes |
-| Block before bodies, headers and framing (modeled) | 3,595,394 bytes, under the 10,485,760-byte cap: yes |
-| Headroom, and a public transaction's share of it (modeled) | 6,890,366 bytes, 19,686.8 bytes |
+| Public binding bytes and the public root (modeled) | 837,132 bytes |
+| Block before bodies, headers and framing (modeled) | 3,543,390 bytes, under the 10,485,760-byte cap: yes |
+| Headroom, and a public transaction's share of it (modeled) | 6,942,370 bytes, 19,835.3 bytes |
 | Raw-signature transactions a block carries when no public proof is built (modeled) | 2,083 |
 | A reveal proof at 96 queries, sent to an aggregator (modeled) | 2,330,908 bytes |
 
-Against the first stage (both modeled): the block before bodies is 3,595,394 bytes, and the bodies, headers and framing of the public mix may take 19,686.8 bytes a transaction on average against 1,066.97 in public-encoding.md's proof variant at the earlier target. The public proofs cost 2,170.2 machine-seconds a block at the measured prover (155.4 with the cell model alone), more a transaction than the 0.2105 of the earlier target, mostly from the measured batch and permutation and partly because a block's 11 chunks fill one batch of 8 slots and part of a second, padded, which the fleet figures under Aggregation cost already include (modeled).
+Against the first stage (both modeled): the block before bodies is 3,543,390 bytes, and the bodies, headers and framing of the public mix may take 19,835.3 bytes a transaction on average against 1,066.97 in public-encoding.md's proof variant at the earlier target. The public proofs cost 2,170.2 machine-seconds a block at the measured prover (155.4 with the cell model alone), more a transaction than the 0.2105 of the earlier target, mostly from the measured batch and permutation and partly because a block's 11 chunks fill one batch of 8 slots and part of a second, padded, which the fleet figures under Aggregation cost already include (modeled).
 
 ### What is not yet established for public signatures
 

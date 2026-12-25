@@ -310,13 +310,10 @@ fn record_rust_observations() {
         accumulator: EF::ZERO,
     };
     // Emit 3 ordered constraints exercising main local/next, periodic, public_values, and selectors:
-    // c0: when(is_first_row): main_local[0] - pub[0]
     let c0 = folder.main().current_slice()[0] - EF::from(folder.public_values()[0]);
     folder.when(folder.is_first_row()).assert_zero(c0);
-    // c1: when(is_transition): main_next[0] - (main_local[0] + main_local[1])
     let c1 = folder.main().next_slice()[0] - (folder.main().current_slice()[0] + folder.main().current_slice()[1]);
     folder.when(folder.is_transition()).assert_zero(c1);
-    // c2: when(is_last_row): main_local[1] * periodic[0] - pub[1]
     let c2 = folder.main().current_slice()[1] * folder.periodic_values()[0] - EF::from(folder.public_values()[1]);
     folder.when(folder.is_last_row()).assert_zero(c2);
 

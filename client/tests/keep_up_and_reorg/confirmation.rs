@@ -195,21 +195,7 @@ fn exact_payments_in_a_mixed_block_are_relative_to_the_selected_branch() {
     let again = payment.confirm(&changed, 1, sent, &txs, &results).unwrap();
     assert_ne!(inclusion.block_hash(), again.inclusion().block_hash());
     assert_eq!(again.inclusion().settled_at(&changed), Ok(true));
-    let mut other_rules = HeaderSampler::new(
-        &selected.drafts[0].rlp(),
-        ChainParams {
-            future_drift: CHAIN.future_drift + 1,
-            ..CHAIN
-        },
-        SampleSettings {
-            tail_headers: TAIL,
-            check: HeaderCheck::Sampled {
-                attacker_ratio: 0.5,
-                assurance_bits: 4.0,
-            },
-        },
-    )
-    .unwrap();
+    let mut other_rules = alternate_sampler();
     let rechecked = prove(&mut other_rules, &selected, &mut rng);
     assert_eq!(inclusion.depth_at(&rechecked), Err(Error::Network));
     drop(other_rules);

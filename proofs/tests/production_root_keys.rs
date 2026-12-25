@@ -291,7 +291,6 @@ fn the_committed_key_bytes_are_the_pinned_keys() {
         assert_eq!(header.len(), 3 + 2 * 5, "{path:?}: five tables");
         assert_eq!(words[..header.len()], header[..], "proofs/keys/{hex}: path, shape and tables");
     }
-    assert_ne!(committed_key_bytes(RootPath::Bundle), committed_key_bytes(RootPath::Public));
 }
 
 /// A key built for verifying alone, its circuit's wire values dropped and

@@ -14,8 +14,13 @@ const source = readFileSync(new URL("../src/app.mjs", import.meta.url), "utf8");
 function piece(start) {
   const at = source.indexOf(start);
   assert.notEqual(at, -1, `app.mjs has ${start}`);
-  const end = start.startsWith("function") ? source.indexOf("\n}\n", at) + 2 : source.indexOf(";\n", at) + 1;
-  return source.slice(at, end);
+  const delimiter = start.startsWith("function") ? "\n}" : ";";
+  const end = source.indexOf(delimiter + "\n", at);
+  if (end === -1) {
+    assert.ok(source.endsWith(delimiter), `app.mjs closes ${start}`);
+    return source.slice(at);
+  }
+  return source.slice(at, end + delimiter.length);
 }
 
 const formatGhost = (wei) => String(wei);

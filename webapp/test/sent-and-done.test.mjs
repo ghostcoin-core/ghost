@@ -73,13 +73,18 @@ async function setUp({ fetch = globalThis.fetch } = {}) {
     fetch,
     onChange,
   });
-  await openTestWallet(flow, node);
-  node.foreignCommits(2);
   const done = async () => {
     worker.terminate();
     await node.close();
   };
-  return { node, flow, chain, snapshots, work, done };
+  try {
+    await openTestWallet(flow, node);
+    node.foreignCommits(2);
+    return { node, flow, chain, snapshots, work, done };
+  } catch (error) {
+    await done();
+    throw error;
+  }
 }
 
 async function vanish(flow, amount) {
@@ -166,20 +171,31 @@ for (const [scenario, refusal] of [
   });
 }
 
+async function appendCopy(node) {
+  const [tx] = node.accountTxs;
+  await node.wallet(RECIPIENT).request({
+    method: "eth_sendTransaction",
+    params: [{ from: RECIPIENT, to: toHex(tx.to), value: tx.value.toString(), data: toHex(tx.data) }],
+  });
+  return node.blocks.at(-1);
+}
+
+function mineWithLaterCommit(node) {
+  node.mineTo(40);
+  node.foreignCommits(1);
+  node.mineTo(80);
+}
+
 test("a named block cannot borrow an identical commitment from either side of it", async () => {
   const { node, flow, work, done } = await setUp({
     fetch: async (url, init) => {
       const response = await globalThis.fetch(url, init);
       if (JSON.parse(init.body).method !== "eth_getTransactionReceipt") return response;
       const reply = await response.json();
-      const [tx] = node.accountTxs;
       node.foreignCommits(1);
       const middle = node.tip();
       // A separate sender appends the same public leaf in a later block.
-      await node.wallet(RECIPIENT).request({
-        method: "eth_sendTransaction",
-        params: [{ from: RECIPIENT, to: toHex(tx.to), value: tx.value.toString(), data: toHex(tx.data) }],
-      });
+      await appendCopy(node);
       reply.result.blockNumber = `0x${middle.toString(16)}`;
       reply.result.blockHash = toHex(node.blocks[middle].hash);
       return Response.json(reply);
@@ -307,9 +323,7 @@ test("a reorganisation that drops a reveal shown Done is said plainly, and it ca
   const { flow, chain, work, done } = set;
   try {
     const { key } = await vanish(flow, "1");
-    node.mineTo(40);
-    node.foreignCommits(1);
-    node.mineTo(80);
+    mineWithLaterCommit(node);
     const opened = await flow.summonOpen(key);
     const coin = { ...opened.current };
 
@@ -397,9 +411,7 @@ test("an endpoint's missing receipt never shows a reveal dropped, and a dropped 
   };
   try {
     const { key } = await vanish(flow, "1");
-    node.mineTo(40);
-    node.foreignCommits(1);
-    node.mineTo(80);
+    mineWithLaterCommit(node);
     const coin = { ...(await flow.summonOpen(key)).current };
     chain.mining = false;
     const first = await flow.summonReveal({ amount: "0.25", recipient: RECIPIENT });
@@ -537,9 +549,7 @@ test("a receipt from a block a reorganisation replaced while the app checked it 
   const { flow, chain, done } = set;
   try {
     const key = (await vanish(flow, "1")).key;
-    node.mineTo(40);
-    node.foreignCommits(1);
-    node.mineTo(80);
+    mineWithLaterCommit(node);
     assert.equal((await flow.summonOpen(key)).status, "unclaimed");
     const newKey = await flow.claimStart();
     const answers = answersFor(newKey, flow.claimSaved());
@@ -560,21 +570,13 @@ test("a receipt from a block a reorganisation replaced while the app checked it 
 test("a payment cannot take credit for another transaction that creates the same coin", async () => {
   let copy = true;
   let replacement = null;
-  const appendCopy = async () => {
-    const [tx] = node.accountTxs;
-    await node.wallet(RECIPIENT).request({
-      method: "eth_sendTransaction",
-      params: [{ from: RECIPIENT, to: toHex(tx.to), value: tx.value.toString(), data: toHex(tx.data) }],
-    });
-    return node.blocks.at(-1);
-  };
   const { node, flow, work, snapshots, done } = await setUp({
     fetch: async (url, init) => {
       const call = JSON.parse(init.body);
       const response = await globalThis.fetch(url, init);
       if (!copy || call.method !== "eth_getTransactionReceipt") return response;
       const reply = await response.json();
-      const other = replacement ?? await appendCopy();
+      const other = replacement ?? await appendCopy(node);
       reply.result = {
         transactionHash: call.params[0],
         blockNumber: other.json.number,
@@ -597,7 +599,7 @@ test("a payment cannot take credit for another transaction that creates the same
     assert.equal(v.stage, "done");
     assert.equal(v.block, node.tip() - 1);
     node.reorg(2);
-    replacement = await appendCopy();
+    replacement = await appendCopy(node);
     await flow.vanishRecheck();
     assert.equal(v.stage, "sent", "a replacement with the same commitment cannot carry over the old success");
     copy = true;

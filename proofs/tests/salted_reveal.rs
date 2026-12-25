@@ -6,20 +6,21 @@
 //! fields, the binding digest nor the proof bytes hold a salt. A version 1
 //! commitment, made without a salt, does not open at all.
 //!
-//! Every negative test starts from the honest proof, asserted to verify, and
-//! changes one thing. Proving runs one test at a time to bound memory.
+//! Tests using the cached proof verify it before changing the claim.
+//! Proving runs one test at a time to bound memory.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::OnceLock;
 
 use ghost_proofs::ffi::{COIN_REVEAL_BYTES, coin_reveal_to_bytes};
 use ghost_proofs::*;
 
-static PROVING: Mutex<()> = Mutex::new(());
+#[path = "support/proving.rs"]
+mod proving;
+use proving::one_at_a_time;
 
-fn one_at_a_time() -> MutexGuard<'static, ()> {
-    PROVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
+#[path = "support/trace.rs"]
+mod trace;
 
 /// Test-only zero-knowledge randomness; a real prover draws it from a secure
 /// random source.
@@ -29,14 +30,9 @@ fn zk(n: u8) -> [u8; 32] {
     seed
 }
 
-/// Example chain constants, not Ghost's.
-fn params() -> ChainParams {
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_1,
-        domain: [0x47; 32],
-    }
-}
+#[path = "support/example.rs"]
+mod example;
+use example::params;
 
 /// The example salts of spec 01, section 14: fixed so the test repeats; a
 /// wallet draws every salt fresh.
@@ -47,16 +43,9 @@ const REMAINDER_SALT: [u8; SALT_BYTES] = [
     0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10,
 ];
 
-fn path() -> [[u8; 32]; TREE_DEPTH] {
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut empty = empty_leaf();
-    for (level, sibling) in path.iter_mut().enumerate() {
-        *sibling = empty;
-        empty = tree_node(Tree::Coin, level as u8, &empty, &empty);
-    }
-    path[0] = [9; 32];
-    path
-}
+#[path = "support/coin_path.rs"]
+mod coin_path;
+use coin_path::path;
 
 /// A salted coin of 1,000,000 at position 5, revealed for 600,000 and a fee
 /// of 21 into a salted remainder.
@@ -123,14 +112,9 @@ fn with_salt<const N: usize>(salt: &[u8; N], at: usize) -> [u8; N] {
     changed
 }
 
-/// Whether `haystack` holds `needle` as bytes, or as one BabyBear element
-/// (four little-endian bytes) per byte, the way the proof encodes a trace
-/// value.
-fn holds(haystack: &[u8], needle: &[u8]) -> bool {
-    let as_elements: Vec<u8> = needle.iter().flat_map(|&b| u32::from(b).to_le_bytes()).collect();
-    haystack.windows(needle.len()).any(|w| w == needle)
-        || haystack.windows(as_elements.len()).any(|w| w == as_elements)
-}
+#[path = "support/encoding.rs"]
+mod encoding;
+use encoding::holds;
 
 #[test]
 fn a_salted_reveal_verifies_with_the_salt() {
@@ -265,20 +249,11 @@ fn a_version_1_leaf_does_not_open() {
     lying_proof_fails(&claimed, || prove_salted_coin_reveal_claiming(&params(), &opening, &remainder, &claimed, zk(6)));
 }
 
-/// The salted statement is the widest: the 3,808 columns of a reveal without
-/// a salt and 16 carried salt columns, inside the budget.
+/// The 3,808 base columns and 16 carried salt columns fit the budget.
 #[test]
 fn the_salt_costs_sixteen_columns_within_the_budget() {
     let config = shipped_configuration().expect("the shipped configuration builds");
-    let trace = |statement: Statement| {
-        config
-            .statements
-            .iter()
-            .find(|(s, _)| *s == statement)
-            .unwrap_or_else(|| panic!("{statement:?} is not in the report"))
-            .1
-    };
-    let v2 = trace(Statement::SaltedCoinReveal);
+    let v2 = trace::estimate(&config, Statement::SaltedCoinReveal);
     assert_eq!(v2.trace_width, 3808 + SALT_BYTES);
     assert_eq!(v2.trace_width, 3824);
     assert!(v2.trace_width <= MAX_TRACE_WIDTH && v2.trace_height <= MAX_TRACE_HEIGHT);

@@ -13,13 +13,16 @@
 //!
 //! Usage: ghost-reveal-verify FILE...
 
+#[path = "../json.rs"]
+mod json;
+
 use std::process::ExitCode;
 
 use ghost_proofs::Proof;
 use ghost_reveal_bench::{decode_reveal, verify};
 
 fn hex(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
+    if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     (0..s.len()).step_by(2).map(|i| u8::from_str_radix(s.get(i..i + 2)?, 16).ok()).collect()
@@ -52,20 +55,20 @@ fn main() -> ExitCode {
             Ok(t) => t,
             Err(e) => {
                 eprintln!("{file}: {e}");
-                return ExitCode::from(2);
+                return ExitCode::FAILURE;
             }
         };
         let mut checked = 0usize;
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             checked += 1;
             let (label, result) = check(line);
-            let label = label.replace('\\', "\\\\").replace('"', "\\\"");
+            let label = json::quote(&label);
             match result {
-                Ok(()) => println!("{{\"label\":\"{label}\",\"native_verified\":true}}"),
+                Ok(()) => println!("{{\"label\":{label},\"native_verified\":true}}"),
                 Err(reason) => {
                     ok = false;
-                    let reason = reason.replace('"', "'");
-                    println!("{{\"label\":\"{label}\",\"native_verified\":false,\"reason\":\"{reason}\"}}");
+                    let reason = json::quote(&reason);
+                    println!("{{\"label\":{label},\"native_verified\":false,\"reason\":{reason}}}");
                 }
             }
         }
@@ -75,4 +78,16 @@ fn main() -> ExitCode {
         }
     }
     if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
+}
+
+#[test]
+fn hex_requires_pairs_of_digits() {
+    assert_eq!(hex("01aF"), Some(vec![1, 175]));
+    assert_eq!(hex("+1"), None);
+    assert_eq!(hex("a"), None);
+}
+
+#[test]
+fn json_strings_preserve_controls_and_punctuation() {
+    assert_eq!(json::quote("a\t\n\u{1}\"\\"), r#""a\t\n\u0001\"\\""#);
 }

@@ -24,12 +24,12 @@ import { NETWORKS, networkOf, readHeader } from "../src/header.mjs";
 import { PUBLIC_ENDPOINTS } from "../src/rpc.mjs";
 import { requireFreshPublisher, requiredDifficulty } from "../scripts/make-pin.mjs";
 import { buildModuleIfMissing, loadModule, nodeProver, wasmPath } from "./support/env.mjs";
+import { CHAIN_ID, fixtureEndpoint } from "./support/public-testnet.mjs";
 
 // The module is built as webapp/README.md's "Test it" builds it, when no
 // build is there yet, with the toolchain CI pins.
 buildModuleIfMissing(wasmPath);
 
-const CHAIN_ID = 6_777_972;
 const GENESIS_HASH = "0x7c89bbc7eaa62e1924c31cad47fa0d00228bd1c88af64a720ce7882e2783605f";
 const GENESIS_TIMESTAMP = 1_797_256_800;
 // ghost-node at v0.2.0 (3eee2bb08902): ghostrules.Launch30s() for the block time,
@@ -98,27 +98,6 @@ test("the module's header chain at the entry's params adopts the recorded header
   assert.match(wrong.refused.reason, /required difficulty/);
 });
 
-// A stand-in endpoint on the network that serves `blocks` and nothing but
-// headers and their (empty) receipts.
-function fixtureEndpoint(blocks, calls) {
-  const answer = (method, params) => {
-    calls.push(method);
-    if (method === "eth_chainId") return { result: `0x${CHAIN_ID.toString(16)}` };
-    if (method === "eth_blockNumber") return { result: blocks.at(-1).number };
-    if (method === "eth_getBlockByNumber") {
-      const n = params[0] === "latest" ? blocks.length - 1 : Number(BigInt(params[0]));
-      return { result: blocks[n] ?? null };
-    }
-    if (method === "eth_getBlockReceipts") return { result: blocks.some((b) => b.hash === params[0]) ? [] : null };
-    return { error: { code: -32601, message: `the stand-in serves no ${method}` } };
-  };
-  const fetch = async (_url, { body }) => {
-    const { id, method, params } = JSON.parse(body);
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id, ...answer(method, params) }), { headers: { "content-type": "application/json" } });
-  };
-  return fetch;
-}
-
 // A trusted start drawn from the real chain, with both public reads local.
 function flowOn(blocks, { first = blocks, other = blocks, clock = () => NOW, networks = ANCHORED, onRead } = {}) {
   const saves = [];
@@ -133,9 +112,10 @@ function flowOn(blocks, { first = blocks, other = blocks, clock = () => NOW, net
     async clear() {},
   };
   const prover = nodeProver();
-  const primary = fixtureEndpoint(blocks, calls);
-  const witness = fixtureEndpoint(first, calls);
-  const second = fixtureEndpoint(other, calls);
+  const options = { calls, receipts: true };
+  const primary = fixtureEndpoint(blocks, options);
+  const witness = fixtureEndpoint(first, options);
+  const second = fixtureEndpoint(other, options);
   const checks = [];
   const fetch = async (url, init) => {
     if (!PUBLIC_ENDPOINTS.includes(url)) return primary(url, init);

@@ -74,6 +74,7 @@ import test from "node:test";
 
 import { concat, fromHex, toHex, toQuantity } from "../../src/bytes.mjs";
 import { ACCOUNT_EXTRA_GAS, DEFAULT_COMMIT_ENTRY, STALE_ROOT_DEPTH, createFlow } from "../../src/flow.mjs";
+import { cleanUp } from "../support/cleanup.mjs";
 import { startBlockPacer } from "../support/block-pacer.mjs";
 import { sendPaced, waitPastBlock } from "./fillers.mjs";
 import { TEST_WALLET_ADDRESS, loadModule, nodeProver, testConnector, testSign } from "../support/env.mjs";
@@ -116,20 +117,6 @@ function answersFor(key, positions) {
   const words = key.split(" ");
   return positions.map((p) => words[p - 1]);
 }
-
-// Every request this process makes must stay on the namespace's loopback:
-// the nodes of the internal network. Anything else is recorded, refused and
-// fails the test; the nftables rule of the script counts it as well.
-const offLoopback = [];
-const realFetch = globalThis.fetch;
-globalThis.fetch = async (input, init) => {
-  const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
-  if (url.hostname !== "127.0.0.1") {
-    offLoopback.push(url.href);
-    throw new Error(`refused: ${url.href} is not on the internal network`);
-  }
-  return realFetch(input, init);
-};
 
 // The clean device may ask the independent node and nothing else.
 // `hold(method)` pauses the device's next request for that JSON-RPC method
@@ -198,10 +185,8 @@ function rpcClient(url) {
 async function startNode(root, name, { etherbase = null } = {}) {
   const { p2p, http } = PORTS[name];
   const datadir = join(root, name);
-  const log = [];
   const genesis = join(root, "genesis.json");
   const init = spawnSync(GETH, ["--datadir", datadir, "init", genesis], { encoding: "utf8" });
-  log.push(init.stdout, init.stderr);
   if (init.status !== 0) throw new Error(`geth init for ${name} failed:\n${init.stderr}`);
   const args = [
     "--datadir", datadir,
@@ -238,6 +223,10 @@ async function startNode(root, name, { etherbase = null } = {}) {
         resolve(`http://${found[1]}/`);
       }
     };
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
     child.on("exit", () => {
@@ -284,6 +273,21 @@ if (!GETH || !NETNS) {
   );
 } else {
   test("recovery with every project-run service blocked", { timeout: 7_200_000 }, async (t) => {
+    // Every request this process makes must stay on the namespace's loopback:
+    // the nodes of the internal network. Anything else is recorded, refused and
+    // fails the test; the nftables rule of the script counts it as well.
+    const offLoopback = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const url = new URL(typeof input === "string" || input instanceof URL ? input : input.url);
+      if (url.hostname !== "127.0.0.1") {
+        offLoopback.push(url.href);
+        throw new Error(`refused: ${url.href} is not on the internal network`);
+      }
+      return realFetch(input, init);
+    };
+
+    t.after(() => { globalThis.fetch = realFetch; });
     const results = [];
     const saveResults = async () => {
       if (RESULTS) await writeFile(RESULTS, `${JSON.stringify(results, null, 2)}\n`);
@@ -467,10 +471,6 @@ if (!GETH || !NETNS) {
         return receipt;
       }
 
-      async function strangerCommit() {
-        return Number(BigInt((await strangerCommitReceipt()).blockNumber));
-      }
-
       // Where a receipt's leaf went: the coin tree index and the position in
       // it, the first 8 bytes of its log's data.
       function appendedAt(receipt) {
@@ -502,7 +502,7 @@ if (!GETH || !NETNS) {
       console.log(`K2 committed 0.5 GHOST in block ${K2.block}`);
       const K1 = await vanish("1");
       console.log(`K1 committed 1 GHOST in block ${K1.block}`);
-      await strangerCommit();
+      await strangerCommitReceipt();
       const recipient1 = toHex(randomBytes(20));
       let s = await original.summonOpen(K1.key);
       assert.equal(s.wait, null, "K1 can be revealed");
@@ -510,7 +510,7 @@ if (!GETH || !NETNS) {
       const left1 = GHOST - GHOST / 4n - reveal1.fee;
       assert.equal(await balance(A, recipient1), GHOST / 4n);
       // A leaf after the remainder, so that the clean device can claim it.
-      await strangerCommit();
+      await strangerCommitReceipt();
       original.summonClose();
 
       // --- The independent node: synced from peers only ---
@@ -684,7 +684,7 @@ if (!GETH || !NETNS) {
           const remainderAt = appendedAt(await receiptOn(A, reveal.txHash, "KA's reveal"));
           assert.equal(remainderAt.tree, 1, "KA's remainder is in coin tree 1");
           original.summonClose();
-          await strangerCommit();
+          await strangerCommitReceipt();
           await synced();
           // The clean device reads both trees and restores KA across them.
           const r = await clean.summonOpen(KA.digits);
@@ -724,12 +724,14 @@ if (!GETH || !NETNS) {
       throw err;
     } finally {
       following = false;
-      await Promise.all(followers);
-      for (const p of provers) p.terminate();
-      for (const p of pacers) await p.stop();
-      for (const n of nodes) await n.stop();
-      await saveResults();
-      await rm(root, { recursive: true, force: true });
+      await cleanUp([
+        () => Promise.all(followers),
+        ...provers.map((p) => () => p.terminate()),
+        ...pacers.map((p) => () => p.stop()),
+        ...nodes.map((n) => () => n.stop()),
+        saveResults,
+        () => rm(root, { recursive: true, force: true }),
+      ]);
     }
   });
 }

@@ -66,7 +66,6 @@ const HKDF_INFO = "ghost wallet vault";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-// An answer with an error code and a message that names what is wrong.
 class Refused extends Error {
   constructor(code, message) {
     super(message);
@@ -484,7 +483,6 @@ const GUARD_CHECKS = {
   },
 };
 
-// The warnings to show, from the module's flags.
 function warningTexts(warnings) {
   const out = [];
   if (warnings.handedOverAsWords) out.push(WARN_HANDED_OVER);
@@ -591,20 +589,45 @@ export function vaultStore(indexedDB) {
       req.onerror = () => reject(req.error);
     });
   }
-  async function run(mode, act) {
+  async function run(mode, act, update) {
     const db = await open();
     return new Promise((resolve, reject) => {
       const tx = db.transaction("vault", mode);
-      const req = act(tx.objectStore("vault"));
+      const store = tx.objectStore("vault");
+      const req = act(store);
+      let result, failure;
+      // Queue any dependent writes while the read's transaction is active.
+      if (update) {
+        req.onsuccess = () => {
+          try {
+            result = update(store, req.result);
+          } catch (err) {
+            failure = err;
+            tx.abort();
+          }
+        };
+      }
       tx.oncomplete = () => {
         db.close();
-        resolve(req.result);
+        resolve(update ? result : req.result);
       };
-      tx.onerror = () => {
+      tx.onabort = () => {
         db.close();
-        reject(tx.error);
+        reject(failure ?? tx.error ?? new Error("wallet transaction aborted"));
       };
     });
+  }
+  function boundary(record) {
+    if (record === undefined) return undefined;
+    if (!Number.isSafeInteger(record?.rescueFrom) || record.rescueFrom < 0 || record.rescueFrom > U32_MAX) {
+      throw new Error("the accounts record is damaged");
+    }
+    return record.rescueFrom;
+  }
+  function issued(record) {
+    if (record === undefined) return 0;
+    if (!Number.isSafeInteger(record?.count) || record.count < 0 || record.count >= U32_MAX) throw new Error("the issued count is damaged");
+    return record.count;
   }
   return {
     get: () => run("readonly", (s) => s.get("vault")),
@@ -618,20 +641,30 @@ export function vaultStore(indexedDB) {
       }),
     // The first rescue-key account index, or undefined for a vault stored
     // before rescue keys.
-    async getRescueFrom() {
-      const record = await run("readonly", (s) => s.get("accounts"));
-      if (record === undefined) return undefined;
-      if (!Number.isSafeInteger(record?.rescueFrom) || record.rescueFrom < 0 || record.rescueFrom > U32_MAX) {
-        throw new Error("the accounts record is damaged");
-      }
-      return record.rescueFrom;
-    },
+    getRescueFrom: () => run("readonly", (s) => s.get("accounts")).then(boundary),
     putRescueFrom: (rescueFrom) => run("readwrite", (s) => s.put({ rescueFrom }, "accounts")),
-    async getIssued() {
-      const record = await run("readonly", (s) => s.get("issued"));
-      if (record === undefined) return 0;
-      if (!Number.isSafeInteger(record?.count) || record.count < 0 || record.count >= U32_MAX) throw new Error("the issued count is damaged");
-      return record.count;
+    initRescueFrom() {
+      let accounts;
+      return run("readwrite", (s) => {
+        accounts = s.get("accounts");
+        return s.get("issued");
+      }, (s, record) => {
+        const existing = boundary(accounts.result);
+        if (existing !== undefined) return existing;
+        const rescueFrom = issued(record) + 1;
+        s.add({ rescueFrom }, "accounts");
+        return rescueFrom;
+      });
+    },
+    getIssued: () => run("readonly", (s) => s.get("issued")).then(issued),
+    issue(derive) {
+      return run("readwrite", (s) => s.get("issued"), (s, record) => {
+        const index = issued(record) + 1;
+        if (index >= U32_MAX) throw new Error("receive address limit reached");
+        const derived = derive(index);
+        s.put({ count: index }, "issued");
+        return { index, derived };
+      });
     },
     putIssued: (count) => run("readwrite", (s) => s.put({ count }, "issued")),
   };
@@ -787,6 +820,11 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
           await seal(words, await chooseLock());
           return;
         } catch (err) {
+          if (await store.get()) {
+            const message = "A wallet was created in another window. Close this window and restart with the saved wallet.";
+            ui.error(message);
+            throw new Error(message);
+          }
           ui.error(`The wallet could not be protected: ${err.message}. Try again.`);
         }
       }
@@ -809,9 +847,7 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
     const stored = await store.getRescueFrom();
     if (stored !== undefined) return stored;
     if (!(await store.get())) return 0;
-    const from = (await store.getIssued()) + 1;
-    await store.putRescueFrom(from);
-    return from;
+    return store.initRescueFrom();
   }
 
   // Shows `summary`, waits for Approve and the unlock, and runs `use` on
@@ -1139,11 +1175,7 @@ export function createWallet({ ghost, store, ui, subtle, credentials, random, or
     }
     if (request.method === NEW_RECEIVE_ADDRESS) {
       return approved({ kind: "receive", origin }, async (words) => {
-        // Read after the approval, so a count raised meanwhile is not reused.
-        const index = (await store.getIssued()) + 1;
-        const derived = account(ghost, words, index, schemeOf(index, first));
-        // Stored before the answer: the address is never handed out twice.
-        await store.putIssued(index);
+        const { index, derived } = await store.issue((i) => account(ghost, words, i, schemeOf(i, first)));
         addresses.set(index, toHex(derived.address));
         return shown(derived);
       });

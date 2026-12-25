@@ -6,7 +6,7 @@ import re
 
 CLIENT = Path(__file__).resolve().parents[3] / "client"
 PINS = {
-    "header_sample.rs": "646ccc33e37513b40b05e2221b9b611dac177e05aa8c1927edb7ebb1b3776850",
+    "header_sample.rs": "b2d0dd0bf94d5d18b45aa3d0582bf623727d79e20b1aaae306a7b244d75c3ced",
     "hash.rs": "045c90fe8ed1597777cd6ecbe12d2b926945d34659e14d871bd43a2ca34216ff",
 }
 for name, digest in PINS.items():

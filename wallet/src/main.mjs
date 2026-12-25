@@ -27,7 +27,6 @@ function wait(buttons) {
   });
 }
 
-// The value of a field, which is then emptied.
 function take(id) {
   const value = $(id).value;
   $(id).value = "";
@@ -156,7 +155,11 @@ const ui = {
     $("lock-passkey").hidden = !passkey;
     show("lock");
     return wait({
-      "lock-passkey": () => ({ kind: "passkey" }),
+      "lock-passkey": () => {
+        take("lock-password");
+        take("lock-password-again");
+        return { kind: "passkey" };
+      },
       "lock-done": () => ({ kind: "password", password: take("lock-password"), again: take("lock-password-again") }),
     });
   },

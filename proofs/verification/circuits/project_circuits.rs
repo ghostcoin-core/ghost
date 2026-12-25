@@ -44,7 +44,7 @@ use crate::scale::{
     SCALE_DIGEST_ELEMS, SCALE_EXTENSION_DEGREE, SCALE_LOG_BLOWUP, SCALE_NUM_QUERIES,
     SCALE_POSEIDON2_WIDTH, SCALE_SPONGE_CAPACITY, SCALE_SPONGE_RATE,
 };
-use crate::schedule::Src;
+use crate::schedule::{PermSpec, Src};
 use crate::stark::Statement;
 use core::borrow::Borrow;
 use p3_air::symbolic::{BaseEntry, BaseLeaf, ExtLeaf, SymbolicExpr, get_symbolic_constraints};
@@ -405,7 +405,6 @@ fn verify_statement_air(air: &StatementAir, keccak_expected: &[Expr]) -> Constra
     }
     let c_ord = expected.len() - before;
 
-    // Exact 1-to-1 AST match across ALL symbolic constraints!
     assert_eq!(
         expected.len(),
         all.len(),
@@ -527,24 +526,19 @@ fn verify_statement_air(air: &StatementAir, keccak_expected: &[Expr]) -> Constra
     assert_eq!(actual_link_offsets, expected_link_vec, "air.links selector set disagrees with air.perms prev_at");
     let actual_node_offsets: Vec<usize> = air.nodes.iter().map(|&(_, at)| at).collect();
     assert_eq!(actual_node_offsets, expected_node_offsets, "air.nodes selector set disagrees with air.perms node_at");
-    for &(sel, at) in &air.links {
-        for r in 0..height {
-            let expected_on = r < sched_rows
-                && r % NUM_ROUNDS == NUM_ROUNDS - 1
-                && (r / NUM_ROUNDS) + 1 < air.perms.len()
-                && air.perms[(r / NUM_ROUNDS) + 1].prev_at == Some(at);
-            assert_eq!(air.periodic[sel][r], if expected_on { F::ONE } else { F::ZERO });
+    let check_selectors = |selectors: &[(usize, usize)], offset: fn(&PermSpec) -> Option<usize>| {
+        for &(sel, at) in selectors {
+            for r in 0..height {
+                let expected_on = r < sched_rows
+                    && r % NUM_ROUNDS == NUM_ROUNDS - 1
+                    && (r / NUM_ROUNDS) + 1 < air.perms.len()
+                    && offset(&air.perms[(r / NUM_ROUNDS) + 1]) == Some(at);
+                assert_eq!(air.periodic[sel][r], if expected_on { F::ONE } else { F::ZERO });
+            }
         }
-    }
-    for &(sel, at) in &air.nodes {
-        for r in 0..height {
-            let expected_on = r < sched_rows
-                && r % NUM_ROUNDS == NUM_ROUNDS - 1
-                && (r / NUM_ROUNDS) + 1 < air.perms.len()
-                && air.perms[(r / NUM_ROUNDS) + 1].node_at == Some(at);
-            assert_eq!(air.periodic[sel][r], if expected_on { F::ONE } else { F::ZERO });
-        }
-    }
+    };
+    check_selectors(&air.links, |perm| perm.prev_at);
+    check_selectors(&air.nodes, |perm| perm.node_at);
     assert_eq!(air.outputs.len(), expected_outputs.len(), "outputs count differs from air.perms");
     for (&(sel, at), &(exp_row, exp_off)) in air.outputs.iter().zip(expected_outputs.iter()) {
         let ones: Vec<usize> = (0..height).filter(|&r| air.periodic[sel][r] != F::ZERO).collect();
@@ -1032,18 +1026,6 @@ fn format_nat_list(bytes: &[u8]) -> String {
     s
 }
 
-fn format_src(src: Src) -> String {
-    match src {
-        Src::Const(v) => format!(".const {v}"),
-        Src::Public(k) => format!(".pub {k}"),
-        Src::Carried(c) => format!(".carried {c}"),
-        Src::Gated { col, gate } => format!(".gated {col} {gate}"),
-        Src::Free => ".free".into(),
-        Src::Prev(k) => format!(".prev {k}"),
-        Src::Node(k) => format!(".node {k}"),
-    }
-}
-
 /// Compact run-length encoding of a 136-byte permutation byte source array so Lean
 /// compiles ScheduleSpecs quickly while remaining 100% lossless and bit-exact.
 fn format_perm_runs(bytes: &[Src; RATE_BYTES]) -> String {
@@ -1121,7 +1103,6 @@ fn format_perm_runs(bytes: &[Src; RATE_BYTES]) -> String {
             }
         }
     }
-    let _ = format_src; // keep helper referenced if needed
     format!("[{}]", runs.join(", "))
 }
 
@@ -1279,7 +1260,6 @@ fn export_full_circuits() {
         let total_full_perms = air.height() / NUM_ROUNDS;
         let filler_perms = total_full_perms - air.perms.len();
         let tail_rows = air.height() % NUM_ROUNDS;
-        assert_eq!(NUM_ROUNDS * (air.perms.len() + filler_perms) + tail_rows, air.height());
         writeln!(layout, "def {}Geometry : StatementGeometry where", meta.lean_name).unwrap();
         writeln!(layout, "  height := {}", air.height()).unwrap();
         writeln!(layout, "  width := {}", air.width()).unwrap();
@@ -1539,16 +1519,16 @@ fn export_full_circuits() {
 
         // Emit PermSpec list
         writeln!(specs, "\ndef {name}Perms : List PermSpec := [").unwrap();
+        let opt = |o: Option<usize>| match o {
+            Some(x) => format!("some {x}"),
+            None => "none".into(),
+        };
         for (p_idx, perm) in air.perms.iter().enumerate() {
             let ties: Vec<String> = perm
                 .limb_ties
                 .iter()
                 .map(|&(c, hi, lo)| format!("⟨{c}, {hi}, {lo}⟩"))
                 .collect();
-            let opt = |o: Option<usize>| match o {
-                Some(x) => format!("some {x}"),
-                None => "none".into(),
-            };
             let co = match perm.carried_output {
                 Some(co) => format!("some ⟨{}, {}⟩", co.col, opt(co.gate)),
                 None => "none".into(),
@@ -1578,10 +1558,6 @@ fn export_full_circuits() {
                 air.perms.len()
             } else {
                 sched.first_perm(h_idx + 1)
-            };
-            let opt = |o: Option<usize>| match o {
-                Some(x) => format!("some {x}"),
-                None => "none".into(),
             };
             let co = match hs.carried_output {
                 Some(co) => format!("some ⟨{}, {}⟩", co.col, opt(co.gate)),

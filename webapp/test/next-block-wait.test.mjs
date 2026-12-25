@@ -21,7 +21,7 @@ function fakeNode({ start, blockMs }) {
     calls,
     head,
     rpc: async (method, params) => {
-      calls.push(method);
+      calls.push(head());
       assert.equal(method, "eth_blockNumber");
       assert.deepEqual(params, []);
       return `0x${head().toString(16)}`;
@@ -34,9 +34,8 @@ test("returns only once the head is past the given block, not at it", async () =
   const head = await waitPastBlock({ rpc: node.rpc, block: 11, pollMs: 500, now: node.now, sleep: node.sleep });
   assert.equal(head, 12);
   assert.equal(node.head(), 12);
-  // Head 11 (equal to the block) was seen and waited through.
-  assert.ok(node.now() >= 6000, `waited ${node.now()} ms`);
-  assert.ok(node.calls.length > 1);
+  assert.ok(node.calls.includes(11), "polled at the target block");
+  assert.equal(node.calls.at(-1), 12);
 });
 
 test("returns at once when the head is already past", async () => {
@@ -62,4 +61,18 @@ test("gives up with a clear error after the timeout when the head stays at the b
 test("refuses a block that is not a whole number", async () => {
   const node = fakeNode({ start: 0, blockMs: 1 });
   await assert.rejects(waitPastBlock({ rpc: node.rpc, block: Number.NaN, now: node.now, sleep: node.sleep }), /block is NaN/);
+});
+
+test("a stalled or late head cannot outrun the deadline", async () => {
+  const node = fakeNode({ start: 5, blockMs: null });
+  await assert.rejects(waitPastBlock({ ...node, block: 5, timeoutMs: 12 }), /head is still 5/);
+  assert.equal(node.now(), 12);
+  assert.equal(node.calls.length, 1);
+  const late = async () => {
+    await node.sleep(15);
+    return "0x6";
+  };
+  for (const rpc of [late, () => new Promise(() => {})]) {
+    await assert.rejects(waitPastBlock({ ...node, rpc, block: 5, timeoutMs: 12 }), /timed out/);
+  }
 });

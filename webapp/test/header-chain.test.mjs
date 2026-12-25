@@ -21,6 +21,7 @@ import { DEFAULT_COMMIT_ENTRY, POW_FAILED, createFlow } from "../src/flow.mjs";
 import { NETWORKS, readHeader } from "../src/header.mjs";
 import { loadModule, nodeProver, openTestWallet } from "./support/env.mjs";
 import { FAKE_CHAIN_ID, TEST_CHAIN_PARAMS, startFakeNode } from "./support/fake-node.mjs";
+import { answersFor } from "./support/flow-setup.mjs";
 
 const RECIPIENT = "0x2222222222222222222222222222222222222222";
 const refusedForPow = (detail) => (err) => {
@@ -29,11 +30,6 @@ const refusedForPow = (detail) => (err) => {
   if (detail) assert.match(err.message, detail);
   return true;
 };
-
-function answersFor(key, positions) {
-  const groups = key.split(" ");
-  return positions.map((p) => groups[p - 1]);
-}
 
 // A stand-in, a worker and a flow on them with the wallet open; `networks`
 // picks the table the flow is given (the stand-in's entry by default).

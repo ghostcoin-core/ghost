@@ -20,14 +20,12 @@ import test from "node:test";
 import { createFlow } from "../src/flow.mjs";
 import { NETWORKS } from "../src/header.mjs";
 import { WORKER_TIMEOUT, WORKER_TIMEOUT_MS, createProver, isWorkerTimeout } from "../src/prover.mjs";
+import { CHAIN_ID, fixtureEndpoint } from "./support/public-testnet.mjs";
 
-const CHAIN_ID = 6_777_972;
 const BLOCKS = JSON.parse(readFileSync(new URL("./fixtures/public-testnet-headers.json", import.meta.url), "utf8"));
 const NOW = Number(BigInt(BLOCKS.at(-1).timestamp)) + 60;
 
-// A worker port that takes every request and answers none of them, unless
-// `answer` replies; `posted` is every message the page sent.
-function silentPort(answer = () => {}) {
+function silentPort() {
   const posted = [];
   let reply = () => {};
   return {
@@ -36,7 +34,6 @@ function silentPort(answer = () => {}) {
     port: {
       post: (message) => {
         posted.push(message);
-        answer(message, (r) => reply(r));
       },
       listen: (handler) => {
         reply = handler;
@@ -117,30 +114,10 @@ const PIN = {
 };
 const ANCHORED = Object.freeze({ [CHAIN_ID]: Object.freeze({ ...NETWORKS[CHAIN_ID], pin: PIN }) });
 
-// The public test network's recorded chain as a public endpoint serves it:
-// headers only, every other method refused.
-function publicEndpoint() {
-  const answer = (method, params) => {
-    if (method === "eth_chainId") return { result: `0x${CHAIN_ID.toString(16)}` };
-    if (method === "eth_blockNumber") return { result: BLOCKS.at(-1).number };
-    if (method === "eth_getBlockByNumber") {
-      const n = params[0] === "latest" ? BLOCKS.length - 1 : Number(BigInt(params[0]));
-      return { result: BLOCKS[n] ?? null };
-    }
-    return { error: { code: -32601, message: `the stand-in serves no ${method}` } };
-  };
-  return async (_url, { body }) => {
-    const { id, method, params } = JSON.parse(body);
-    return new Response(JSON.stringify({ jsonrpc: "2.0", id, ...answer(method, params) }), {
-      headers: { "content-type": "application/json" },
-    });
-  };
-}
-
 test("the settle check of a Sent commit ends when the worker never answers, and the commit stays Sent", async () => {
   const { port, posted } = silentPort();
   const prover = createProver(port, { timeoutMs: 50 });
-  const flow = createFlow({ prover, fetch: publicEndpoint(), networks: ANCHORED, clock: () => NOW, sleep: async () => {} });
+  const flow = createFlow({ prover, fetch: fixtureEndpoint(BLOCKS), networks: ANCHORED, clock: () => NOW, sleep: async () => {} });
   // A commit the node took: shown Sent, with its transaction and new leaf.
   flow.state.vanish = {
     stage: "sent",
@@ -170,7 +147,7 @@ test("the settle check of a Sent commit ends when the worker never answers, and 
 
 test("Check again is refused only when no commit was sent", async () => {
   const { port } = silentPort();
-  const flow = createFlow({ prover: createProver(port, { timeoutMs: 50 }), fetch: publicEndpoint(), networks: ANCHORED, sleep: async () => {} });
+  const flow = createFlow({ prover: createProver(port, { timeoutMs: 50 }), fetch: fixtureEndpoint(BLOCKS), networks: ANCHORED, sleep: async () => {} });
   await assert.rejects(flow.vanishRecheck(), /no commit is shown Sent or Done/);
   flow.state.vanish = { stage: "check", amount: 1n };
   await assert.rejects(flow.vanishRecheck(), /no commit is shown Sent or Done/);

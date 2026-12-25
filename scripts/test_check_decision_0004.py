@@ -50,6 +50,26 @@ class Mismatches(unittest.TestCase):
         self.assertTrue(failures, "expected a mismatch")
         self.assertTrue(any(fragment in f for f in failures), failures)
 
+    def test_invalid_vector_blocks(self):
+        for body in ("[example]\na = 1\n[example]", "[example]\nextra=123"):
+            with self.assertRaises(cd.VectorError):
+                cd.blocks(f"```text\n{body}\n```")
+        self.assertEqual(cd.blocks("```text\n[example]\nvalue =\n```"), {"example": [("value", "")]})
+
+    def test_duplicate_headings_and_malformed_rows(self):
+        failures = []
+        cd.sections("## Title  \n## Title\n", ("Title",), failures)
+        cd.keyed_rows("| `x` |\n| `y` | a |\n| `y` | b |", "table", 2, failures)
+        cd.header_rows("| 1 |\n| 2 | name |", failures)
+        self.assertEqual(failures, ["duplicate section: Title", "table: short row for x",
+                                    "table: duplicate row for y", "short header field row 1",
+                                    "short header field row 2"])
+
+    def test_missing_marker_vectors(self):
+        for name in ("marker-set-absence", "marker-set-two-markers"):
+            errors = cd.check_spec05_construction(SPEC_05.replace(f"[{name}]", "[renamed]"))
+            self.assertTrue(any(name in e for e in errors), errors)
+
     def test_changed_root(self):
         root = field("coin-lookup-two-leaves", "root")
         text = RECORD.replace(f"root = {root}", f"root = {root[:-1]}0")
@@ -63,6 +83,7 @@ class Mismatches(unittest.TestCase):
         w = field("coin-lookup-absence", "witness")
         bad = w[:100] + ("1" if w[100] != "1" else "2") + w[101:]
         self.assertFails(replaced(f"witness = {w}", f"witness = {bad}"), "vector coin-lookup-absence")
+        self.assertFails(replaced(f"witness = {w}", "witness = f"), "malformed witness hex")
 
     def test_missing_vector(self):
         self.assertFails(replaced("[coin-lookup-one-leaf]", "[coin-lookup-one]"),
@@ -92,6 +113,8 @@ class Mismatches(unittest.TestCase):
     def test_forbidden_line(self):
         text = RECORD + "\nThe new roots are a spec" + " 08 header" + " field.\n"
         self.assertFails(text, "pairs specification 08")
+        for line in ("specification  08 header field", "header  field in spec 08"):
+            self.assertRegex(line, cd.FORBIDDEN_LINE)
 
     def test_spec_05_vectors_change(self):
         root = "f121b372119409a7d6fda684a14ab815c7ef9a07ba48f50ff59ea5fc62d36e4f"
@@ -155,6 +178,8 @@ class Rules(unittest.TestCase):
     def test_global_positions(self):
         self.assertEqual(cd.global_position(1, 0), 2**32)
         self.assertEqual(cd.global_position(255, 2**32 - 2), 2**40 - 2)
+        with self.assertRaises(ValueError):
+            cd.global_position(-1, 0)
         with self.assertRaises(ValueError):
             cd.global_position(255, 2**32 - 1)
         with self.assertRaises(ValueError):

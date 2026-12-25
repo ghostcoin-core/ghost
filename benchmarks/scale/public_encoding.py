@@ -108,7 +108,7 @@ def variant(name, public_bytes, inputs=None):
         "headroom_bytes": headroom,
         # What every public transaction may still spend on its body, headers and framing
         # included, for the block to stay under the cap.
-        "body_bytes_per_transaction": float(Fraction(headroom, per_tx)) if headroom > 0 else 0.0,
+        "body_bytes_per_transaction": float(Fraction(headroom, per_tx)) if headroom > 0 and per_tx else 0.0,
     }
 
 

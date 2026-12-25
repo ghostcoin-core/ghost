@@ -14,10 +14,11 @@ export const WORKER_TIMEOUT = "the worker did not answer in time";
 // in time: nothing is known of what it was asked, so it says nothing about
 // the chain.
 export function isWorkerTimeout(err) {
-  return String((err && err.message) || "").startsWith(WORKER_TIMEOUT);
+  const message = String((err && err.message) || "");
+  return message.startsWith(WORKER_TIMEOUT) || message === `the worker stopped: ${WORKER_TIMEOUT}`;
 }
 
-// `port`: { post(message), listen(handler), terminate() }. Every request
+// `port`: { post(message), listen(handler), terminate(), onTimeout?() }. Every request
 // fails after `timeoutMs` without the worker's answer; a progress reply is
 // not an answer, and an answer after that is ignored.
 export function createProver(
@@ -25,6 +26,7 @@ export function createProver(
   { timeoutMs = WORKER_TIMEOUT_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {},
 ) {
   let next = 0;
+  let generation = 0;
   const pending = new Map();
   const settle = (id) => {
     const entry = pending.get(id);
@@ -46,21 +48,32 @@ export function createProver(
     else entry.reject(new Error(reply.message));
   });
   return {
+    get generation() {
+      return generation;
+    },
     request(op, args = {}, onProgress = () => {}) {
       next += 1;
       const id = next;
       return new Promise((resolve, reject) => {
         const timer = setTimer(() => {
           const entry = settle(id);
-          if (entry) entry.reject(new Error(`${WORKER_TIMEOUT} (${op}, ${timeoutMs / 1000} s)`));
+          if (!entry) return;
+          entry.reject(new Error(`${WORKER_TIMEOUT} (${op}, ${timeoutMs / 1000} s)`));
+          port.onTimeout?.();
         }, timeoutMs);
         pending.set(id, { resolve, reject, onProgress, timer });
-        port.post({ id, op, args });
+        try {
+          port.post({ id, op, args });
+        } catch (err) {
+          settle(id);
+          throw err;
+        }
       });
     },
     // The worker died (the browser can stop one that runs out of memory):
     // every open request fails with this message.
     fail(message) {
+      generation += 1;
       for (const id of [...pending.keys()]) settle(id).reject(new Error(`the worker stopped: ${message}`));
     },
     terminate() {
@@ -72,14 +85,36 @@ export function createProver(
 
 // The browser worker, as a module worker from the same origin.
 export function browserProver() {
-  const worker = new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
+  let worker;
+  let receive;
+  function discard(message) {
+    const current = worker;
+    worker = null;
+    current.terminate();
+    prover.fail(message);
+  }
+  function start() {
+    const current = new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
+    current.onmessage = (event) => {
+      if (worker === current) receive(event.data);
+    };
+    current.onerror = (event) => {
+      if (worker === current) discard(event.message || "worker error");
+    };
+    return current;
+  }
   const prover = createProver({
-    post: (message) => worker.postMessage(message),
-    listen: (handler) => {
-      worker.onmessage = (event) => handler(event.data);
+    post(message) {
+      worker ??= start();
+      worker.postMessage(message);
     },
-    terminate: () => worker.terminate(),
+    listen(handler) {
+      receive = handler;
+    },
+    // A worker blocked in Wasm cannot receive a failed thread's error.
+    onTimeout: () => discard(WORKER_TIMEOUT),
+    terminate: () => worker?.terminate(),
   });
-  worker.onerror = (event) => prover.fail(event.message || "worker error");
+  worker = start();
   return prover;
 }

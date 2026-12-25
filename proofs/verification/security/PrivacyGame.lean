@@ -17,11 +17,9 @@ def nonceCollision (q : Nat) : Adv :=
 def s4Bound (A : CryptoAssumptions) (q : Nat) : Adv :=
   Adv.scale 2 A.sha3Prf + nonceCollision q + A.aeadInd + Adv.scale q A.starkZk
 
-/-- Explicit transcript-boundary scope for S4. Records in the theorem type
-    itself that equal-valued candidate deposits under fresh independent keys
-    at distinct positions are compared, and that public amount correlation,
-    wall-clock timing correlation, and network-layer metadata lie outside the
-    cryptographic transcript. -/
+/-- S4 requires distinct positions, equal deposits and matched public terms.
+    Fresh independent keys are an interpretation of the experiment. The three
+    exclusion fields have type `True` and document its scope. -/
 structure S4TranscriptScope where
   pos0 : Nat
   pos1 : Nat
@@ -119,8 +117,7 @@ theorem s4_ideal_advantage_zero (A : CryptoAssumptions) (q : Nat)
     the observer's distinguishing advantage over the cryptographic transcript is
     bounded by:
     `2 * sha3Prf + q * (q - 1) / (2 * 2^72) + aeadInd + q * starkZk`.
-    Public amount, timing, and network correlation are explicitly excluded by
-    `exp.scope`. -/
+    By convention, the transcript excludes public amount, timing and network correlation. -/
 theorem s4_unlinkability (A : CryptoAssumptions) (q : Nat)
     (exp : S4Experiment A q) :
     exp.advantage ≤ s4Bound A q := by

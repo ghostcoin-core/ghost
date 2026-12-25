@@ -264,9 +264,11 @@ function freshFlow(node, { standDown = false } = {}) {
 async function chainWithCoin() {
   const ghost = await loadModule();
   const node = await startFakeNode({ ghost, commitEntry: DEFAULT_COMMIT_ENTRY });
-  node.foreignCommits(2);
-  const { flow, close } = freshFlow(node);
+  let page;
   try {
+    node.foreignCommits(2);
+    page = freshFlow(node);
+    const { flow } = page;
     await openTestWallet(flow, node);
     const key = await flow.vanishStart("1");
     // Another commit in this block lets a substitution preserve the count.
@@ -277,8 +279,11 @@ async function chainWithCoin() {
     node.foreignCommits(2);
     node.mineTo(node.tip() + 3);
     return { node, key, position };
+  } catch (error) {
+    await node.close();
+    throw error;
   } finally {
-    close();
+    page?.close();
   }
 }
 
@@ -295,6 +300,14 @@ async function openOnFreshPage(node, key, options) {
     close();
   }
 }
+
+const alterReceipt = (block, byte) => (number, list) => {
+  if (number !== block) return list;
+  const data = list[0].logs[0].data;
+  const at = 2 + 2 * byte;
+  list[0].logs[0].data = `${data.slice(0, at)}${data[at] === "0" ? "1" : "0"}${data.slice(at + 1)}`;
+  return list;
+};
 
 test("a changed append count is refused before restore and a substituted record after restore", async () => {
   const { node, key, position } = await chainWithCoin();
@@ -319,13 +332,7 @@ test("a changed append count is refused before restore and a substituted record 
     // its last ones, past the 156 bytes of the old layout (the 468-byte log
     // holds the 380-byte note at bytes 72 to 451).
     for (const byte of [120, 440]) {
-      node.dishonest.receipts = (number, list) => {
-        if (number !== block) return list;
-        const data = list[0].logs[0].data;
-        const at = 2 + 2 * byte;
-        list[0].logs[0].data = `${data.slice(0, at)}${data[at] === "0" ? "1" : "0"}${data.slice(at + 1)}`;
-        return list;
-      };
+      node.dishonest.receipts = alterReceipt(block, byte);
       refusedAfterRestore(
         await openOnFreshPage(node, key, { standDown: true }),
         new RegExp(`the note at position ${position} of coin tree 0 differs from its receipt`),
@@ -353,14 +360,7 @@ test("a changed append count is refused before restore and a substituted record 
     const strangerBlock = node.leaves[stranger].block;
     node.dishonest.receipts = (number, list) => (number === strangerBlock ? [] : list);
     refusedBeforeRestore(await openOnFreshPage(node, key, { standDown: true }));
-    node.dishonest.receipts = (number, list) => {
-      if (number === strangerBlock) {
-        const data = list[0].logs[0].data;
-        const at = 2 + 2 * 120;
-        list[0].logs[0].data = data.slice(0, at) + (data[at] === "0" ? "1" : "0") + data.slice(at + 1);
-      }
-      return list;
-    };
+    node.dishonest.receipts = alterReceipt(strangerBlock, 120);
     assert.deepEqual((await openOnFreshPage(node, key, { standDown: true })).outcome, { status: "unclaimed" });
     node.dishonest.receipts = null;
     assert.deepEqual((await openOnFreshPage(node, key)).outcome, { status: "unclaimed" });

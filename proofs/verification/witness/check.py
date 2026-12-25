@@ -43,26 +43,16 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "OneVoice.lean").write_text(
-        "import ConfirmationCases\nopen Ghost.Witness\n"
-        "example : presents direct 1 true = true := by decide\n")
-    bridge["must_reject"](bad, "OneVoice.lean", "one origin counting twice")
-    (bad / "Cached.lean").write_text(
-        "import ConfirmationCases\nopen Ghost.Witness\n"
-        "example : presents ahead 30 true = true := by decide\n")
-    bridge["must_reject"](bad, "Cached.lean", "using only the work threshold before proof checking")
-    (bad / "BrokenLink.lean").write_text(
-        "import ConfirmationCases\nopen Ghost.Witness\n"
-        "example : presents moved 1 true = true := by decide\n")
-    bridge["must_reject"](bad, "BrokenLink.lean", "a changed parent link during the final read")
-    (bad / "Spending.lean").write_text(
-        "import ConfirmationCases\nopen Ghost.Witness\n"
-        "example : Ghost.Best.settled saved route chainId entry = some true := by decide\n")
-    bridge["must_reject"](bad, "Spending.lean", "using one displayed confirmation as two blocks above")
-    (bad / "Rate.lean").write_text(
-        "import ConfirmationCases\nopen Ghost.Witness\n"
-        "example : checkTipWork ⟨100000,130720,130720,16385,0,4190463⟩ = true := by decide\n")
-    bridge["must_reject"](bad, "Rate.lean", "rounding the required recent work down")
+    bridge["reject_examples"](bad, "import ConfirmationCases\nopen Ghost.Witness\n", (
+        ("OneVoice", "presents direct 1 true = true", "one origin counting twice"),
+        ("Cached", "presents ahead 30 true = true",
+         "using only the work threshold before proof checking"),
+        ("BrokenLink", "presents moved 1 true = true", "a changed parent link during the final read"),
+        ("Spending", "Ghost.Best.settled saved route chainId entry = some true",
+         "using one displayed confirmation as two blocks above"),
+        ("Rate", "checkTipWork ⟨100000,130720,130720,16385,0,4190463⟩ = true",
+         "rounding the required recent work down"),
+    ))
     example = (
         "import ConfirmationCases\nimport ConsistentHeads\nopen Ghost.Witness\n"
         "def observedTime (n : Id) := 120 + n % 100 * 10\n"

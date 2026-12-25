@@ -50,12 +50,16 @@ check_gate() {
 
   # Every fast test file in it, and every separate one present on disk out of it.
   local separate_seen=0
-  for f in "$gate_root"/proofs/tests/*.rs; do
-    name="$(basename "$f" .rs)"
+  for f in "$gate_root"/proofs/tests/{*.rs,*/main.rs}; do
+    [ -f "$f" ] || continue
+    case "$f" in
+      "$gate_root"/proofs/tests/*/main.rs) name="$(basename "$(dirname "$f")")" ;;
+      *) name="$(basename "$f" .rs)" ;;
+    esac
     if runs_separately "$name"; then
       separate_seen=1
     elif ! grep -qxF "$name" <<<"$listed"; then
-      echo "check-ci-gate-fast: fast test file proofs/tests/$name.rs is not in the gate's list" >&2
+      echo "check-ci-gate-fast: fast test file $f is not in the gate's list" >&2
       failed=1
     fi
   done

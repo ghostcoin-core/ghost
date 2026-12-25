@@ -14,6 +14,7 @@ import { nextBaseFee } from "../src/chain.mjs";
 import { DEFAULT_COMMIT_ENTRY, createFlow } from "../src/flow.mjs";
 import { TEST_WALLET_ADDRESS, loadModule, nodeProver, testConnector } from "./support/env.mjs";
 import { startFakeNode } from "./support/fake-node.mjs";
+import { answersFor } from "./support/flow-setup.mjs";
 
 const GHOST = 10n ** 18n;
 // Long enough that checking it would take many header reads and seal
@@ -57,10 +58,7 @@ async function setUp() {
   return { node, flow, connector, ops, asked, done };
 }
 
-const rightWords = (v) => {
-  const words = v.key.split(" ");
-  return v.groups.map((p) => words[p - 1]);
-};
+const rightWords = (v) => answersFor(v.key, v.groups);
 
 const HEADER_CHECKS = ["chainStart", "chainAdd", "chainView"];
 

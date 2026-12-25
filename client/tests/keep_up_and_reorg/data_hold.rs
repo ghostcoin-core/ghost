@@ -108,15 +108,7 @@ fn stale_membership_and_either_kind_of_spend_end_the_old_answer() {
     let old = answer(&records[0], &before, &issued, &mut rng).unwrap();
     let replaced = checked(&mut sampler, data_root(&[b]), false);
     assert_eq!(issued.verify(&replaced, &mut book, &old, || 2), Err(DataError::StaleChallenge));
-    let mut other_network = HeaderSampler::new(
-        &Branch::genesis().drafts[0].rlp(),
-        ChainParams { future_drift: CHAIN.future_drift + 1, ..CHAIN },
-        SampleSettings {
-            tail_headers: TAIL,
-            check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 },
-        },
-    )
-    .unwrap();
+    let mut other_network = alternate_sampler();
     let (wrong, _) = history(&mut other_network, entries.clone(), empty);
     assert_eq!(before.tip_hash(), wrong.tip_hash());
     assert_eq!(issued.verify(&wrong, &mut book, &old, || 2), Err(DataError::StaleChallenge));

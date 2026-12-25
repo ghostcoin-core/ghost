@@ -117,7 +117,7 @@ const text = (id) => ($(id) ? $(id).textContent.trim() : "");
 // The number at the start of `raw` ("2.5 SPECTER", "2.5"), or "".
 function amountOf(raw) {
   const m = /^\d[\d,]*(\.\d*)?/.exec(String(raw).trim());
-  return m ? m[0].slice(0, 16) : "";
+  return m ? m[0] : "";
 }
 
 // The words in the list, in order, while app.mjs shows them.
@@ -256,7 +256,9 @@ function wire(card) {
     const was = drawn;
     drawn = sign;
 
+    const leavingWords = was?.startsWith("words:") && s.face !== "words";
     if (s.down) {
+      if (leavingWords) front.replaceChildren();
       if (!down()) {
         if (first) still(turn);
         else turn();
@@ -272,7 +274,6 @@ function wire(card) {
     }
     // Leaving the words face, or the first paint: at once, so no word stays
     // on the card after the list is emptied.
-    const leavingWords = Boolean(was && was.startsWith("words:")) && s.face !== "words";
     if (first || leavingWords || calm.matches) {
       draw(s);
       return;

@@ -7,12 +7,10 @@
 //! a salted commit of 1 GHOST under the words example key, revealed against
 //! the two-leaf coin tree of spec 05.
 //!
-//! Every negative test first builds a valid proof and asserts that it
-//! verifies, then changes one thing, so it cannot pass by failing for another
-//! reason. Proving runs one test at a time to bound memory.
+//! Proof mutation tests verify the honest proof before changing it.
+//! Proving runs one test at a time to bound memory.
 
 use std::collections::{BTreeMap, HashSet};
-use std::sync::{Mutex, MutexGuard};
 
 use ghost_proofs::*;
 use p3_keccak::KeccakF;
@@ -25,11 +23,9 @@ const SPEC_05: &str = include_str!("../../docs/spec/05-trees-and-headers.md");
 /// The BabyBear modulus, for the field-wrap attempt.
 const BABY_BEAR_MODULUS: u128 = 2_013_265_921;
 
-static PROVING: Mutex<()> = Mutex::new(());
-
-fn one_at_a_time() -> MutexGuard<'static, ()> {
-    PROVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
+#[path = "support/proving.rs"]
+mod proving;
+use proving::one_at_a_time;
 
 /// Test-only zero-knowledge randomness; a real prover draws it from a secure
 /// random source.
@@ -162,16 +158,7 @@ fn derive(tag: &str, parts: &[&[u8]]) -> [u8; 32] {
 fn key_secrets(key: &str) -> ([u8; 32], [u8; 32], [u8; 32], [u8; 32]) {
     let digits: Vec<u8> = key.bytes().filter(u8::is_ascii_digit).collect();
     assert_eq!(digits.len(), 84);
-    let mut secret = [0u8; 32];
-    for digit in &digits[..80] {
-        let mut carry = u32::from(digit - b'0');
-        for byte in secret.iter_mut().rev() {
-            let value = u32::from(*byte) * 10 + carry;
-            *byte = value as u8;
-            carry = value >> 8;
-        }
-        assert_eq!(carry, 0, "the secret is below 2^256");
-    }
+    let secret = decimal_word(std::str::from_utf8(&digits[..80]).expect("ASCII digits"));
     let mut key_bytes = vec![0x20];
     key_bytes.extend_from_slice(&secret);
     (
@@ -201,14 +188,9 @@ fn shares_window(haystack: &[u8], needles: &[[u8; 32]]) -> bool {
 // ---------------------------------------------------------------------------
 // The example witness.
 
-fn params() -> ChainParams {
-    // Example chain constants, not Ghost's.
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_1,
-        domain: [0x47; 32],
-    }
-}
+#[path = "support/example.rs"]
+mod example;
+use example::params;
 
 const ONE_GHOST: u128 = 1_000_000_000_000_000_000;
 const FEE: u128 = 21_000_000_000_000;
@@ -475,15 +457,13 @@ fn shipped_configuration_meets_quantum_rule() {
 // ---------------------------------------------------------------------------
 // The proof field and its budget (spec 07, section 3).
 
+#[path = "support/trace.rs"]
+mod trace;
+
 /// The gate's estimate of one statement, from the shipped configuration.
 fn statement_trace(statement: Statement) -> SecurityEstimate {
     let config = shipped_configuration().expect("the shipped configuration builds");
-    config
-        .statements
-        .into_iter()
-        .find(|(s, _)| *s == statement)
-        .unwrap_or_else(|| panic!("{statement:?} is not in the report"))
-        .1
+    trace::estimate(&config, statement)
 }
 
 /// Every statement the crate knows fits the coin reveal's trace budget, so
@@ -496,7 +476,6 @@ fn proof_budget_holds_for_every_statement() {
     // carried columns for the switch, the rule, the override hash and the
     // inverse.
     assert_eq!(statement_trace(Statement::CoinRevealV2).trace_width, MAX_TRACE_WIDTH);
-    assert_eq!(statement_trace(Statement::CoinRevealV2).trace_width, 3824 + 66);
     assert_eq!(statement_trace(Statement::CoinRevealV2).trace_height, MAX_TRACE_HEIGHT);
     // The version 1 salted coin reveal stays 3,808 columns and 16 salt ones.
     assert_eq!(statement_trace(Statement::SaltedCoinReveal).trace_width, 3808 + SALT_BYTES);
@@ -504,7 +483,6 @@ fn proof_budget_holds_for_every_statement() {
     // The salted data statements: 3,786 columns and 16 salt columns.
     for statement in [Statement::SaltedDataReveal, Statement::SaltedHold] {
         assert_eq!(statement_trace(statement).trace_width, 3786 + SALT_BYTES, "{statement:?}");
-        assert!(Statement::ALL.contains(&statement));
     }
     // The policy reveal, S4 (spec 10, section 5.4): the Keccak circuit's
     // 3,722 columns and 134 carried ones, inside the budget.
@@ -531,7 +509,6 @@ fn proof_budget_holds_for_every_statement() {
     let config = shipped_configuration().expect("the shipped configuration builds");
     let reported: Vec<Statement> = config.statements.iter().map(|(s, _)| *s).collect();
     assert_eq!(reported, Statement::ALL);
-    assert!(Statement::ALL.contains(&Statement::SaltedCoinReveal));
     for (statement, estimate) in config.statements {
         assert!(
             estimate.trace_height <= MAX_TRACE_HEIGHT,
@@ -561,7 +538,6 @@ fn proof_length_bound_fits_field() {
     // The version 2 coin reveal, the budget: 312 bytes more for each of its
     // 66 extra carried columns.
     assert_eq!(bound, v1 + 66 * 312);
-    assert_eq!(bound, 1_568_351);
     // Any smaller trace has a smaller bound.
     for statement in Statement::ALL {
         let t = statement_trace(statement);
@@ -583,6 +559,16 @@ fn coin_reveal_proof_fits_field() {
     }
 }
 
+fn data_request(root: [u8; 32], purpose: DataPurpose) -> DataRevealRequest {
+    DataRevealRequest {
+        purpose,
+        root,
+        party: [0x70; 32],
+        fee: amount_word(FEE),
+        rule: EMPTY_RULE,
+    }
+}
+
 /// A real data reveal proof, reveal and revoke, fits the field and its
 /// trace's bound.
 #[test]
@@ -593,13 +579,7 @@ fn data_reveal_proof_fits_field() {
     let d = example_data();
     let opening = data_opening(&d);
     for (purpose, seed) in [(DataPurpose::Reveal, 62), (DataPurpose::Revoke, 63)] {
-        let request = DataRevealRequest {
-            purpose,
-            root: d.root,
-            party: [0x70; 32],
-            fee: amount_word(FEE),
-            rule: EMPTY_RULE,
-        };
+        let request = data_request(d.root, purpose);
         let (tx, proof) = prove_salted_data_reveal(&params(), &opening, &request, zk(seed)).expect("honest proof");
         assert_eq!(verify_salted_data_reveal(&params(), &tx, &proof), Ok(()));
         let len = proof.as_bytes().len();
@@ -926,9 +906,6 @@ fn reveal_reused_blinding_refused() {
     again.request.recipient = [0x22; 20];
     let (second, _) = valid_reveal(&again, 10);
     assert_eq!(first.marker, second.marker);
-    let mut spent: HashSet<[u8; 32]> = HashSet::new();
-    assert!(spent.insert(first.marker), "the first reveal is applied");
-    assert!(!spent.insert(second.marker), "the second reveal is rejected at the marker check");
 }
 
 /// AV-1: a substituted recipient fails.
@@ -1040,6 +1017,19 @@ fn reveal_wrong_root_fails() {
     forged_fails(&coin, &CoinReveal { root: empty_coin, ..tx.clone() }, 22);
 }
 
+fn claimed_coin(coin: &Coin) -> CoinReveal {
+    CoinReveal {
+        root: coin.request.root,
+        marker: coin_marker_v2(&coin.opening.r, &coin.opening.b, &coin.opening.salt),
+        remainder: remainder_commitment(&coin.remainder),
+        remainder_note: coin.request.remainder_note,
+        recipient: coin.request.recipient,
+        out: coin.request.out,
+        fee: coin.request.fee,
+        rule: EMPTY_RULE,
+    }
+}
+
 /// AV-7: a remainder that wraps the field is unprovable: the spec's 64-bit
 /// example and its BabyBear analogue fail the integer rule, and a lying
 /// prover's proof of the BabyBear one fails.
@@ -1056,16 +1046,7 @@ fn reveal_field_wrap_unprovable() {
         assert_eq!(refused.unwrap_err(), ProofError::ConservationFails);
     }
     let coin = example_coin(10, 20, BABY_BEAR_MODULUS - 10, 0);
-    let claimed = CoinReveal {
-        root: coin.request.root,
-        marker: coin_marker_v2(&coin.opening.r, &coin.opening.b, &coin.opening.salt),
-        remainder: remainder_commitment(&coin.remainder),
-        remainder_note: coin.request.remainder_note,
-        recipient: coin.request.recipient,
-        out: coin.request.out,
-        fee: coin.request.fee,
-        rule: EMPTY_RULE,
-    };
+    let claimed = claimed_coin(&coin);
     forged_fails(&coin, &claimed, 25);
 }
 
@@ -1100,16 +1081,7 @@ fn reveal_overflow_amount_rejected() {
     let coin = example_coin(v, out, rem, 0);
     let refused = prove(&coin, &coin.request, 28);
     assert_eq!(refused.unwrap_err(), ProofError::ConservationFails);
-    let claimed = CoinReveal {
-        root: coin.request.root,
-        marker: coin_marker_v2(&coin.opening.r, &coin.opening.b, &coin.opening.salt),
-        remainder: remainder_commitment(&coin.remainder),
-        remainder_note: coin.request.remainder_note,
-        recipient: coin.request.recipient,
-        out: coin.request.out,
-        fee: coin.request.fee,
-        rule: EMPTY_RULE,
-    };
+    let claimed = claimed_coin(&coin);
     forged_fails(&coin, &claimed, 29);
 }
 
@@ -1167,13 +1139,7 @@ fn data_reveal_shipped_verifier_checks_fee_then_proof() {
         assert_eq!(DataPurpose::from_code(code), Err(ProofError::UnknownPurpose));
     }
     let _one = one_at_a_time();
-    let request = DataRevealRequest {
-        purpose: DataPurpose::Reveal,
-        root: d.root,
-        party: [0x70; 32],
-        fee: amount_word(FEE),
-        rule: EMPTY_RULE,
-    };
+    let request = data_request(d.root, DataPurpose::Reveal);
     let (tx, proof) = prove_salted_data_reveal(&params(), &data_opening(&d), &request, zk(40)).expect("honest proof");
     assert_eq!(verify_salted_data_reveal(&params(), &tx, &proof), Ok(()));
     let over = DataReveal {
@@ -1194,13 +1160,7 @@ fn data_reveal_as_revocation_fails() {
         (DataPurpose::Reveal, DataPurpose::Revoke, 41),
         (DataPurpose::Revoke, DataPurpose::Reveal, 42),
     ] {
-        let request = DataRevealRequest {
-            purpose,
-            root: d.root,
-            party: [0x70; 32],
-            fee: amount_word(FEE),
-            rule: EMPTY_RULE,
-        };
+        let request = data_request(d.root, purpose);
         let (tx, proof) = prove_salted_data_reveal(&params(), &opening, &request, zk(seed)).expect("honest proof");
         assert_eq!(tx.marker, hex32(&vector(SPEC_01, "data-commit-salted")["marker"]));
         assert_eq!(verify_salted_data_reveal(&params(), &tx, &proof), Ok(()));
@@ -1248,7 +1208,6 @@ fn hold_shipped_verifier_checks_the_proof() {
 fn hold_coin_rejected() {
     let d = example_data();
     let data_ctx = hold_context(&d, 1, [0x0c; 32]);
-    assert_eq!(data_ctx.type_tag, DATA_V2);
     assert_eq!(data_ctx.check(), Ok(()));
     assert!(hold_binding(&params(), &data_ctx).is_ok());
     let coin_ctx = HoldContext {

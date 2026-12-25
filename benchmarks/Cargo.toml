@@ -33,5 +33,4 @@ rand = { version = "0.10.1", default-features = false, features = ["std_rng"] }
 wasm-bindgen = "=0.2.105"
 
 [profile.release]
-opt-level = 3
 codegen-units = 1

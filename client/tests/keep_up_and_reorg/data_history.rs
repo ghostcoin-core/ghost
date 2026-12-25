@@ -26,13 +26,16 @@ fn commit(position: u32, leaf: &TreeLeaf) -> Vec<u8> {
     log(DATA_TREE_ACCOUNT, &[tagged("ghost/data-commit-receipt/v1", &[])], &data)
 }
 
-fn spend(purpose: u8) -> Vec<u8> {
-    let marker = hex(field(COMMITS, EXAMPLE, "marker"));
+fn spend_receipt(example: &str, purpose: u8) -> Vec<u8> {
+    let marker = hex(field(COMMITS, example, "marker"));
     let topics = [tagged("ghost/data-reveal-receipt/v1", &[]), marker];
     let mut data = [5; 21];
     data[0] = purpose;
-    let body = receipt(1, &[log(DATA_TREE_ACCOUNT, &topics, &data)]);
-    [vec![0x51], body].concat()
+    receipt(1, &[log(DATA_TREE_ACCOUNT, &topics, &data)])
+}
+
+fn spend(purpose: u8) -> Vec<u8> {
+    [vec![0x51], spend_receipt(EXAMPLE, purpose)].concat()
 }
 
 fn history(

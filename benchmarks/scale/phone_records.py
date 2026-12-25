@@ -126,7 +126,7 @@ def problems(record):
     elif kind == PHYSICAL:
         if "emulated" in model.lower() or "not a real device" in model.lower():
             out.append("a physical record must name the phone, not an emulation")
-        if not str(record.get("memory_tool", "")).strip():
+        if not isinstance(record.get("memory_tool"), str) or not record["memory_tool"].strip():
             out.append("a physical record must name the platform tool that read the browser's memory (memory_tool)")
     elif "emulated" not in model.lower():
         out.append("an emulated record's device_model must say it is emulated")
@@ -281,18 +281,19 @@ def from_harness(record, kind, device_model, os_name, browser, memory_mib, memor
         date = datetime.datetime.fromtimestamp(record["start_time_unix_ms"] / 1000, datetime.timezone.utc).date().isoformat()
     outcome = record.get("outcome", COMPLETED)
     proving = record.get("proving_ms")
+    threaded = record.get("threads_used") and record.get("threads_available")
     out = {
         "device_model": device_model,
         "os": os_name,
         "browser": browser,
         "device_kind": kind,
-        "threads_available": bool(record.get("threads_available")),
-        "thread_count": record.get("thread_count") or (1 if not record.get("threads_used") else None),
+        "threads_available": record.get("threads_available", False),
+        "thread_count": record.get("thread_count", None if threaded else 1),
         "run_kind": record.get("run_kind"),
         "outcome": outcome,
         "proof_seconds": proving / 1000 if outcome == COMPLETED and _is_number(proving) else None,
         "peak_browser_memory_mib": memory_mib,
-        "proof_bytes": record.get("proof_bytes") or record.get("total_bytes"),
+        "proof_bytes": record.get("proof_bytes"),
         "parameters": record.get("configuration"),
         "hash_candidate": candidate,
         "hash_construction": EXPECTED_CONSTRUCTION.get((statement, candidate)),
@@ -302,9 +303,10 @@ def from_harness(record, kind, device_model, os_name, browser, memory_mib, memor
         "harness_user_agent": record.get("user_agent"),
         "repository_commit": record.get("repository_commit"),
     }
-    if not record.get("threads_available") and out["thread_count"] is None:
-        out["thread_count"] = 1
-    if "proof_bytes" not in record and "total_bytes" in record:
+    if out["proof_bytes"] is None and record.get("total_bytes") is not None and (
+        outcome == COMPLETED or "proof_bytes" not in record
+    ):
+        out["proof_bytes"] = record["total_bytes"]
         out["proof_bytes_source"] = "total_bytes: the padded envelope the module returns"
     if _is_number(record.get("peak_wasm_memory_bytes")):
         out["wasm_memory_mib"] = record["peak_wasm_memory_bytes"] / (1 << 20)

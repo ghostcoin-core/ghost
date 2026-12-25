@@ -78,47 +78,12 @@ const FORK: u64 = 4;
 const CHAIN_ID: u64 = 1234;
 const KEY_SEED: u64 = 0x6b65_6570;
 
-fn keccak(bytes: &[u8]) -> [u8; 32] {
-    let mut hasher = Keccak::v256();
-    hasher.update(bytes);
-    let mut out = [0u8; 32];
-    hasher.finalize(&mut out);
-    out
-}
+#[path = "support/header.rs"]
+mod header;
+use header::{int, keccak, rlp_length, rlp_list};
 
 // ---------------------------------------------------------------------------
 // Headers with the roots in their specified fields.
-
-fn int(value: u64) -> Vec<u8> {
-    let bytes = value.to_be_bytes();
-    let first = bytes.iter().position(|&b| b != 0).unwrap_or(8);
-    bytes[first..].to_vec()
-}
-
-fn rlp_length(len: usize, base: u8) -> Vec<u8> {
-    if len < 56 {
-        return vec![base + len as u8];
-    }
-    let digits = int(len as u64);
-    let mut out = vec![base + 55 + digits.len() as u8];
-    out.extend(digits);
-    out
-}
-
-fn rlp_list(fields: &[Vec<u8>]) -> Vec<u8> {
-    let mut payload = Vec::new();
-    for field in fields {
-        if field.len() == 1 && field[0] < 0x80 {
-            payload.push(field[0]);
-        } else {
-            payload.extend(rlp_length(field.len(), 0x80));
-            payload.extend(field);
-        }
-    }
-    let mut out = rlp_length(payload.len(), 0xc0);
-    out.extend(payload);
-    out
-}
 
 fn bytes(value: &[u8]) -> Vec<u8> {
     if value.len() == 1 && value[0] < 128 {
@@ -465,9 +430,17 @@ impl Mmr {
 }
 
 fn sampler() -> HeaderSampler {
+    sampler_with_rules(CHAIN)
+}
+
+fn alternate_sampler() -> HeaderSampler {
+    sampler_with_rules(ChainParams { future_drift: CHAIN.future_drift + 1, ..CHAIN })
+}
+
+fn sampler_with_rules(rules: ChainParams) -> HeaderSampler {
     HeaderSampler::new(
         &Branch::genesis().drafts[0].rlp(),
-        CHAIN,
+        rules,
         SampleSettings {
             tail_headers: TAIL,
             check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 },
@@ -595,12 +568,7 @@ fn build_world() -> World {
     let mut b_long = b.clone();
     b_long.empty(0xb, 4);
 
-    let mut sampler = HeaderSampler::new(
-        &prefix.drafts[0].rlp(),
-        CHAIN,
-        SampleSettings { tail_headers: TAIL, check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 } },
-    )
-    .unwrap();
+    let mut sampler = sampler();
     let mut points = StdRng::seed_from_u64(0x706f_696e);
     let mut prove = |branch: &Branch| prove(&mut sampler, branch, &mut points);
     World {
@@ -786,7 +754,6 @@ fn keep_up_refuses_a_wrong_or_missing_item() {
     };
     assert_eq!(status(w, proof, &stale), Err(KeepUpError::Witness(WitnessError::Root)));
 
-    // A witness cut short.
     let mut cut = w.a.answer(5, &w.marker);
     cut.marker_witness.truncate(100);
     assert!(matches!(status(w, proof, &cut), Err(KeepUpError::Witness(WitnessError::Length { .. }))));
@@ -875,11 +842,7 @@ fn a_keep_up_result_holds_only_at_the_tip_it_was_checked_to() {
 #[test]
 fn identical_tips_under_different_rules_do_not_share_recovery_state() {
     let w = world();
-    let mut sampler = HeaderSampler::new(
-        &w.prefix.drafts[0].rlp(),
-        ChainParams { future_drift: CHAIN.future_drift + 1, ..CHAIN },
-        SampleSettings { tail_headers: TAIL, check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 } },
-    ).unwrap();
+    let mut sampler = alternate_sampler();
     let mut rng = StdRng::seed_from_u64(74);
     let prefix = prove(&mut sampler, &w.prefix, &mut rng);
     let later = prove(&mut sampler, &w.a, &mut rng);
@@ -1243,24 +1206,12 @@ fn data_spends_match_the_checked_branch_and_the_spec_absence_path() {
     let marker = Marker::from_bytes(word(field("marker-set-absence", "marker")));
 
     let mut branch = Branch::genesis();
-    let mut sampler = HeaderSampler::new(
-        &branch.drafts[0].rlp(),
-        CHAIN,
-        SampleSettings {
-            tail_headers: TAIL,
-            check: HeaderCheck::Sampled {
-                attacker_ratio: 0.5,
-                assurance_bits: 4.0,
-            },
-        },
-    )
-    .unwrap();
+    let mut sampler = sampler();
     let mut rng = StdRng::seed_from_u64(0x6d61_726b);
     let mut extend = |chain: &mut Branch, id: u8, vector: &str| {
         chain.empty(id, 1);
         let tip = chain.drafts.last_mut().unwrap();
         tip.data_markers = word(field(vector, "root"));
-        chain.blocks.last_mut().unwrap().hash = tip.hash();
         prove(&mut sampler, chain, &mut rng)
     };
     let empty = extend(&mut branch, 1, "marker-set-empty");
@@ -1368,12 +1319,7 @@ fn branch_change_cost() {
         }
     }
 
-    let mut sampler = HeaderSampler::new(
-        &prefix.drafts[0].rlp(),
-        CHAIN,
-        SampleSettings { tail_headers: TAIL, check: HeaderCheck::Sampled { attacker_ratio: 0.5, assurance_bits: 4.0 } },
-    )
-    .unwrap();
+    let mut sampler = sampler();
     let mut rng = StdRng::seed_from_u64(0x666f_726b);
     let p_proof = prove(&mut sampler, &prefix, &mut rng);
     let a_proof = prove(&mut sampler, &a, &mut rng);

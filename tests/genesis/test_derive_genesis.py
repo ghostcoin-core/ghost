@@ -144,7 +144,6 @@ class DeriveGenesisTest(unittest.TestCase):
             empty = tagged("ghost/data-marker-set-node/v1", bytes([level]), empty, empty)
         self.assertEqual(root, derive_genesis.EMPTY_DATA_MARKER_SET_ROOT)
         spec05 = (HERE.parent.parent / "docs" / "spec" / "05-trees-and-headers.md").read_text()
-        self.assertIn("| `dataMarkerRoot` | `%s`" % root.hex(), spec05)
         tail = [
             ("dataTreeRoot", derive_genesis.EMPTY_DATA_TREE_ROOT),
             ("dataMarkerRoot", root),

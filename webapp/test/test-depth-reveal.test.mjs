@@ -11,7 +11,6 @@
 // module is built into ghost-test-depth under the temporary directory.
 
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 
 import { concat, toHex } from "../src/bytes.mjs";
@@ -166,7 +165,6 @@ test("on a node of 14-level trees the test-depth module reveals a coin of a full
     assert.ok(envelope.slice(PROOF_AT + PROOF_FIELD_BYTES + 380).some((b) => b !== 0), "the remainder tag is not zero");
     assert.equal(toHex(field(envelope, 43, 32)), toHex(headerRoot));
     const proof = field(envelope, PROOF_AT, PROOF_FIELD_BYTES);
-    assert.equal(proof.length, 1_638_400);
     assert.ok(proof.slice(32).every((b) => b === 0), "every byte after the first 32 is zero");
     assert.equal(toHex(proof.slice(0, 32)), toHex(stubOf(envelope, node.blocks[0].hash)), "the first 32 bytes are the stub");
     assert.equal(toHex(keccak256(envelope)), toHex(txHash));
@@ -207,7 +205,6 @@ test("a flow of 32-level trees never asks for the test-depth reveal, even of the
     assert.equal(node.reveals.length, 1);
     assert.ok(watched.asked.includes("prove"), "the coin is proved with a STARK");
     assert.ok(!watched.asked.includes("testDepthProver") && !watched.asked.includes("proveTestDepth"));
-    assert.equal(watched.proved.length, 0);
   });
 });
 

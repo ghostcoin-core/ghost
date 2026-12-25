@@ -151,7 +151,6 @@ fn check_book() {
 fn main() {
     check_book();
     let mut all = vec![];
-    let mut checked = 0;
     let key = [5; 32];
     let max = u64::MAX;
     for (issued, life, a, b) in [
@@ -240,7 +239,6 @@ fn main() {
                             }
                         }
                     };
-                    checked += 1;
                     all.push(format!(
                         "  ⟨{issued},{life},{a},{b},{mode},{stage},{valid},.{out},{after}⟩"
                     ));
@@ -249,7 +247,7 @@ fn main() {
         }
     }
     eprintln!(
-        "Checked {checked} answer paths, emitting {} cases.",
+        "Checked {0} answer paths, emitting {0} cases.",
         all.len()
     );
     println!("import HoldSamples\n\nnamespace Ghost.HoldCheck\n\ndef observed : List Case := [");

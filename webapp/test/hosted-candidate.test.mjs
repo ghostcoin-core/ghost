@@ -25,7 +25,7 @@ function fixture(t, site, options = {}) {
   writeFileSync(join(dir, "config.json"), json(config));
   mkdirSync(join(dir, "static", "src"), { recursive: true });
   const data = {
-    "index.html": '<script src="src/app.mjs"></script>',
+    "index.html": '<script type="module" src="src/app.mjs"></script>',
     "src/app.mjs": "export const name = 'test';\n",
     ...site === web ? { "pin.json": JSON.stringify(basePin) + "\n" } : {},
     ...options,
@@ -40,6 +40,25 @@ function fixture(t, site, options = {}) {
   writeFileSync(join(dir, "static", manifest), content);
   return dir;
 }
+
+test("the app entry must load as a module", async t => {
+  for (const page of [
+    '<script src="src/app.mjs"></script>',
+    '<!-- <script type="module" src="src/app.mjs"></script> -->',
+  ]) {
+    const dir = fixture(t, web, { "index.html": page });
+    await assert.rejects(checkLive(web, dir, () => assert.fail("unexpected request"), async () => {}), /missing app entry/);
+  }
+});
+
+test("imports between packaged modules cannot replace the page entry point", async t => {
+  const dir = fixture(t, web, {
+    "index.html": '<script type="module" src="src/helper.mjs"></script>',
+    "src/helper.mjs": 'import "./app.mjs";',
+    "src/app.mjs": 'import "./helper.mjs";',
+  });
+  await assert.rejects(checkLive(web, dir, () => assert.fail("unexpected request"), async () => {}), /missing app entry/);
+});
 
 test("a changing public checkpoint still requires an exact manifest and verified bytes", t => {
   const first = inspect(web, fixture(t, web));
@@ -143,7 +162,7 @@ for (const site of ["wallet", web]) {
 
   test(site + " drains bounded file checks between manifests and before retrying", async t => {
     const extra = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i + ".txt", "ok"]));
-    const dir = fixture(t, site, extra);
+    const dir = fixture(t, site, { ...extra, "index.html": "<script src='./src/app.mjs' type='module'></script>" });
     const { manifest } = inspect(site, dir);
     const headers = JSON.parse(readFileSync(join(dir, "config.json"))).routes[0].headers;
     const events = [];

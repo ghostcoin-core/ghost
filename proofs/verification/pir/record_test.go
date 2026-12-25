@@ -433,7 +433,10 @@ func TestPIRProtocolObservations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ht.Buckets) != 1 || ht.Buckets[0].Total != 59 || len(ht.Buckets[0].Slots) != HintSlots || len(ht.Overflow) != 59-HintSlots {
+	if len(ht.Buckets) != 1 {
+		t.Fatalf("unexpected hint bucket count: got %d, want 1", len(ht.Buckets))
+	}
+	if ht.Buckets[0].Total != 59 || len(ht.Buckets[0].Slots) != HintSlots || len(ht.Overflow) != 59-HintSlots {
 		t.Fatalf("unexpected hint table: buckets=%d total=%d slots=%d overflow=%d",
 			len(ht.Buckets), ht.Buckets[0].Total, len(ht.Buckets[0].Slots), len(ht.Overflow))
 	}

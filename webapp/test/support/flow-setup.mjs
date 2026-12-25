@@ -98,25 +98,30 @@ export async function setUp({ fetch = globalThis.fetch, now = () => Date.now() }
     if (ms === RESEND_MS) return new Promise((resolve) => setTimeout(resolve, ms));
     if (chain.mining) node.mine();
   };
-  const flow = createFlow({
-    prover,
-    endpoint: node.url,
-    networks: node.networks(),
-    pollMs: 5,
-    maxPolls: 20,
-    resendMs: RESEND_MS,
-    headMovedProofs: PROOFS,
-    sleep,
-    now,
-    fetch,
-  });
-  await openTestWallet(flow, node);
-  node.foreignCommits(2);
   const done = async () => {
     worker.terminate();
     await node.close();
   };
-  return { node, flow, chain, work, hooks, done };
+  try {
+    const flow = createFlow({
+      prover,
+      endpoint: node.url,
+      networks: node.networks(),
+      pollMs: 5,
+      maxPolls: 20,
+      resendMs: RESEND_MS,
+      headMovedProofs: PROOFS,
+      sleep,
+      now,
+      fetch,
+    });
+    await openTestWallet(flow, node);
+    node.foreignCommits(2);
+    return { node, flow, chain, work, hooks, done };
+  } catch (err) {
+    await done();
+    throw err;
+  }
 }
 
 // The endpoint's requests since request `from`, with the worker requests
@@ -152,6 +157,19 @@ export async function vanish(flow, amount) {
   const sent = await flow.vanishCheck(answersFor(key, flow.vanishSaved()));
   assert.equal(sent.ok, true);
   return key;
+}
+
+// A key with a coin old enough to claim, opened, and a new key whose save
+// check is under way; the right answers for it.
+export async function readyToClaim(node, flow) {
+  const key = await vanish(flow, "1");
+  // A later commitment after block 40, then block 77 and on.
+  node.mineTo(40);
+  node.foreignCommits(1);
+  node.mineTo(80);
+  assert.equal((await flow.summonOpen(key)).status, "unclaimed");
+  const newKey = await flow.claimStart();
+  return answersFor(newKey, flow.claimSaved());
 }
 
 // What the endpoint saw since request `from`, without the JSON-RPC ids.

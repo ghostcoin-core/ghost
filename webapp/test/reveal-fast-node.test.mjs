@@ -79,8 +79,8 @@ test(`a Summon reveal on a node that mines every ${MINE_MS} ms, refuses, changes
       if (stage && stages[stages.length - 1] !== stage) stages.push(stage);
     },
   });
-  await openTestWallet(flow, node);
   try {
+    await openTestWallet(flow, node);
     // A block every MINE_MS throughout, a stranger's commit in every 8th, so
     // a settled block soon holds a commitment after the coin and a proof
     // made later can still be made.

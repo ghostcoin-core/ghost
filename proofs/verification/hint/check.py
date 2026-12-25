@@ -44,26 +44,13 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Tie.lean").write_text(
-        "import HintRow\nopen Ghost.Hint\n"
-        "example : decompose half = (1,-half) := by decide\n")
-    bridge["must_reject"](bad, "Tie.lean", "rounding the midpoint up")
-    (bad / "End.lean").write_text(
-        "import HintRow\nopen Ghost.Hint\n"
-        "example : decompose (q-1) = (0,0) := by decide\n")
-    bridge["must_reject"](bad, "End.lean", "forgetting the last coefficient adjustment")
-    (bad / "Sign.lean").write_text(
-        "import HintRow\nopen Ghost.Hint\n"
-        "example : useHint 1 0 = 1 := by decide\n")
-    bridge["must_reject"](bad, "Sign.lean", "rounding a zero low part upwards")
-    (bad / "Last.lean").write_text(
-        "import HintRow\nopen Ghost.Hint\n"
-        "example : useHint 0 (q-1) = 44 := by decide\n")
-    bridge["must_reject"](bad, "Last.lean", "reporting the unreduced high part")
-    (bad / "Count.lean").write_text(
-        "import HintRow\nopen Ghost.Hint\n"
-        "example : bitCount (fun _ => 1) 8 = 7 := by decide\n")
-    bridge["must_reject"](bad, "Count.lean", "dropping the eighth hint from the count")
+    bridge["reject_examples"](bad, "import HintRow\nopen Ghost.Hint\n", (
+        ("Tie", "decompose half = (1,-half)", "rounding the midpoint up"),
+        ("End", "decompose (q-1) = (0,0)", "forgetting the last coefficient adjustment"),
+        ("Sign", "useHint 1 0 = 1", "rounding a zero low part upwards"),
+        ("Last", "useHint 0 (q-1) = 44", "reporting the unreduced high part"),
+        ("Count", "bitCount (fun _ => 1) 8 = 7", "dropping the eighth hint from the count"),
+    ))
     print(f"Checked {len(seen)} signature hint results.")
 
 

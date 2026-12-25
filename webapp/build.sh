@@ -59,13 +59,20 @@ files=(index.html style.css favicon.svg)
 # worker and the worker its prover threads. Followed rather than listed, so
 # a module the page or a worker loads cannot be left out of dist.
 modules=()
+# Match across line breaks. No matches is normal for a leaf module, but
+# read and scanner errors must stop the build.
+module_matches() {
+  tr '\n\r\t' '   ' < "$1" | { grep -oE "$2" || [ "$?" -eq 1 ]; }
+}
+
 page_modules() {
   local q="[\"']" name='[A-Za-z0-9_-]+'
-  local queue=() seen=" " i=0 m found
-  while read -r m; do
-    queue+=("$m")
-  done < <(grep -oE "<script[^>]* src=${q}src/${name}\.mjs${q}" "$here/index.html" \
+  local queue=() seen=" " i=0 m found matches
+  matches=$(module_matches "$here/index.html" "<script[^>]* src=${q}src/${name}\.mjs${q}" \
     | sed -E "s|.*src/(${name})\.mjs.*|\1|")
+  while read -r m; do
+    if [ -n "$m" ]; then queue+=("$m"); fi
+  done <<< "$matches"
   if [ "${#queue[@]}" -eq 0 ]; then
     echo "index.html loads no module from src" >&2
     return 1
@@ -82,10 +89,12 @@ page_modules() {
     fi
     seen="$seen$m "
     modules+=("$m")
+    matches=$(module_matches "$here/src/$m.mjs" \
+      "(from|import)[[:space:]]*\(?[[:space:]]*${q}\./${name}\.mjs${q}|new URL\([[:space:]]*${q}\./${name}\.mjs${q}" \
+      | sed -E "s|.*\./(${name})\.mjs.*|\1|")
     while read -r found; do
-      queue+=("$found")
-    done < <(grep -oE "(from|import)[[:space:]]*\(?[[:space:]]*${q}\./${name}\.mjs${q}|new URL\([[:space:]]*${q}\./${name}\.mjs${q}" \
-      "$here/src/$m.mjs" | sed -E "s|.*\./(${name})\.mjs.*|\1|")
+      if [ -n "$found" ]; then queue+=("$found"); fi
+    done <<< "$matches"
   done
 }
 page_modules

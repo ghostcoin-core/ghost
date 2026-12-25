@@ -28,15 +28,11 @@ fn zk(n: u8) -> [u8; 32] {
     seed
 }
 
-/// Example chain constants, not Ghost's. The policy class binds
-/// `POLICY_VERSION = 0x0001`.
-fn params() -> ChainParams {
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_1,
-        domain: [0x47; 32],
-    }
-}
+// Example chain constants, not Ghost's. The policy class binds
+// `POLICY_VERSION = 0x0001`.
+#[path = "support/example.rs"]
+mod example;
+use example::params;
 
 const VALUE: u128 = 1_000_000;
 const FEE: u128 = 21;
@@ -61,16 +57,9 @@ fn other_salt() -> PolicyRule {
     }
 }
 
-fn path() -> [[u8; 32]; TREE_DEPTH] {
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut empty = empty_leaf();
-    for (level, sibling) in path.iter_mut().enumerate() {
-        *sibling = empty;
-        empty = tree_node(Tree::Coin, level as u8, &empty, &empty);
-    }
-    path[0] = [9; 32];
-    path
-}
+#[path = "support/coin_path.rs"]
+mod coin_path;
+use coin_path::path;
 
 /// A salted coin of 1,000,000 at position 5.
 fn opening() -> SaltedCoinOpening {
@@ -179,14 +168,9 @@ fn lie(input_rule: &[u8; 32], v_rem: u128, claimed: &PolicyReveal, seed: u8) {
     });
 }
 
-/// Whether `haystack` holds `needle` as bytes, or as one BabyBear element
-/// (four little-endian bytes) per byte, the way the proof encodes a trace
-/// value.
-fn holds(haystack: &[u8], needle: &[u8]) -> bool {
-    let as_elements: Vec<u8> = needle.iter().flat_map(|&b| u32::from(b).to_le_bytes()).collect();
-    haystack.windows(needle.len()).any(|w| w == needle)
-        || haystack.windows(as_elements.len()).any(|w| w == as_elements)
-}
+#[path = "support/encoding.rs"]
+mod encoding;
+use encoding::holds;
 
 /// The proof-length bound of the S4 trace.
 fn bound() -> usize {
@@ -309,7 +293,6 @@ fn the_gate_holds_the_new_trace() {
     assert_eq!(statement, Statement::PolicyReveal);
     let (_, v2) = config.statements[3];
     assert_eq!((s4.trace_height, s4.trace_width), (2048, 3856));
-    assert_eq!(s4.trace_width, 3722 + 134);
     assert_eq!(proof_length_bound(2048, 3856), 1_557_743);
     assert_eq!(proof_length_bound(s4.trace_height, s4.trace_width), bound());
     assert!(s4.trace_width <= MAX_TRACE_WIDTH && s4.trace_height <= MAX_TRACE_HEIGHT);
@@ -346,7 +329,6 @@ fn the_honest_proof_verifies_and_fits() {
 
     let len = proof.as_bytes().len();
     assert!(len <= bound(), "a proof of {len} bytes, over the bound {}", bound());
-    assert!(len <= bound());
     assert!(len <= PROOF_FIELD_BYTES, "a proof of {len} bytes, over the field");
 
     let public = policy_reveal_public_values(&params(), tx);

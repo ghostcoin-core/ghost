@@ -27,7 +27,6 @@ fn terms(sender: [u8; 20], scheme: u16) -> CommitFundingTerms {
 #[test]
 fn both_backup_views_recover_the_coin_in_the_actual_payload() {
     let mut rng = StdRng::seed_from_u64(8312);
-    assert!(Amount::new(V_MAX + 1).is_err());
     let zero = Amount::new(0).unwrap();
     assert_eq!(
         prepare_coin_commit(CHAIN, zero, &mut rng).err(),

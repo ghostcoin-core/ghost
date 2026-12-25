@@ -236,6 +236,7 @@ def generate_chain(leaves=TEST_LEAVES, key=TEST_KEY, owned=TEST_OWNED, spent=TES
     marker_bytes = bytearray(rng.randbytes(leaves * MARKER_BYTES))
     amounts = {}
     disconnected = []
+    spends = []
     for p in owned:
         amount = rng.randrange(1, 10 ** 9)
         blind = rng.randbytes(32)
@@ -244,10 +245,16 @@ def generate_chain(leaves=TEST_LEAVES, key=TEST_KEY, owned=TEST_OWNED, spent=TES
         note_bytes[p * NOTE_BYTES:(p + 1) * NOTE_BYTES] = make_note(key, leaf, blind, amount)
         amounts[p] = amount
         if p in spent:
-            j = rng.randrange(p + 1, leaves)
-            marker_bytes[j * MARKER_BYTES:(j + 1) * MARKER_BYTES] = marker(key, leaf)
+            spends.append((p, rng.randrange(p + 1, leaves), marker(key, leaf)))
         if p in spent_disconnected:
             disconnected.append(marker(key, leaf))
+    used = set()
+    for p, j, value in reversed(spends):
+        # Later spends can never occupy the slot immediately after this coin.
+        if j in used:
+            j = p + 1
+        used.add(j)
+        marker_bytes[j * MARKER_BYTES:(j + 1) * MARKER_BYTES] = value
     disconnected.append(rng.randbytes(MARKER_BYTES))
     return Chain(
         count=leaves,
@@ -304,7 +311,7 @@ def costs(counts):
         "peak_memory_bytes": counts.page_root_bytes + STREAM_BUFFER_BYTES + own_pages_bytes,
         "storage_bytes": counts.page_root_bytes + own_pages_bytes,
         "anonymity_set": counts.anonymity_set,
-        "excluded_fraction": 1 - counts.anonymity_set / counts.total_leaves,
+        "excluded_fraction": 1 - counts.anonymity_set / counts.total_leaves if counts.total_leaves else 0.0,
     }
 
 
@@ -390,12 +397,8 @@ def restore(chain, key, design=BASELINE, key_birth=0, spent_check="canonical"):
         start = 0 if design.key == "baseline" else checkpoint_start(design, key_birth, n)
         first_page = start // PAGE_LEAVES
         requests += [("page", p) for p in range(first_page, total_pages)]
-        for i in range(start, n):
-            amount = trial_decrypt(key, chain.leaf(i), chain.note(i))
-            if amount is not None:
-                coins[i] = amount
+        hits = range(start, n)
         scanned = n - start
-        own_pages = {p // PAGE_LEAVES for p in coins}
         counts = dict(
             scan_start=start,
             leaf_and_note_bytes=scanned * LEAF_AND_NOTE_BYTES,
@@ -415,11 +418,6 @@ def restore(chain, key, design=BASELINE, key_birth=0, spent_check="canonical"):
         wanted = _padding_pages(key, wanted, design.min_pages, total_pages)
         # Sent as one request, in page order, so the order shows nothing.
         requests += [("note-rest", p) for p in sorted(wanted)]
-        for i in hits:
-            amount = trial_decrypt(key, chain.leaf(i), chain.note(i))
-            if amount is not None:
-                coins[i] = amount
-        own_pages = {p // PAGE_LEAVES for p in coins}
         fetched = sum(_filled(p, n) for p in wanted)
         counts = dict(
             scan_start=0,
@@ -431,6 +429,11 @@ def restore(chain, key, design=BASELINE, key_birth=0, spent_check="canonical"):
         )
     else:
         raise ValueError(f"unknown design {design.key}")
+    for i in hits:
+        amount = trial_decrypt(key, chain.leaf(i), chain.note(i))
+        if amount is not None:
+            coins[i] = amount
+    own_pages = {p // PAGE_LEAVES for p in coins}
     status, marker_bytes = _spent_status(chain, key, coins, start, spent_check)
     if spent_check != "skip":
         requests.append(("markers-from", start))
@@ -460,19 +463,19 @@ def audit(result):
     problems = []
     if result.spent_check != "canonical":
         problems.append(f"spent status not checked against the canonical chain ({result.spent_check})")
-    if any(s == "unknown" for s in result.status.values()):
+    if any(result.status.get(p) not in ("spent", "unspent") for p in result.coins):
         problems.append("a found coin has an unknown spent status")
     return problems
 
 
 # Analytic mode: the same counts without building the chain.
 
-def analytic(design, leaves, owned_pages, key_birth=0):
+def analytic(design, leaves, owned_pages, key_birth=0, *, owned_notes=None):
     """Modeled costs of a restore over `leaves` leaves, the key's coins on `owned_pages` pages.
 
-    For the buckets design every expected false tag hit (one in 2^32 leaves,
-    rounded up) is counted as one more hit page, so its figures are an upper
-    bound on the simulation's.
+    Assume one note per owned page unless given the note count. Each expected
+    false hit, rounded up, adds a trial and a separate page to the estimate.
+    Actual false hits can exceed this estimate.
     """
     total_pages = pages_for(leaves)
     if design.key in ("baseline", "checkpoint"):
@@ -488,13 +491,15 @@ def analytic(design, leaves, owned_pages, key_birth=0):
         )
     elif design.key == "buckets":
         start = 0
-        hit_pages = owned_pages + math.ceil(leaves / 2 ** (8 * TAG_BYTES))
+        notes = owned_pages if owned_notes is None else owned_notes
+        false_hits = math.ceil((leaves - notes) / 2 ** (8 * TAG_BYTES))
+        hit_pages = owned_pages + false_hits
         pages = min(total_pages, max(design.min_pages, hit_pages * (1 + design.decoys_per_hit)))
         fetched = min(leaves, pages * PAGE_LEAVES)
         counts = dict(
             scan_start=0,
             leaf_and_note_bytes=leaves * (LEAF_BYTES + TAG_BYTES) + fetched * NOTE_REST_BYTES,
-            trial_decryptions=hit_pages,
+            trial_decryptions=notes + false_hits,
             tag_checks=leaves,
             leaf_hashes=leaves,
             anonymity_set=fetched,

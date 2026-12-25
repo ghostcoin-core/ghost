@@ -44,34 +44,17 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Ordinary.lean").write_text(
-        "import MixedExample\nopen Ghost.Mixed\n"
-        "example : (race .bundled .ordinary).2.length = 2 := by decide\n")
-    bridge["must_reject"](bad, "Ordinary.lean", "ordinary reuse of a bundled coin")
-    (bad / "Policy.lean").write_text(
-        "import MixedExample\nopen Ghost.Mixed\n"
-        "example : (race .policy .bundled).2.length = 2 := by decide\n")
-    bridge["must_reject"](bad, "Policy.lean", "a bundled spend after a policy lock")
-    (bad / "Data.lean").write_text(
-        "import MixedExample\nopen Ghost.Mixed\n"
-        "example : (race .revoke .release).2.length = 2 := by decide\n")
-    bridge["must_reject"](bad, "Data.lean", "release after a retained revocation")
-    (bad / "Nonce.lean").write_text(
-        "import MixedExample\nopen Ghost.Mixed\n"
-        "example : spent.escrow.nonce = 0 := by decide\n")
-    bridge["must_reject"](bad, "Nonce.lean", "restoring the action counter after a reverted call")
-    (bad / "Debit.lean").write_text(
-        "import MixedExample\nopen Ghost.Mixed\n"
-        "example : spent.escrow.remaining = opened.escrow.remaining := by decide\n")
-    bridge["must_reject"](bad, "Debit.lean", "undoing a retained action debit")
-    (bad / "BadBundle.lean").write_text(
-        "import MixedExample\nopen Ghost.Mixed\n"
-        "example : (project false 0 ⟨fun _ => 0,0⟩ [.success oneBody,.fatal]).2 = demo 17 := by decide\n")
-    bridge["must_reject"](bad, "BadBundle.lean", "keeping a charge from a structurally refused bundle")
-    (bad / "Skipped.lean").write_text(
-        "import MixedExample\nopen Ghost.Mixed\n"
-        "example : (project false 0 ⟨fun _ => 0,0⟩ [.skip oneBody.post]).2 = demo 17 := by decide\n")
-    bridge["must_reject"](bad, "Skipped.lean", "charging a skipped entry")
+    bridge["reject_examples"](bad, "import MixedExample\nopen Ghost.Mixed\n", (
+        ("Ordinary", "(race .bundled .ordinary).2.length = 2", "ordinary reuse of a bundled coin"),
+        ("Policy", "(race .policy .bundled).2.length = 2", "a bundled spend after a policy lock"),
+        ("Data", "(race .revoke .release).2.length = 2", "release after a retained revocation"),
+        ("Nonce", "spent.escrow.nonce = 0", "restoring the action counter after a reverted call"),
+        ("Debit", "spent.escrow.remaining = opened.escrow.remaining", "undoing a retained action debit"),
+        ("BadBundle", "(project false 0 ⟨fun _ => 0,0⟩ [.success oneBody,.fatal]).2 = demo 17",
+         "keeping a charge from a structurally refused bundle"),
+        ("Skipped", "(project false 0 ⟨fun _ => 0,0⟩ [.skip oneBody.post]).2 = demo 17",
+         "charging a skipped entry"),
+    ))
     print(f"Checked {len(seen)} mixed execution results.")
 
 

@@ -20,6 +20,7 @@ import { formatGhost, parseAddress, parseGhost } from "../src/chain.mjs";
 import { WALLET_APPROVAL, createFlow } from "../src/flow.mjs";
 import { NETWORKS, networkOf } from "../src/header.mjs";
 import { INSTALL_LINES, INSTALL_SITE, probeLocalNode, systemOf } from "../src/local-node.mjs";
+import { createDocument, elementClass } from "./support/dom.mjs";
 import {
   CHAIN_ID_BODY,
   DEFAULT_ENDPOINT,
@@ -112,7 +113,6 @@ test("the public test nodes are Spark, then the seed node, on the public test ne
   // The URLs are written only in rpc.mjs: two HTTPS nodes, Spark first, each
   // on the Ghost RPC path.
   assert.equal(PUBLIC_ENDPOINTS.length, 2);
-  assert.notEqual(SPARK, SEED);
   for (const url of PUBLIC_ENDPOINTS) {
     const parsed = new URL(url);
     assert.equal(parsed.protocol, "https:", url);
@@ -554,15 +554,20 @@ test("(e) the chosen node failing mid-session moves the flow to the next one onc
   );
 });
 
-test("(f) an endpoint typed while the flow looks is never replaced, and a typed one never moves", async () => {
+function gatedNetwork(nodes, blockedUrl) {
   let release;
   const gate = new Promise((resolve) => (release = resolve));
-  const nodes = { [SPARK]: node(), [SEED]: node(), [TYPED]: node({ balance: 5n * GHOST }) };
   const inner = network(nodes);
   const fetch = async (url, init) => {
-    if (new URL(url).href === SPARK) await gate;
+    if (new URL(url).href === blockedUrl) await gate;
     return inner.fetch(url, init);
   };
+  return { inner, fetch, release };
+}
+
+test("(f) an endpoint typed while the flow looks is never replaced, and a typed one never moves", async () => {
+  const nodes = { [SPARK]: node(), [SEED]: node(), [TYPED]: node({ balance: 5n * GHOST }) };
+  const { inner, fetch, release } = gatedNetwork(nodes, SPARK);
   const flow = createFlow({ prover: noProver, fetch });
   const looking = flow.usePublicNode();
   await settle();
@@ -588,71 +593,7 @@ test("(f) an endpoint typed while the flow looks is never replaced, and a typed 
 
 const tags = new Map([...html.matchAll(/<[a-z]+\b[^>]*\bid="([^"]+)"[^>]*>/gi)].map((m) => [m[1], m[0]]));
 
-class Element {
-  constructor(tag, id = null) {
-    this.tagName = tag;
-    this.id = id;
-    this.children = [];
-    this.text = "";
-    this.dataset = {};
-    this.attributes = {};
-    this.listeners = {};
-    this.hidden = false;
-    this.value = "";
-    this.disabled = false;
-    const classes = new Set();
-    this.classList = {
-      add: (c) => classes.add(c),
-      remove: (c) => classes.delete(c),
-      contains: (c) => classes.has(c),
-      toggle: (c, on = !classes.has(c)) => (on ? classes.add(c) : classes.delete(c), on),
-    };
-  }
-  get textContent() {
-    return this.text + this.children.map((c) => c.textContent).join("");
-  }
-  set textContent(value) {
-    this.children = [];
-    this.text = String(value);
-  }
-  get childElementCount() {
-    return this.children.length;
-  }
-  get parentElement() {
-    return (this.parent ??= new Element("div"));
-  }
-  replaceChildren(...children) {
-    this.text = "";
-    this.children = children;
-  }
-  append(...children) {
-    this.children.push(...children);
-  }
-  appendChild(child) {
-    this.children.push(child);
-    return child;
-  }
-  setAttribute(name, value) {
-    this.attributes[name] = String(value);
-  }
-  getAttribute(name) {
-    return this.attributes[name] ?? null;
-  }
-  toggleAttribute(name, on) {
-    if (on) this.attributes[name] = "";
-    else delete this.attributes[name];
-  }
-  querySelectorAll(tag) {
-    return this.children.flatMap((c) => [...(c.tagName === tag ? [c] : []), ...c.querySelectorAll(tag)]);
-  }
-  addEventListener(type, handler) {
-    (this.listeners[type] ??= []).push(handler);
-  }
-  focus() {}
-  fire(type, extra = {}) {
-    for (const handler of this.listeners[type] ?? []) handler({ preventDefault() {}, key: undefined, ...extra });
-  }
-}
+const Element = elementClass({ eventExtras: true });
 
 // The worker as the Summon open needs it: the key passes its check, and
 // nothing else is asked.
@@ -666,23 +607,7 @@ const pageProver = {
 // Starts app.mjs on a stand-in page with the real flow and the real look,
 // both over `fetch`.
 function startPage(fetch) {
-  const elements = new Map();
-  const document = {
-    getElementById(id) {
-      if (!tags.has(id)) return null;
-      if (!elements.has(id)) {
-        const el = new Element("x", id);
-        el.hidden = /\shidden[\s>]/.test(tags.get(id));
-        el.disabled = /\sdisabled[\s>]/.test(tags.get(id));
-        for (const m of tags.get(id).matchAll(/\sdata-([a-z]+)="([^"]*)"/g)) el.dataset[m[1]] = m[2];
-        elements.set(id, el);
-      }
-      return elements.get(id);
-    },
-    createElement: (tag) => new Element(tag),
-    querySelectorAll: () => [],
-    addEventListener() {},
-  };
+  const { document } = createDocument(Element, tags, { parseDisabled: true });
   let flow = null;
   const pageFlow = (options) => (flow = createFlow({ ...options, fetch }));
   const navigator = { userAgent: "Mozilla/5.0 (X11; Linux x86_64)", clipboard: { writeText: async () => {} } };
@@ -814,13 +739,7 @@ test("(e) the public node failing mid-session moves the page to the seed node, o
 });
 
 test("(f) an endpoint typed on the page is never replaced by the look", async () => {
-  let release;
-  const gate = new Promise((resolve) => (release = resolve));
-  const inner = network({ [TYPED]: node({ balance: 6n * GHOST }), [SPARK]: node(), [SEED]: node() });
-  const fetch = async (url, init) => {
-    if (new URL(url).href === LOCAL) await gate;
-    return inner.fetch(url, init);
-  };
+  const { inner, fetch, release } = gatedNetwork({ [TYPED]: node({ balance: 6n * GHOST }), [SPARK]: node(), [SEED]: node() }, LOCAL);
   const page = startPage(fetch);
   await settle();
   page.$("endpoint").value = TYPED;

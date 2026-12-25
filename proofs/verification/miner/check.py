@@ -53,94 +53,81 @@ def main(work):
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
 
+    preamble = "import MinerCases\nopen Ghost.Miner\n"
     negatives = [
         (
             "GasLeak.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : (minerStep sampleExec (initEnv sampleInitState 30000000) (.failDirty 999 123)).gasPool = 123 := by decide\n",
             "a failing candidate leaking gas from the block gas pool",
         ),
         (
             "PhantomReceipt.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : (minerStep sampleExec (initEnv sampleInitState 30000000) (.failDirty 999 123)).receipts.length = 1 := by decide\n",
             "a failing candidate keeping a phantom receipt",
         ),
         (
             "StateLeak.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : (minerStep sampleExec (initEnv sampleInitState 30000000) (.failDirty 999 123)).state.counter = 999 := by decide\n",
             "a failing candidate leaking mutated state",
         ),
         (
             "PostStateMismatch.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : (importRun sampleExec sampleInitState 30000000 sampleFinalEnv.txs).map (·.state.counter) = some (sampleFinalEnv.state.counter + 1) := by decide\n",
             "a miner/import post-state mismatch",
         ),
         (
             "ReceiptCountMismatch.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : (importRun sampleExec sampleInitState 30000000 sampleFinalEnv.txs).map (·.receipts.length) = some (sampleFinalEnv.receipts.length + 1) := by decide\n",
             "a miner/import receipt count mismatch",
         ),
         (
             "PreExistingPolicyCoinbase.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : processAndValidate sampleExec sampleOps sampleInitState samplePrePolicyHeader sampleFinalEnv.txs = .ok (sampleOps.finalize sampleFinalEnv.state 42) := by decide\n",
             "accepting a pre-existing frozen policy as block coinbase",
         ),
         (
             "FreshPolicyCoinbase.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : processAndValidate sampleExec sampleOps sampleInitState sampleFreshPolicyHeader sampleFreshEnv.txs = .ok (sampleOps.finalize sampleFreshEnv.state 99) := by decide\n",
             "accepting a freshly registered same-block frozen policy as coinbase",
         ),
         (
             "PostPivotSplitLeak.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : (⟨65, 1065⟩ : FetchItem Nat) ∈ (splitAroundPivot 64 samplePivotBatch).before := by decide\n",
             "routing a block above the snap-sync pivot to receipt-only import",
         ),
         (
             "PostPivotSkip.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : suffixValidatedBool ⟨64, true, 65, [⟨0, 1, 0, .genesis, true⟩, ⟨64, 64, 63, .snapPivot, false⟩, ⟨65, 65, 64, .snapReceipt, false⟩]⟩ = true := by decide\n",
             "a block above the pivot skipping ValidateState",
         ),
         (
             "UncommittedPostPivot.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : suffixValidatedBool ⟨64, false, 65, [⟨0, 1, 0, .genesis, true⟩, ⟨65, 65, 64, .fullValidated, true⟩]⟩ = true := by decide\n",
             "admitting a post-pivot block before pivot commit",
         ),
         (
             "ConflictingCheckpoint.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : checkCheckpointChallenge sampleCheckpoint.sectionHead false [⟨360447, 0xdead⟩] = .accept := by decide\n",
             "accepting a conflicting header at a pinned checkpoint height",
         ),
         (
             "ReleaseCheckpointBypass.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : syncCheckpoint .release ⟨none, some sampleCheckpoint, none⟩ ⟨none, none⟩ = .ok (some sampleCheckpoint) := by decide\n",
             "allowing a configured checkpoint in a release build",
         ),
         (
             "BelowCheckpointHead.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : checkRemoteHead .snap (checkpointHeight sampleCheckpoint) (checkpointHeight sampleCheckpoint - 1) = true := by decide\n",
             "accepting a snap-sync remote head below the checkpoint height",
         ),
         (
             "UnsyncedSnapPeer.lean",
-            "import MinerCases\nopen Ghost.Miner\n"
             "example : checkCheckpointChallenge sampleCheckpoint.sectionHead true [] = .accept := by decide\n",
             "accepting an unsynced peer during checkpointed snap sync",
         ),
     ]
     for filename, content, reason in negatives:
-        (bad / filename).write_text(content)
+        (bad / filename).write_text(preamble + content)
         bridge["must_reject"](bad, filename, reason)
 
     print(f"Checked {len(seen)} miner, pivot and checkpoint results.")
