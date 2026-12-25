@@ -192,7 +192,6 @@ fn signed_payment_to_claim_and_final_payout() {
     let backup = incoming.format_words().unwrap();
     let recipient = PhantomKey::parse(backup.as_str()).unwrap();
     let mut left = VALUE;
-    let mut total = 0;
     let mut markers = std::collections::HashSet::new();
     for i in 0..4u32 {
         let key = if i == 3 { &recipient } else { &holder };
@@ -240,7 +239,6 @@ fn signed_payment_to_claim_and_final_payout() {
         wrong.remainder_tag[0] ^= 1;
         assert!(verify_coin_reveal_v2(built.params(), &wrong, built.proof()).is_err());
         left -= paid + fee.wei();
-        total += paid + fee.wei();
         assert_eq!(built.remainder().amount.wei(), left);
         let result = reveal_receipt(i + 1, tx);
         for data in [&wire, &result] {
@@ -295,7 +293,7 @@ fn signed_payment_to_claim_and_final_payout() {
             );
         }
     }
-    assert_eq!((total, left), (VALUE, 0));
+    assert_eq!(left, 0);
     let final_state = recover(&chain, &recipient, &blocks).unwrap();
     assert_eq!(final_state.coins().len(), 2);
     assert_eq!(state(&final_state.coins()[0], &chain), CoinStatus::Spent);

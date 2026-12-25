@@ -70,40 +70,9 @@ fn rotated_rule() -> [u8; 32] {
     .rule()
 }
 
-fn path() -> [[u8; 32]; TREE_DEPTH] {
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut empty = empty_leaf();
-    for (level, sibling) in path.iter_mut().enumerate() {
-        *sibling = empty;
-        empty = tree_node(Tree::Coin, level as u8, &empty, &empty);
-    }
-    path[0] = [9; 32];
-    path
-}
-
-/// A salted coin of 1,000,000 at position 5, revealed for 600,000 and a fee
-/// of 21.
-fn opening() -> SaltedCoinOpening {
-    SaltedCoinOpening {
-        s: [1; 32],
-        r: [2; 32],
-        b: [3; 32],
-        salt: [0xa5; SALT_BYTES],
-        v: amount_word(1_000_000),
-        position: 5,
-        path: path(),
-    }
-}
-
-fn remainder() -> SaltedCoinRemainder {
-    SaltedCoinRemainder {
-        s: [1; 32],
-        r: [2; 32],
-        b: [4; 32],
-        salt: [0x3c; SALT_BYTES],
-        v: amount_word(1_000_000 - 600_000 - 21),
-    }
-}
+#[path = "support/coin.rs"]
+mod coin;
+use coin::{opening, remainder};
 
 /// The request for the coin whose fingerprint holds `coin_rule`.
 fn request(coin_rule: &[u8; 32]) -> CoinRevealV2Request {
@@ -478,17 +447,16 @@ fn the_remainder_rule_changes_no_public_value() {
     let at = Binding::CoinRevealV2.layout()[9];
     assert_eq!(at.name, "remainder");
     let digest = Binding::CoinRevealV2.fields_len();
-    let without_remainder = |tx: &CoinRevealV2| {
-        let public = coin_reveal_v2_public_values(&params(), tx);
+    let without_remainder = |public: &[u8]| {
         [&public[..at.offset], &public[at.offset + at.width..digest]].concat()
     };
-    let reference = without_remainder(&reveals[0].1);
+    let reference = without_remainder(&coin_reveal_v2_public_values(&params(), &reveals[0].1));
     for (remainder_rule, tx) in &reveals {
         // The remainder holds the chosen rule.
         assert_eq!(tx, &expected_tx(&rule, remainder_rule));
         let public = coin_reveal_v2_public_values(&params(), tx);
         assert_eq!(public.len(), 655);
-        assert_eq!(without_remainder(tx), reference);
+        assert_eq!(without_remainder(&public), reference);
         for r in [&rule, &rotated] {
             assert!(!holds(&published(tx), r), "a public value holds a rule");
         }

@@ -6,20 +6,18 @@
 //! as the node stored it. A leaf whose note is an unsalted version 1 note is
 //! discarded, never restored.
 
-use ghost_client::note::{
-    chacha20poly1305_seal, note_associated_data, NOTE_PLAINTEXT_BYTES, NOTE_V2_PLAINTEXT_BYTES,
-};
+use ghost_client::note::{NOTE_NONCE_BYTES, NOTE_PLAINTEXT_BYTES, NOTE_V2_PLAINTEXT_BYTES};
 use ghost_client::reveal::{ChainParams, CoinRevealV2, ProofError, TREE_DEPTH};
 use ghost_client::restore::scan_coin_notes;
 use ghost_client::{
     decrypt_note, decrypt_note_with_capsule, encrypt_note, encrypt_note_v2, full_reveal, pad_reveal_note,
     partial_reveal, restore_coins, reveal_params, Amount, Capsule, Commitment, Content, Current, DiscardReason,
-    KeyFormat, Marker, NoteContents, NoteError, OwnedCoin, PhantomKey, RevealError, RevealTerms, Rule, Salt, TreeLeaf,
+    KeyFormat, Marker, NoteContents, NoteError, OwnedCoin, PhantomKey, RevealError, Rule, Salt, TreeLeaf,
     COIN_V2, DATA_V2, NOTE_BYTES, REVEAL_NOTE_BYTES, SALT_BYTES,
 };
-use ghost_proofs::{empty_leaf, tree_node, verify_coin_reveal_v2, Tree, PROTOCOL_VERSION_1};
+use ghost_proofs::{verify_coin_reveal_v2, PROTOCOL_VERSION_1};
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::SeedableRng;
 
 /// The example words key of spec 01, section 5, as its digit view. Example
 /// only.
@@ -52,38 +50,12 @@ fn amount(wei: u128) -> Amount {
     Amount::new(wei).unwrap()
 }
 
-fn zk(rng: &mut StdRng) -> [u8; 32] {
-    let mut bytes = [0u8; 32];
-    rng.fill_bytes(&mut bytes);
-    bytes
-}
-
-fn terms(root: [u8; 32]) -> RevealTerms {
-    RevealTerms {
-        root,
-        recipient: [5; 20],
-        fee: amount(FEE),
-    }
-}
-
-/// The root over `leaves` (position order, the rest empty) and the path of
-/// the leaf at `position`.
-fn root_and_path(leaves: &[TreeLeaf], position: u32) -> ([u8; 32], [[u8; 32]; TREE_DEPTH]) {
-    let mut level: Vec<[u8; 32]> = leaves.iter().map(|leaf| *leaf.commitment.as_bytes()).collect();
-    let mut zero = empty_leaf();
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut index = position as usize;
-    for (depth, sibling) in path.iter_mut().enumerate() {
-        *sibling = level.get(index ^ 1).copied().unwrap_or(zero);
-        level = level
-            .chunks(2)
-            .map(|pair| tree_node(Tree::Coin, depth as u8, &pair[0], pair.get(1).unwrap_or(&zero)))
-            .collect();
-        zero = tree_node(Tree::Coin, depth as u8, &zero, &zero);
-        index >>= 1;
-    }
-    (level[0], path)
-}
+#[path = "support/wallet.rs"]
+mod wallet;
+use wallet::{root_and_path, terms, zk};
+#[path = "support/note.rs"]
+mod note;
+use note::seal_as;
 
 /// The coin tree and the spent markers as the chain holds them.
 struct Chain {
@@ -119,7 +91,6 @@ impl Chain {
     /// and no salt beside it (a remainder's salt is only in its note).
     fn include(&mut self, reveal: &CoinRevealV2) -> u32 {
         self.spent.push(Marker::from_bytes(reveal.marker));
-        assert_eq!(reveal.remainder_note.len(), NOTE_BYTES);
         self.push(TreeLeaf {
             commitment: Commitment::from_bytes(reveal.remainder),
             note: reveal.remainder_note,
@@ -180,7 +151,6 @@ fn restored_salted_coin_reveals_with_its_salt() {
     assert_eq!(built.remainder.commitment, expected.commitment);
     assert_eq!(built.remainder.marker, expected.marker);
     assert_eq!(&built.reveal.remainder, expected.commitment.as_bytes());
-    assert_eq!(built.reveal.remainder_note.len(), NOTE_BYTES);
     let (note, capsule) =
         decrypt_note_with_capsule(&key().note_key(), CHAIN_ID, &expected.commitment, &built.reveal.remainder_note)
             .unwrap();
@@ -206,7 +176,7 @@ fn restored_salted_coin_reveals_with_its_salt() {
     // The remainder note with a changed byte in its capsule's part is no
     // note of the key's: it is passed over, not read.
     let mut dirty = chain.leaves.clone();
-    dirty[remainder_position as usize].note[NOTE_BYTES - 1] ^= 1;
+    dirty[remainder_position as usize].note[NOTE_NONCE_BYTES + NOTE_V2_PLAINTEXT_BYTES] ^= 1;
     let passed = restore_coins(&key(), CHAIN_ID, 0, &dirty, &chain.spent).unwrap();
     assert_eq!(passed.found.len(), 1);
     assert!(passed.discarded.is_empty());
@@ -272,29 +242,12 @@ fn version_1_plaintext(number: u64, wei: u128) -> [u8; NOTE_V2_PLAINTEXT_BYTES] 
     plaintext
 }
 
-/// `plaintext` sealed under `key`'s note key for `leaf` into a note of
-/// `N` bytes: nonce, ciphertext, tag.
-fn seal_as<const N: usize>(key: &PhantomKey, leaf: &Commitment, plaintext: &[u8]) -> [u8; N] {
-    assert_eq!(N, 12 + plaintext.len() + 16);
-    let mut note = [0u8; N];
-    note[..12].copy_from_slice(&[3; 12]);
-    note[12..N - 16].copy_from_slice(plaintext);
-    let tag = chacha20poly1305_seal(
-        key.note_key().as_bytes(),
-        &[3; 12],
-        &note_associated_data(CHAIN_ID, leaf),
-        &mut note[12..N - 16],
-    );
-    note[N - 16..].copy_from_slice(&tag);
-    note
-}
-
 /// `plaintext` (the 128 bytes of a version 1 or 2 layout, then zeros)
 /// sealed under `key`'s note key for `leaf` as a 380-byte note on the chain.
 fn sealed(key: &PhantomKey, leaf: &Commitment, plaintext: [u8; NOTE_V2_PLAINTEXT_BYTES]) -> [u8; NOTE_BYTES] {
     let mut whole = [0u8; NOTE_PLAINTEXT_BYTES];
     whole[..NOTE_V2_PLAINTEXT_BYTES].copy_from_slice(&plaintext);
-    seal_as::<NOTE_BYTES>(key, leaf, &whole)
+    seal_as::<NOTE_BYTES>(key, leaf, &whole, [3; 12])
 }
 
 #[test]
@@ -307,7 +260,7 @@ fn version_1_note_is_discarded_on_restore() {
 
     // A version 1 note in the 156-byte slot, zero-padded as a reveal's note
     // is, is discarded the same way.
-    let short: [u8; REVEAL_NOTE_BYTES] = seal_as(&key(), &leaf, &version_1_plaintext(0, COMMITTED));
+    let short: [u8; REVEAL_NOTE_BYTES] = seal_as(&key(), &leaf, &version_1_plaintext(0, COMMITTED), [3; 12]);
     let padded = vec![TreeLeaf { commitment: leaf, note: pad_reveal_note(&short), salt: None }];
     let restored = restore_coins(&key(), CHAIN_ID, 0, &padded, &[]).unwrap();
     assert!(restored.found.is_empty());

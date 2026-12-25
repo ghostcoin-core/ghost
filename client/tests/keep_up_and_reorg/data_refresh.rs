@@ -52,11 +52,7 @@ fn same(chain: &ProvenChain, blocks: &[Block], height: u64, actual: &[FoundData]
 }
 
 fn second_spend() -> Vec<u8> {
-    let marker = hex(field(COMMITS, SECOND, "marker"));
-    let topics = [tagged("ghost/data-reveal-receipt/v1", &[]), marker];
-    let mut data = [5; 21];
-    data[0] = 2;
-    receipt(1, &[log(DATA_TREE_ACCOUNT, &topics, &data)])
+    spend_receipt(SECOND, 2)
 }
 
 #[test]

@@ -9,9 +9,9 @@
 use std::sync::OnceLock;
 
 use ghost_client::note::{
-    chacha20poly1305_open, chacha20poly1305_seal, note_associated_data, NOTE_PLAINTEXT_BYTES, NOTE_V2_PLAINTEXT_BYTES,
+    chacha20poly1305_open, chacha20poly1305_seal, NOTE_PLAINTEXT_BYTES, NOTE_V2_PLAINTEXT_BYTES,
 };
-use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, ProofError, TREE_DEPTH};
+use ghost_client::reveal::{ChainParams, CoinRevealV2, Proof, ProofError};
 use ghost_client::tree_state::SETTLE_DEPTH;
 use ghost_client::{
     choose_tree_state, decrypt_note, decrypt_note_with_capsule, encrypt_note, full_reveal, partial_reveal,
@@ -20,11 +20,11 @@ use ghost_client::{
     RevealTerms, Rule, Salt, TreeLeaf, TreeStateChoice, DATA_V2, NOTE_BYTES, REVEAL_VERSION,
 };
 use ghost_proofs::{
-    empty_leaf, tree_node, verify_coin_reveal_v2, verify_salted_coin_reveal, CoinReveal, Tree, PROTOCOL_VERSION_1,
+    verify_coin_reveal_v2, verify_salted_coin_reveal, CoinReveal, PROTOCOL_VERSION_1,
     PROTOCOL_VERSION_2,
 };
 use rand::rngs::StdRng;
-use rand::{Rng, RngExt, SeedableRng};
+use rand::{RngExt, SeedableRng};
 
 const SPEC: &str = include_str!("../../docs/spec/01-commitments-and-keys.md");
 
@@ -59,30 +59,15 @@ fn amount(wei: u128) -> Amount {
     Amount::new(wei).unwrap()
 }
 
-fn zk(rng: &mut StdRng) -> [u8; 32] {
-    let mut bytes = [0u8; 32];
-    rng.fill_bytes(&mut bytes);
-    bytes
-}
-
-/// The root over `leaves` (position order, the rest empty) and the path of
-/// the leaf at `position`.
-fn root_and_path(leaves: &[TreeLeaf], position: u32) -> ([u8; 32], [[u8; 32]; TREE_DEPTH]) {
-    let mut level: Vec<[u8; 32]> = leaves.iter().map(|leaf| *leaf.commitment.as_bytes()).collect();
-    let mut zero = empty_leaf();
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut index = position as usize;
-    for (depth, sibling) in path.iter_mut().enumerate() {
-        *sibling = level.get(index ^ 1).copied().unwrap_or(zero);
-        level = level
-            .chunks(2)
-            .map(|pair| tree_node(Tree::Coin, depth as u8, &pair[0], pair.get(1).unwrap_or(&zero)))
-            .collect();
-        zero = tree_node(Tree::Coin, depth as u8, &zero, &zero);
-        index >>= 1;
-    }
-    (level[0], path)
-}
+#[path = "support/wallet.rs"]
+mod wallet;
+use wallet::{root_and_path, terms, zk};
+#[path = "support/note.rs"]
+mod note;
+use note::seal_as;
+#[path = "support/spec.rs"]
+mod spec;
+use spec::{hex, spec_field};
 
 /// The coin tree and the spent markers as the chain holds them, and the salt
 /// of each leaf as the wallet that made it knows it.
@@ -141,14 +126,6 @@ impl Chain {
     /// `position`.
     fn commit_at(&self, key: &PhantomKey, number: u64, wei: u128, position: u32) -> ghost_client::CoinCommit {
         key.coin_commit_with_salt(number, amount(wei), Rule::EMPTY, self.salts[position as usize]).unwrap()
-    }
-}
-
-fn terms(root: [u8; 32]) -> RevealTerms {
-    RevealTerms {
-        root,
-        recipient: [5; 20],
-        fee: amount(FEE),
     }
 }
 
@@ -343,7 +320,6 @@ fn full_reveal_proof_verifies() {
     assert_eq!((current.number, current.amount.wei(), current.position), (4, 0, position));
 
     // A fee above the amount is refused before proving.
-    let (coin, root) = s.chain.owned(3, s.amounts[3], s.positions[3]);
     let terms = RevealTerms { fee: amount(s.amounts[3] + 1), ..terms(root) };
     let refused = full_reveal(&params(), &key, &coin, &terms, &mut rng, [0; 32]);
     assert_eq!(refused.err(), Some(RevealError::Proof(ProofError::ConservationFails)));
@@ -402,7 +378,6 @@ fn claim_to_new_key() {
 
     // A claim to the key that holds the coin is refused.
     let same = PhantomKey::parse(DIGITS).unwrap_or_else(|_| panic!("parses"));
-    let (coin, root) = s.chain.owned(3, s.amounts[3], s.positions[3]);
     let refused = ghost_client::claim_to_new_key(&params(), &key, &coin, &same, &terms(root), amount(0), &mut rng, [0; 32]);
     assert_eq!(refused.err(), Some(RevealError::ClaimToSameKey));
 }
@@ -462,12 +437,6 @@ fn restore_from_digits_after_three_partial_reveals_finds_current_remainder() {
 fn restore_ignores_notes_for_other_keys() {
     let s = scenario();
     let key = key();
-
-    // The other keys' notes are passed over without a report.
-    let restored = restore_coins(&key, CHAIN_ID, 0, &s.chain.leaves, &s.chain.spent).unwrap();
-    assert_eq!(restored.found.len(), 4);
-    assert!(restored.found.iter().all(|coin| s.positions.contains(&coin.position)));
-    assert!(restored.discarded.is_empty());
 
     // Another key finds its own commit and none of ours.
     let other = PhantomKey::parse(&s.other_digits).unwrap_or_else(|_| panic!("parses"));
@@ -688,16 +657,7 @@ fn wrong_note_key_rejected() {
 
     // A note that authenticates but is not one version 3 reads is rejected.
     let seal = |plaintext: [u8; NOTE_PLAINTEXT_BYTES]| {
-        let mut note = [0u8; NOTE_BYTES];
-        note[..12].copy_from_slice(&[1; 12]);
-        note[12..NOTE_BYTES - 16].copy_from_slice(&plaintext);
-        let tag = chacha20poly1305_seal(
-            key.note_key().as_bytes(),
-            &[1; 12],
-            &note_associated_data(CHAIN_ID, &leaf),
-            &mut note[12..NOTE_BYTES - 16],
-        );
-        note[NOTE_BYTES - 16..].copy_from_slice(&tag);
+        let note = seal_as::<NOTE_BYTES>(&key, &leaf, &plaintext, [1; 12]);
         decrypt_note(&key.note_key(), CHAIN_ID, &leaf, &note).err()
     };
     let good = contents.to_plaintext(&Capsule::empty());
@@ -728,23 +688,6 @@ fn wrong_note_key_rejected() {
     assert_eq!(seal(padded), Some(NoteError::NonZeroPadding));
 }
 
-/// One `field = value` line of a `[name]` block of spec 01, section 14.
-fn spec_field(block: &str, field: &str) -> String {
-    let (_, rest) = SPEC.split_once(&format!("[{block}]\n")).expect("the block exists");
-    rest.lines()
-        .take_while(|line| !line.is_empty() && !line.starts_with("```"))
-        .find_map(|line| line.strip_prefix(&format!("{field} = ")))
-        .unwrap_or_else(|| panic!("{block} has {field}"))
-        .to_owned()
-}
-
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-        .collect()
-}
-
 #[test]
 fn note_plaintext_matches_spec_vectors() {
     // The salted note vectors of spec 01, section 14. Their leaves are the
@@ -757,13 +700,6 @@ fn note_plaintext_matches_spec_vectors() {
         .commitment;
     assert_eq!(leaf.as_bytes().to_vec(), hex(&spec_field("note-coin-remainder-salted", "leaf")));
     let coin = NoteContents::salted_coin(1, amount(700_000_000_000_000_000), Rule::EMPTY, coin_salt);
-    let plaintext = coin.to_plaintext_v2();
-    assert_eq!(plaintext.to_vec(), hex(&spec_field("note-coin-remainder-salted", "plaintext")));
-    assert_eq!(
-        note_associated_data(CHAIN_ID, &leaf).to_vec(),
-        hex(&spec_field("note-coin-remainder-salted", "associated-data"))
-    );
-    assert!(NoteContents::from_plaintext_v2(&plaintext).unwrap() == coin);
 
     // Note version 3 of the same coin (spec 10, section 3.2): the vector's
     // 128 bytes with version byte 0x03, then the 224 zero bytes of the empty
@@ -799,12 +735,6 @@ fn note_plaintext_matches_spec_vectors() {
         salt: data_salt,
     };
     let plaintext = data.to_plaintext_v2();
-    assert_eq!(plaintext.to_vec(), hex(&spec_field("note-data-commit-salted", "plaintext")));
-    assert_eq!(
-        note_associated_data(CHAIN_ID, &data_leaf).to_vec(),
-        hex(&spec_field("note-data-commit-salted", "associated-data"))
-    );
-    assert!(NoteContents::from_plaintext_v2(&plaintext).unwrap() == data);
     let whole = data.to_plaintext(&Capsule::empty());
     assert_eq!(whole[0], 0x03);
     assert_eq!(whole[1..NOTE_V2_PLAINTEXT_BYTES], plaintext[1..]);

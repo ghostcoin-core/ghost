@@ -359,15 +359,19 @@ fn tables_of(text: &str) -> Vec<Vec<String>> {
     out
 }
 
-/// Every table of the run is on the page with exactly the same rows, and
+/// Each generated table appears once with exactly the same rows, and
 /// every table of the page is either one of the run's or a hand-written one.
 fn compare(page: &str, run: &[Vec<String>]) -> Result<(), String> {
     let on_page = tables_of(page);
     for table in run {
         let header = &table[0];
-        let Some(found) = on_page.iter().find(|t| &t[0] == header) else {
+        let mut matches = on_page.iter().filter(|t| &t[0] == header);
+        let Some(found) = matches.next() else {
             return Err(format!("the page lacks the table {header}"));
         };
+        if matches.next().is_some() {
+            return Err(format!("the page repeats the table {header}"));
+        }
         for (i, row) in table.iter().enumerate() {
             match found.get(i) {
                 Some(r) if r == row => {}
@@ -494,6 +498,8 @@ fn a_page_that_differs_from_the_run_is_refused() {
     assert_eq!(compare(good, &run), Ok(()));
     let changed = good.replace("| a (modeled) | 1 |", "| a (modeled) | 2 |");
     assert!(compare(&changed, &run).is_err());
+    let duplicate = format!("{good}\n| A (modeled) | x |\n|---|---|\n| a (modeled) | 2 |\n");
+    assert!(compare(&duplicate, &run).is_err());
     let extra = good.replace("| a (modeled) | 1 |\n", "| a (modeled) | 1 |\n| b (modeled) | 3 |\n");
     assert!(compare(&extra, &run).is_err());
     let missing_row = good.replace("| a (modeled) | 1 |\n", "");

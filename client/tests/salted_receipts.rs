@@ -7,7 +7,7 @@
 use ghost_client::hash::k;
 use ghost_client::receipts::{
     check_block_receipts, check_leaves, receipts_root, CheckedBlock, CoinRecord, ReceiptError,
-    COIN_TREE_ACCOUNT, REVEAL_LOG_BYTES, REVEAL_V2_LOG_BYTES, SALTED_COMMIT_LOG_BYTES,
+    REVEAL_LOG_BYTES, REVEAL_V2_LOG_BYTES, SALTED_COMMIT_LOG_BYTES,
 };
 use ghost_client::{
     encrypt_note, encrypt_note_v2, pad_reveal_note, restore_coins, Amount, Capsule, Commitment, Current, Marker,
@@ -21,62 +21,17 @@ use rand::SeedableRng;
 const DIGITS: &str = "0000 0001 7807 3186 0627 7000 4496 0722 5683 7659 2200 7423 2963 7303 1997 5454 7598 3699 7944 0671 6812";
 const CHAIN_ID: u64 = 1234;
 
-fn rlp_length(out: &mut Vec<u8>, len: usize, short: u8) {
-    if len < 56 {
-        out.push(short + len as u8);
-    } else {
-        let be = len.to_be_bytes();
-        let skip = be.iter().take_while(|&&b| b == 0).count();
-        out.push(short + 55 + (be.len() - skip) as u8);
-        out.extend_from_slice(&be[skip..]);
-    }
-}
-
-fn rlp_bytes(b: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    if b.len() == 1 && b[0] < 0x80 {
-        out.push(b[0]);
-    } else {
-        rlp_length(&mut out, b.len(), 0x80);
-        out.extend_from_slice(b);
-    }
-    out
-}
-
-fn rlp_uint(v: u64) -> Vec<u8> {
-    let be = v.to_be_bytes();
-    let skip = be.iter().take_while(|&&b| b == 0).count();
-    rlp_bytes(&be[skip..])
-}
-
-fn rlp_list(items: &[Vec<u8>]) -> Vec<u8> {
-    let payload: Vec<u8> = items.concat();
-    let mut out = Vec::new();
-    rlp_length(&mut out, payload.len(), 0xc0);
-    out.extend_from_slice(&payload);
-    out
-}
-
-fn log(topics: &[[u8; 32]], data: &[u8]) -> Vec<u8> {
-    let topics: Vec<Vec<u8>> = topics.iter().map(|t| rlp_bytes(t)).collect();
-    rlp_list(&[rlp_bytes(&COIN_TREE_ACCOUNT), rlp_list(&topics), rlp_bytes(data)])
-}
-
-fn receipt(logs: &[Vec<u8>]) -> Vec<u8> {
-    let body = rlp_list(&[rlp_uint(1), rlp_uint(21_000), rlp_bytes(&[0u8; 256]), rlp_list(logs)]);
-    [vec![0x50], body].concat()
-}
+#[path = "support/receipt_rlp.rs"]
+mod receipt_rlp;
+#[path = "support/coin_logs.rs"]
+mod coin_logs;
+use coin_logs::{log, receipt};
+#[path = "support/commit_log.rs"]
+mod commit_log;
+use commit_log::commit_data;
 
 fn commit_topic() -> [u8; 32] {
     k("ghost/commit-receipt/v1", &[])
-}
-
-fn commit_data(position: u32, leaf: &Commitment, note: &[u8], salt: Option<&Salt>) -> Vec<u8> {
-    let mut data = [&0u32.to_be_bytes()[..], &position.to_be_bytes(), leaf.as_bytes(), &[0x05; 32], note].concat();
-    if let Some(salt) = salt {
-        data.extend_from_slice(salt.as_bytes());
-    }
-    data
 }
 
 fn reveal_data(position: u32, leaf: &Commitment, note: &[u8]) -> Vec<u8> {
@@ -231,7 +186,6 @@ fn salted_commit_log_carries_the_salt() {
         // A commit log with a 156-byte note: the 244 bytes of version 0x0002.
         log(&[commit_topic()], &commit_data(1, &commit.commitment, &note[..REVEAL_NOTE_BYTES], Some(&salt))),
     ];
-    assert_eq!(REVEAL_LOG_BYTES + SALT_BYTES, 264);
     for (i, bad) in refused.iter().enumerate() {
         assert!(
             matches!(check(&[receipt(&[bad.clone()])]), Err(ReceiptError::CoinLog { .. })),

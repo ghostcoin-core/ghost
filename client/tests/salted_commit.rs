@@ -16,22 +16,9 @@ use rand::{Rng, SeedableRng};
 
 const SPEC: &str = include_str!("../../docs/spec/01-commitments-and-keys.md");
 
-/// One `field = value` line of a `[name]` block of spec 01, section 14.
-fn spec_field(block: &str, field: &str) -> String {
-    let (_, rest) = SPEC.split_once(&format!("[{block}]\n")).expect("the block exists");
-    rest.lines()
-        .take_while(|line| !line.is_empty() && !line.starts_with("```"))
-        .find_map(|line| line.strip_prefix(&format!("{field} = ")))
-        .unwrap_or_else(|| panic!("{block} has {field}"))
-        .to_owned()
-}
-
-fn hex(text: &str) -> Vec<u8> {
-    (0..text.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
-        .collect()
-}
+#[path = "support/spec.rs"]
+mod spec;
+use spec::{hex, spec_field};
 
 fn hex32(block: &str, field: &str) -> [u8; 32] {
     hex(&spec_field(block, field)).try_into().unwrap()
@@ -266,7 +253,6 @@ fn salted_commit_data_is_446_bytes_of_version_3_with_the_lookup_tag() {
     assert_eq!(&data[34..50], salt.as_bytes());
     assert_eq!(&data[50..430], &note[..]);
     assert_eq!(&data[430..], &tag[..]);
-    assert_eq!(50 + NOTE_BYTES + 16, 446);
 
     let (read, capsule) =
         ghost_client::decrypt_note_with_capsule(&key.note_key(), 1234, &commit.commitment, &note).unwrap();
@@ -295,7 +281,6 @@ fn salted_commit_data_is_446_bytes_of_version_3_with_the_lookup_tag() {
         &Capsule::empty(),
         &mut rng,
     );
-    assert_eq!(data_note.len(), note.len());
     let data = salted_commit_data(&data_commit.fingerprint, &data_salt, &data_note, &tag);
     assert_eq!(data.len(), 446);
     assert_eq!(&data[..2], &SALTED_COMMIT_FORMAT_VERSION);

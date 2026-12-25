@@ -37,17 +37,18 @@ const SMALL: LayerShape = LayerShape {
 /// The reveal proven on testnet2 that the layers tests keep.
 const TESTNET2_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/foreign_chain_reveal_testnet2.txt");
 
+const PUBLIC_BINDING: layers::Binding = layers::Binding {
+    chain_id: *b"testnet1",
+    protocol_version: PROTOCOL_VERSION_2,
+    statement_version: STATEMENT_VERSION_2,
+};
+
 /// The ML-DSA-44 known-answer vectors of the chunk tests.
 const VECTORS: &str = include_str!("data/ml_dsa_44_vectors.txt");
 
-/// A progress line with the process's peak memory, uncaptured, so a run
-/// killed for memory shows where it was.
-fn progress(what: &str) {
-    use std::io::Write;
-    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
-    let peak = status.lines().find(|l| l.starts_with("VmHWM:")).unwrap_or("VmHWM: unknown");
-    let _ = writeln!(std::io::stderr(), "PROGRESS {what}: {}", peak.trim());
-}
+#[path = "support/progress.rs"]
+mod progress;
+use progress::progress;
 
 fn unhex(text: &str) -> Vec<u8> {
     assert!(text.len() % 2 == 0, "odd hex length");
@@ -292,11 +293,7 @@ fn bundle_root_through_the_c_interface() -> Vec<u8> {
 /// of two, a batch over it, a root over the batch, the shrink.
 fn public_root_through_the_c_interface() -> (Vec<u8>, Vec<u8>) {
     let t = std::time::Instant::now();
-    let binding = layers::Binding {
-        chain_id: *b"testnet1",
-        protocol_version: PROTOCOL_VERSION_2,
-        statement_version: STATEMENT_VERSION_2,
-    };
+    let binding = PUBLIC_BINDING;
     let start = layers::START_DIGEST;
     let txs: Vec<SignedTx> = hash_vectors().into_iter().take(2).collect();
     assert_eq!(txs.len(), 2);
@@ -407,11 +404,7 @@ fn plain_key(path: u32) -> Vec<u8> {
 fn bad_root_arguments_are_refused() {
     let key = plain_key(ROOT_KEY_BUNDLE);
     assert_eq!(key.len(), ROOT_KEY_BYTES);
-    let binding = layers::Binding {
-        chain_id: *b"testnet1",
-        protocol_version: PROTOCOL_VERSION_2,
-        statement_version: STATEMENT_VERSION_2,
-    };
+    let binding = PUBLIC_BINDING;
     let inputs = root_inputs_to_bytes(&binding, &[vec![7; REVEAL_PUBLIC_BYTES]]);
     let field = vec![0u8; PROOF_FIELD_BYTES];
 

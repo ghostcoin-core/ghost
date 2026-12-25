@@ -177,7 +177,6 @@ fn malformed_capsules_are_refused() {
     let refuse = |bytes: [u8; CAPSULE_BYTES], what: &str| {
         assert_eq!(Capsule::from_bytes(&bytes).err(), Some(NoteError::BadCapsule), "{what}");
     };
-    // Another version.
     for version in [0x02, 0x03, 0x80, 0xff] {
         let mut bad = good;
         bad[0] = version;
@@ -189,7 +188,6 @@ fn malformed_capsules_are_refused() {
         bad[offset] = 1;
         refuse(bad, "a non-zero version 0 capsule");
     }
-    // A params length above 64.
     for len in [65, 74, 255] {
         let mut bad = good;
         bad[149] = len;
@@ -469,11 +467,10 @@ fn only_a_zero_padded_reveal_note_is_read_as_version_2() {
 
     // A note version 3 plaintext written into the 156-byte slot is the
     // wrong version for it: discarded.
-    let mut v3_fields = [0u8; NOTE_V2_PLAINTEXT_BYTES];
-    v3_fields.copy_from_slice(&contents.to_plaintext(&Capsule::empty())[..NOTE_V2_PLAINTEXT_BYTES]);
     let mut short_v3 = [0u8; REVEAL_NOTE_BYTES];
     short_v3[..12].copy_from_slice(&[4; 12]);
-    short_v3[12..REVEAL_NOTE_BYTES - 16].copy_from_slice(&v3_fields);
+    short_v3[12..REVEAL_NOTE_BYTES - 16]
+        .copy_from_slice(&contents.to_plaintext(&Capsule::empty())[..NOTE_V2_PLAINTEXT_BYTES]);
     let tag = chacha20poly1305_seal(
         key.note_key().as_bytes(),
         &[4; 12],

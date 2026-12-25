@@ -38,7 +38,8 @@ use ghost_client::{KeyFormat, PhantomKey};
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
-/// A test chain id.
+#[path = "support/hints.rs"]
+mod hints;
 const CHAIN_ID: u64 = 7357;
 
 /// The most sessions a restore here may take before it reports unknown.
@@ -65,7 +66,6 @@ struct Held {
 
 /// A commit or a reveal's remainder in the pool, not yet on the chain: its
 /// tag, commitment and note are public to anyone watching the pool.
-#[derive(Clone)]
 struct Pending {
     leaf: Leaf,
     held: Held,
@@ -111,21 +111,10 @@ struct Chain {
 impl Chain {
     /// An empty chain with a filled overflow table.
     fn new(rng: &mut StdRng) -> Self {
-        let overflow = (0..24)
-            .map(|index_position| {
-                let mut tag = [0u8; 16];
-                rng.fill_bytes(&mut tag);
-                LookupHint {
-                    tag,
-                    position: index_position * 7,
-                    index_position,
-                }
-            })
-            .collect();
         Self {
             leaves: Vec::new(),
             spent: Vec::new(),
-            overflow,
+            overflow: hints::overflow(rng),
         }
     }
 
@@ -244,28 +233,6 @@ impl ScanServer {
             seen: Vec::new(),
         }
     }
-
-    /// The entries of one bucket and the entry just before it in key order.
-    fn bucket<T: Copy, K: Ord + AsRef<[u8]>>(
-        entries: &[T],
-        key: impl Fn(&T) -> K,
-        buckets: u64,
-        bucket: u64,
-    ) -> Vec<T> {
-        let mut out: Vec<T> = entries
-            .iter()
-            .filter(|entry| hint_bucket(key(*entry).as_ref(), buckets) == bucket)
-            .copied()
-            .collect();
-        if let Some(before) = entries
-            .iter()
-            .filter(|entry| hint_bucket(key(*entry).as_ref(), buckets) < bucket)
-            .max_by_key(|entry| key(*entry))
-        {
-            out.push(*before);
-        }
-        out
-    }
 }
 
 impl LookupSource for ScanServer {
@@ -287,12 +254,12 @@ impl LookupSource for ScanServer {
         let record = request.record;
         let buckets = self.records(database);
         match database {
-            Database::LookupHints => Answer::LookupHints(Self::bucket(&self.lookup, |hint| hint.tag, buckets, record)),
+            Database::LookupHints => Answer::LookupHints(hints::bucket(&self.lookup, |hint| hint.tag, buckets, record)),
             Database::HintOverflow => {
-                Answer::LookupHints(Self::bucket(&self.overflow, |hint| hint.tag, buckets, record))
+                Answer::LookupHints(hints::bucket(&self.overflow, |hint| hint.tag, buckets, record))
             }
             Database::MarkerHints => {
-                Answer::MarkerHints(Self::bucket(&self.markers, |hint| hint.marker, buckets, record))
+                Answer::MarkerHints(hints::bucket(&self.markers, |hint| hint.marker, buckets, record))
             }
             Database::Notes => Answer::Note(
                 self.notes
@@ -319,6 +286,8 @@ struct TableServer {
     minipages: Vec<Vec<[u8; 32]>>,
     notes: HashMap<u64, [u8; NOTE_BYTES]>,
     positions: u64,
+    lookup_entries: u64,
+    marker_entries: u64,
     seen: Vec<Request>,
 }
 
@@ -347,7 +316,8 @@ fn tables<T: Copy, K: Ord + AsRef<[u8]>>(mut entries: Vec<T>, key: impl Fn(&T) -
 
 impl TableServer {
     fn new(chain: &Chain) -> Self {
-        let positions = chain.leaves.len() as u64;
+        let lookup = chain.lookup_hints();
+        let markers = chain.marker_hints();
         let mut minipages: Vec<Vec<[u8; 32]>> = chain
             .leaves
             .chunks(MINIPAGE_LEAVES as usize)
@@ -357,9 +327,11 @@ impl TableServer {
             minipage.resize(MINIPAGE_LEAVES as usize, [0; 32]);
         }
         Self {
-            lookup: tables(chain.lookup_hints(), |hint| hint.tag, TABLE_LOOKUP_BUCKETS),
+            lookup_entries: lookup.len() as u64,
+            marker_entries: markers.len() as u64,
+            lookup: tables(lookup, |hint| hint.tag, TABLE_LOOKUP_BUCKETS),
             overflow: tables(chain.overflow.clone(), |hint| hint.tag, TABLE_OVERFLOW_BUCKETS),
-            markers: tables(chain.marker_hints(), |hint| hint.marker, TABLE_MARKER_BUCKETS),
+            markers: tables(markers, |hint| hint.marker, TABLE_MARKER_BUCKETS),
             minipages,
             notes: chain
                 .leaves
@@ -367,7 +339,7 @@ impl TableServer {
                 .enumerate()
                 .map(|(position, leaf)| (position as u64, leaf.note))
                 .collect(),
-            positions,
+            positions: chain.leaves.len() as u64,
             seen: Vec::new(),
         }
     }
@@ -375,14 +347,17 @@ impl TableServer {
 
 impl LookupSource for TableServer {
     fn records(&self, database: Database) -> u64 {
-        let pages = |leaves: u64| self.positions.div_ceil(leaves).max(1);
         match database {
             Database::LookupHints => TABLE_LOOKUP_BUCKETS,
             Database::HintOverflow => TABLE_OVERFLOW_BUCKETS,
             Database::MarkerHints => TABLE_MARKER_BUCKETS,
             Database::Notes => self.positions.max(1),
-            Database::CoinLeaves | Database::MarkerLeaves | Database::LookupLeaves => pages(MINIPAGE_LEAVES),
-            Database::CoinPages | Database::MarkerPages | Database::LookupPages => pages(PAGE_LEAVES),
+            Database::CoinLeaves => self.positions.div_ceil(MINIPAGE_LEAVES).max(1),
+            Database::CoinPages => self.positions.div_ceil(PAGE_LEAVES).max(1),
+            Database::LookupLeaves => self.lookup_entries.div_ceil(MINIPAGE_LEAVES),
+            Database::LookupPages => self.lookup_entries.div_ceil(PAGE_LEAVES),
+            Database::MarkerLeaves => self.marker_entries.div_ceil(MINIPAGE_LEAVES),
+            Database::MarkerPages => self.marker_entries.div_ceil(PAGE_LEAVES),
         }
     }
 
@@ -402,6 +377,28 @@ impl LookupSource for TableServer {
             _ => Answer::Record(vec![0xee; 8]),
         }
     }
+}
+
+#[test]
+fn table_records_include_each_index_sentinel() {
+    let mut rng = StdRng::seed_from_u64(7357);
+    let mut chain = Chain::new(&mut rng);
+    for (size, coins, lookup, markers) in [
+        (MINIPAGE_LEAVES, Database::CoinLeaves, Database::LookupLeaves, Database::MarkerLeaves),
+        (PAGE_LEAVES, Database::CoinPages, Database::LookupPages, Database::MarkerPages),
+    ] {
+        while chain.leaves.len() < size as usize {
+            chain.noise(&mut rng);
+        }
+        let server = TableServer::new(&chain);
+        assert_eq!(server.records(coins), 1);
+        assert_eq!(server.records(lookup), 2);
+        assert_eq!(server.records(markers), 2);
+    }
+    chain.spent.clear();
+    let server = TableServer::new(&chain);
+    assert_eq!(server.records(Database::MarkerLeaves), 1);
+    assert_eq!(server.records(Database::MarkerPages), 1);
 }
 
 /// The wallet's view of a source: the same requests, with the hint entries
@@ -594,14 +591,12 @@ fn a_copied_public_tag_costs_the_victim_at_most_one_extra_session() {
     // A copy that front-runs the victim's pending reveal of number 4: its
     // remainder's tag and note are in the pool, and the copy lands first.
     let remainder = pending(&victim, 5, wei_of(5), &mut rng);
-    let mut honest_chain = chain.clone();
-    let honest_five = honest_chain.reveal(&coins[4], remainder.clone());
+    let expected = Held { position: chain.leaves.len() as u64 + 1, ..remainder.held };
     let mut attacked = chain.clone();
     let copy_position = attacked.copy(remainder.leaf.tag, remainder.leaf.note, &mut rng);
     let five = attacked.reveal(&coins[4], remainder);
     assert!(copy_position < five.position);
-    // The same coin as on the honest chain, one leaf later.
-    assert_eq!(Held { position: 0, ..five }, Held { position: 0, ..honest_five });
+    assert_eq!(five, expected);
 
     // One session alone ends at the copy, whose note does not open: unknown,
     // never number 4 (spent), never "nothing committed".

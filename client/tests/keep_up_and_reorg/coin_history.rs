@@ -320,21 +320,7 @@ fn missing_substituted_extra_or_disconnected_history_never_returns_a_balance() {
     ));
 
     let found = recover(&chain, &a, &blocks).unwrap();
-    let mut other = HeaderSampler::new(
-        &history.branch.drafts[0].rlp(),
-        ChainParams {
-            future_drift: CHAIN.future_drift + 1,
-            ..CHAIN
-        },
-        SampleSettings {
-            tail_headers: TAIL,
-            check: HeaderCheck::Sampled {
-                attacker_ratio: 0.5,
-                assurance_bits: 4.0,
-            },
-        },
-    )
-    .unwrap();
+    let mut other = alternate_sampler();
     let (different, _) = history.check(&mut other);
     assert_eq!(chain.tip_hash(), different.tip_hash());
     assert!(matches!(

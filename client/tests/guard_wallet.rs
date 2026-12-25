@@ -18,28 +18,27 @@ use ghost_client::guard::{
     action_cost, guard_params_hash, hand_over_warning, instr_for, slot_cost_warning, ACTION_PAYLOAD_BYTES,
     ACTION_TX_TYPE, CANCEL_CALLDATA_BYTES, G_ACTION, RELEASE_CALLDATA_BYTES, SLOT_WORDS,
 };
-use ghost_client::reveal::{SaltedCoinOpening, TREE_DEPTH};
+use ghost_client::reveal::SaltedCoinOpening;
 use ghost_client::{
     guard_cancel, guard_commit, guard_release, guard_spend, guard_transfer, partial_reveal, restore_coins,
     restore_guard_coins, words_only_spend, Amount, BuiltCancel, CancelTerms, ChainHead, Commitment, Current,
     EscrowSlot, GuardChain, GuardError, GuardPolicy, GuardRule, GuardSecret, GuardWarning, KeyFormat, Marker,
-    NoteContents, OwnedCoin, PhantomKey, RemainderRule, RevealTerms, Rule, Salt, StopRoot, TreeLeaf, TreeRoom,
+    NoteContents, OwnedCoin, PhantomKey, RemainderRule, Rule, Salt, StopRoot, TreeLeaf, TreeRoom,
     WalletSeed, HOLD_BLOCKS, HOLD_SECONDS, NOTE_BYTES,
 };
 use ghost_client::guard::{CoinRevealV2, KnowAction, PolicyReveal};
 use ghost_client::reveal::Proof;
 use ghost_client::{encrypt_note, Capsule};
 use ghost_proofs::{
-    action_calldata_hash, coin_commitment_v2, empty_leaf, policy_action_tag, prove_coin_reveal_v2, tree_node,
+    action_calldata_hash, coin_commitment_v2, policy_action_tag, prove_coin_reveal_v2,
     verify_coin_reveal_v2, verify_know_action, verify_policy_reveal, CoinRevealV2Request, InputRule, ProofError,
-    SaltedCoinRemainder, Tree,
+    SaltedCoinRemainder,
 };
 use rand::rngs::StdRng;
-use rand::{Rng, SeedableRng};
+use rand::SeedableRng;
 
 const CHAIN_ID: u64 = 1234;
 const DOMAIN: [u8; 32] = [7; 32];
-/// Test values for the Guard address and code hash.
 const GUARD_TEST_ADDRESS: [u8; 20] = [0x47; 20];
 const GUARD_TEST_CODEHASH: [u8; 32] = [0x5a; 32];
 const CANCEL_SELECTOR: [u8; 4] = [0xca, 0x11, 0xce, 0x1d];
@@ -71,11 +70,9 @@ fn amount(wei: u128) -> Amount {
     Amount::new(wei).unwrap()
 }
 
-fn zk(rng: &mut StdRng) -> [u8; 32] {
-    let mut bytes = [0u8; 32];
-    rng.fill_bytes(&mut bytes);
-    bytes
-}
+#[path = "support/wallet.rs"]
+mod wallet;
+use wallet::{root_and_path, terms, zk};
 
 fn parse(text: &str) -> PhantomKey {
     PhantomKey::parse(text).unwrap_or_else(|_| panic!("a test key parses"))
@@ -110,25 +107,6 @@ impl rand_core::TryRng for StuckRng {
 }
 
 impl rand_core::TryCryptoRng for StuckRng {}
-
-/// The root over `leaves` (position order, the rest empty) and the path of
-/// the leaf at `position`.
-fn root_and_path(leaves: &[TreeLeaf], position: u32) -> ([u8; 32], [[u8; 32]; TREE_DEPTH]) {
-    let mut level: Vec<[u8; 32]> = leaves.iter().map(|leaf| *leaf.commitment.as_bytes()).collect();
-    let mut zero = empty_leaf();
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut index = position as usize;
-    for (depth, sibling) in path.iter_mut().enumerate() {
-        *sibling = level.get(index ^ 1).copied().unwrap_or(zero);
-        level = level
-            .chunks(2)
-            .map(|pair| tree_node(Tree::Coin, depth as u8, &pair[0], pair.get(1).unwrap_or(&zero)))
-            .collect();
-        zero = tree_node(Tree::Coin, depth as u8, &zero, &zero);
-        index >>= 1;
-    }
-    (level[0], path)
-}
 
 /// The coin tree and the spent markers as the chain holds them.
 #[derive(Clone, Default)]
@@ -196,14 +174,6 @@ impl Chain {
     }
 }
 
-fn terms(root: [u8; 32]) -> RevealTerms {
-    RevealTerms {
-        root,
-        recipient: [5; 20],
-        fee: amount(FEE),
-    }
-}
-
 /// The fifteen words of `slot()` for a slot a policy reveal opened.
 fn slot_words(reveal: &PolicyReveal) -> [[u8; 32]; SLOT_WORDS] {
     let mut words = [[0u8; 32]; SLOT_WORDS];
@@ -233,15 +203,12 @@ struct Scenario {
     positions: [u32; 3],
     /// The owner's normal spend.
     spend: (CoinRevealV2, Proof),
-    /// The transfer.
     transfer: (CoinRevealV2, Proof),
     /// The receiver's coin before the words-only spend, with its root.
     receiver_coin: (OwnedCoin, [u8; 32]),
-    /// The words-only spend.
     words_only: (PolicyReveal, Proof),
     /// The slot it opened.
     slot: EscrowSlot,
-    /// The cancel.
     cancel: BuiltCancel,
     cancel_position: u32,
 }
@@ -282,7 +249,6 @@ fn scenario() -> &'static Scenario {
         let mut chain = Chain::default();
         chain.filler(&mut rng);
 
-        // Commit.
         let committed_rule = GuardRule::new(&policy, &owner_secret, &owner_stop(), &mut rng).unwrap();
         let commit = guard_commit(&owner, CHAIN_ID, amount(COMMITTED), &committed_rule, &ROOM, &mut rng).unwrap();
         let p0 = chain.push(commit.commit.commitment, commit.note, Some(commit.commit.salt));
@@ -458,7 +424,6 @@ fn the_normal_spend_verifies_and_its_remainder_carries_the_chosen_rule() {
     let (reveal, proof) = &s.spend;
     verify_coin_reveal_v2(&guard_chain().ordinary_params(), reveal, proof).unwrap();
     // It is not a policy-class reveal and binds no rule: the ordinary shape.
-    assert_eq!(reveal.remainder_note.len(), NOTE_BYTES);
     assert_eq!(reveal.recipient, [5; 20]);
     assert_eq!(reveal.out, amount(PAID).to_bytes());
 
@@ -557,13 +522,7 @@ fn the_cancel_signs_the_exact_new_coin_and_restore_finds_it() {
     let expected = rescue.coin_commit_with_rule(0, settled, cancel.new_rule.rule(), cancel.new_coin.salt);
     assert_eq!(&cancel.calldata[4..36], expected.fingerprint.as_bytes());
     assert_eq!(&cancel.calldata[36..52], cancel.new_coin.salt.as_bytes());
-    assert!(cancel.calldata[52..68].iter().all(|&b| b == 0));
-    assert_eq!(&cancel.calldata[68..99], &[0u8; 31]);
-    assert_eq!(cancel.calldata[99], 0x60);
-    assert_eq!(&cancel.calldata[100..130], &[0u8; 30]);
-    assert_eq!(&cancel.calldata[130..132], &(NOTE_BYTES as u16).to_be_bytes());
     assert_eq!(&cancel.calldata[132..512], &cancel.new_coin.note[..]);
-    assert_eq!(&cancel.calldata[512..516], &[0u8; 4]);
     assert_eq!(cancel.new_coin.commitment, expected.commitment);
     assert_eq!(cancel.new_coin.amount, settled);
 

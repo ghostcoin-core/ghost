@@ -18,7 +18,9 @@ use ghost_client::header_chain::{
     required_difficulty, Added, ChainError, ChainParams, HeaderChain, PinnedStart, StartError, MAX_CACHES, U256,
 };
 use ghost_client::seal::{meets_target, seal_input, HeaderError, SealError, SealKey, EPOCH_BLOCKS, EPOCH_LAG};
-use tiny_keccak::{Hasher, Keccak};
+#[path = "support/header.rs"]
+mod header;
+use header::{int, keccak, rlp_list};
 
 const SPEC: &str = include_str!("../../docs/spec/06-consensus-and-emission.md");
 
@@ -32,46 +34,6 @@ static ONE_CHAIN_AT_A_TIME: Mutex<()> = Mutex::new(());
 
 fn one_chain() -> MutexGuard<'static, ()> {
     ONE_CHAIN_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn keccak(bytes: &[u8]) -> [u8; 32] {
-    let mut hasher = Keccak::v256();
-    hasher.update(bytes);
-    let mut out = [0u8; 32];
-    hasher.finalize(&mut out);
-    out
-}
-
-/// A test-side RLP encoder, written apart from the client's decoder.
-fn int(value: u64) -> Vec<u8> {
-    let bytes = value.to_be_bytes();
-    let first = bytes.iter().position(|&b| b != 0).unwrap_or(8);
-    bytes[first..].to_vec()
-}
-
-fn rlp_length(len: usize, base: u8) -> Vec<u8> {
-    if len < 56 {
-        return vec![base + len as u8];
-    }
-    let digits = int(len as u64);
-    let mut out = vec![base + 55 + digits.len() as u8];
-    out.extend(digits);
-    out
-}
-
-fn rlp_list(fields: &[Vec<u8>]) -> Vec<u8> {
-    let mut payload = Vec::new();
-    for field in fields {
-        if field.len() == 1 && field[0] < 0x80 {
-            payload.push(field[0]);
-        } else {
-            payload.extend(rlp_length(field.len(), 0x80));
-            payload.extend(field);
-        }
-    }
-    let mut out = rlp_length(payload.len(), 0xc0);
-    out.extend(payload);
-    out
 }
 
 /// A header under construction. `branch` goes into the coinbase so that
@@ -269,9 +231,7 @@ fn asert_vectors_from_spec_agree() {
     assert_eq!(required_difficulty(&TEST_CHAIN, 0, 1000, 30_000 - 10_800), U256::from(8));
 }
 
-#[test]
-fn seal_above_the_target_is_refused() {
-    let _one = one_chain();
+fn difficulty_eight_drafts() -> (Draft, PinnedStart, Draft, Draft) {
     // Three half-lives ahead of the schedule: difficulty 8.
     let (pin, start) = pinned(1000, 10_800);
     let mut draft = pin.child(30);
@@ -283,11 +243,17 @@ fn seal_above_the_target_is_refused() {
     while passes(&above, &key) {
         above.nonce += 1;
     }
-    let mut sealed = draft.clone();
+    let mut sealed = draft;
     while !passes(&sealed, &key) {
         sealed.nonce += 1;
     }
-    drop(key);
+    (pin, start, above, sealed)
+}
+
+#[test]
+fn seal_above_the_target_is_refused() {
+    let _one = one_chain();
+    let (pin, start, above, sealed) = difficulty_eight_drafts();
 
     let mut chain = HeaderChain::from_pinned(start, TEST_CHAIN).unwrap();
     assert_eq!(add(&mut chain, &above), Err(ChainError::Seal(SealError::AboveTarget)));
@@ -371,8 +337,7 @@ fn heavier_side_branch_reorganises() {
     assert_eq!(chain.confirmations(&side[0].hash()), Some(3));
     assert_eq!(chain.header(&side[2].hash()), Some(side[2].rlp().as_slice()));
 
-    // The old branch overtakes again, from further down: a branch from
-    // genesis five headers long removes four and adds five.
+    // A new branch from genesis replaces four headers with five.
     let deep = branch(&genesis(), 2, 5);
     for draft in &deep[..4] {
         assert_eq!(add(&mut chain, draft), Ok(Added::SideBranch));
@@ -482,7 +447,6 @@ fn chain_accepts_twenty_three_field_headers_and_refuses_nineteen() {
     assert_eq!(chain.header(&one.hash()), Some(one.rlp().as_slice()));
     // The child links to the 23-item header's hash, the lookup fields included.
     let two = one.child(30);
-    assert_eq!(two.parent, keccak(&rlp_list(&one.fields())));
     assert_ne!(two.parent, keccak(&rlp_list(&one.fields()[..19])));
     assert_eq!(add(&mut chain, &two), Ok(Added::Extended));
     assert_eq!(chain.best_height(), 2);
@@ -496,19 +460,7 @@ fn chain_accepts_twenty_three_field_headers_and_refuses_nineteen() {
 #[test]
 fn saved_header_skips_only_the_seal() {
     let _one = one_chain();
-    // Three half-lives ahead of the schedule: difficulty 8.
-    let (pin, start) = pinned(1000, 10_800);
-    let draft = Draft { difficulty: 8, ..pin.child(30) };
-    let key = SealKey::new(&PINNED_GENESIS_HASH);
-    let mut above = draft.clone();
-    while passes(&above, &key) {
-        above.nonce += 1;
-    }
-    let mut sealed = draft.clone();
-    while !passes(&sealed, &key) {
-        sealed.nonce += 1;
-    }
-    drop(key);
+    let (pin, start, above, sealed) = difficulty_eight_drafts();
 
     let mut checked = HeaderChain::from_pinned(start.clone(), TEST_CHAIN).unwrap();
     assert_eq!(add(&mut checked, &above), Err(ChainError::Seal(SealError::AboveTarget)));

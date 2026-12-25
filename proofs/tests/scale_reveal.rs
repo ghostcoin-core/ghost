@@ -8,15 +8,13 @@
 //! a proof whose digests are 8 elements and a proof with 95 queries are each
 //! rejected. Proving runs one test at a time to bound memory.
 
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::OnceLock;
 
 use ghost_proofs::*;
 
-static PROVING: Mutex<()> = Mutex::new(());
-
-fn one_at_a_time() -> MutexGuard<'static, ()> {
-    PROVING.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-}
+#[path = "support/proving.rs"]
+mod proving;
+use proving::one_at_a_time;
 
 /// Test-only zero-knowledge randomness; a real prover draws it from a secure
 /// random source.
@@ -26,61 +24,18 @@ fn zk(n: u8) -> [u8; 32] {
     seed
 }
 
-/// Example chain constants of protocol version 2, not Ghost's.
-fn params() -> ChainParams {
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_2,
-        domain: [0x47; 32],
-    }
-}
+#[path = "support/scale.rs"]
+mod scale;
+use scale::params;
 
-fn path() -> [[u8; 32]; TREE_DEPTH] {
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut empty = empty_leaf();
-    for (level, sibling) in path.iter_mut().enumerate() {
-        *sibling = empty;
-        empty = tree_node(Tree::Coin, level as u8, &empty, &empty);
-    }
-    path[0] = [9; 32];
-    path
-}
-
-/// A plain salted coin of 1,000,000 at position 5, revealed for 600,000 and
-/// a fee of 21.
-fn opening() -> SaltedCoinOpening {
-    SaltedCoinOpening {
-        s: [1; 32],
-        r: [2; 32],
-        b: [3; 32],
-        salt: [0xa5; SALT_BYTES],
-        v: amount_word(1_000_000),
-        position: 5,
-        path: path(),
-    }
-}
-
-fn remainder() -> SaltedCoinRemainder {
-    SaltedCoinRemainder {
-        s: [1; 32],
-        r: [2; 32],
-        b: [4; 32],
-        salt: [0x3c; SALT_BYTES],
-        v: amount_word(1_000_000 - 600_000 - 21),
-    }
-}
+// A plain salted coin of 1,000,000 at position 5, revealed for 600,000 and
+// a fee of 21.
+#[path = "support/coin.rs"]
+mod coin;
+use coin::{opening, remainder};
 
 fn request() -> CoinRevealV2Request {
-    let o = opening();
-    let leaf = coin_commitment_v2(&coin_fingerprint_v2(&o.s, &o.r, &o.b, &o.salt, &EMPTY_RULE), &o.v);
-    CoinRevealV2Request {
-        root: merkle_root(Tree::Coin, &leaf, o.position, &o.path),
-        recipient: [0x11; 20],
-        out: amount_word(600_000),
-        fee: amount_word(21),
-        remainder_note: [0x33; NOTE_V3_BYTES],
-        remainder_tag: [0x5a; REMAINDER_TAG_BYTES],
-    }
+    scale::request(&opening())
 }
 
 fn prove_scale_shaped(shape: ScaleShape, seed: u8) -> (CoinRevealV2, Proof) {

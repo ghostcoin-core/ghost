@@ -11,9 +11,9 @@ use p3_field::PrimeCharacteristicRing;
 
 type F = BabyBear;
 
-/// The known-answer vectors: public key, message, signature, made with the
-/// pinned RustCrypto ml-dsa by client/tests/ml_dsa_vectors.rs.
-const VECTORS: &str = include_str!("data/ml_dsa_44_vectors.txt");
+#[path = "support/vectors.rs"]
+mod vectors;
+use vectors::{hash_vectors, vectors};
 
 /// Proving runs one test at a time to bound memory.
 static PROVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -58,32 +58,6 @@ const LEAN: LayerShape = LayerShape {
 /// Verifications a chunk proves in the tests.
 const SLOTS: usize = 2;
 
-fn unhex(s: &str) -> Vec<u8> {
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect()
-}
-
-/// The vectors as transactions, account `i` the byte `i + 1` twenty times.
-fn vectors() -> Vec<SignedTx> {
-    let mut out = Vec::new();
-    let (mut pk, mut msg) = (None, None);
-    for line in VECTORS.lines() {
-        if let Some(h) = line.strip_prefix("pk ") {
-            pk = Some(unhex(h));
-        } else if let Some(h) = line.strip_prefix("msg ") {
-            msg = Some(unhex(h));
-        } else if let Some(h) = line.strip_prefix("sig ") {
-            let account = [out.len() as u8 + 1; 20];
-            out.push(SignedTx::new(account, pk.take().unwrap(), msg.take().unwrap(), unhex(h)));
-        }
-    }
-    out
-}
-
-/// The vectors that sign 32 bytes, a transaction hash's length.
-fn hash_vectors() -> Vec<SignedTx> {
-    vectors().into_iter().filter(|t| t.message.len() == mldsa::TX_HASH_BYTES).collect()
-}
-
 fn values(txs: &[SignedTx]) -> Vec<Vec<F>> {
     txs.iter().map(SignedTx::public_values).collect()
 }
@@ -112,7 +86,8 @@ fn hash_chunks() -> &'static Vec<(Vec<u8>, Claim)> {
             let proof = mldsa::prove_chunk(hash_key(), &BINDING, 0, &start, part, [i as u8 + 1; 32]).unwrap();
             let secs = t.elapsed().as_secs_f64();
             let claim = mldsa::claim_of(&start, &values(part));
-            progress(&format!("chunk {i} of {SLOTS}: {} bytes in {secs:.2} s", proof.len()));
+            let chunks = txs.len().div_ceil(SLOTS);
+            progress(&format!("chunk {} of {chunks}: {} bytes in {secs:.2} s", i + 1, proof.len()));
             start = claim.end;
             out.push((proof, claim));
         }
@@ -170,9 +145,8 @@ fn a_chunk_verifies_valid_signatures_and_refuses_any_change() {
     };
     assert!(mldsa::verify_chunk(key, &other, 0, &start, &values(part), proof).is_err());
 
-    // A changed signature, message, key identity or account in the
-    // transaction itself: the prover refuses the signature's checks, and the
-    // circuit proven anyway does not verify.
+    // The prover refuses a changed signature, message or key identity.
+    // For the changed signature, the unchecked proof also fails verification.
     let mut changed: Vec<(&str, Vec<SignedTx>)> = Vec::new();
     let mut sig = part.to_vec();
     sig[1].signature[5] ^= 1;

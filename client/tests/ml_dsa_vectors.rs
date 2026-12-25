@@ -28,7 +28,6 @@ fn message(seed: u8, len: usize) -> Vec<u8> {
     (0..len).map(|j| (j as u8).wrapping_mul(29).wrapping_add(seed)).collect()
 }
 
-/// The text of the vectors file.
 fn vectors_text() -> String {
     let mut out = String::new();
     out.push_str("# ML-DSA-44 known-answer vectors (FIPS 204), made with RustCrypto ml-dsa =0.1.1\n");

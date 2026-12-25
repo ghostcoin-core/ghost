@@ -28,14 +28,9 @@ fn zk(n: u8) -> [u8; 32] {
     seed
 }
 
-/// Example chain constants, not Ghost's.
-fn params() -> ChainParams {
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_1,
-        domain: [0x47; 32],
-    }
-}
+#[path = "support/example.rs"]
+mod example;
+use example::params;
 
 /// The owner's private `action_root`, and the slot's salt.
 const ACTION_ROOT: [u8; 32] = [0x71; 32];
@@ -89,31 +84,13 @@ fn honest_preimage() -> &'static Proof {
     })
 }
 
-/// A lying prover's proof fails `verify`. In a release build the prover
-/// makes bytes and the verifier rejects them; with debug assertions on,
-/// Plonky3 checks every constraint before it proves and panics on the broken
-/// one, so no proof exists at all.
-fn lying_proof_fails(
-    prove: impl FnOnce() -> Result<Proof, ProofError>,
-    verify: impl FnOnce(&Proof) -> Result<(), ProofError>,
-) {
-    match catch_unwind(AssertUnwindSafe(prove)) {
-        Ok(proof) => {
-            let proof = proof.expect("the lying prover still produces bytes");
-            assert_eq!(verify(&proof), Err(ProofError::Rejected));
-        }
-        Err(_) => assert!(cfg!(debug_assertions), "only the debug constraint check may stop the prover"),
-    }
-}
+#[path = "support/claim.rs"]
+mod claim;
+use claim::lying_proof_fails;
 
-/// Whether `haystack` holds `needle` as bytes, or as one BabyBear element
-/// (four little-endian bytes) per byte, the way the proof encodes a trace
-/// value.
-fn holds(haystack: &[u8], needle: &[u8]) -> bool {
-    let as_elements: Vec<u8> = needle.iter().flat_map(|&b| u32::from(b).to_le_bytes()).collect();
-    haystack.windows(needle.len()).any(|w| w == needle)
-        || haystack.windows(as_elements.len()).any(|w| w == as_elements)
-}
+#[path = "support/encoding.rs"]
+mod encoding;
+use encoding::holds;
 
 /// The proof-length bound of both native traces.
 const BOUND: usize = 1_411_031;
@@ -602,7 +579,6 @@ fn neither_statement_verifies_as_the_other() {
         assert!(result.is_err(), "an action proof verified as a preimage");
     }
 
-    // The digests differ even over the same field bytes.
     let action_public = know_action_public_values(&params(), &slot);
     let preimage_public = know_preimage_public_values(&params(), &preimage_s);
     assert_ne!(action_public[42..45], preimage_public[42..45]);

@@ -23,25 +23,18 @@ fn zk(n: u8) -> [u8; 32] {
     seed
 }
 
-/// Example chain constants, not Ghost's.
-fn params() -> ChainParams {
-    ChainParams {
-        chain_id: 1234u64.to_be_bytes(),
-        version: PROTOCOL_VERSION_1,
-        domain: [0x47; 32],
-    }
-}
+#[path = "support/example.rs"]
+mod example;
+use example::params;
 
 /// An example fee far below the reserve.
 const FEE: u128 = 21_000_000_000_000;
 
+#[path = "support/data_path.rs"]
+mod data_path;
+
 fn path() -> [[u8; 32]; TREE_DEPTH] {
-    let mut path = [[0u8; 32]; TREE_DEPTH];
-    let mut empty = empty_leaf();
-    for (level, sibling) in path.iter_mut().enumerate() {
-        *sibling = empty;
-        empty = tree_node(Tree::Data, level as u8, &empty, &empty);
-    }
+    let mut path = data_path::path();
     path[0] = [9; 32];
     path
 }

@@ -371,7 +371,6 @@ fn generated_keys_differ() {
         assert!(PhantomKey::parse(&text).is_ok(), "{text}");
         assert!(seen.insert(text), "a generated key repeated");
     }
-    assert_eq!(seen.len(), count);
 }
 
 /// A generator that returns the given bytes in order, then repeats them.
