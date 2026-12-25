@@ -16,7 +16,7 @@ PINS = {
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
     "webapp/src/wasm.mjs": "6cc12ef4bcd2cf55f1babf2bffa5ed317d6a8f20a068c83dc69deb0a7f24f989",
-    "webapp/wasm/src/lib.rs": "a0b4761c3154fd23511fb75c4554c74a092a6b084c9bd2b7b0924d1214ada693",
+    "webapp/wasm/src/lib.rs": "18dcea834d7645140112ee91f603d09afee2eb655824a43b822bdea67e252a39",
 }
 
 

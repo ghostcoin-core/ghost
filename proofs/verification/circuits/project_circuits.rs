@@ -44,7 +44,7 @@ use crate::scale::{
     SCALE_DIGEST_ELEMS, SCALE_EXTENSION_DEGREE, SCALE_LOG_BLOWUP, SCALE_NUM_QUERIES,
     SCALE_POSEIDON2_WIDTH, SCALE_SPONGE_CAPACITY, SCALE_SPONGE_RATE,
 };
-use crate::schedule::Src;
+use crate::schedule::{PermSpec, Src};
 use crate::stark::Statement;
 use core::borrow::Borrow;
 use p3_air::symbolic::{BaseEntry, BaseLeaf, ExtLeaf, SymbolicExpr, get_symbolic_constraints};

@@ -12,7 +12,7 @@ PINS = {
     "client/src/restore/paths.rs": "0b4d56df8bae64a6101a985ca6c87d16cda2b9a79be4aaab362dcd926175cb62",
     "client/src/lookup.rs": "a196b56210949b07f8a10afeab9cec50dc6e648fc9890fd087158f0eafb8afa7",
     "webapp/wasm/src/coin_history.rs": "039a8d5917180cdcd4655526ab30c6735c61d7b37357476699f5ed876281c618",
-    "webapp/wasm/src/lib.rs": "a0b4761c3154fd23511fb75c4554c74a092a6b084c9bd2b7b0924d1214ada693",
+    "webapp/wasm/src/lib.rs": "18dcea834d7645140112ee91f603d09afee2eb655824a43b822bdea67e252a39",
     "webapp/src/worker-core.mjs": "b327965856fd83db9fe76680472549af30658f47e3c679b630b62b8579206ada",
     "webapp/src/wasm.mjs": "6cc12ef4bcd2cf55f1babf2bffa5ed317d6a8f20a068c83dc69deb0a7f24f989",
     "client/src/restore/edge.rs": "cf6e275f9fded9dad59399d447fade0e7236d0284236d6d3a1c181f9ec0a4b55",
