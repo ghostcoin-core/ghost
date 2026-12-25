@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { checkCoinBlockRoots, createFlow } from "../src/flow.mjs";
+import { HEADER_FIELDS } from "../src/header.mjs";
+import { CHAIN_ID, fixtureEndpoint } from "./support/public-testnet.mjs";
 import { createHeaderStore } from "../src/header-store.mjs";
 import { popupConnector } from "../src/popup-wallet.mjs";
 import { browserProver, createProver, isWorkerTimeout, WORKER_TIMEOUT_MS } from "../src/prover.mjs";
@@ -179,7 +181,10 @@ for (const cause of ["error", "timeout"]) {
         t.mock.timers.tick(WORKER_TIMEOUT_MS - 1);
         assert.equal(failed.stopped, true);
         await assert.rejects(pending, isWorkerTimeout);
-        await assert.rejects(other, /worker stopped/);
+        await assert.rejects(other, (err) => {
+          assert.match(err.message, /worker stopped/);
+          return isWorkerTimeout(err);
+        });
       } else {
         failed.onerror({ message: "thread failed" });
         await assert.rejects(pending, /thread failed/);
@@ -199,6 +204,54 @@ for (const cause of ["error", "timeout"]) {
     }
   });
 }
+
+test("retry starts the header chain again after an initialized worker times out", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const hash = new Uint8Array(32).fill(1);
+  const block = { hash: "0x" + "01".repeat(32) };
+  for (const [name, kind, size] of HEADER_FIELDS) {
+    block[name] = kind === "int" ? "0x0" : "0x" + "00".repeat(size);
+  }
+  const original = Object.getOwnPropertyDescriptor(globalThis, "Worker");
+  const workers = [];
+  globalThis.Worker = class {
+    constructor() { workers.push(this); }
+    postMessage({ id, op }) {
+      if (op === "chainStart") {
+        assert.ok(!this.started, "reuse the chain while the worker is healthy");
+        this.started = true;
+      } else {
+        assert.equal(op, "chainView");
+        assert.ok(this.started, "chainView requires chainStart on this worker");
+        if (this === workers[0]) {
+          t.mock.timers.tick(WORKER_TIMEOUT_MS);
+          return;
+        }
+      }
+      const result = op === "chainStart" ? { startHash: hash } : { best: { hash }, confirmations: 1n, hashes: [hash] };
+      this.onmessage({ data: { id, type: "result", result } });
+    }
+    terminate() {}
+  };
+  const prover = browserProver();
+  try {
+    const flow = createFlow({
+      prover, fetch: fixtureEndpoint([block]), networks: { [CHAIN_ID]: { genesisHash: block.hash } },
+    });
+    flow.state.vanish = {
+      stage: "done", commitment: new Uint8Array(32), chainId: BigInt(CHAIN_ID), block: 0, blockHash: hash,
+    };
+    await assert.rejects(flow.vanishRecheck(), isWorkerTimeout);
+    assert.equal(flow.state.chainRefused, null);
+    assert.equal((await flow.vanishRecheck()).stage, "done");
+    assert.equal((await flow.vanishRecheck()).stage, "done", "a subsequent check reuses the replacement chain");
+    assert.equal(workers.length, 2);
+  } finally {
+    prover.terminate();
+    if (original) Object.defineProperty(globalThis, "Worker", original);
+    else delete globalThis.Worker;
+  }
+});
 
 test("thread errors reject startup or surface to the worker after running", async (t) => {
   const worker = { postMessage: () => reply("ready") };

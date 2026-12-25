@@ -366,3 +366,35 @@ test("a late warm-up start leaves the active paced cycle mining", async (t) => {
   await pacer.stop();
   assert.equal(await node.rpc("eth_mining"), false);
 });
+
+test("a late warm-up start triggers seal polling while the paced start stalls", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"] });
+  const node = fakeNode({ height: 0 });
+  const warm = Promise.withResolvers();
+  const paced = Promise.withResolvers();
+  let attempts = 0;
+  const pacer = startBlockPacer({
+    warmUpMs: 100,
+    intervalMs: 60_000,
+    async rpc(method, params) {
+      if (method === "miner_start") await (++attempts === 1 ? warm : paced).promise;
+      return node.rpc(method, params);
+    },
+  });
+  await flush();
+  t.mock.timers.tick(100);
+  await flush();
+  assert.equal(attempts, 2);
+  warm.resolve();
+  await flush();
+  t.mock.timers.tick(SEAL_MS);
+  await flush();
+  assert.deepEqual(node.stopHeights, [0, 1]);
+  await assert.rejects(pacer.stop(), /miner_start.*pending/);
+
+  paced.resolve();
+  await flush();
+  assert.deepEqual(node.stopHeights, [0, 1, 1]);
+  assert.equal(await node.rpc("eth_mining"), false);
+  await pacer.stop();
+});

@@ -57,24 +57,26 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
   const head = async (deadline) => BigInt(await call(deadline, "eth_blockNumber"));
   let stopError = null;
   let pendingStarts = 0;
-  let cycleNeedsMining = false;
+  let cycleStarted = null;
 
   async function minerStart(deadline) {
     // The deadline ends the wait, but cannot cancel the underlying RPC.
     let waiting = true;
-    try {
-      await until(deadline, async () => {
-        pendingStarts += 1;
-        try {
-          await rpc("miner_start", [1]);
-        } finally {
-          // A newer cycle still needs the miner and will stop it in its own finally.
-          if (!waiting && !cycleNeedsMining) {
-            await minerStop().catch((err) => console.error(`block pacer: late stop: ${err.message}`));
-          }
-          pendingStarts -= 1;
+    async function start() {
+      pendingStarts += 1;
+      try {
+        await rpc("miner_start", [1]);
+        // Any successful start lets the active cycle begin polling for a seal.
+        if (!waiting) cycleStarted?.resolve();
+      } finally {
+        if (!waiting && !cycleStarted) {
+          await minerStop().catch((err) => console.error(`block pacer: late stop: ${err.message}`));
         }
-      });
+        pendingStarts -= 1;
+      }
+    }
+    try {
+      await until(deadline, () => cycleStarted ? Promise.race([start(), cycleStarted.promise]) : start());
     } finally {
       waiting = false;
     }
@@ -118,7 +120,7 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
   async function cycle() {
     const before = await head(Date.now() + SEAL_LIMIT_MS);
     if (!running) return;
-    cycleNeedsMining = true;
+    cycleStarted = Promise.withResolvers();
     try {
       await minerStart(Date.now() + SEAL_LIMIT_MS);
       await untilSealed(before);
@@ -126,7 +128,7 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
     } catch (err) {
       if (err !== EXPIRED) throw err;
     } finally {
-      cycleNeedsMining = false;
+      cycleStarted = null;
       await minerStop();
     }
   }

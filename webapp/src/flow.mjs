@@ -1354,13 +1354,23 @@ export function createFlow({
   // The page's header chain, held in the worker: the network it is of, the
   // endpoint it was last read from, its start height, every header the
   // worker adopted, by hash, and the hashes of the blocks whose receipts the
-  // worker checked and keeps. One per page session; another network starts
-  // it again.
+  // worker checked and keeps. Another network or worker starts it again.
   let headerChain = null;
   let preparation = null;
   // One private, in-memory snapshot for the open key only. Never part
   // of page state, the header store, a public request or a worker cache.
   let previousScan = null;
+  // A replacement worker has neither the active nor the prepared chain.
+  // Invalidate before reuse, keeping the failed run's context for its error handling.
+  let generation = prover?.generation;
+  function invalidateLostChain() {
+    if (generation === prover?.generation) return;
+    generation = prover?.generation;
+    headerChain = null;
+    previousScan = null;
+    stopPreparation();
+  }
+
   // The records of the transactions this page sent that a block held: its
   // Vanish commits, reveals and claims, each kept up to date by its recheck
   // (a reorganisation can make one dropped). settleFirst waits on them.
@@ -1402,6 +1412,7 @@ export function createFlow({
 
   async function run(label, task) {
     if (state.busy) throw new Error(`wait until "${state.busy}" is done`);
+    invalidateLostChain();
     state.busy = label;
     state.error = null;
     emit();
@@ -1448,6 +1459,7 @@ export function createFlow({
   // the endpoint and kept only if its hash is the pinned one (genesis on a
   // network with no pin). A network with no entry is refused.
   async function chainFor(chainId, preparing = null) {
+    invalidateLostChain();
     if (preparing) preparing.check();
     else stopPreparation();
     if (headerChain && headerChain.chainId === chainId) {
@@ -1610,6 +1622,7 @@ export function createFlow({
   // The chain of the current endpoint; its chain identifier is asked once
   // per endpoint.
   async function currentChain() {
+    invalidateLostChain();
     if (headerChain && headerChain.endpoint === rpc.url) return headerChain;
     return chainFor(quantity(await rpc.call("eth_chainId")));
   }
@@ -3531,6 +3544,7 @@ export function createFlow({
       // Either completion or cancellation releases the foreground.
       await new Promise((resolve) => work.controller.signal.addEventListener("abort", resolve, { once: true }));
     }
+    invalidateLostChain();
     if (preparation !== work) return;
     const hc = work.chain;
     if (!headerChain && hc && hc.network === network && hc.chainId === chainId && hc.endpoint === rpc.url &&

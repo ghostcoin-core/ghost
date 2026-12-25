@@ -14,7 +14,8 @@ export const WORKER_TIMEOUT = "the worker did not answer in time";
 // in time: nothing is known of what it was asked, so it says nothing about
 // the chain.
 export function isWorkerTimeout(err) {
-  return String((err && err.message) || "").startsWith(WORKER_TIMEOUT);
+  const message = String((err && err.message) || "");
+  return message.startsWith(WORKER_TIMEOUT) || message === `the worker stopped: ${WORKER_TIMEOUT}`;
 }
 
 // `port`: { post(message), listen(handler), terminate(), onTimeout?() }. Every request
@@ -25,6 +26,7 @@ export function createProver(
   { timeoutMs = WORKER_TIMEOUT_MS, setTimer = setTimeout, clearTimer = clearTimeout } = {},
 ) {
   let next = 0;
+  let generation = 0;
   const pending = new Map();
   const settle = (id) => {
     const entry = pending.get(id);
@@ -46,6 +48,9 @@ export function createProver(
     else entry.reject(new Error(reply.message));
   });
   return {
+    get generation() {
+      return generation;
+    },
     request(op, args = {}, onProgress = () => {}) {
       next += 1;
       const id = next;
@@ -68,6 +73,7 @@ export function createProver(
     // The worker died (the browser can stop one that runs out of memory):
     // every open request fails with this message.
     fail(message) {
+      generation += 1;
       for (const id of [...pending.keys()]) settle(id).reject(new Error(`the worker stopped: ${message}`));
     },
     terminate() {
