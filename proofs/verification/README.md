@@ -31,7 +31,11 @@ recursive bundle gate. The
 mechanically translates pinned production Rust (`syn`) and Go (`go/parser`)
 functions into Lean, bridges Plonky3's degree-8 BabyBear out-of-domain
 evaluator to symbolic AIR evaluation, and differentially checks every extracted
-function against live compiled Rust, Plonky3, and Go execution.
+function against live compiled Rust, Plonky3, and Go execution. The
+[full-circuit symbolic AIR suite](circuits/README.md) exports and verifies the
+complete full-height constraint systems of all seven Keccak statement AIRs
+(unified `L1`–`L7` soundness and constructive `C1` completeness), Poseidon2
+width-24 recursive layers, and ML-DSA-44 verification tables.
 
 The [amount encoding proof](units/README.md) connects the payment a user
 enters to its displayed value and the 32-byte commit and reveal fields.

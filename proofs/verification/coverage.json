@@ -44,6 +44,12 @@
       "summary": "Chain-wide supply equation across public balances, private pool, escrow, retired fees, and issuance"
     },
     {
+      "name": "circuits",
+      "level": "L2",
+      "ci_job": "circuit-verification",
+      "summary": "Full-height symbolic AIR verification for all 7 Keccak statement circuits (L1-L7 soundness and C1 completeness), Poseidon2 width-24 AIR (426 symbolic equations), and AST-pinned recursive/ML-DSA-44 table checks"
+    },
+    {
       "name": "claim",
       "level": "L1",
       "ci_job": "reveal-conservation",
@@ -312,7 +318,8 @@
         "txgate",
         "txpool",
         "ffibounds",
-        "codeproofs"
+        "codeproofs",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Variants.wholeTrail",
@@ -323,9 +330,12 @@
         "Ghost.FfiBounds.ffiPrecheckSound",
         "Ghost.CodeProofs.Go.go_DecodeRevealDispatch_iff",
         "Ghost.CodeProofs.Go.readAmount_rust_go_equiv",
-        "Ghost.CodeProofs.Differential.diff_go_decode_reveal"
+        "Ghost.CodeProofs.Differential.diff_go_decode_reveal",
+        "Ghost.Circuits.coinRevealV1_sound",
+        "Ghost.Circuits.coinRevealV1_C1_complete",
+        "Ghost.Circuits.L7_crossType_disjoint"
       ],
-      "assumptions": "Amount layout, AST-extracted Go decode dispatch, v1/v2 disjointness, framing, and FFI bounds checked; STARK soundness and optional v1 retirement remain outside L3."
+      "assumptions": "Amount layout, full-height AIR constraints, AST-extracted Go decode dispatch, v1/v2 disjointness, framing, and FFI bounds checked; STARK soundness and optional v1 retirement remain outside L3."
     },
     {
       "id": "tx-0x50-v2",
@@ -342,7 +352,8 @@
         "retry",
         "security",
         "starkmath",
-        "codeproofs"
+        "codeproofs",
+        "circuits"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -362,9 +373,13 @@
         "Ghost.CodeProofs.Rust.coin_reveal_v2_fields_injective",
         "Ghost.CodeProofs.Evaluator.ood_quotient_check_iff",
         "Ghost.CodeProofs.Go.go_CoverGas_conservation",
-        "Ghost.CodeProofs.Differential.diff_plonky3_verifier_folder"
+        "Ghost.CodeProofs.Differential.diff_plonky3_verifier_folder",
+        "Ghost.Circuits.coinRevealV2_L1_L6",
+        "Ghost.Circuits.coinRevealV2_C1_complete",
+        "Ghost.Circuits.keccakBlock_sound",
+        "Ghost.Circuits.all7_geometry_partitions"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK soundness/ZK, full-height AIR circuit proof, and Go/Rust compiler correctness."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness/ZK, and Go/Rust compiler correctness."
     },
     {
       "id": "tx-0x51",
@@ -377,7 +392,8 @@
         "stock",
         "datareturn",
         "security",
-        "starkmath"
+        "starkmath",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Spend.releaseExcludesRevoke",
@@ -388,9 +404,13 @@
         "Ghost.Security.DataPolicy.s6_content_fingerprint_binding",
         "Ghost.Security.DataPolicy.s6_holding_unspentness",
         "Ghost.Security.Branch.z2_whole_branch_data_auth",
-        "Ghost.StarkMath.Security.shipped_standalone_passes_gate"
+        "Ghost.StarkMath.Security.shipped_standalone_passes_gate",
+        "Ghost.Circuits.dataReveal_sound",
+        "Ghost.Circuits.dataReveal_C1_complete",
+        "Ghost.Circuits.dataHold_sound",
+        "Ghost.Circuits.dataHold_dataReveal_shared_marker"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK soundness, and off-chain plaintext verification against content fingerprint."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness, and off-chain plaintext verification against content fingerprint."
     },
     {
       "id": "tx-0x52",
@@ -430,7 +450,8 @@
         "mixed",
         "chain",
         "security",
-        "codeproofs"
+        "codeproofs",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Variants.policyEmpty",
@@ -440,7 +461,9 @@
         "Ghost.Security.Coin.s5_rule_binding",
         "Ghost.Security.Branch.b1_policy_reveal_preserves",
         "Ghost.CodeProofs.Go.go_OpenEscrowSlot_valid",
-        "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant"
+        "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant",
+        "Ghost.Circuits.policyReveal_sound",
+        "Ghost.Circuits.policyReveal_C1_complete"
       ],
       "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM/StateDB execution outside extracted pure Go transitions."
     },
@@ -454,7 +477,8 @@
         "meter",
         "mixed",
         "security",
-        "codeproofs"
+        "codeproofs",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Escrow.actionTrace",
@@ -466,7 +490,9 @@
         "Ghost.Security.DataPolicy.a2_guard_cancel_enforced",
         "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant",
         "Ghost.CodeProofs.Go.go_EscrowSlot_closed_immutable",
-        "Ghost.CodeProofs.Differential.diff_go_escrow_transitions"
+        "Ghost.CodeProofs.Differential.diff_go_escrow_transitions",
+        "Ghost.Circuits.knowAction_sound",
+        "Ghost.Circuits.knowAction_C1_complete"
       ],
       "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, stop-root secrecy, and EVM/StateDB execution outside extracted pure Go transitions."
     },
@@ -481,7 +507,8 @@
         "rootwire",
         "mixed",
         "security",
-        "starkmath"
+        "starkmath",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Bundle.revertSkipped",
@@ -492,7 +519,10 @@
         "Ghost.Security.Branch.r1_ordered_root_inputs",
         "Ghost.Security.Branch.r2_private_bundle_backing",
         "Ghost.Security.Branch.b3_with_bundles_security",
-        "Ghost.StarkMath.Bundle.current_bundle_not_proven"
+        "Ghost.StarkMath.Bundle.current_bundle_not_proven",
+        "Ghost.Circuits.poseidon2_air_sound",
+        "Ghost.Circuits.recursive_chain_sound",
+        "Ghost.Circuits.logup_wire_bus_sound"
       ],
       "assumptions": "Explicit R2 bundle cutoff charges recExtract + poseidon2Coll; all 5 recursive STARK obligations in docs/scale/bundle-security.md remain open."
     },
@@ -508,7 +538,8 @@
         "expand",
         "hint",
         "bits",
-        "security"
+        "security",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Signed.authorizedSlot",
@@ -519,9 +550,13 @@
         "Ghost.Hint.reduced",
         "Ghost.Bits.recover",
         "Ghost.Security.Branch.r3_public_root_signatures",
-        "Ghost.Security.Branch.r4_registered_account_auth"
+        "Ghost.Security.Branch.r4_registered_account_auth",
+        "Ghost.Circuits.mldsa_slot_sound",
+        "Ghost.Circuits.z_norm_sound",
+        "Ghost.Circuits.hint_omega_sound",
+        "Ghost.Circuits.recursive_chain_sound"
       ],
-      "assumptions": "Recursive STARK extraction (recExtract), ML-DSA-44 unforgeability (mldsaEuf), and full circuit AIR soundness."
+      "assumptions": "Recursive STARK extraction (recExtract), ML-DSA-44 unforgeability (mldsaEuf), Plonky3 batch-STARK soundness, and full cross-table ML-DSA equation/key-identity/challenge wiring (assumed as explicit premises in MldsaAir.mldsa_slot_sound)."
     },
     {
       "id": "tx-0x57",
@@ -615,11 +650,12 @@
     {
       "id": "precompile-0x61",
       "label": "Statement checker precompile 0x61",
-      "level": "L1",
+      "level": "L2",
       "packages": [
         "txgate",
         "ffibounds",
-        "writes"
+        "writes",
+        "circuits"
       ],
       "theorems": [
         "Ghost.TxGate.checkerChargesGasFirst",
@@ -628,9 +664,12 @@
         "Ghost.TxGate.checkerBalancesUnchanged",
         "Ghost.FfiBounds.panicNeverAcceptedOrSilentZero",
         "Ghost.FfiBounds.panicAlwaysUnverifiableInEvmAndPool",
-        "Ghost.Writes.preserved"
+        "Ghost.Writes.preserved",
+        "Ghost.Circuits.knowPreimage_sound",
+        "Ghost.Circuits.knowPreimage_C1_complete",
+        "Ghost.Circuits.all7_bindingTags_pairwise_disjoint"
       ],
-      "assumptions": "STARK verifier soundness, C ABI pointer validity, and Go/EVM runtime correspondence."
+      "assumptions": "STARK PCS/FRI soundness, C ABI pointer validity, and Go/EVM runtime correspondence."
     },
     {
       "id": "precompile-0x62",
@@ -662,7 +701,8 @@
         "(root)",
         "writes",
         "guard",
-        "security"
+        "security",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Opening.onePerCommitment",
@@ -672,7 +712,9 @@
         "Ghost.Security.Coin.s3_uncorrupted_ordinary_spend",
         "Ghost.Security.Coin.s3_guard_words_only_spend",
         "Ghost.Security.Branch.z1_whole_branch_coin_auth",
-        "Ghost.Security.Branch.z2_whole_branch_data_auth"
+        "Ghost.Security.Branch.z2_whole_branch_data_auth",
+        "Ghost.Circuits.coinRevealV2_L1_L6",
+        "Ghost.Circuits.all7_geometry_partitions"
       ],
       "assumptions": "Primitive hardness in CryptoAssumptions, holder custody (A7), and miner censorship outside scope."
     },
@@ -711,7 +753,8 @@
       "packages": [
         "(root)",
         "holding",
-        "security"
+        "security",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Opening.onePerCommitment",
@@ -720,7 +763,10 @@
         "Ghost.HoldCheck.usedBeforeExpiry",
         "Ghost.Security.Coin.s2_one_marker_per_commitment",
         "Ghost.Security.DataPolicy.s6_holding_unspentness",
-        "Ghost.Security.DataPolicy.s6r_holding_proof_reuse"
+        "Ghost.Security.DataPolicy.s6r_holding_proof_reuse",
+        "Ghost.Circuits.dataReveal_sound",
+        "Ghost.Circuits.dataHold_sound",
+        "Ghost.Circuits.dataHold_dataReveal_shared_marker"
       ],
       "assumptions": "Authentic marker-set root, primitive hardness in CryptoAssumptions, and verifier challenge hygiene (A11)."
     },
@@ -734,7 +780,8 @@
         "policy",
         "meter",
         "security",
-        "codeproofs"
+        "codeproofs",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Rule.restrictedCannotPay",
@@ -747,7 +794,10 @@
         "Ghost.Security.DataPolicy.a2_guard_release_enforced",
         "Ghost.Security.DataPolicy.a2_guard_cancel_enforced",
         "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant",
-        "Ghost.CodeProofs.Go.go_EscrowSlot_closed_immutable"
+        "Ghost.CodeProofs.Go.go_EscrowSlot_closed_immutable",
+        "Ghost.Circuits.coinRevealV2_L1_L6",
+        "Ghost.Circuits.policyReveal_sound",
+        "Ghost.Circuits.knowAction_sound"
       ],
       "assumptions": "Primitive hardness in CryptoAssumptions, Go StateDB persistence, and timestamp drift within allowed consensus bounds."
     },
@@ -760,7 +810,8 @@
         "links",
         "gaps",
         "holding",
-        "security"
+        "security",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Opening.holdingUnspent",
@@ -768,7 +819,9 @@
         "Ghost.Borrow.realGap",
         "Ghost.HoldCheck.usedBeforeExpiry",
         "Ghost.Security.DataPolicy.ordered_gap_excludes_member",
-        "Ghost.Security.DataPolicy.s6_holding_unspentness"
+        "Ghost.Security.DataPolicy.s6_holding_unspentness",
+        "Ghost.Circuits.dataHold_sound",
+        "Ghost.Circuits.subBorrowVec_zero_iff_lt"
       ],
       "assumptions": "Authentic marker-set root on canonical chain (A4, A9, A11) and primitive hardness in CryptoAssumptions."
     },
@@ -908,7 +961,8 @@
         "bundlelink",
         "holding",
         "security",
-        "codeproofs"
+        "codeproofs",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Frame.intentBound",
@@ -921,7 +975,10 @@
         "Ghost.Security.DataPolicy.s6_content_fingerprint_binding",
         "Ghost.Security.DataPolicy.s6r_holding_proof_reuse",
         "Ghost.CodeProofs.Rust.coin_reveal_v2_fields_injective",
-        "Ghost.CodeProofs.Evaluator.public_values_forwarded_in_order"
+        "Ghost.CodeProofs.Evaluator.public_values_forwarded_in_order",
+        "Ghost.Circuits.coinRevealV2_L1_L6",
+        "Ghost.Circuits.all7_bindingTags_pairwise_disjoint",
+        "Ghost.Circuits.all22_domainTags_pairwise_disjoint"
       ],
       "assumptions": "Keccak binding and STARK transcript soundness in CryptoAssumptions (A1, A2, A11)."
     },
@@ -1017,7 +1074,8 @@
         "(root)",
         "chain",
         "stock",
-        "security"
+        "security",
+        "circuits"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -1028,7 +1086,10 @@
         "Ghost.Security.Coin.s1_membership",
         "Ghost.Security.Coin.s5_cross_type_binding",
         "Ghost.Security.Branch.b3_whole_branch_security",
-        "Ghost.Security.Branch.b3_with_bundles_security"
+        "Ghost.Security.Branch.b3_with_bundles_security",
+        "Ghost.Circuits.L7_crossType_disjoint",
+        "Ghost.Circuits.coinRevealV2_L1_L6",
+        "Ghost.Circuits.coinRevealV2_C1_complete"
       ],
       "assumptions": "Primitive hardness in CryptoAssumptions (A1, A2); applied recursive bundles explicitly charge recExtract + poseidon2Coll."
     },
@@ -1087,7 +1148,8 @@
         "(root)",
         "amounts",
         "claim",
-        "codeproofs"
+        "codeproofs",
+        "circuits"
       ],
       "theorems": [
         "Ghost.sequenceConservation",
@@ -1099,9 +1161,12 @@
         "Ghost.CodeProofs.Rust.amount_is_valid_iff",
         "Ghost.CodeProofs.Rust.conservation_carries_implies_equation",
         "Ghost.CodeProofs.Go.readAmount_rust_go_equiv",
-        "Ghost.CodeProofs.Differential.diff_rust_carries"
+        "Ghost.CodeProofs.Differential.diff_rust_carries",
+        "Ghost.Circuits.coinRevealV2_L1_L6",
+        "Ghost.Circuits.conservation_nat_sound",
+        "Ghost.Circuits.honestTrace_C1_complete"
       ],
-      "assumptions": "Fresh random salt/blinding per remainder (A6), STARK soundness (A2), and Rust/Go compiler correctness."
+      "assumptions": "Fresh random salt/blinding per remainder (A6), STARK PCS/FRI soundness (A2), and Rust/Go compiler correctness."
     },
     {
       "id": "C27",
@@ -1201,10 +1266,11 @@
     {
       "id": "C33",
       "summary": "Hash-based zero-knowledge proofs with no trusted setup and privacy mode on",
-      "level": "L1",
+      "level": "L2",
       "packages": [
         "starkmath",
-        "codeproofs"
+        "codeproofs",
+        "circuits"
       ],
       "theorems": [
         "Ghost.StarkMath.Poly.deep_quotient_iff",
@@ -1213,9 +1279,13 @@
         "Ghost.StarkMath.Security.salt5_exceeds_128_bits",
         "Ghost.StarkMath.Security.zk_min_height_fits",
         "Ghost.CodeProofs.Evaluator.ood_quotient_check_iff",
-        "Ghost.CodeProofs.Differential.diff_plonky3_verifier_folder"
+        "Ghost.CodeProofs.Differential.diff_plonky3_verifier_folder",
+        "Ghost.Circuits.all7_geometry_partitions",
+        "Ghost.Circuits.keccakBlock_sound",
+        "Ghost.Circuits.honestTrace_C1_complete",
+        "Ghost.Circuits.poseidon2_air_sound"
       ],
-      "assumptions": "Pinned Rust hiding-FRI/MMCS/Keccak-256 configuration, standalone 128/64 gate, and Plonky3 evaluator bridge verified; Plonky3 prover/verifier cryptographic soundness, ZK hardness (A2, A3), and the 5 recursive bundle obligations remain TCB."
+      "assumptions": "Full-height exported AIR constraints, hiding-FRI/MMCS/Keccak-256 configuration, standalone 128/64 gate, and Plonky3 evaluator bridge verified; Plonky3 prover/verifier cryptographic soundness, ZK hardness (A2, A3), and the 5 recursive bundle obligations remain TCB."
     },
     {
       "id": "C34",
@@ -1238,7 +1308,8 @@
         "txgate",
         "p2p",
         "clientcrypto",
-        "security"
+        "security",
+        "circuits"
       ],
       "theorems": [
         "Ghost.Registry.noRescue",
@@ -1252,9 +1323,12 @@
         "Ghost.Security.Branch.r3_public_root_signatures",
         "Ghost.Security.Branch.r4_registered_account_auth",
         "Ghost.Security.Branch.r4_sunset_blocks_hybrid_ml",
-        "Ghost.Security.Branch.r4_slh_rescue_auth"
+        "Ghost.Security.Branch.r4_slh_rescue_auth",
+        "Ghost.Circuits.mldsa_slot_sound",
+        "Ghost.Circuits.z_norm_sound",
+        "Ghost.Circuits.txFramedMessage_injective"
       ],
-      "assumptions": "ML-DSA-44, SLH-DSA, and ML-KEM-768 cryptographic hardness (A12) and recursive extraction for 0x56/0x57 public-root slots."
+      "assumptions": "ML-DSA-44, SLH-DSA, and ML-KEM-768 cryptographic hardness (A12), recursive extraction for 0x56/0x57 public-root slots, and cross-table ML-DSA key-identity/challenge wiring (assumed as premises in MldsaAir.mldsa_slot_sound)."
     },
     {
       "id": "C36",
@@ -1274,12 +1348,13 @@
     {
       "id": "C37",
       "summary": "General statement checker 0x61 can never stand in for coin checks or mint",
-      "level": "L1",
+      "level": "L2",
       "packages": [
         "txgate",
         "ffibounds",
         "writes",
-        "chain"
+        "chain",
+        "circuits"
       ],
       "theorems": [
         "Ghost.TxGate.checkerChargesGasFirst",
@@ -1287,7 +1362,10 @@
         "Ghost.TxGate.checkerBalancesUnchanged",
         "Ghost.FfiBounds.panicNeverAcceptedOrSilentZero",
         "Ghost.Writes.preserved",
-        "Ghost.Supply.completeSupply"
+        "Ghost.Supply.completeSupply",
+        "Ghost.Circuits.knowPreimage_sound",
+        "Ghost.Circuits.knowPreimage_C1_complete",
+        "Ghost.Circuits.all7_bindingTags_pairwise_disjoint"
       ],
       "assumptions": "Built-in EVM isolation, C ABI boundary, and Go runtime correspondence."
     },
