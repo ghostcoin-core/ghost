@@ -55,7 +55,12 @@ export function createProver(
           if (entry) entry.reject(new Error(`${WORKER_TIMEOUT} (${op}, ${timeoutMs / 1000} s)`));
         }, timeoutMs);
         pending.set(id, { resolve, reject, onProgress, timer });
-        port.post({ id, op, args });
+        try {
+          port.post({ id, op, args });
+        } catch (err) {
+          settle(id);
+          throw err;
+        }
       });
     },
     // The worker died (the browser can stop one that runs out of memory):
@@ -72,14 +77,32 @@ export function createProver(
 
 // The browser worker, as a module worker from the same origin.
 export function browserProver() {
-  const worker = new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
+  let worker;
+  let receive;
+  function start() {
+    const current = new Worker(new URL("./worker.mjs", import.meta.url), { type: "module" });
+    current.onmessage = (event) => {
+      if (worker === current) receive(event.data);
+    };
+    current.onerror = (event) => {
+      if (worker !== current) return;
+      // Discard the entire pool. Only a new request should start a replacement.
+      worker = null;
+      current.terminate();
+      prover.fail(event.message || "worker error");
+    };
+    return current;
+  }
   const prover = createProver({
-    post: (message) => worker.postMessage(message),
-    listen: (handler) => {
-      worker.onmessage = (event) => handler(event.data);
+    post(message) {
+      worker ??= start();
+      worker.postMessage(message);
     },
-    terminate: () => worker.terminate(),
+    listen(handler) {
+      receive = handler;
+    },
+    terminate: () => worker?.terminate(),
   });
-  worker.onerror = (event) => prover.fail(event.message || "worker error");
+  worker = start();
   return prover;
 }

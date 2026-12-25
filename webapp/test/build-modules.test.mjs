@@ -116,7 +116,9 @@ function fixture(files) {
 
 test("build.sh follows every form of relative import, and only from the page's entry", () => {
   const dir = fixture({
-    "index.html": '<!doctype html>\n<script type="module" src="src/main.mjs"></script>\n',
+    "index.html": '<!doctype html>\n<script type="module" src="src/main.mjs"></script>\n<script type="module"\n src="src/second.mjs"></script>\n',
+    "src/second.mjs": 'import { x } from\n "./continued.mjs";',
+    "src/continued.mjs": "export const x = 1;",
     "src/main.mjs": [
       "// Comments naming other.mjs or flow.mjs load nothing.",
       'import { a } from "./a.mjs";',
@@ -144,15 +146,39 @@ test("build.sh follows every form of relative import, and only from the page's e
     assert.equal(run.status, 0, run.stderr);
     assert.deepEqual(run.stdout.split("\n").filter(Boolean).sort(), [
       "a",
+      "continued",
       "dynamic",
       "from-worker",
       "main",
       "multi-line",
       "page-worker",
       "re-export",
+      "second",
       "side-effect",
       "sub-thread",
     ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed dependency scan cannot return a partial module list", () => {
+  const dir = fixture({
+    "index.html": '<script type="module" src="src/main.mjs"></script>',
+    "src/main.mjs": 'import "./dep.mjs";',
+    "src/dep.mjs": "",
+  });
+  try {
+    const script = `
+      grep() {
+        if [[ "$2" == *"<script"* ]]; then command grep "$@"; else echo "scan failed" >&2; return 2; fi
+      }
+      source ./build.sh --modules
+    `;
+    const run = spawnSync("bash", ["-c", script], { cwd: dir, encoding: "utf8", timeout: 20000 });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /scan failed/);
+    assert.equal(run.stdout, "");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

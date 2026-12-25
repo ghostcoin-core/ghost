@@ -37,6 +37,7 @@ function drawIndex(random, total) {
 // Draws indexes below `total` not in `taken` (a Set, which gains each one)
 // until it holds `count`, uniform without replacement.
 function drawInto(random, total, taken, count) {
+  if (total > 2 ** 32) throw new Error(`cannot draw blocks among ${total}`);
   while (taken.size < count) taken.add(drawIndex(random, total));
 }
 

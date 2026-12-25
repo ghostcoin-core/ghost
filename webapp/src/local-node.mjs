@@ -5,10 +5,8 @@
 // registers the ghost namespace, so its answer has a ghost key; anything
 // else, an error or no answer in time is no node.
 
-// How long the look waits for an answer, in milliseconds.
 export const PROBE_TIMEOUT_MS = 1500;
 
-// The request's whole body: the JSON-RPC envelope and nothing else.
 export const PROBE_BODY = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "rpc_modules", params: [] });
 
 // The install site, linked from the Run a node block.

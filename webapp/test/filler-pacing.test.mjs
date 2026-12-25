@@ -82,3 +82,23 @@ test("any other send error stops the run with its index", async () => {
   };
   await assert.rejects(sendPaced({ rpc, count: 5, sign, now: () => 0, sleep: async () => {} }), /filler send 2 of 5 refused: .*nonce too low/);
 });
+
+test("slow signatures cannot bunch sends across a batch boundary", async () => {
+  const node = fakeNode();
+  const times = [];
+  await sendPaced({
+    ...node,
+    count: 2 * FILLER_BATCH,
+    sign: async (i) => {
+      if (i === 10) await node.sleep(1000);
+      return sign(i);
+    },
+    rpc: (...args) => {
+      times.push(node.now());
+      return node.rpc(...args);
+    },
+  });
+  for (let i = FILLER_BATCH; i < times.length; i += 1) {
+    assert.ok(times[i] - times[i - FILLER_BATCH] >= FILLER_BATCH_GAP_MS);
+  }
+});

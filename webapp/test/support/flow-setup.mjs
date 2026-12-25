@@ -98,25 +98,30 @@ export async function setUp({ fetch = globalThis.fetch, now = () => Date.now() }
     if (ms === RESEND_MS) return new Promise((resolve) => setTimeout(resolve, ms));
     if (chain.mining) node.mine();
   };
-  const flow = createFlow({
-    prover,
-    endpoint: node.url,
-    networks: node.networks(),
-    pollMs: 5,
-    maxPolls: 20,
-    resendMs: RESEND_MS,
-    headMovedProofs: PROOFS,
-    sleep,
-    now,
-    fetch,
-  });
-  await openTestWallet(flow, node);
-  node.foreignCommits(2);
   const done = async () => {
     worker.terminate();
     await node.close();
   };
-  return { node, flow, chain, work, hooks, done };
+  try {
+    const flow = createFlow({
+      prover,
+      endpoint: node.url,
+      networks: node.networks(),
+      pollMs: 5,
+      maxPolls: 20,
+      resendMs: RESEND_MS,
+      headMovedProofs: PROOFS,
+      sleep,
+      now,
+      fetch,
+    });
+    await openTestWallet(flow, node);
+    node.foreignCommits(2);
+    return { node, flow, chain, work, hooks, done };
+  } catch (err) {
+    await done();
+    throw err;
+  }
 }
 
 // The endpoint's requests since request `from`, with the worker requests

@@ -11,7 +11,6 @@
 // Importing this file runs nothing.
 
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { concat, fromHex, toHex, word } from "../../src/bytes.mjs";
@@ -20,6 +19,7 @@ import { HEAD_MOVED, STALE_ROOT_DEPTH, createFlow } from "../../src/flow.mjs";
 import { readHeader, rlpList, rlpString } from "../../src/header.mjs";
 import { Ghost } from "../../src/wasm.mjs";
 import { wasmPath } from "./env.mjs";
+import { bigEndian, q, sha256, u32 } from "./fake-node.mjs";
 
 export const GHOST = 10n ** 18n;
 // Every note in the tree is 380 bytes; a reveal's log carries the version 1
@@ -39,18 +39,6 @@ function loadGhostSync() {
   return new Ghost(new WebAssembly.Instance(compiled, {}).exports);
 }
 
-const u32 = (n) => {
-  const out = new Uint8Array(4);
-  new DataView(out.buffer).setUint32(0, n);
-  return out;
-};
-
-function bigEndian(n) {
-  const out = [];
-  for (let v = BigInt(n); v > 0n; v >>= 8n) out.unshift(Number(v & 0xffn));
-  return Uint8Array.from(out);
-}
-
 // A receipt's consensus encoding, from its JSON: the type byte, then the
 // RLP of [status, cumulativeGasUsed, logsBloom, logs]. Every receipt here
 // is typed and succeeded.
@@ -64,12 +52,6 @@ function encodeReceipt(r) {
 // The holder's coin; strangers' coins come before and after it.
 export const COIN_POSITION = 2;
 
-const sha256 = (...parts) => {
-  const h = createHash("sha256");
-  for (const p of parts) h.update(typeof p === "string" ? p : Buffer.from(p));
-  return new Uint8Array(h.digest());
-};
-const q = (n) => `0x${BigInt(n).toString(16)}`;
 // The coin root of a tree of `count` leaves; leaves are only ever appended.
 const rootOf = (count) => sha256("root", String(count));
 const fromHexBytes = (hex) => Uint8Array.from(Buffer.from(hex.slice(2), "hex"));
@@ -245,7 +227,10 @@ export function movingNode({
     },
     eth_getBlockByNumber: ([n]) => blocks[Number(BigInt(n))]?.json ?? null,
     eth_getTransactionReceipt: ([hash]) => receipts.get(String(hash).toLowerCase()) ?? null,
-    eth_getTransactionByHash: ([hash]) => receipts.get(String(hash).toLowerCase()) ?? null,
+    eth_getTransactionByHash: ([hash]) => {
+      const receipt = receipts.get(String(hash).toLowerCase());
+      return receipt ? { hash: receipt.transactionHash, blockNumber: receipt.blockNumber } : null;
+    },
     eth_sendRawTransaction: ([hex]) => sendRaw(hex),
     ghost_getPageRoots: ([, , anchor]) => [toHex(rootOf(blockByHash(anchor).leafCount))],
     eth_getBlockReceipts: ([hash]) => byHash.get(String(hash).toLowerCase())?.receipts ?? null,
@@ -472,6 +457,7 @@ export function flowOn(node, options = {}) {
     onChange: (s) => {
       const stage = s.progress?.stage;
       if (stage && stages.at(-1) !== stage) stages.push(stage);
+      options.onChange?.(s);
     },
   });
   return { flow, waits, stages };

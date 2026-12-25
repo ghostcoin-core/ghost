@@ -1131,11 +1131,11 @@ export async function checkCoinBlockRoots(prover, trees, blocks, appends, { tree
   for (let i = 0; i < blocks.length; i += 1) {
     const added = appends[i];
     if (blocks[i].number !== startHeight + i || blocks[i].coinTreeRoot.length !== 32 || !Number.isInteger(added) || added < 0) {
-      throw new Error(`invalid coin tree boundary at block ${i}`);
+      throw new Error(`invalid coin tree boundary at block ${startHeight + i}`);
     }
     if (i > 0 && added === 0) {
       if (!equalBytes(blocks[i].coinTreeRoot, blocks[i - 1].coinTreeRoot)) {
-        throw new Error(`block ${i} changed the coin root without appending a leaf`);
+        throw new Error(`block ${startHeight + i} changed the coin root without appending a leaf`);
       }
       places.push(places[i - 1]);
       continue;
@@ -1146,7 +1146,7 @@ export async function checkCoinBlockRoots(prover, trees, blocks, appends, { tree
     }
     count += added;
     if (!trees[treeIndex] || count > treeLeaves || count > trees[treeIndex].count) {
-      throw new Error(`block ${i} appended beyond coin tree ${treeIndex}`);
+      throw new Error(`block ${startHeight + i} appended beyond coin tree ${treeIndex}`);
     }
     places.push({ treeIndex, count });
     changes[treeIndex].push(i);
@@ -1173,7 +1173,7 @@ export async function checkCoinBlockRoots(prover, trees, blocks, appends, { tree
       const rootAt = coinPrefixReader(treeDepth, tree.leaves);
       for (const height of heights) {
         if (!equalBytes(rootAt(places[height].count), blocks[height].coinTreeRoot)) {
-          throw new Error(`the coin root differs from the header of block ${height}`);
+          throw new Error(`the coin root differs from the header of block ${startHeight + height}`);
         }
       }
     }
@@ -2556,7 +2556,7 @@ export function createFlow({
     for (let i = 0; i < maxPolls; i += 1) {
       const receipt = await receiptOf(hash);
       if (receipt) return receipt;
-      await sleep(pollMs);
+      if (i + 1 < maxPolls) await sleep(pollMs);
     }
     throw new Error("no block holds the transaction yet; refresh later");
   }
@@ -2573,7 +2573,7 @@ export function createFlow({
         // A block may have taken it between the two questions.
         return receiptOf(hash);
       }
-      await sleep(pollMs);
+      if (i + 1 < maxPolls) await sleep(pollMs);
     }
     throw new Error("no block holds the transaction yet; refresh later");
   }
@@ -3301,7 +3301,7 @@ export function createFlow({
     }
     const { status, current } = keyStatus(scan.found);
     const { fee } = scan;
-    const next = {};
+    const next = { refusal: null };
     next.coins = scan.found.map(({ number, amount, treeIndex, position, spent }) => ({ number, amount, treeIndex, position, spent }));
     next.status = status;
     next.current = current
@@ -3404,6 +3404,8 @@ export function createFlow({
     return wrong;
   }
 
+  const viewRequests = new WeakMap();
+
   // Shows the key of Vanish or Claim (`holder`) as its words or as its digit
   // view, 21 groups of four digits, which the worker writes from the words.
   // The digits are dropped with the key.
@@ -3412,8 +3414,11 @@ export function createFlow({
       throw new Error("show the key first");
     }
     if (view !== "words" && view !== "digits") throw new Error("a key is shown as words or as digits");
+    const request = Symbol();
+    viewRequests.set(holder, request);
     if (view === "digits" && !holder.digits) {
       const { digits } = await prover.request("keyDigits", { key: holder.key });
+      if (viewRequests.get(holder) !== request) return null;
       holder.digits = digits;
     }
     holder.view = view;
@@ -3531,6 +3536,7 @@ export function createFlow({
 
   // The key leaves the holder: its words and its digit view.
   function dropKey(holder) {
+    viewRequests.delete(holder);
     holder.key = null;
     holder.digits = null;
     holder.view = "words";
@@ -3793,6 +3799,7 @@ export function createFlow({
     },
 
     vanishCancel() {
+      viewRequests.delete(state.vanish);
       stopPreparation();
       state.vanish = null;
       emit();
@@ -3952,6 +3959,7 @@ export function createFlow({
     },
 
     summonClose() {
+      viewRequests.delete(state.summon?.claim);
       previousScan = null;
       state.summon = null;
       emit();

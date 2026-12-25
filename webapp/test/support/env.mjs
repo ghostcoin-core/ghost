@@ -93,8 +93,7 @@ export async function loadModule(path = wasmPath) {
 // A prover over the module at `path` (the default module unless given).
 export function nodeProver(path = wasmPath) {
   const worker = new Worker(new URL("./node-worker.mjs", import.meta.url), { workerData: { wasmPath: path } });
-  let prover = null;
-  prover = createProver({
+  const prover = createProver({
     post: (message) => worker.postMessage(message),
     listen: (handler) => worker.on("message", handler),
     terminate: () => worker.terminate(),

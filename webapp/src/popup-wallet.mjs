@@ -11,7 +11,6 @@
 import { fromHex } from "./bytes.mjs";
 import { MAX_SIGNED_COMMIT_BYTES, USER_REJECTED, WalletRejected, snapTransaction } from "./wallet-connect.mjs";
 
-// The wallet's origin, where it is hosted.
 export const POPUP_WALLET_ORIGIN = "https://wallet.specter.cash";
 export const POPUP_WALLET = { id: "ghost-popup-wallet", name: "Specter wallet" };
 // The JSON-RPC code the wallet answers a request it does not know with.
@@ -86,8 +85,13 @@ export function popupConnector({ win = globalThis, origin = POPUP_WALLET_ORIGIN,
       if (!asked || popup !== target) return;
       // Brings the wallet's window to the front, so the approval it shows
       // is not hidden behind the page.
-      if (typeof target.focus === "function") target.focus();
-      target.postMessage(asked.message, origin);
+      try {
+        if (typeof target.focus === "function") target.focus();
+        target.postMessage(asked.message, origin);
+      } catch (err) {
+        pending.delete(id);
+        asked.reject(err);
+      }
     });
   }
 

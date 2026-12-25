@@ -62,3 +62,17 @@ test("refuses a block that is not a whole number", async () => {
   const node = fakeNode({ start: 0, blockMs: 1 });
   await assert.rejects(waitPastBlock({ rpc: node.rpc, block: Number.NaN, now: node.now, sleep: node.sleep }), /block is NaN/);
 });
+
+test("a stalled or late head cannot outrun the deadline", async () => {
+  const node = fakeNode({ start: 5, blockMs: null });
+  await assert.rejects(waitPastBlock({ ...node, block: 5, timeoutMs: 12 }), /head is still 5/);
+  assert.equal(node.now(), 12);
+  assert.equal(node.calls.length, 1);
+  const late = async () => {
+    await node.sleep(15);
+    return "0x6";
+  };
+  for (const rpc of [late, () => new Promise(() => {})]) {
+    await assert.rejects(waitPastBlock({ ...node, rpc, block: 5, timeoutMs: 12 }), /timed out/);
+  }
+});

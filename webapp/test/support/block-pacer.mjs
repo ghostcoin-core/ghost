@@ -28,6 +28,8 @@
 //
 // Importing this file runs nothing.
 
+import { EXPIRED, until } from "./deadline.mjs";
+
 const POLL_MS = 5;
 const SEAL_LIMIT_MS = 30_000;
 const WARM_UP_POLL_MS = 20;
@@ -36,18 +38,6 @@ const PENDING_LIMIT_BLOCKS = 20;
 const WARM_UP_STOP_MS = 5_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const EXPIRED = Symbol("expired");
-
-// `promise`'s outcome, or EXPIRED if it has none by `deadline` (a Date.now()
-// time).
-function until(deadline, promise) {
-  let timer;
-  const expiry = new Promise((resolve) => {
-    timer = setTimeout(resolve, Math.max(0, deadline - Date.now()), EXPIRED);
-  });
-  return Promise.race([promise, expiry]).finally(() => clearTimeout(timer));
-}
 
 export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, warmUpMs = 120_000 }) {
   let running = true;
@@ -63,41 +53,74 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
       }
       wake = done;
     });
-  const head = async () => BigInt(await rpc("eth_blockNumber"));
+  const call = (deadline, method, params) => until(deadline, () => rpc(method, params));
+  const head = async (deadline) => BigInt(await call(deadline, "eth_blockNumber"));
+  let stopError = null;
+  let pendingStarts = 0;
+
+  async function minerStart(deadline) {
+    // The deadline ends the wait, but cannot cancel the underlying RPC.
+    let waiting = true;
+    try {
+      await until(deadline, async () => {
+        pendingStarts += 1;
+        try {
+          await rpc("miner_start", [1]);
+        } finally {
+          // The caller may already have stopped the miner before this start took effect.
+          if (!waiting) await minerStop().catch((err) => console.error(`block pacer: late stop: ${err.message}`));
+          pendingStarts -= 1;
+        }
+      });
+    } finally {
+      waiting = false;
+    }
+  }
 
   async function untilSealed(before) {
     const deadline = Date.now() + SEAL_LIMIT_MS;
     while (running && Date.now() < deadline) {
-      if ((await head()) > before) return;
+      if ((await head(deadline)) > before) return;
       await sleep(POLL_MS);
     }
   }
 
-  async function minerStop() {
-    await rpc("miner_stop");
-    const deadline = Date.now() + SEAL_LIMIT_MS;
-    while ((await rpc("eth_mining")) && Date.now() < deadline) await sleep(POLL_MS);
+  async function minerStop(limit = SEAL_LIMIT_MS) {
+    const deadline = Date.now() + limit;
+    try {
+      await call(deadline, "miner_stop");
+      while ((await call(deadline, "eth_mining")) !== false) {
+        await sleep(Math.min(POLL_MS, deadline - Date.now()));
+      }
+      stopError = null;
+    } catch (err) {
+      stopError = err === EXPIRED ? new Error("timed out confirming miner shutdown") : err;
+      throw stopError;
+    }
   }
-
-  const pending = async () => Number(BigInt((await rpc("txpool_status")).pending ?? 0));
 
   // Keeps the miner running while the pool has pending transactions, up to
   // PENDING_LIMIT_MS from now or PENDING_LIMIT_BLOCKS above `before`.
   async function whilePending(before) {
     const deadline = Date.now() + PENDING_LIMIT_MS;
     while (running && Date.now() < deadline) {
-      if ((await head()) - before >= BigInt(PENDING_LIMIT_BLOCKS)) return;
-      if ((await pending()) === 0) return;
+      if ((await head(deadline)) - before >= BigInt(PENDING_LIMIT_BLOCKS)) return;
+      if (!running) return;
+      const pool = await call(deadline, "txpool_status");
+      if (BigInt(pool.pending ?? 0) === 0n) return;
       await sleep(POLL_MS);
     }
   }
 
   async function cycle() {
-    const before = await head();
+    const before = await head(Date.now() + SEAL_LIMIT_MS);
+    if (!running) return;
     try {
-      await rpc("miner_start", [1]);
+      await minerStart(Date.now() + SEAL_LIMIT_MS);
       await untilSealed(before);
       await whilePending(before);
+    } catch (err) {
+      if (err !== EXPIRED) throw err;
     } finally {
       await minerStop();
     }
@@ -122,23 +145,17 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
     let seen = { number: null, fee: null, settled: false };
     let mining = false;
     let expired = false;
-    // The warm-up's RPC call, given up on at the deadline.
-    const call = async (method, params) => {
-      const result = await until(deadline, rpc(method, params));
-      if (result === EXPIRED) throw EXPIRED;
-      return result;
-    };
     try {
       while (running) {
-        seen = await baseFee(call);
+        seen = await baseFee((method, params) => call(deadline, method, params));
         first ??= seen.number;
-        if (seen.settled) break;
+        if (!running || seen.settled) break;
         if (seen.number - first >= BigInt(warmUpBlocks) || Date.now() >= deadline) break;
         if (!mining) {
           mining = true;
-          await call("miner_start", [1]);
+          await minerStart(deadline);
         }
-        await sleep(WARM_UP_POLL_MS);
+        await sleep(Math.min(WARM_UP_POLL_MS, deadline - Date.now()));
       }
     } catch (err) {
       if (err !== EXPIRED) throw err;
@@ -146,11 +163,7 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
     } finally {
       // After a stalled call the miner may be running whatever `mining` says;
       // the paced cycles stop it again if this stop stalls too.
-      if (mining || expired) {
-        if ((await until(Date.now() + WARM_UP_STOP_MS, minerStop())) === EXPIRED && running) {
-          console.error("block pacer: warm-up: miner_stop unanswered; pacing anyway");
-        }
-      }
+      if (mining || expired) await minerStop(WARM_UP_STOP_MS);
     }
     return {
       settled: expired ? false : seen.settled,
@@ -174,7 +187,7 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
       } catch (err) {
         // The node's failures show in the test itself; the next cycle tries
         // again.
-        if (running) console.error(`block pacer: ${err.message}`);
+        if (running && err !== EXPIRED) console.error(`block pacer: ${err.message}`);
       }
       if (running) await pause(intervalMs);
     }
@@ -186,6 +199,8 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
       running = false;
       wake?.();
       await loop;
+      if (pendingStarts) throw new Error("cannot confirm miner shutdown: miner_start still pending");
+      if (stopError) throw stopError;
     },
   };
 }

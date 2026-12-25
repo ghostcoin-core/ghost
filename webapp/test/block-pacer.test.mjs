@@ -233,3 +233,110 @@ test("a transaction that stays pending holds a slow miner for at most about 5 se
   assert.ok(blocks < 20, `the block cap is not what stopped it: ${blocks} blocks`);
   assert.ok(ms >= 5000 && ms < 7000, `the cycle took ${ms} ms`);
 });
+
+test("stop during a fee or head read prevents the next miner start", async () => {
+  for (const target of ["eth_getBlockByNumber", "eth_blockNumber"]) {
+    const node = fakeNode({ height: target === "eth_blockNumber" ? 1 : 0 });
+    const read = Promise.withResolvers();
+    const answer = Promise.withResolvers();
+    const pacer = startBlockPacer({
+      rpc(method, params) {
+        if (method !== target) return node.rpc(method, params);
+        read.resolve();
+        return answer.promise;
+      },
+    });
+    await read.promise;
+    const stopping = pacer.stop();
+    answer.resolve(target === "eth_blockNumber" ? "0x1" : { number: "0x0" });
+    await stopping;
+    assert.equal(node.starts, 0);
+  }
+});
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+test("warm-up ends before another fee read when less than one poll remains", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  let reads = 0;
+  const node = fakeNode({ height: 0 });
+  const pacer = startBlockPacer({
+    warmUpMs: 8,
+    rpc(method, params) {
+      if (method === "eth_getBlockByNumber") reads += 1;
+      return node.rpc(method, params);
+    },
+  });
+  await flush();
+  t.mock.timers.tick(8);
+  assert.equal((await pacer.warmUp).ms, 8);
+  await pacer.stop();
+  assert.equal((await pacer.warmUp).settled, false);
+  assert.equal(reads, 1);
+});
+
+test("stalled seal and pool polls still reach miner shutdown", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  for (const [target, limit] of [["eth_blockNumber", 30_000], ["txpool_status", 5000]]) {
+    const node = fakeNode();
+    const pacer = startBlockPacer({
+      rpc(method, params) {
+        if (node.starts && method === target) return new Promise(() => {});
+        if (node.starts && method === "eth_blockNumber") return "0x2";
+        return node.rpc(method, params);
+      },
+    });
+    await flush();
+    assert.equal(node.starts, 1);
+    assert.equal(node.stops, 0);
+    t.mock.timers.tick(limit);
+    await flush();
+    assert.equal(node.stops, 1);
+    await pacer.stop();
+  }
+});
+
+test("stop reports rejected, stalled and unconfirmed miner shutdowns", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  for (const failure of ["rejected", "miner_stop", "eth_mining", "still mining", "warm-up"]) {
+    const pacer = startBlockPacer({
+      rpc(method) {
+        if (method === "eth_getBlockByNumber") return { number: failure === "warm-up" ? 0 : 1, baseFeePerGas: 1 };
+        if (method === "eth_blockNumber") return "0x1";
+        if (method === failure || (method === "miner_stop" && failure === "warm-up")) return new Promise(() => {});
+        if (method === "miner_stop" && failure === "rejected") throw new Error("stop rejected");
+        if (method === "eth_mining") return true;
+      },
+    });
+    await flush();
+    const rejected = assert.rejects(pacer.stop(), failure === "rejected" ? /stop rejected/ : /timed out confirming/);
+    t.mock.timers.tick(20);
+    await flush();
+    t.mock.timers.tick(failure === "warm-up" ? 5000 : 30_000);
+    await rejected;
+  }
+});
+
+test("stop rejects an outstanding start and stops the miner again on late completion", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"] });
+  for (const height of [0, 1]) {
+    // Height zero starts during warm-up, height one in the first paced cycle.
+    const node = fakeNode({ height });
+    const pacer = startBlockPacer({
+      warmUpMs: 30_000,
+      async rpc(method, params) {
+        if (method === "miner_start") await sleep(31_000);
+        return node.rpc(method, params);
+      },
+    });
+    await flush();
+    const rejected = assert.rejects(pacer.stop(), /miner_start.*pending/);
+    t.mock.timers.tick(30_000);
+    await rejected;
+    assert.deepEqual(node.minerCalls, ["miner_stop"]);
+    t.mock.timers.tick(1000);
+    await flush();
+    assert.deepEqual(node.minerCalls, ["miner_stop", "miner_start", "miner_stop"]);
+    assert.equal(await node.rpc("eth_mining"), false);
+  }
+});

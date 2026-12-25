@@ -42,7 +42,7 @@ esac
 command -v git >/dev/null || die "git is not installed"
 command -v go >/dev/null || die "go is not installed"
 
-tags="$(echo "${GHOST_NODE_BUILD_TAGS:-}" | tr ', ' '\n\n' | grep -v '^$' | paste -sd, - || true)"
+tags="$(printf '%s\n' "${GHOST_NODE_BUILD_TAGS:-}" | tr ', ' '\n\n' | sed '/^$/d' | paste -sd, -)"
 case ",$tags," in
   *,ghostrelease,*) die "GHOST_NODE_BUILD_TAGS builds a test node; leave it empty for the release build" ;;
 esac
@@ -53,9 +53,8 @@ dir="${GHOST_NODE_DIR:-${TMPDIR:-/tmp}/ghost-node-$commit}"
 {
   if [ ! -d "$dir/.git" ]; then
     git init --quiet "$dir"
-    git -C "$dir" remote add origin "$repo"
   fi
-  git -C "$dir" fetch --quiet --depth 1 origin "$commit"
+  git -C "$dir" fetch --quiet --depth 1 -- "$repo" "$commit"
   git -C "$dir" checkout --quiet --force --detach FETCH_HEAD
   got="$(git -C "$dir" rev-parse HEAD)"
   [ "$got" = "$commit" ] || die "fetched $got, not $commit"

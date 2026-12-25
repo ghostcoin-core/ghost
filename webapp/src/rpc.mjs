@@ -175,12 +175,13 @@ export function createRpc(
   }
 
   async function post(payload, limit, range) {
+    const body = JSON.stringify(payload);
     const at = url;
     try {
       const response = await fetch(at, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(payload),
+        body,
         credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
         cache: "no-store",
         signal: AbortSignal.timeout(timeoutMs),

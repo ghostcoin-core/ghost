@@ -36,6 +36,7 @@ import test from "node:test";
 import { concat, fromHex, toHex, toQuantity } from "../../src/bytes.mjs";
 import { DEFAULT_COMMIT_ENTRY, createFlow } from "../../src/flow.mjs";
 import { HEADER_FIELDS, readHeader } from "../../src/header.mjs";
+import { cleanUp } from "../support/cleanup.mjs";
 import { startBlockPacer } from "../support/block-pacer.mjs";
 import { TEST_WALLET_ADDRESS, loadModule, nodeProver, testConnector } from "../support/env.mjs";
 
@@ -60,9 +61,10 @@ function answersFor(key, positions) {
 
 function rpcClient(url) {
   let id = 0;
-  return async function call(method, params = []) {
+  return async function call(method, params = [], signal) {
     id += 1;
     const response = await fetch(url, {
+      signal,
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id, method, params }),
@@ -79,12 +81,18 @@ function rpcClient(url) {
 // pacer has started its miner.
 async function startGeth() {
   const dir = await mkdtemp(join(tmpdir(), "ghost-real-node-"));
-  const log = [];
+  try {
+    return await launchGeth(dir);
+  } catch (err) {
+    await rm(dir, { recursive: true, force: true });
+    throw err;
+  }
+}
+
+async function launchGeth(dir) {
   const run = (args) => {
     const result = spawnSync(GETH, args, { encoding: "utf8" });
-    log.push(result.stdout, result.stderr);
     if (result.status !== 0) throw new Error(`geth ${args.join(" ")} failed:\n${result.stderr}`);
-    return result.stdout;
   };
   const genesis = join(dir, "genesis.json");
   await writeFile(genesis, await readFile(new URL("./internal-genesis.json", import.meta.url)));
@@ -135,15 +143,18 @@ async function startGeth() {
         resolve(`http://${http[1]}/`);
       }
     };
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
     child.stdout.on("data", onData);
     child.stderr.on("data", onData);
     child.on("exit", () => {
       clearTimeout(timer);
       reject(new Error(`geth stopped (${exited}):\n${output.slice(-4000)}`));
     });
-  }).catch(async (err) => {
+  }).catch((err) => {
     child.kill("SIGKILL");
-    await rm(dir, { recursive: true, force: true });
     throw err;
   });
   return {
@@ -166,9 +177,11 @@ async function startGeth() {
 if (!GETH) {
   console.log("SKIP: GHOST_NODE_GETH is not set");
 } else {
-  test("Vanish, a partial Summon and a Claim against a real ghost-node", { timeout: 3_600_000 }, async () => {
+  test("Vanish, a partial Summon and a Claim against a real ghost-node", { timeout: 3_600_000 }, async (t) => {
     const ghost = await loadModule();
     const node = await startGeth();
+    const cleanup = [() => node.stop()];
+    t.after(() => cleanUp(cleanup.reverse()));
     // Left mining, the node seals a block about every 20 ms, tens of
     // thousands of headers over the test, each of which the page checks in
     // its worker (seal and difficulty) from genesis on. Paced, the chain
@@ -177,6 +190,7 @@ if (!GETH) {
     // blocks from the genesis's 1 gwei), so that a proof does not see a new
     // fee on every paced block.
     const pacer = startBlockPacer({ rpc: node.rpc, intervalMs: 2000 });
+    cleanup.push(() => pacer.stop());
     const warm = await pacer.warmUp;
     if (warm.settled) {
       console.log(`block pacer: base fee settled at ${warm.baseFee} wei after ${warm.blocks} blocks (${warm.ms} ms)`);
@@ -188,6 +202,7 @@ if (!GETH) {
     }
     const { rpc } = node;
     const prover = nodeProver();
+    cleanup.push(() => prover.terminate());
 
     const blockNumber = async () => Number(BigInt(await rpc("eth_blockNumber")));
     const balance = async (address) => BigInt(await rpc("eth_getBalance", [address, "latest"]));
@@ -340,18 +355,22 @@ if (!GETH) {
     // drift rule holds against the node's own time; it never runs behind
     // real time.
     let nodeTime = Number(BigInt((await rpc("eth_getBlockByNumber", ["latest", false])).timestamp));
-    let following = true;
+    const controller = new AbortController();
     const followNodeTime = (async () => {
-      while (following && node.alive()) {
+      while (!controller.signal.aborted && node.alive()) {
         try {
-          const latest = await rpc("eth_getBlockByNumber", ["latest", false]);
+          const latest = await rpc("eth_getBlockByNumber", ["latest", false], controller.signal);
           nodeTime = Math.max(nodeTime, Number(BigInt(latest.timestamp)));
         } catch {
           // The next read tries again; the node's failures show elsewhere.
         }
-        await sleep(250);
+        if (!controller.signal.aborted) await sleep(250);
       }
     })();
+    cleanup.push(() => {
+      controller.abort();
+      return followNodeTime;
+    });
     const clock = () => Math.max(Math.floor(Date.now() / 1000), nodeTime);
     const flow = createFlow({ prover, endpoint: node.url, networks, pollMs: 1000, maxPolls: 1800, onChange, clock });
 
@@ -531,12 +550,6 @@ if (!GETH) {
     } catch (err) {
       console.error(`--- last lines of geth's log ---\n${node.tail()}`);
       throw err;
-    } finally {
-      following = false;
-      await followNodeTime;
-      prover.terminate();
-      await pacer.stop();
-      await node.stop();
     }
   });
 }
