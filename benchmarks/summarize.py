@@ -115,11 +115,17 @@ class DeviceResult:
 
     def stats(self) -> dict:
         done = [r for r in self.records if r.get("outcome") == "completed"]
-        cold = numbers([r for r in self.cold if r.get("outcome") == "completed"], "proving_ms")
-        warm = numbers([r for r in self.warm if r.get("outcome") == "completed"], "proving_ms")
+
+        def timings(kind):
+            values = numbers([r for r in done if r.get("run_kind") == kind], "proving_ms")
+            return [v for v in values if math.isfinite(v) and v >= 0]
+
+        cold, warm = timings("cold"), timings("warm")
         return {
             "cold_runs": len(self.cold),
             "warm_runs": len(self.warm),
+            "cold_timings": len(cold),
+            "warm_timings": len(warm),
             "cold_median": median(cold),
             "cold_slowest": largest(cold),
             "warm_median": median(warm),
@@ -141,8 +147,8 @@ class DeviceResult:
         return (
             not self.refused
             and s["failures"] == 0
-            and s["cold_runs"] >= min_cold
-            and s["warm_runs"] >= min_warm
+            and s["cold_timings"] >= min_cold
+            and s["warm_timings"] >= min_warm
             and s["cold_slowest"] is not None
             and s["warm_median"] is not None
             and s["cold_slowest"] <= TARGET_MS
@@ -150,14 +156,16 @@ class DeviceResult:
         )
 
 
-def counts_toward_target(r: dict) -> bool:
+def reference_build(r: dict) -> bool:
     return (
         r.get("build") != "native"
         and r.get("zero_knowledge") is True
-        and r.get("counts_toward_target", True) is not False
-        and not r.get("diagnostic", False)
         and r.get("device_class") in (MAC, PHONE)
     )
+
+
+def counts_toward_target(r: dict) -> bool:
+    return reference_build(r) and r.get("counts_toward_target", True) is not False and not r.get("diagnostic", False)
 
 
 Key = tuple[str, int, str]
@@ -251,10 +259,13 @@ def render(records: list[dict], build: str = PRIMARY_BUILD, min_cold: int = 5, m
     native = [r for r in excluded if r.get("build") == "native"]
     if native:
         out.append(f"{len(native)} native reference record(s) were read and are not counted toward the target.")
-    other = len(excluded) - len(native)
+    optional = sum(reference_build(r) for r in excluded)
+    if optional:
+        out.append(f"{optional} diagnostic or explicitly excluded record(s) were not counted.")
+    other = len(excluded) - len(native) - optional
     if other:
         out.append(f"{other} record(s) without zero-knowledge mode or outside the reference devices were not counted.")
-    if native or other:
+    if excluded:
         out.append("")
 
     primary = {k: v for k, v in verdicts.items() if k[2] == build}

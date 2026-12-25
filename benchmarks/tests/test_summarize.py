@@ -1,6 +1,5 @@
 """Tests for benchmarks/summarize.py, against the fixture in fixtures/."""
 
-import copy
 import json
 import sys
 import tempfile
@@ -77,7 +76,7 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(verdict_line(report).startswith("Verdict: met on the Mac Studio only"))
 
     def test_slow_warm_median_is_not_met(self):
-        records = copy.deepcopy(only(fixture(), B))
+        records = only(fixture(), B)
         for r in records:
             if r["device_class"] == summarize.MAC and r["run_kind"] == "warm":
                 r["proving_ms"] += 6500
@@ -85,7 +84,7 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(verdict, summarize.VERDICT_NOT_MET)
 
     def test_a_failed_run_fails_the_device(self):
-        records = copy.deepcopy(only(fixture(), B))
+        records = only(fixture(), B)
         phone_warm = [r for r in records if r["device_class"] == summarize.PHONE and r["run_kind"] == "warm"]
         phone_warm[0]["outcome"] = "out_of_memory"
         report, verdict = summarize.render(records, **SMALL)
@@ -96,6 +95,26 @@ class Verdicts(unittest.TestCase):
         _, verdict = summarize.render(only(fixture(), B), min_cold=5, min_warm=50)
         self.assertEqual(verdict, summarize.VERDICT_NOT_MET)
 
+    def test_only_completed_timings_count_toward_the_minimum(self):
+        for kind in ("cold", "warm"):
+            for bad in (None, True, -1, float("nan"), float("inf")):
+                with self.subTest(kind=kind, bad=bad):
+                    records = only(fixture(), B)
+                    run = next(r for r in records if r["device_class"] == summarize.PHONE and r["run_kind"] == kind)
+                    if bad is None:
+                        del run["proving_ms"]
+                    else:
+                        run["proving_ms"] = bad
+                    self.assertEqual(summarize.render(records, **SMALL)[1], summarize.VERDICT_MAC_ONLY)
+                    run.update(outcome="incomplete", proving_ms=1)
+                    self.assertEqual(summarize.render(records, **SMALL)[1], summarize.VERDICT_MAC_ONLY)
+
+    def test_optional_records_are_not_mislabeled_as_invalid_devices(self):
+        run = only(fixture(), B)[0]
+        report, _ = summarize.render([dict(run, diagnostic=True), dict(run, counts_toward_target=False)])
+        self.assertIn("2 diagnostic or explicitly excluded", report)
+        self.assertNotIn("without zero-knowledge mode", report)
+
     def test_native_and_non_zero_knowledge_records_never_count(self):
         records = [r for r in fixture() if r["build"] == "native" or not r["zero_knowledge"]]
         self.assertEqual(len(records), 2)
@@ -105,7 +124,7 @@ class Verdicts(unittest.TestCase):
         self.assertIn("1 record(s) without zero-knowledge mode", report)
 
     def test_the_verdict_uses_the_chosen_build(self):
-        records = copy.deepcopy(fixture())
+        records = fixture()
         for r in records:
             if r["build"] == "wasm-threads":
                 r["build"] = "wasm-single"
