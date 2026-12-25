@@ -22,7 +22,7 @@ RUST_SOURCES = {
     "proofs/src/binding.rs": "718998a651b04bdcec218d2e9672dc3efbbd3215556d331cabc3394d206f4c72",
     "proofs/src/bounded.rs": "606d28aecd307e43e166275a30067c234f772df6b8a0f0edd26fa78dc23381a6",
     "proofs/src/reveal_v2.rs": "fc37fdf32821126ed0c7f52abe59d3407dc557d80c84447874095ddd17b60b79",
-    "proofs/src/stark.rs": "0260e57437dbb08b915dbed4a067a11431fdd31568390ad2b4f10c0f4a21e295",
+    "proofs/src/stark.rs": "007ba03b7b2eed024e58a92e6360e8a137264f54bc56052d3c1c2da22825563a",
     "proofs/src/hash.rs": "54f60c45a3afb8b2ff672b5933c4225afebcf75eccd33aaac06f14f45c61975a",
     "client/src/header_chain.rs": "7e7e4fcbc2642a1a8ac72bc000f53ab571f6e9d49910d38ecafcf591e460ffb4",
 }

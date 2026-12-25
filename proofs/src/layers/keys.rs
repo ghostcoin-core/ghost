@@ -730,7 +730,7 @@ pub(crate) fn smallest_proof_limit(
     best.ok_or(ProofError::Proving)
 }
 
-/// What a layer's streamed prover ([`super::stream`]) holds, in bytes, by
+/// What a layer's streamed prover (`super::stream`) holds, in bytes, by
 /// part, modeled from its tables: the circuit, the key, the coefficients of
 /// every committed matrix, and the peak of each proving phase above them.
 /// The child key a root or shrink is proven with counts nothing: its prover
@@ -747,9 +747,9 @@ pub struct ProverMemory {
     /// The coefficients of the main, permutation, quotient and randomization
     /// matrices over the doubled domain (hiding columns included), held from
     /// their commitment to the last opening, the one block of any
-    /// commitment small enough to keep it ([`super::stream::KEEP_BYTES`]),
+    /// commitment small enough to keep it (`super::stream::KEEP_BYTES`),
     /// and each commitment's Merkle levels above its pieces
-    /// ([`super::stream::piece_bytes`]).
+    /// (`super::stream::piece_bytes`).
     pub committed: usize,
     /// The main traces, the permutation traces and the largest table's
     /// randomized copy while they are built, above the coefficients held then.
@@ -916,12 +916,12 @@ pub(crate) fn circuit_rows_bytes(entries: [usize; 5]) -> usize {
         + entries[4] * size_of::<PackRow>()
 }
 
-/// What building a layer's key for verifying holds ([`KeyUse::Verify`]),
+/// What building a layer's key for verifying holds (`KeyUse::Verify`),
 /// in bytes, by part, modeled from its tables. Nothing is proven: the blank
 /// circuit is built, its wire values are dropped, its preprocessed columns
 /// are written from its rows and the circuit is dropped; then each table's
 /// columns become their coefficients in place, and the commitment is made
-/// one block of their extension at a time ([`super::stream::KEY_BLOCK_BYTES`]),
+/// one block of their extension at a time (`super::stream::KEY_BLOCK_BYTES`),
 /// nothing of a block kept once it is hashed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyMemory {
@@ -937,7 +937,7 @@ pub struct KeyMemory {
     pub columns: usize,
     /// The largest block of the extension evaluated at once, its rows
     /// before and after they are salted, and its Merkle subtree
-    /// ([`super::stream::key_block_peak`]).
+    /// (`super::stream::key_block_peak`).
     pub block: usize,
     /// The largest of the circuit, its rows with the columns, and the
     /// columns with a block.

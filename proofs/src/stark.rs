@@ -1,14 +1,11 @@
 //! The proof system of decision 0003 and the one place it is configured.
 //!
-//! BabyBear with a degree-8 extension for challenges (247 bits), Keccak-256
-//! for every commitment, hiding FRI at blowup 2^4 (rate 1/16) with 62 queries
-//! and 16 bits of grinding on the queries and before the batching challenge
-//! ([`BATCH_POW_BITS`]), zero-knowledge mode on.
+//! The ordinary configuration uses BabyBear with an extension field for
+//! challenges ([`EXTENSION_DEGREE`]), Keccak-256 commitments and hiding FRI.
+//! The rate and query count are set by [`LOG_BLOWUP`] and [`NUM_QUERIES`].
+//! [`QUERY_POW_BITS`] and [`BATCH_POW_BITS`] control the two grinding steps.
 //!
-//! The security gate holds the configuration to the rule of spec 09,
-//! section 4.1, so the proof meets the post-quantum target (about half the
-//! classical bits against a quantum attacker on the Fiat–Shamir hash). It
-//! refuses a configuration unless:
+//! The configuration gate for spec 09, section 4.1 requires the following.
 //!
 //! 1. `LOG_BLOWUP * NUM_QUERIES` is at least 128 as an early parameter sanity
 //!    floor (note: the up-to-capacity proximity-gap conjecture underlying
@@ -120,8 +117,8 @@ pub const MIN_SALT_BITS: usize = 128;
 const NUM_RANDOM_CODEWORDS: usize = EXTENSION_DEGREE;
 /// Salt elements per Merkle leaf.
 const SALT_ELEMS: usize = 5;
-/// Salt bits per opened row, rounded down: 5 BabyBear elements, as many bits
-/// as the 5 coordinates of a challenge, 154.
+/// Salt bits per opened row, rounded down from the field size using the
+/// number of salt elements per leaf and the challenge extension degree.
 pub const SALT_BITS: usize = SALT_ELEMS * CHALLENGE_FIELD_BITS / EXTENSION_DEGREE;
 /// Points at which the main trace is opened (`zeta` and `zeta * g`).
 const TRACE_OPENING_POINTS: usize = 2;

@@ -60,12 +60,14 @@ def stage(node, library, dest, pinned):
     else:
         require(library.resolve() == HERE.parent, "expected the current proofs crate")
 
+    # Keep the exact historical inputs separate from current Rustdoc edits.
     # The reviewed mapping includes the parent loop, slot indices, binding
     # offsets and shrink capacity. Require a fresh review if those move.
     for name, digest in [
         ("bundle", "04d18612761d511c9d5a420c06acf96168bfe67dc4c2348e87eda660b4ba8e25"),
         ("circuit", "d28e1faafd990bf14bfc3175ff3ed5eae8b433d4319abee89ebc53dc44b4d913"),
-        ("mod", "97b1efb262e6687f9ca2dd61be25f9cb02f1bb39572adb01ca045b20eedb123e"),
+        ("mod", "97b1efb262e6687f9ca2dd61be25f9cb02f1bb39572adb01ca045b20eedb123e"
+            if pinned else "7c481a0a2035790097f6c0b61e37787ed5e612ca9a2dc8125c006414b5e701cf"),
     ]:
         require(sha256((dest / f"src/layers/{name}.rs").read_bytes()).hexdigest() == digest,
                 f"check the recursive layer projection against {name}.rs")
@@ -73,8 +75,9 @@ def stage(node, library, dest, pinned):
     src = dest / "src"
     # Only the visibility of the decoder changes in this disposable copy.
     ffi = src / "ffi.rs"
-    require(sha256(ffi.read_bytes()).hexdigest() ==
-            "c36aae9ade19ad9e829af29c23cf2cc0a525e905addadde5d031c58b832e638f",
+    ffi_digest = ("c36aae9ade19ad9e829af29c23cf2cc0a525e905addadde5d031c58b832e638f"
+            if pinned else "b6106afc28b3df8fdef7596ccde2afe4fe0de3f9d9dc6a8776004e43992173c6")
+    require(sha256(ffi.read_bytes()).hexdigest() == ffi_digest,
             "review the selected root parser and key path")
     code = ffi.read_text()
     require(code.count("fn decode_root_inputs(") == 1, "expected one root decoder")
@@ -106,7 +109,8 @@ pub(crate) fn observed_hint(w: u32, h: bool) -> Option<u32> {
     # Expose each byte-packing operation and the real message prefix in
     # the test copy, before the digest absorbs those inputs.
     for name, digest in [
-        ("mod", "f90451347732e57310cf362b2a2d6adf1b8e53b811bdb9822db94da5b338600b"),
+        ("mod", "f90451347732e57310cf362b2a2d6adf1b8e53b811bdb9822db94da5b338600b"
+            if pinned else "e39ee2eeda11ceb8ad28da849cfbd3f0e5bbb425886ead5303d9d693e738d03e"),
         ("chunk", "ac623a7ad7afc5c3ec65290a41934fd87075a7c761f6aaa9182ea96b49b7d66e"),
     ]:
         require(sha256((src / f"mldsa/{name}.rs").read_bytes()).hexdigest() == digest,

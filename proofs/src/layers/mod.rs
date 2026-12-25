@@ -3,14 +3,14 @@
 //! proof that verifies an aggregator's batches, and a shrink proof that
 //! verifies the root and is what a block carries.
 //!
-//! Every layer is a verifier circuit ([`circuit`]) proven as a batch STARK of
-//! five tables routed by LogUp ([`tables`]), at the scale configuration's
+//! Every layer is a verifier circuit (`circuit`) proven as a batch STARK of
+//! five tables routed by LogUp (`tables`), at the scale configuration's
 //! Poseidon2 commitments and transcript, degree-8 extension and hiding FRI. The
 //! circuit replays its children's transcripts, checks their Merkle openings,
 //! their FRI folding and their constraints at the out-of-domain point, all in
 //! its own rows: a batch's children are uni-STARK proofs (a reveal), a root's
 //! and a shrink's are batch-STARK proofs of the layer below, lookups
-//! included ([`verifier`]). No elliptic curve is used anywhere.
+//! included (`verifier`). No elliptic curve is used anywhere.
 //!
 //! Like the rest of the crate this module reads no clock, file or operating
 //! system source and builds for `wasm32-unknown-unknown`; timing is the
@@ -373,7 +373,7 @@ pub fn root_key_within(
 /// The key of a shrink of one root proof of `root`'s key, proven at `shape`
 /// ([`LayerShape::SHRINK`] for the proof a block carries). Its tables are
 /// packed into the lanes that make its proof bound smallest
-/// ([`keys::smallest_proof_limit`]).
+/// (`keys::smallest_proof_limit`).
 pub fn shrink_key(root: &LayerKey, shape: LayerShape) -> Result<LayerKey, ProofError> {
     shrink_key_for(root, shape, keys::KeyUse::Prove)
 }
@@ -513,7 +513,7 @@ pub fn modeled_prover_bytes(key: &LayerKey) -> usize {
 /// over `2^child_log_height` rows) at `layer`, a root over `batches` such
 /// batches at `layer`, and a shrink of that root at `shrink`. The batch and
 /// root circuits are built for one, two and three slots and their entries
-/// extended slot by slot ([`keys::extrapolate`]); the shrink circuit is
+/// extended slot by slot (`keys::extrapolate`); the shrink circuit is
 /// built whole. Each layer's tables are planned as its key plans them: the
 /// batch's and root's in the fewest lanes within the field's two-adic limit,
 /// the shrink's in the lanes that make its proof bound smallest, as
@@ -670,7 +670,7 @@ pub fn bundle_root_key_plan() -> Result<KeyPlan, ProofError> {
 /// The production bundle root key: the shrink key of spec 07's real shape,
 /// derived from the circuits alone, deterministically, as
 /// [`bundle_root_key_plan`] plans it. Each key is built for verifying alone
-/// ([`keys::KeyUse::Verify`]), with the commitment the prover's key has,
+/// (`keys::KeyUse::Verify`), with the commitment the prover's key has,
 /// and the key below it is dropped once it is made: the shrink key verifies,
 /// and proves nothing. Nothing is proven. `crate::ffi::root_key_to_bytes`
 /// writes the node's bytes from it.
@@ -690,7 +690,7 @@ pub use security::{FIELD_MARGIN_BITS, PipelineEstimate, ProofEstimate, UNCAPPED_
 
 /// The pinned library's security estimator at the real shape of the batch,
 /// root and shrink of [`plan_pipeline`] (same arguments), with the plan
-/// itself. See [`security`] for how a layer's five tables enter the
+/// itself. See `security` for how a layer's five tables enter the
 /// estimator.
 pub fn estimate_pipeline<A: ChildAir>(
     air: &A,
@@ -994,7 +994,7 @@ pub fn streamed_prover_check(budgets: &[usize]) -> Result<Vec<usize>, alloc::str
     Ok(blocks)
 }
 
-/// The key built for verifying alone ([`keys::KeyUse::Verify`]) against the
+/// The key built for verifying alone (`keys::KeyUse::Verify`) against the
 /// library's and the prover's: the small circuit of
 /// [`table_roundtrip_check`], its tables in one lane a row and packed into
 /// lanes, its columns written once with its wire values and once after they
