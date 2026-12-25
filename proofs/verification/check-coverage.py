@@ -136,8 +136,12 @@ def scan_lean_packages():
                     fail(f"forbidden custom axiom in {f.relative_to(ROOT)}:{lineno}")
                 if re.match(r"^(?:private\s+|protected\s+)?opaque\s+", s):
                     fail(f"forbidden opaque definition in {f.relative_to(ROOT)}:{lineno}")
-                # Check tactic 'admit' (standalone tactic line or after 'by'/';', not function application 'admit s ...')
-                if re.match(r"^(?:[·|]\s*)?admit\s*$", s) or re.search(r"(?::=\s*by|;)\s+admit(?:\s*;|\s*$)", s):
+                # Check tactic 'admit' (standalone tactic line or inside a 'by' tactic block; kernel-level sorryAx absence is enforced by each package's #print axioms check)
+                if (
+                    re.match(r"^(?:[·|]\s*)?admit\s*$", s)
+                    or re.search(r"\bby\b[^\n]*\badmit\b", s)
+                    or re.search(r";\s*admit(?:\s*;|\s*$)", s)
+                ):
                     fail(f"forbidden 'admit' tactic in {f.relative_to(ROOT)}:{lineno}")
                 if re.match(r"^(?:private\s+|protected\s+)?(?:theorem|lemma)\s+", s):
                     theorems += 1
