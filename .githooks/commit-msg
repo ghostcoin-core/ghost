@@ -16,20 +16,24 @@ if [ "$cleanup" = default ] && [ "${GIT_EDITOR:-}" != : ]; then
 fi
 
 # In strip mode a manual scissors line is just a comment. Git's verbose
-# template follows it with commented instructions and a diff header.
+# template follows it with localized instructions and a diff header.
 message() {
   if [ "$comment" != auto ] && [ "${GIT_EDITOR:-}" != : ] &&
      { [ "$cleanup" = strip ] || [ "$cleanup" = scissors ]; }; then
-    awk -v prefix="$comment" -v mode="$cleanup" '
+    local instructions localized
+    instructions='Do not modify or remove the line above.
+Everything below it will be ignored.'
+    localized=$(gettext -d git "$instructions" 2>/dev/null) || localized=$instructions
+    awk -v prefix="$comment" -v mode="$cleanup" -v instructions="$localized" '
+      BEGIN { count = split(instructions, lines, "\n") }
       $0 == prefix " ------------------------ >8 ------------------------" {
         if (mode == "scissors") exit
         template = 1
         next
       }
-      template == 1 && $0 == prefix " Do not modify or remove the line above." { template = 2; next }
-      template == 2 && $0 == prefix " Everything below it will be ignored." { template = 3; next }
-      template == 3 && index($0, prefix) == 1 { next }
-      template == 3 && /^diff --git / { exit }
+      template && template <= count && $0 == prefix " " lines[template] { template++; next }
+      template == count + 1 && index($0, prefix) == 1 { next }
+      template == count + 1 && /^diff --git / { exit }
       { template = 0; print }
     '
   else
