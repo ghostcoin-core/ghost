@@ -1,5 +1,20 @@
 # One Ghost reveal proof entering recursion: a cost proxy
 
+## Launch workload applied to the original proxy
+
+The [launch workload](workload.md) takes 350 private reveals per block in the all-private case (modeled). The same 40 machines must do the conversions and merges within each average 30-second interval (modeled). At the recorded proxy rates the two layers together need at least 189.15 seconds (modeled). These estimates cover the original proxy only. For measurements of the later batch and root implementation, see [the production shape](layers-results.md#current-production-shape).
+
+| Architecture | Layer | Record | Permutations | Trace rows | Seconds a proof, one machine | Machine-seconds a block | Least wall time on the machines | Trace LDE |
+|---|---|---|---|---|---|---|---|---|
+| (a) Keccak leaves, Keccak aggregation | conversion | modeled | 13,070 | 524,288 | 7.22 s (modeled) | 2,526.79 for 350 (modeled) | 63.17 s (modeled) | 82.438 GiB (modeled) |
+| (a) Keccak leaves, Keccak aggregation | merge | modeled | 26,140 | 1,048,576 | 14.44 s (modeled) | 5,039.13 for 349 (modeled) | 125.98 s (modeled) | 164.875 GiB (modeled) |
+
+Run `python3 benchmarks/scale/recursion_costs.py` for modeled launch demand or add `--historical` for the earlier fleet tables.
+
+## Historical stress case
+
+**Historical workload.** The stage-one stress case modeled 10,000,000 transactions per day of each kind. The [launch workload](workload.md) is 1,000,000 total per day (modeled). The historical figures retain the original draft costs.
+
 This page measures what it costs, in a proxy, for one real Ghost coin reveal proof to enter recursion, for each of the three architectures of security.md, with the first (conversion) layer apart from later merges, and judges each against the aggregator ceilings of workload.md rather than by relative speed. It is part of the first stage (feasibility and security) of the scale work and follows the rules of designs.md. The test is benchmarks/reveal/tests/recursion_proxy.rs, the records it wrote are docs/scale/recursion-proxy.jsonl, and the fleet arithmetic is benchmarks/scale/recursion_costs.py, tested by benchmarks/tests/test_scale_recursion.py.
 
 Every figure carries one of the labels of workload.md: measured (actually run, machine named), modeled (formula or stated inputs) or not yet established (with what would produce it). A figure of the proxy proof itself is labelled **measured (proxy)**; anything scaled from it is **modeled**.

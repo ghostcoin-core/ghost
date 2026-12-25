@@ -12,8 +12,10 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(HERE.parent / "scale"))
 
+import budget  # noqa: E402
 import restore_sim as rs  # noqa: E402
 
+STRESS = budget.HISTORICAL
 SIM_CHECKPOINT = replace(rs.CHECKPOINT, epoch_leaves=rs.TEST_EPOCH_LEAVES)
 SIM_DESIGNS = (rs.BASELINE, rs.BUCKETS, SIM_CHECKPOINT)
 # A buckets design small enough to save bytes on the simulated chain.
@@ -53,8 +55,8 @@ class Inputs(unittest.TestCase):
     def test_target_and_encoding_match_workload(self):
         self.assertIn("| 412 bytes |", self.row("Leaf and note a wallet downloads"))
         self.assertEqual(rs.LEAF_AND_NOTE_BYTES, 412)
-        self.assertEqual(rs.NEW_LEAVES_PER_DAY, 10_000_000)
-        self.assertEqual(rs.SPENDS_PER_DAY, 10_000_000)
+        self.assertEqual(rs.NEW_LEAVES_PER_DAY, 1_000_000)
+        self.assertEqual(rs.SPENDS_PER_DAY, 1_000_000)
         self.assertEqual(rs.BLOCKS_PER_DAY, 2_880)
         self.assertIn("| 2,880 |", self.row("Blocks a day"))
 
@@ -281,48 +283,78 @@ class SpentStatus(unittest.TestCase):
 
 
 class Analytic(unittest.TestCase):
-    """The modeled figures of docs/scale/phone-results.md."""
+    """The launch workload and the historical figures of docs/scale/phone-results.md."""
 
-    def test_ten_million_leaves_a_day(self):
-        day = rs.analytic(rs.BASELINE, rs.leaves_after(1), 1)
-        year = rs.analytic(rs.BASELINE, rs.leaves_after(365), 52)
-        self.assertEqual(day["label"], "modeled")
-        self.assertEqual(year["label"], "modeled")
-        self.assertEqual(day["leaf_and_note_bytes"], 4_120_000_000)
-        self.assertEqual(year["leaf_and_note_bytes"], 1_503_800_000_000)
+    def test_daily_and_yearly_leaf_and_note_bytes(self):
+        for workload, per_day in ((budget.INPUTS, 412_000_000), (STRESS, 4_120_000_000)):
+            for days in (1, 365):
+                leaves = rs.leaves_after(days, workload)
+                model = rs.analytic(rs.BASELINE, leaves, 52, workload=workload)
+                self.assertEqual(model["label"], "modeled")
+                self.assertEqual(model["leaf_and_note_bytes"], per_day * days)
 
-    def test_one_year(self):
-        leaves = 3_650_000_000
+    def test_launch_one_year(self):
+        leaves = rs.leaves_after(365)
+        self.assertEqual(leaves, 365_000_000)
         base = rs.analytic(rs.BASELINE, leaves, 52)
+        self.assertEqual(base["page_root_bytes"], 89_112 * 32)
+        self.assertEqual(base["marker_bytes"], 11_680_000_000)
+        self.assertEqual(base["download_bytes"], 162_062_851_584)
+        self.assertAlmostEqual(base["elapsed_seconds"], 33_079.7903168, places=3)
+        buckets = rs.analytic(rs.BUCKETS, leaves, 52)
+        self.assertEqual(buckets["leaf_and_note_bytes"], 14_446_001_408)
+        self.assertEqual(buckets["download_bytes"], 26_128_852_992)
+        self.assertEqual(buckets["trial_decryptions"], 53)
+        self.assertAlmostEqual(buckets["elapsed_seconds"], 5_722.170659244, places=3)
+        self.assertEqual(rs.analytic(rs.CHECKPOINT, leaves, 52), base)
+
+    def test_launch_five_years(self):
+        leaves = rs.leaves_after(5 * 365)
+        self.assertEqual(leaves, 1_825_000_000)
+        self.assertEqual(rs.analytic(rs.BASELINE, leaves, 52)["download_bytes"], 810_314_257_824)
+        self.assertEqual(rs.analytic(rs.BUCKETS, leaves, 52)["download_bytes"], 125_420_259_232)
+        checkpoint = rs.analytic(rs.CHECKPOINT, leaves, 52, key_birth=rs.leaves_after(4 * 365))
+        self.assertEqual(rs.CHECKPOINT.epoch_leaves, 30_000_000)
+        # Round down to the page containing the start of the key's epoch.
+        self.assertEqual(checkpoint["scan_start"], 1_439_997_952)
+        self.assertEqual(checkpoint["download_bytes"], 170_955_167_136)
+        self.assertEqual(checkpoint["anonymity_set"], 385_002_048)
+        self.assertAlmostEqual(checkpoint["elapsed_seconds"], 34_894.817170944, places=3)
+
+    def test_historical_one_year(self):
+        leaves = rs.leaves_after(365, STRESS)
+        self.assertEqual(leaves, 3_650_000_000)
+        base = rs.analytic(rs.BASELINE, leaves, 52, workload=STRESS)
         self.assertEqual(base["page_root_bytes"], 891_114 * 32)
         self.assertEqual(base["marker_bytes"], 116_800_000_000)
         self.assertEqual(base["download_bytes"], 1_620_628_515_648)
         self.assertAlmostEqual(base["elapsed_seconds"], 330_797.9031296, places=3)
         self.assertEqual(base["peak_memory_bytes"], 37_150_016)
         self.assertEqual(base["storage_bytes"], 35_331_392)
-        buckets = rs.analytic(rs.BUCKETS, leaves, 52)
+        buckets = rs.analytic(rs.BUCKETS, leaves, 52, workload=STRESS)
         self.assertEqual(buckets["leaf_and_note_bytes"], 132_706_001_408)
         self.assertEqual(buckets["leaf_and_note_bytes"], leaves * 36 + buckets["anonymity_set"] * 376)
         self.assertEqual(buckets["download_bytes"], 249_534_517_056)
         self.assertEqual(buckets["trial_decryptions"], 53)
         self.assertEqual(buckets["anonymity_set"], 3_473_408)
         self.assertAlmostEqual(buckets["elapsed_seconds"], 54_870.90347, places=3)
-        checkpoint = rs.analytic(rs.CHECKPOINT, leaves, 52, key_birth=0)
+        checkpoint = rs.analytic(rs.checkpoint_for(STRESS), leaves, 52, workload=STRESS)
         self.assertEqual(checkpoint["download_bytes"], base["download_bytes"])
 
-    def test_five_years(self):
-        leaves = 18_250_000_000
-        base = rs.analytic(rs.BASELINE, leaves, 52)
+    def test_historical_five_years(self):
+        leaves = rs.leaves_after(5 * 365, STRESS)
+        self.assertEqual(leaves, 18_250_000_000)
+        base = rs.analytic(rs.BASELINE, leaves, 52, workload=STRESS)
         self.assertEqual(base["page_root_bytes"], 142_578_144)
         self.assertEqual(base["download_bytes"], 8_103_142_578_144)
         self.assertAlmostEqual(base["elapsed_seconds"], 1_653_989.5156, places=3)
         self.assertEqual(base["peak_memory_bytes"], 151_212_512)
         self.assertEqual(base["storage_bytes"], 149_393_888)
-        buckets = rs.analytic(rs.BUCKETS, leaves, 52)
+        buckets = rs.analytic(rs.BUCKETS, leaves, 52, workload=STRESS)
         self.assertEqual(buckets["download_bytes"], 1_242_547_145_696)
         self.assertEqual(buckets["anonymity_set"], 3_735_552)
         self.assertAlmostEqual(buckets["elapsed_seconds"], 273_329.4292, places=3)
-        checkpoint = rs.analytic(rs.CHECKPOINT, leaves, 52, key_birth=14_600_000_000)
+        checkpoint = rs.analytic(rs.checkpoint_for(STRESS), leaves, 52, 14_600_000_000, workload=STRESS)
         self.assertEqual(checkpoint["scan_start"], 14_400_000_000)
         self.assertEqual(checkpoint["download_bytes"], 1_709_542_578_144)
         self.assertEqual(checkpoint["anonymity_set"], 3_850_000_000)
@@ -339,10 +371,14 @@ class Analytic(unittest.TestCase):
         self.assertTrue(all(rs.ceilings(tiny).values()))
 
     def test_catch_up_and_headers(self):
-        month = rs.catch_up_bytes(rs.BASELINE, 30, 5)
-        self.assertEqual(month["leaf_and_note_bytes"], 123_600_000_000)
-        self.assertEqual(month["marker_bytes"], 9_600_000_000)
-        self.assertEqual(rs.catch_up_bytes(rs.BUCKETS, 30, 5)["leaf_and_note_bytes"], 10_923_207_680)
+        for workload, notes, markers, buckets in (
+            (budget.INPUTS, 12_360_000_000, 960_000_000, 1_203_207_680),
+            (STRESS, 123_600_000_000, 9_600_000_000, 10_923_207_680),
+        ):
+            month = rs.catch_up_bytes(rs.BASELINE, 30, 5, workload=workload)
+            self.assertEqual(month["leaf_and_note_bytes"], notes)
+            self.assertEqual(month["marker_bytes"], markers)
+            self.assertEqual(rs.catch_up_bytes(rs.BUCKETS, 30, 5, workload=workload)["leaf_and_note_bytes"], buckets)
         self.assertEqual(rs.header_bytes(365), 611_798_400)
         self.assertEqual(rs.header_bytes(5 * 365), 3_058_992_000)
 
@@ -351,8 +387,15 @@ class Analytic(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             rs.main(["--leaves", "20000"])
         text = out.getvalue()
-        self.assertIn("Modeled", text)
-        self.assertIn("1,620,628,515,648", text)
+        self.assertIn("Modeled launch workload", text)
+        self.assertIn("162,062,851,584", text)
+        self.assertIn("170,955,167,136", text)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rs.main(["--historical", "--leaves", "20000"])
+        self.assertIn("historical stress workload", out.getvalue())
+        self.assertIn("1,620,628,515,648", out.getvalue())
+        self.assertIn("1,709,542,578,144", out.getvalue())
 
 
 if __name__ == "__main__":

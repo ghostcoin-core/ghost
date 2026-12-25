@@ -20,8 +20,13 @@ import budget  # noqa: E402
 import restore_sim as rs  # noqa: E402
 
 SCALE = REPO / "docs" / "scale"
-YEAR = rs.leaves_after(365)
-FIVE_YEARS = rs.leaves_after(5 * 365)
+STRESS = budget.HISTORICAL
+YEAR = rs.leaves_after(365, STRESS)
+FIVE_YEARS = rs.leaves_after(5 * 365, STRESS)
+
+
+def historical(design, leaves, birth=0):
+    return rs.analytic(design, leaves, 52, birth, workload=STRESS)
 
 
 def page(name):
@@ -55,11 +60,21 @@ class Workload(unittest.TestCase):
         self.assertIn(f"x {rs.LEAF_AND_NOTE_BYTES} |", day)
         self.assertIn(f"| {budget.restore_bytes_per_year():,} (", row(text, "Per year"))
 
-    def test_designs_quotes_the_same_volume(self):
+    def test_launch_restore_downloads(self):
+        text = page("workload.md")
+        for years in (1, 5):
+            leaves = rs.leaves_after(years * 365)
+            birth = rs.leaves_after((years - 1) * 365)
+            for design in rs.DESIGNS:
+                c = rs.analytic(design, leaves, 52, birth)
+                line = row(text, f"{design.key.capitalize()}, {years}y (modeled)")
+                self.assertIn(f"| {c['leaf_and_note_bytes']:,} | {c['download_bytes']:,} |", line)
+
+    def test_historical_designs_quote_the_stress_volume(self):
         text = page("designs.md")
         self.assertIn(f"{rs.LEAF_AND_NOTE_BYTES} bytes each", text)
-        self.assertIn(f"{budget.restore_bytes_per_day():,} bytes a day", text)
-        self.assertIn(f"{budget.restore_bytes_per_year():,} bytes a year", text)
+        self.assertIn(f"{budget.restore_bytes_per_day(STRESS):,} bytes a day", text)
+        self.assertIn(f"{budget.restore_bytes_per_year(STRESS):,} bytes a year", text)
 
 
 class PhoneResults(unittest.TestCase):
@@ -79,16 +94,16 @@ class PhoneResults(unittest.TestCase):
         self.assertIn(f"| {c['peak_memory_bytes'] / 1e6:.{digits}f} MB |", line)
 
     def test_one_year(self):
-        self.check("Baseline, one year (modeled)", rs.analytic(rs.BASELINE, YEAR, 52))
-        self.check("Buckets, one year (modeled)", rs.analytic(rs.BUCKETS, YEAR, 52))
-        self.check("Checkpoint, one year, key made at genesis (modeled)", rs.analytic(rs.CHECKPOINT, YEAR, 52, 0))
+        self.check("Baseline, one year (modeled)", historical(rs.BASELINE, YEAR))
+        self.check("Buckets, one year (modeled)", historical(rs.BUCKETS, YEAR))
+        self.check("Checkpoint, one year, key made at genesis (modeled)", historical(rs.checkpoint_for(STRESS), YEAR))
 
     def test_five_years(self):
-        self.check("Baseline, five years (modeled)", rs.analytic(rs.BASELINE, FIVE_YEARS, 52))
-        self.check("Buckets, five years (modeled)", rs.analytic(rs.BUCKETS, FIVE_YEARS, 52))
-        birth = rs.leaves_after(4 * 365)
+        self.check("Baseline, five years (modeled)", historical(rs.BASELINE, FIVE_YEARS))
+        self.check("Buckets, five years (modeled)", historical(rs.BUCKETS, FIVE_YEARS))
+        birth = rs.leaves_after(4 * 365, STRESS)
         self.check("Checkpoint, five years, key one year old (modeled)",
-                   rs.analytic(rs.CHECKPOINT, FIVE_YEARS, 52, birth))
+                   historical(rs.checkpoint_for(STRESS), FIVE_YEARS, birth))
 
     def test_simulated_chain(self):
         self.check("Baseline, simulated 100,000 leaves (modeled)",
@@ -99,8 +114,8 @@ class PhoneResults(unittest.TestCase):
 
     def test_catch_up(self):
         line = row(self.text, "Keeping up for 30 days: leaf and note bytes (modeled)")
-        self.assertIn(f"| {rs.catch_up_bytes(rs.BASELINE, 30, 5)['leaf_and_note_bytes']:,} (", line)
-        self.assertIn(f"| {rs.catch_up_bytes(rs.BUCKETS, 30, 5)['leaf_and_note_bytes']:,} (", line)
+        self.assertIn(f"| {rs.catch_up_bytes(rs.BASELINE, 30, 5, workload=STRESS)['leaf_and_note_bytes']:,} (", line)
+        self.assertIn(f"| {rs.catch_up_bytes(rs.BUCKETS, 30, 5, workload=STRESS)['leaf_and_note_bytes']:,} (", line)
 
     def test_the_buckets_design_fetches_the_rest_of_the_note(self):
         self.assertIn(f"the other {rs.NOTE_REST_BYTES} bytes of the notes", self.text)
@@ -110,11 +125,11 @@ class PhoneResults(unittest.TestCase):
 class Verdict(unittest.TestCase):
     def test_the_year_one_restore_figures(self):
         text = page("stage1-verdict.md")
-        base = rs.analytic(rs.BASELINE, YEAR, 52)
-        buckets = rs.analytic(rs.BUCKETS, YEAR, 52)
+        base = historical(rs.BASELINE, YEAR)
+        buckets = historical(rs.BUCKETS, YEAR)
         self.assertIn(f"Full-restore download {gb(base['download_bytes'])} for the baseline, "
                       f"{gb(buckets['download_bytes'])} for buckets", text)
-        self.assertIn(f"{gb(budget.restore_bytes_per_year())} a year of leaves", text)
+        self.assertIn(f"{gb(budget.restore_bytes_per_year(STRESS))} a year of leaves", text)
 
 
 class NoStaleFigures(unittest.TestCase):

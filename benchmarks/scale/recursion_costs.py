@@ -13,7 +13,7 @@ record labelled "measured" (a real recursive verifier, which no piece has run ye
 it met, and only at the target thread count. For fewer threads, the model assumes perfect
 speedup to the target core count, which only lowers the estimated time.
 
-Usage: python3 benchmarks/scale/recursion_costs.py [RECORDS.jsonl]
+Usage: python3 benchmarks/scale/recursion_costs.py [RECORDS.jsonl] [--historical]
 """
 
 import json
@@ -38,7 +38,7 @@ INPUTS = {
     "cores_per_machine": 32,
     "memory_per_machine_gib": 128,
     "block_seconds": budget.INPUTS["block_seconds"],
-    # The shipped leaf parameters the proxy runs at (proofs/src/stark.rs).
+    # Fixed parameters of the recorded proxy.
     "log_blowup": 3,
     "random_codewords": 5,
     "field_bytes": 4,
@@ -277,15 +277,18 @@ def render(result):
 
 
 def main(argv=None):
-    args = sys.argv[1:] if argv is None else argv
-    path = Path(args[0]) if args else RECORDS
+    parser = budget.workload_args(__doc__.splitlines()[0])
+    parser.add_argument("records", type=Path, nargs="?", default=RECORDS)
+    args = parser.parse_args(argv)
+    path = args.records
     try:
         records = load(path)
     except (OSError, ValueError) as e:
         print(f"{path}: {e}", file=sys.stderr)
         return 1
-    print(f"Modeled from {path} and the inputs at the top of benchmarks/scale/recursion_costs.py")
-    print(render(fleet(records)))
+    print(budget.workload_label(args.workload))
+    print(f"Modeled fleet cost using the proxy records in {path}")
+    print(render(fleet(records, dict(INPUTS, reveals_per_block=args.workload["private_per_block"]))))
     return 0
 
 

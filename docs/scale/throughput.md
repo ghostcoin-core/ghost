@@ -2,7 +2,47 @@
 
 The current model counts each shared ancestor once when several late failures require rebuilding a bundle. It counts arrivals through the actual window cutoff and drains the raw public queue separately. Private billing includes idle time through the block that finishes private work after arrivals end, excluding any later public-only blocks. All results below are modeled.
 
-The current budget defaults to 350 transactions per stream per block and gives raw public capacity of 1,722 per block (modeled). The report sweeps 500 and 3,500 private reveals with that default public load.
+## Launch demand and the gas ceiling
+
+The [launch workload](workload.md) is 1,000,000 total transactions per day, rounded to 350 arrivals per block (modeled). A full block of ordinary v2 private reveals has gas for at most 31 bundled bodies (modeled). The original fleet proxy deliberately ignores this gas ceiling to isolate the work of conversion and merging. It cannot establish chain throughput.
+
+Run `python3 benchmarks/scale/throughput.py` for separate all-private and all-public scenarios. The modeled private proxy at 350 reveals per block has these lower bounds.
+
+| Cost | Lower bound |
+|---|---|
+| Machines by total work (modeled) | 253 |
+| Delay before waiting for blocks (modeled) | 122.7 s |
+
+The public-only run caps the raw case at 358 plain transfers per block (modeled from 30,000,000 gas). Commits and calls may cost more. Public delay includes the backlog drained after arrivals stop. The rate counts inclusions per observed block during arrivals.
+
+In the all-public run, the model included 333.8 plain transfers per observed block during arrivals, with 1,963 queued at the cutoff and a p99 delay of 320.8 s after draining (modeled). In the all-private proxy, 253 machines kept pace under the backlog rule. The smallest fleet tried that met the 300 s p99 delay ceiling had 279 machines (modeled). The proxy omits gas, so neither fleet establishes that the chain can accept this workload.
+
+## Current simulation with launch and historical inputs
+
+These are separate runs with seed 1 and 80 mean block intervals of arrivals (modeled). The 350 rows use private arrivals only. For the 500 and 3,500 rows, `--historical` supplies 3,500 public arrivals per block and reserves the bytes for 3,500 private reveals at the original draft sizes (modeled). The stress case assumes 10,000,000 transactions per day of each kind (modeled).
+
+| Scenario | Machines | Offered a block | Sustained a block | Backlog at the end of arrivals | p50 delay, modeled | p99 delay, modeled | Drain after overload | Cost a reveal |
+|---|---|---|---|---|---|---|---|---|
+| 350: steady, 253 machines | 253 | 350 | 343.7 (modeled) | 2,498 (modeled) | 205.2 s (modeled) | 310.6 s (modeled) | 183.0 s (modeled) | 1.2966 US cents (modeled) |
+| 350: late failures at a tenth of the target | 253 | 350 | 273.7 (modeled) | 10,102 (modeled) | 738.9 s (modeled) | 1,262.5 s (modeled) | 1,109.0 s (modeled) | 1.7615 US cents (modeled) |
+| 500: steady, 361 machines | 361 | 500 | 499.9 (modeled) | 4,053 (modeled) | 230.0 s (modeled) | 317.5 s (modeled) | 224.2 s (modeled) | 1.3158 US cents (modeled) |
+| 500: late failures at a tenth of the target | 361 | 500 | 357.1 (modeled) | 15,035 (modeled) | 723.6 s (modeled) | 1,202.8 s (modeled) | 1,126.3 s (modeled) | 1.7681 US cents (modeled) |
+| 3,500: steady, 2,780 machines | 2,780 | 3,500 | 3,330.6 (modeled) | 34,872 (modeled) | 250.2 s (modeled) | 392.8 s (modeled) | 182.4 s (modeled) | 1.4244 US cents (modeled) |
+| 3,500: late failures at a tenth of the target | 2,780 | 3,500 | 2,985.8 (modeled) | 89,070 (modeled) | 651.2 s (modeled) | 1,038.7 s (modeled) | 1,008.6 s (modeled) | 1.8801 US cents (modeled) |
+
+With the historical inputs, raw public capacity is 1,429 per block (modeled). At 3,500 private reveals per block the steady run left 181,399 public transactions waiting at the cutoff. Public p99 delay was 3,977.5 s after draining (modeled). Neither private stress sweep met the 300 s p99 ceiling (modeled).
+
+```sh
+python3 benchmarks/scale/throughput.py
+python3 benchmarks/scale/throughput.py --historical
+python3 benchmarks/tests/test_scale_throughput.py
+```
+
+## Previous comparison at revision `4688999`
+
+The next two tables use that revision's defaults. They combine two streams and omit the launch gas ceiling. The historical flag above preserves the earlier stress workload, while the previous comparison used different byte reservations.
+
+The previous budget defaulted to 350 transactions per stream per block and gave raw public capacity of 1,722 per block (modeled). That report swept 500 and 3,500 private reveals with that default public load.
 
 | Scenario | Machines | Offered a block | Sustained a block | Backlog at the end of arrivals | p50 delay, modeled | p99 delay, modeled | Drain after overload | Cost a reveal |
 |---|---|---|---|---|---|---|---|---|
@@ -13,9 +53,9 @@ The current budget defaults to 350 transactions per stream per block and gives r
 
 With the default public load, 361 machines keep up at 500 reveals per block. No fleet tried keeps up at 3,500, so the report uses the largest fleet tried for those scenarios. Even its steady backlog of 36,108 exceeds the limit of 35,000. Neither sweep meets the 300 s p99 ceiling (modeled).
 
-## Comparison with the historical public load
+### Comparison with the historical public load at that revision
 
-For the comparison below, the public load is explicitly 3,500 per block, with the current raw capacity, seed 1 and 80 blocks of arrivals (modeled).
+For the comparison below, the public load is explicitly 3,500 per block, with the raw capacity at that revision, seed 1 and 80 blocks of arrivals (modeled).
 
 | Scenario | Machines | Offered a block | Sustained a block | Backlog at the end of arrivals | p50 delay, modeled | p99 delay, modeled | Drain after overload | Cost a reveal |
 |---|---|---|---|---|---|---|---|---|
@@ -26,7 +66,7 @@ For the comparison below, the public load is explicitly 3,500 per block, with th
 
 Late failures still push both fleets below the offered rate. At 500 reveals per block the corrected late-failure run sustains 357.1 instead of the historical 332.2, with p99 down from 1,326.0 s to 1,202.8 s (modeled). At 3,500 reveals the rebuilds and other late-failure work cost 1,717,197.3 machine-seconds, or 61.3 per late failure, and p99 rises from 392.8 s steady to 1,038.7 s (modeled). In that steady run the public backlog reaches 161,182 at the cutoff and public p99 reaches 2,733.1 s with full draining (modeled).
 
-Run the comparison from the repository root and then the default report with the following commands.
+To reproduce this older comparison, use the commands below in the revision named above.
 
 ```sh
 PYTHONPATH=benchmarks/scale python3 - <<'PY'

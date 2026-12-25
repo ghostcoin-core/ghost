@@ -48,8 +48,10 @@ INPUTS = {
     "public_per_block": budget.INPUTS["public_per_block"],
     "block_seconds": budget.INPUTS["block_seconds"],
     "message_cap_bytes": budget.INPUTS["message_cap_bytes"],
-    "private_non_proof_bytes": budget.private_non_proof_bytes(),
-    "proof_field_bytes": budget.INPUTS["private_proof_field_bytes"],
+    # The stage-two comparison at launch volume used the earlier wire
+    # layout and added its own lookup tag. Preserve those draft sizes.
+    "private_non_proof_bytes": budget.private_non_proof_bytes(budget.HISTORICAL),
+    "proof_field_bytes": budget.HISTORICAL["private_proof_field_bytes"],
 
     # The ceilings of workload.md, proposals the founder may change.
     "restore_download_ceiling": 500 * MB,
@@ -819,7 +821,7 @@ def quiet_block(reveals=1, inputs=None, records=None):
             "direct": {"machine_seconds": 0.0, "cents_per_reveal": 0.0, "p99_delay": -math.log(0.01) * _get(inputs, "block_seconds"),
                        "block_bytes": reveals * direct_bytes},
             "direct_per_block": _get(inputs, "message_cap_bytes") // direct_bytes,
-            "direct_per_block_gas": budget.private_per_block_today()}
+            "direct_per_block_gas": budget.private_per_block_today(budget.HISTORICAL)}
 
 
 # --------------------------------------------------------------------------
