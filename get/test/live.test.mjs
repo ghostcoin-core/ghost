@@ -77,12 +77,14 @@ test("guide checks bound concurrent requests and drain a failed batch", async ()
     const { origin } = new URL(target);
     active.set(origin, active.get(origin) + 1);
     peaks.set(origin, Math.max(peaks.get(origin) ?? 0, active.get(origin)));
-    const first = ++started === 1;
-    if (first) await Promise.resolve();
-    else await new Promise(resolve => setImmediate(resolve));
-    active.set(origin, active.get(origin) - 1);
-    throw new Error(first ? "first request failed" : "later request failed");
-  }), /first request failed/);
+    const status = ++started === 1 ? 503 : 200;
+    return new Response(new ReadableStream({
+      async cancel() {
+        await new Promise(resolve => setImmediate(resolve));
+        active.set(origin, active.get(origin) - 1);
+      },
+    }), { status });
+  }), /unexpected status/);
   assert.equal(started, 12);
   for (const origin of origins) {
     assert.equal(peaks.get(origin), 6);
