@@ -30,6 +30,7 @@ import heapq
 import math
 import random
 import sys
+from bisect import bisect_right
 from collections import deque
 from pathlib import Path
 
@@ -222,7 +223,7 @@ def percentile(values, p):
 # The discrete-event model.
 
 class _Reveal:
-    __slots__ = ("arrival", "honest", "late", "converted", "leaf", "agg")
+    __slots__ = ("arrival", "honest", "late", "converted", "leaf")
 
     def __init__(self, arrival, honest, late):
         self.arrival = arrival
@@ -230,26 +231,25 @@ class _Reveal:
         self.late = late
         self.converted = False
         self.leaf = None
-        self.agg = None
 
 
 class _Bundle:
-    __slots__ = ("reveals", "parent", "need", "root", "level_merges", "key", "late", "stages", "left", "agg")
+    __slots__ = ("reveals", "parent", "need", "root", "key", "stages", "left", "agg")
 
     def __init__(self, reveals, agg):
         self.reveals = reveals
         self.agg = agg
         self.key = min(r.arrival for r in reveals)
-        self.late = sum(1 for r in reveals if r.late)
-        self.stages = None
+        affected = {i for i, r in enumerate(reveals) if r.late}
+        self.stages = []
         self.left = 0
         n = len(reveals)
         self.parent = [None] * n
         self.need = [0] * n
-        self.level_merges = []
         level = list(range(n))
         while len(level) > 1:
             nxt = []
+            rebuilds = 0
             for i in range(0, len(level) - 1, 2):
                 node = len(self.parent)
                 self.parent.append(None)
@@ -257,9 +257,14 @@ class _Bundle:
                 self.parent[level[i]] = node
                 self.parent[level[i + 1]] = node
                 nxt.append(node)
+                # A late failure rebuilds each ancestor once, even for siblings.
+                if level[i] in affected or level[i + 1] in affected:
+                    affected.add(node)
+                    rebuilds += 1
             if len(level) % 2:
                 nxt.append(level[-1])
-            self.level_merges.append(len(level) // 2)
+            if rebuilds:
+                self.stages.append(rebuilds)
             level = nxt
         self.root = level[0]
 
@@ -291,9 +296,11 @@ class Simulation:
         self.delays = []
         self.blocks = []
         self.backlog = []
+        self.window_backlog = None
         self.honest_arrived = 0
         self.honest_included = 0
         self.late_dropped = 0
+        self.rerouting = 0
         self.queue_dropped = {"honest": 0, "invalid": 0}
         self.work = {"honest": 0.0, "invalid": 0.0, "late": 0.0, "wasted": 0.0}
         self.public = {"arrivals": [], "index": 0, "queue": deque(), "delays": [], "included": [], "backlog": []}
@@ -345,13 +352,9 @@ class Simulation:
 
     def admit(self, reveal, agg):
         p = self.p
-        if agg is None:
+        if agg is None or (p["queue_limit"] is not None and agg.queued >= p["queue_limit"]):
             self.queue_dropped["honest" if reveal.honest else "invalid"] += 1
             return
-        if p["queue_limit"] is not None and agg.queued >= p["queue_limit"]:
-            self.queue_dropped["honest" if reveal.honest else "invalid"] += 1
-            return
-        reveal.agg = agg
         agg.queued += 1
         if reveal.honest or reveal.late:
             agg.pending.append(reveal)
@@ -410,14 +413,10 @@ class Simulation:
             self.enqueue(bundle.agg, bundle.key, ("merge", self.p["merge_seconds"], bundle, parent))
 
     def root_done(self, bundle):
-        if bundle.late and bundle.stages is None:
-            # The late failures are found when the bundle meets executed state: every merge on
-            # their paths to the root is done again without them.
-            bundle.stages = [min(bundle.late, m) for m in bundle.level_merges if m]
-            if bundle.stages:
-                self.start_stage(bundle)
-                return
-        self.ready_bundle(bundle)
+        if bundle.stages:
+            self.start_stage(bundle)
+        else:
+            self.ready_bundle(bundle)
 
     def start_stage(self, bundle):
         count = bundle.stages.pop(0)
@@ -469,7 +468,6 @@ class Simulation:
                 agg.bundles.append(bundle)
                 for node, r in enumerate(bundle.reveals):
                     r.leaf = (bundle, node)
-                for node, r in enumerate(bundle.reveals):
                     if r.converted:
                         self.complete(bundle, node)
 
@@ -511,6 +509,7 @@ class Simulation:
         for r in stranded:
             r.converted = False
             r.leaf = None
+        self.rerouting += len(stranded)
         self.push(self.now + self.p["failover_seconds"], "reroute", stranded)
 
     def run(self):
@@ -521,10 +520,14 @@ class Simulation:
         if p["disappear"] is not None:
             self.push(p["disappear"][0], "disappear", p["disappear"][1])
         arrival_end = p["blocks"] * p["block_seconds"]
-        block_index = 0
+        drain_blocks = 0
         self.push(self.next_block_interval(), "block", 0)
         while self.events:
             time, _, kind, data = heapq.heappop(self.events)
+            if self.now <= arrival_end < time:
+                self.window_backlog = self.waiting()
+                if not p["drain_limit_blocks"]:
+                    break
             self.now = time
             if kind == "arrive":
                 data.arrival = time
@@ -536,8 +539,12 @@ class Simulation:
             elif kind == "block":
                 self.block(data)
                 block_index = data + 1
-                over = time >= arrival_end
-                if over and (self.waiting() == 0 or block_index * p["block_seconds"] > arrival_end + p["drain_limit_blocks"] * p["block_seconds"]):
+                if time > arrival_end:
+                    drain_blocks += 1
+                    if drain_blocks >= p["drain_limit_blocks"]:
+                        break
+                if (time >= arrival_end and not self.public["queue"] and not self.waiting()
+                        and not self.rerouting and not any(a.queued or a.bundles or a.done for a in self.aggs)):
                     break
                 self.push(time + self.next_block_interval(), "block", block_index)
             elif kind == "fail":
@@ -545,6 +552,7 @@ class Simulation:
             elif kind == "disappear":
                 self.disappear(self.aggs[data])
             elif kind == "reroute":
+                self.rerouting -= len(data)
                 for r in data:
                     self.admit(r, self.choose())
         return self.result(arrival_end)
@@ -573,6 +581,9 @@ class Simulation:
         steady = arrival_end / 3
         pub = self.public
         pub_delays = sorted(pub["delays"])
+        mix = p["public_mix"]
+        counts = split_machines(round(p["public_per_block"]), tuple(mix.values()))
+        public_arrived = bisect_right(pub["arrivals"], arrival_end)
         elapsed = self.blocks[-1][1] if self.blocks else 0.0
         machine_hours = p["machines"] * elapsed / 3600
         cost = p["price_per_machine_hour"] * machine_hours / self.honest_included if self.honest_included else None
@@ -591,7 +602,7 @@ class Simulation:
             "max_delay": delays[-1] if delays else None,
             "backlog": self.backlog,
             "max_backlog": max((b for _, _, b in self.backlog), default=0),
-            "backlog_at_window_end": next((b for _, t, b in reversed(self.backlog) if t <= arrival_end), 0),
+            "backlog_at_window_end": self.waiting() if self.window_backlog is None else self.window_backlog,
             "drain_seconds": self.drain_seconds(arrival_end),
             "elapsed_seconds": elapsed,
             "work": dict(self.work),
@@ -601,11 +612,11 @@ class Simulation:
             "per_aggregator": [a.included for a in self.aggs],
             "included_by_block": self.blocks,
             "public_capacity": self.public_capacity,
-            "public_per_block_mix": {k: round(p["public_per_block"] * v) for k, v in p["public_mix"].items()},
+            "public_per_block_mix": dict(zip(mix, counts)),
             "public_sustained_per_block": sum(pub["included"][: len(window)]) / len(window) if window else 0.0,
             "public_p50_delay": percentile(pub_delays, 50),
             "public_p99_delay": percentile(pub_delays, 99),
-            "public_backlog_at_window_end": pub["backlog"][len(window) - 1] if window else 0,
+            "public_backlog_at_window_end": public_arrived - sum(pub["included"][:len(window)]),
         }
 
 
@@ -631,7 +642,7 @@ def keeps_up(result):
     no larger than the delay ceiling's worth of arrivals."""
     p = result["inputs"]
     allowed = p["reveals_per_block"] * p["delay_ceiling_seconds"] / p["block_seconds"]
-    return (result["not_included"] == 0
+    return (result["not_included"] == 0 and result["included"] == result["arrived"]
             and result["sustained_per_block"] >= 0.9 * p["reveals_per_block"]
             and result["backlog_at_window_end"] <= allowed)
 
@@ -754,8 +765,8 @@ def report(quick=False):
         w = r["work"]
         if "disappears" in name:
             before = included_rate(r, 300, 600) * span
-            after = included_rate(r, 900, end) * span
-            notes.append(f"{name}: {before:,.1f} included a block before, {after:,.1f} after failover (modeled)")
+            after = f"{included_rate(r, 900, end) * span:,.1f}" if end > 900 else "unavailable"
+            notes.append(f"{name}: {before:,.1f} included a block before, {after} after failover (modeled)")
         if "invalid" in name or "late" in name:
             notes.append(
                 f"{name}: {w['invalid']:,.1f} machine-seconds on invalid checks, {w['late']:,.1f} on late failures, "

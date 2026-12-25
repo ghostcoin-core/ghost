@@ -74,6 +74,8 @@ def table(inputs=None):
     i = _inputs(inputs)
     year = one_year_delta(i)
     samples = sample_count(i["attacker_work_ratio"], i["sampling_bits"], year)
+    if samples == 0:
+        return ["All headers checked (modeled). Sampling is unnecessary."]
     lines = list(HEADER)
     for ratio in RATIOS:
         bits = bits_per_sample(ratio, year)

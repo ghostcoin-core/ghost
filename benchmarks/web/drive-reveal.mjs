@@ -343,13 +343,24 @@ async function runSession(cdp, opts, session, log) {
     const file = `${base}.jsonl`;
     const proofFile = `${base}.proofs`;
     // Invalidate the previous export before publishing new records, even if fetching proofs fails.
-    if (opts.proofs) await rm(proofFile, { force: true });
+    await rm(proofFile, { force: true });
     await writeFile(file, lines.join("\n") + "\n");
     log(`session ${session}: ${state.status}, ${records.length} records in ${file}`);
     if (opts.proofs) {
       const proofs = (await evaluate(send, sessionId, PROOFS)) ?? "";
-      if (!proofs.trim() && records.some((r) => r.outcome === "completed")) {
+      const completed = records.filter((r) => r.outcome === "completed");
+      if (!proofs.trim() && completed.length) {
         throw new Error(`session ${session}: --proofs requested but this page exported no proofs`);
+      }
+      const labels = new Set();
+      for (const line of proofs.split("\n")) {
+        const [label, fields, proof] = line.split("\t");
+        if (label && fields && proof) labels.add(label);
+      }
+      for (const record of completed) {
+        if (!labels.has(record.proof_label)) {
+          throw new Error(`session ${session}: missing proof for ${record.proof_label || "completed record without a label"}`);
+        }
       }
       await writeFile(proofFile, proofs ? proofs + "\n" : "");
     }

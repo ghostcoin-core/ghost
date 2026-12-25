@@ -4,7 +4,7 @@ import test from "node:test";
 import { checkCoinBlockRoots, createFlow } from "../src/flow.mjs";
 import { createHeaderStore } from "../src/header-store.mjs";
 import { popupConnector } from "../src/popup-wallet.mjs";
-import { browserProver, createProver } from "../src/prover.mjs";
+import { browserProver, createProver, isWorkerTimeout, WORKER_TIMEOUT_MS } from "../src/prover.mjs";
 import { createBlockSets, drawBlocks } from "../src/receipts-at.mjs";
 import { createRpc } from "../src/rpc.mjs";
 import { loadThreadedExports } from "../src/threads.mjs";
@@ -39,6 +39,31 @@ for (const [view, cancel] of [["vanishView", "vanishCancel"], ["claimView", "sum
     assert.equal(holder.digits, null);
   });
 }
+
+test("closing a summon discards a rejected digit request", async () => {
+  const digits = Promise.withResolvers();
+  const flow = createFlow({ prover: { request: () => digits.promise } });
+  flow.state.summon = { claim: { stage: "shown", key: "example", view: "words" } };
+  const pending = flow.claimView("digits");
+  flow.summonClose();
+  digits.reject(new Error("cancelled"));
+  assert.equal(await pending, null);
+});
+
+test("only the latest digit request reports its failure", async () => {
+  const older = Promise.withResolvers();
+  const newer = Promise.withResolvers();
+  const requests = [older, newer];
+  const flow = createFlow({ prover: { request: () => requests.shift().promise } });
+  flow.state.vanish = { stage: "shown", key: "example", view: "words" };
+  const stale = flow.vanishView("digits");
+  const current = flow.vanishView("digits");
+  const failure = new Error("current failure");
+  newer.reject(failure);
+  await assert.rejects(current, (err) => err === failure);
+  older.reject(new Error("late failure"));
+  assert.equal(await stale, null);
+});
 
 test("a quiet root change reports the height after the checkpoint", async () => {
   const blocks = [100, 101].map((number) => ({ number, coinTreeRoot: new Uint8Array(32).fill(number) }));
@@ -134,33 +159,46 @@ test("concurrent requests share a failed load and the next request retries", asy
   assert.deepEqual(replies.at(-1), { id: 3, type: "result", result: true });
 });
 
-test("a failed browser worker is replaced on the next request", async () => {
-  const original = Object.getOwnPropertyDescriptor(globalThis, "Worker");
-  const workers = [];
-  globalThis.Worker = class {
-    constructor() { workers.push(this); }
-    postMessage(message) { this.message = message; }
-    terminate() { this.stopped = true; }
-  };
-  const prover = browserProver();
-  try {
-    const pending = prover.request("example");
-    const failed = workers[0];
-    failed.onerror({ message: "thread failed" });
-    await assert.rejects(pending, /thread failed/);
-    assert.equal(failed.stopped, true);
-    const retry = prover.request("example");
-    assert.equal(workers.length, 2);
-    failed.onerror({ message: "late error" });
-    const fresh = workers[1];
-    fresh.onmessage({ data: { id: fresh.message.id, type: "result", result: true } });
-    assert.equal(await retry, true);
-  } finally {
-    prover.terminate();
-    if (original) Object.defineProperty(globalThis, "Worker", original);
-    else delete globalThis.Worker;
-  }
-});
+for (const cause of ["error", "timeout"]) {
+  test(`a browser worker is replaced on the next request after a worker ${cause}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const original = Object.getOwnPropertyDescriptor(globalThis, "Worker");
+    const workers = [];
+    globalThis.Worker = class {
+      constructor() { workers.push(this); }
+      postMessage(message) { this.message = message; }
+      terminate() { this.stopped = true; }
+    };
+    const prover = browserProver();
+    try {
+      const pending = prover.request("example");
+      const failed = workers[0];
+      if (cause === "timeout") {
+        t.mock.timers.tick(1);
+        const other = prover.request("other");
+        t.mock.timers.tick(WORKER_TIMEOUT_MS - 1);
+        assert.equal(failed.stopped, true);
+        await assert.rejects(pending, isWorkerTimeout);
+        await assert.rejects(other, /worker stopped/);
+      } else {
+        failed.onerror({ message: "thread failed" });
+        await assert.rejects(pending, /thread failed/);
+      }
+      assert.equal(workers.length, 1);
+      assert.equal(failed.stopped, true);
+      const retry = prover.request("example");
+      assert.equal(workers.length, 2);
+      failed.onerror({ message: "late error" });
+      const fresh = workers[1];
+      fresh.onmessage({ data: { id: fresh.message.id, type: "result", result: true } });
+      assert.equal(await retry, true);
+    } finally {
+      prover.terminate();
+      if (original) Object.defineProperty(globalThis, "Worker", original);
+      else delete globalThis.Worker;
+    }
+  });
+}
 
 test("thread errors reject startup or surface to the worker after running", async (t) => {
   const worker = { postMessage: () => reply("ready") };

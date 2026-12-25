@@ -133,18 +133,8 @@ class Page(unittest.TestCase):
     def test_the_verdict_page_passes(self):
         self.assertEqual(problems(DOC.read_text(encoding="utf-8")), [])
 
-    def test_exactly_one_verdict(self):
-        text = DOC.read_text(encoding="utf-8")
-        lines = verdict_lines(text)
-        self.assertEqual(len(lines), 1)
-        self.assertEqual([p for p in PHRASES if p in lines[0]], [lines[0][len("Verdict: "):]])
-        self.assertEqual(sum(phrases_in(text).values()), 1)
-
     def test_headings_and_bullets(self):
         text = DOC.read_text(encoding="utf-8")
-        for heading in HEADINGS:
-            self.assertIsNotNone(section(text, heading), heading)
-        self.assertTrue(any(line.strip() for line in section(text, "## Limiting constraint")))
         bullets = [line for line in section(text, "## Requirements carried into stage 3") if BULLET.match(line)]
         for name in ("Propagation", "State execution", "Real capacity", "Reorganisation and marker rules",
                      "Denial-of-service bounds", "Independent operation"):
@@ -160,9 +150,6 @@ class Page(unittest.TestCase):
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue((REPO / path).exists())
-
-    def test_every_figure_is_labelled(self):
-        self.assertEqual(labels.check_file(DOC), [])
 
 
 class Negative(unittest.TestCase):

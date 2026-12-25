@@ -3417,9 +3417,15 @@ export function createFlow({
     const request = Symbol();
     viewRequests.set(holder, request);
     if (view === "digits" && !holder.digits) {
-      const { digits } = await prover.request("keyDigits", { key: holder.key });
+      let result;
+      try {
+        result = await prover.request("keyDigits", { key: holder.key });
+      } catch (err) {
+        if (viewRequests.get(holder) !== request) return null;
+        throw err;
+      }
       if (viewRequests.get(holder) !== request) return null;
-      holder.digits = digits;
+      holder.digits = result.digits;
     }
     holder.view = view;
     emit();

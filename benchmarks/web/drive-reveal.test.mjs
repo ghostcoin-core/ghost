@@ -405,6 +405,48 @@ test("navigation error precedes probing and survives a rejected close", async (t
   assert.match(logs.at(-1), /close failed/);
 });
 
+test("rerunning without proofs clears only the matching session export", async (t) => {
+  const dir = path.join(outDir, t.name);
+  await mkdir(dir);
+  const base = path.join(dir, "emulated-phone-coin-reveal-session");
+  await writeFile(`${base}0.jsonl`, "old records");
+  await writeFile(`${base}0.proofs`, "old proofs");
+  await writeFile(`${base}1.proofs`, "other proofs");
+  const { result } = session(t, () => {});
+  assert.equal(await result, true);
+  assert.equal(JSON.parse(await readFile(`${base}0.jsonl`, "utf8")).outcome, "completed");
+  await assert.rejects(readFile(`${base}0.proofs`), { code: "ENOENT" });
+  assert.equal(await readFile(`${base}1.proofs`, "utf8"), "other proofs");
+});
+
+test("partial proofs leave both completed records and no export", async (t) => {
+  const records = ["run0", "run1"].map((proof_label) => JSON.stringify({ outcome: "completed", proof_label }));
+  const { result, out } = session(t, ({ params }) => {
+    if (params.expression?.startsWith("/*drive:records*/")) return { result: { result: { value: records.join("\n") } } };
+    if (params.expression?.startsWith("/*drive:proofs*/")) return { result: { result: { value: "run0\taa\tbb" } } };
+  }, { proofs: true });
+  await assert.rejects(result, /missing proof.*run1/);
+  const file = "emulated-phone-coin-reveal-session0.jsonl";
+  assert.deepEqual(await readdir(out), [file]);
+  const lines = await readFile(path.join(out, file), "utf8");
+  assert.deepEqual(lines.trim().split("\n").map((line) => JSON.parse(line).proof_label), ["run0", "run1"]);
+});
+
+test("proofs are matched by label regardless of order and refused runs need none", async (t) => {
+  const records = [
+    { outcome: "completed", proof_label: "run0" },
+    { outcome: "completed", proof_label: "run1" },
+    { outcome: "refused" },
+  ].map((record) => JSON.stringify(record)).join("\n");
+  const proofs = "run1\tcc\tdd\nrun0\taa\tbb";
+  const { result, out } = session(t, ({ params }) => {
+    if (params.expression?.startsWith("/*drive:records*/")) return { result: { result: { value: records } } };
+    if (params.expression?.startsWith("/*drive:proofs*/")) return { result: { result: { value: proofs } } };
+  }, { proofs: true });
+  await result;
+  assert.equal(await readFile(path.join(out, "emulated-phone-coin-reveal-session0.proofs"), "utf8"), proofs + "\n");
+});
+
 test("missing requested proofs preserve completed records and clear stale proofs", async (t) => {
   const dir = path.join(outDir, t.name);
   await mkdir(dir);

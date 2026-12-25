@@ -19,6 +19,15 @@ class ProjectionTests(unittest.TestCase):
         code = r'def s := "-- /- \" -/ --" ++ "ok" '
         self.assertEqual(check.strip_lean_comments(code + "-- comment"), code)
 
+    def test_forbidden_token_after_literal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "Example.lean"
+            for literal in ("""'"'""", 'r#"a"sorry"#'):
+                with self.subTest(literal=literal):
+                    path.write_text(f"def value := {literal}\nexample : True := by sorry")
+                    with self.assertRaisesRegex(SystemExit, r"Forbidden token 'sorry' in Example\.lean:2"):
+                        check.check_no_forbidden_tokens(path)
+
     def test_missing_recording_cannot_reuse_previous_output(self):
         with tempfile.TemporaryDirectory(dir=project.HERE) as tmp, patch("project.subprocess.run"):
             work = Path(tmp)

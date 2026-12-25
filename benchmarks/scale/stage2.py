@@ -418,9 +418,12 @@ def keep_up(days, checks=None, inputs=None):
 
 
 def most_checks(days, inputs=None):
-    """The most status checks a month that stay within the keep-up ceiling."""
+    """Most checks within the byte ceiling over spans supported by sample_bits."""
+    # The logarithm in sample_bits requires a hit probability strictly below one.
+    min_span = math.floor(_get(inputs, "tail_headers") / _get(inputs, "attacker_work_ratio")) + 1
+    month = _get(inputs, "blocks_per_day") * _get(inputs, "days_per_month")
     best = 0
-    for checks in range(1, 31):
+    for checks in range(1, month // min_span + 1):
         if keep_up(days, checks, inputs)["meets"]:
             best = checks
     return best
@@ -632,15 +635,16 @@ def bundle(reveals, inputs=None, records=None):
 
 def shares(total, inputs=None):
     """Reveals a block of each aggregator, by share; the largest takes the remainder."""
-    parts = [math.floor(total * s) for s in _get(inputs, "aggregator_shares")]
-    parts[0] += total - sum(parts)
+    weights = _get(inputs, "aggregator_shares")
+    parts = [math.floor(total * s) for s in weights]
+    parts[weights.index(max(weights))] += total - sum(parts)
     return parts
 
 
 def burst_reveals(inputs=None):
     """The largest aggregator's reveals in a block at the burst spare above the target."""
     per_block = math.ceil(_get(inputs, "private_per_block") * (1 + _get(inputs, "burst_spare")))
-    return shares(per_block, inputs)[0]
+    return max(shares(per_block, inputs))
 
 
 def gamma2_p99(mean):
@@ -661,7 +665,7 @@ def private_aggregation(inputs=None, records=None):
     per_block = _get(inputs, "private_per_block")
     bundles = [bundle(n, inputs, records) for n in shares(per_block, inputs) if n > 0]
     machine_seconds = sum(b["machine_seconds"] for b in bundles)
-    largest = bundles[0]
+    largest = max(bundles, key=lambda b: b["reveals"])
     fill = min(_get(inputs, "batch_arity") / (largest["reveals"] / _get(inputs, "block_seconds")),
                _get(inputs, "batch_close_seconds"))
     fixed = fill + largest["batch_wall"] + largest["root_wall"] + largest["shrink_wall"]
@@ -803,10 +807,9 @@ def quiet_block(reveals=1, inputs=None, records=None):
     def served(trial):
         b = bundle(reveals, trial, records)
         delay = close + b["batch_wall"] + b["root_wall"] + b["shrink_wall"] + wait
-        root = proof_bytes(b["shrink"]["trace_log"], b["shrink"]["width"], _get(trial, "shrink_queries"),
-                           _get(trial, "shrink_log_blowup"), trial)
+        root = shrink_proof_bytes(trial, shrink=b["shrink"])
         return {"machine_seconds": b["machine_seconds"], "cents_per_reveal": b["machine_seconds"] / reveals * price / 36,
-                "p99_delay": delay, "block_bytes": parts + root, "peak": max(prover_peaks(trial).values())}
+                "p99_delay": delay, "block_bytes": parts + b["roots"] * root, "peak": max(prover_peaks(trial).values())}
 
     fixed = served(inputs)
     quiet = served(_with(inputs, batch_arity=_get(inputs, "quiet_batch_arity"),
@@ -847,37 +850,42 @@ def leaf_proof_bytes(inputs=None):
     return proof_bytes(_get(inputs, "leaf_trace_log"), _get(inputs, "leaf_width"), inputs=inputs)
 
 
-def shrink_proof_bytes(inputs=None):
-    largest = bundle(shares(_get(inputs, "private_per_block"), inputs)[0], inputs)
-    s = largest["shrink"]
-    return proof_bytes(s["trace_log"], s["width"], _get(inputs, "shrink_queries"), _get(inputs, "shrink_log_blowup"), inputs)
+def shrink_proof_bytes(inputs=None, *, shrink=None):
+    if shrink is None:
+        shrink = bundle(max(shares(_get(inputs, "private_per_block"), inputs)), inputs)["shrink"]
+    return proof_bytes(shrink["trace_log"], shrink["width"], _get(inputs, "shrink_queries"),
+                       _get(inputs, "shrink_log_blowup"), inputs)
 
 
 def ingress_bits(inputs=None):
     """Bits a second of reveal proofs arriving at the largest aggregator."""
-    largest = shares(_get(inputs, "private_per_block"), inputs)[0]
+    largest = max(shares(_get(inputs, "private_per_block"), inputs))
     return 8 * largest * leaf_proof_bytes(inputs) / _get(inputs, "block_seconds")
 
 
 def block_bytes(inputs=None):
     """A block's bytes with signatures replaced by the public proof."""
     root = shrink_proof_bytes(inputs)
+    public_root = shrink_proof_bytes(inputs, shrink=public_aggregation(inputs)["shrink"])
     private = _get(inputs, "private_per_block") * (_get(inputs, "private_non_proof_bytes") + _get(inputs, "lookup_tag_bytes"))
-    roots = len(_get(inputs, "aggregator_shares")) * root
-    public = _get(inputs, "public_per_block") * _get(inputs, "binding_bytes") + root
+    capacity = _get(inputs, "batch_arity") * _get(inputs, "root_capacity")
+    allocations = shares(_get(inputs, "private_per_block"), inputs)
+    root_count = sum(math.ceil(n / capacity) for n in allocations)
+    roots = root_count * root
+    public = _get(inputs, "public_per_block") * _get(inputs, "binding_bytes") + public_root
     total = private + roots + public
     cap = _get(inputs, "message_cap_bytes")
     headroom = cap - total
-    return {"private_non_proof": private, "private_roots": roots, "public": public, "total": total,
+    return {"private_non_proof": private, "private_roots": roots, "root_count": root_count, "public": public, "total": total,
             "headroom": headroom, "per_transaction": headroom / _get(inputs, "public_per_block"),
-            "fits": headroom >= 0, "root_bytes": root}
+            "fits": headroom >= 0, "root_bytes": root, "public_root_bytes": public_root}
 
 
 def raw_fallback_capacity(inputs=None):
     """Public transactions with raw signatures a block still carries beside everything else."""
     b = block_bytes(inputs)
     room = _get(inputs, "message_cap_bytes") - b["private_non_proof"] - b["private_roots"]
-    return room // _get(inputs, "raw_signature_bytes")
+    return max(0, room // _get(inputs, "raw_signature_bytes"))
 
 
 # --------------------------------------------------------------------------
@@ -965,12 +973,24 @@ def _yes(flag):
     return "met" if flag else "missed"
 
 
+def _limit(value, scale, unit, base="bytes"):
+    if value % scale:
+        unit = base
+    else:
+        value = int(value // scale)
+    if value == 1 and unit in ("bytes", "minutes"):
+        unit = unit[:-1]
+    return f"{value:,} {unit}"
+
+
 def restore_table(inputs=None):
+    year = _get(inputs, "days_per_year")
+    monthly = _limit(_get(inputs, "keep_up_ceiling_per_month"), MB, "MB")
     lines = [
         "| Figure (all modeled) | One year of chain | Five years of chain | Ceiling (workload.md) |",
         "|---|---|---|---|",
     ]
-    one, five = restore(365, inputs), restore(5 * 365, inputs)
+    one, five = restore(year, inputs), restore(5 * year, inputs)
 
     def row(name, f, ceiling):
         lines.append(f"| {name} (modeled) | {f(one)} | {f(five)} | {ceiling} |")
@@ -981,19 +1001,19 @@ def restore_table(inputs=None):
     row("PIR queries and their bytes", lambda r: f"{r['queries']:,} queries, {_mb(r['pir_bytes'])}", "none")
     row("Bulk tree tops and the blocks after the snapshot", lambda r: _mb(r["bulk_bytes"] + r["gap_bytes"]), "none")
     row("Full-restore download", lambda r: f"{_mb(r['total_bytes'])}, {_yes(r['meets_download'])}",
-        "proposed 500 MB (not yet established)")
+        f"proposed {_limit(_get(inputs, 'restore_download_ceiling'), MB, 'MB')} (not yet established)")
     row("Restore time: the header check beside the download and the server's work",
         lambda r: f"{r['seconds']:,.0f} s (header {r['header']['seconds']:,.0f} s; download {r['download_seconds']:,.0f} s and server {r['server_seconds']:,.0f} s), {_yes(r['meets_time'])}",
-        "proposed 10 minutes (not yet established)")
+        f"proposed {_limit(_get(inputs, 'restore_time_ceiling_seconds'), 60, 'minutes', 's')} (not yet established)")
     row("Server work a restore", lambda r: f"{r['server_core_seconds']:,.0f} core-seconds", "none")
     row("Phone memory at its peak", lambda r: f"{r['memory_bytes'] / 2 ** 20:,.1f} MiB, {_yes(r['meets_memory'])}",
-        "proposed 1 GiB (not yet established)")
+        f"proposed {_limit(_get(inputs, 'phone_memory_ceiling'), GIB, 'GiB')} (not yet established)")
     row("Phone storage", lambda r: f"{_mb(r['storage_bytes'])}, {_yes(r['meets_storage'])}",
-        "proposed 200 MB (not yet established)")
-    ku1, ku5 = keep_up(365, inputs=inputs), keep_up(5 * 365, inputs=inputs)
+        f"proposed {_limit(_get(inputs, 'phone_storage_ceiling'), MB, 'MB')} (not yet established)")
+    ku1, ku5 = keep_up(year, inputs=inputs), keep_up(5 * year, inputs=inputs)
     lines.append(f"| Keeping up, {ku1['checks']} status checks a month (modeled) | {_mb(ku1['bytes'])} ({_mb(ku1['per_check'])} a check), {_yes(ku1['meets'])} "
-                 f"| {_mb(ku5['bytes'])} ({_mb(ku5['per_check'])} a check), {_yes(ku5['meets'])} | proposed 50 MB a month (not yet established) |")
-    lines.append(f"| Most status checks a month within 50 MB (modeled) | {most_checks(365, inputs)} | {most_checks(5 * 365, inputs)} | none |")
+                 f"| {_mb(ku5['bytes'])} ({_mb(ku5['per_check'])} a check), {_yes(ku5['meets'])} | proposed {monthly} a month (not yet established) |")
+    lines.append(f"| Most status checks a month within {monthly} (modeled) | {most_checks(year, inputs)} | {most_checks(5 * year, inputs)} | none |")
     return lines
 
 
@@ -1007,15 +1027,16 @@ def storage_table(inputs=None):
         f"| Lookup index tree (modeled) | {_gb(s['lookup_index'])} |",
         f"| Coin spent-marker set tree (modeled) | {_gb(s['marker_set'])} |",
         f"| Header MMR (modeled) | {_gb(s['mmr'])} |",
-        f"| Total, against the proposed 2 TB a year (modeled) | {_gb(s['total'])}, {_yes(s['meets'])} |",
-        f"| A restore server's hint tables at one year of chain, beyond a full node (modeled) | {_gb(restore_server_extra(365, inputs))} |",
+        f"| Total, against the proposed {_limit(_get(inputs, 'node_storage_ceiling_per_year'), 10 ** 12, 'TB')} a year (modeled) | {_gb(s['total'])}, {_yes(s['meets'])} |",
+        f"| A restore server's hint tables at one year of chain, beyond a full node (modeled) | {_gb(restore_server_extra(_get(inputs, 'days_per_year'), inputs))} |",
     ]
 
 
 def aggregation_table(inputs=None):
+    spare = _get(inputs, "burst_spare") * 100
     f = fleet(inputs)
     p, q = f["private"], f["public"]
-    big = p["bundles"][0]
+    big = max(p["bundles"], key=lambda b: b["reveals"])
     machines = _get(inputs, "aggregator_machines")
     t40 = break_even_poseidon2(lambda r: r["meets_machines"], inputs)
     t40s = break_even_poseidon2(lambda r: r["machine_seconds"] * (1 + _get(inputs, "burst_spare"))
@@ -1025,6 +1046,7 @@ def aggregation_table(inputs=None):
     tdelay = break_even_poseidon2(lambda r: r["meets_delay"], inputs)
     arity, capacity = _get(inputs, "batch_arity"), _get(inputs, "root_capacity")
     merge = _get(inputs, "merge_machine_seconds_per_reveal")
+    merge_note = ", the 0.3 s merge budget" if merge == INPUTS["merge_machine_seconds_per_reveal"] else ""
     ns = _get(inputs, "poseidon2_permutation_seconds") * 1e9
     return [
         "| Figure (all modeled) | Value | Ceiling (workload.md) |",
@@ -1035,15 +1057,15 @@ def aggregation_table(inputs=None):
         f"| Single-thread seconds a cell of the layers as built: the cell model times that factor (modeled) | {cell_seconds(inputs) * 1e9:,.1f} ns | none |",
         f"| Batch proof of {arity} reveals on one machine (modeled) | {big['batch_wall']:,.1f} s | none |",
         f"| Root over up to {capacity} batches (the largest aggregator fills {big['batches']}), then the shrink (modeled) | {big['root_wall']:,.1f} s and {big['shrink_wall']:,.1f} s | none |",
-        f"| Machine-seconds a private reveal (modeled) | {p['per_reveal']:,.4f}, {_yes(f['meets_merge_budget'])} | {merge:g}, the 0.3 s merge budget (not yet established) |",
+        f"| Machine-seconds a private reveal (modeled) | {p['per_reveal']:,.4f}, {_yes(f['meets_merge_budget'])} | {merge:g}{merge_note} (not yet established) |",
         f"| Machine-seconds a block, private (modeled) | {p['machine_seconds']:,.1f} | none |",
         f"| Machine-seconds a block, public signature proofs (modeled) | {q['machine_seconds']:,.1f} | none |",
-        f"| Machines a block needs, and with 50 percent spare (modeled) | {f['machines']:,} and {f['machines_with_spare']:,}, {_yes(f['meets_machines'])} | 40 machines (not yet established) |",
-        f"| The network's aggregator machines: each of the {len(p['bundles'])} aggregators and the public root's builder on whole machines of its own, and with 50 percent spare (modeled) | {f['network_machines']:,} and {f['network_machines_with_spare']:,} | 40 machines (not yet established) |",
-        f"| Cost a private reveal at 2 US dollars a machine-hour (modeled) | {f['cents_per_reveal']:,.4f} US cents, {_yes(f['meets_cost'])} | 0.1 US cents (not yet established) |",
-        f"| p99 transaction-to-inclusion delay, largest aggregator (modeled) | {p['p99_delay']:,.1f} s ({p['fixed_delay']:,.1f} s proving and filling, the rest two block waits), {_yes(f['meets_delay'])} | 5 minutes (not yet established) |",
-        f"| Reveal proofs into the largest aggregator (modeled) | {ingress_bits(inputs) / 1e9:,.2f} Gbit/s, {_yes(ingress_bits(inputs) <= 8 * _get(inputs, 'aggregator_bandwidth_bytes_per_second'))} | 1 Gbit/s sustained (not yet established) |",
-        f"| Highest Poseidon2 permutation cost that meets each ceiling (modeled) | 40 machines: {_ns(t40)}; with 50 percent spare: {_ns(t40s)}; merge budget: {_ns(tmerge)}; cost: {_ns(tcost)}; delay: {_ns(tdelay)} | the input is {ns:,.1f} ns (measured) |",
+        f"| Machines a block needs, and with {spare:g} percent spare (modeled) | {f['machines']:,} and {f['machines_with_spare']:,}, {_yes(f['meets_machines'])} | {machines} machines (not yet established) |",
+        f"| The network's aggregator machines: each of the {len(p['bundles'])} aggregators and the public root's builder on whole machines of its own, and with {spare:g} percent spare (modeled) | {f['network_machines']:,} and {f['network_machines_with_spare']:,} | {machines} machines (not yet established) |",
+        f"| Cost a private reveal at {_get(inputs, 'price_per_machine_hour'):g} US dollars a machine-hour (modeled) | {f['cents_per_reveal']:,.4f} US cents, {_yes(f['meets_cost'])} | {_get(inputs, 'cost_ceiling_cents'):g} US cents (not yet established) |",
+        f"| p99 transaction-to-inclusion delay, largest aggregator (modeled) | {p['p99_delay']:,.1f} s ({p['fixed_delay']:,.1f} s proving and filling, the rest two block waits), {_yes(f['meets_delay'])} | {_limit(_get(inputs, 'delay_ceiling_seconds'), 60, 'minutes', 's')} (not yet established) |",
+        f"| Reveal proofs into the largest aggregator (modeled) | {ingress_bits(inputs) / 1e9:,.2f} Gbit/s, {_yes(ingress_bits(inputs) <= 8 * _get(inputs, 'aggregator_bandwidth_bytes_per_second'))} | {8 * _get(inputs, 'aggregator_bandwidth_bytes_per_second') / 1e9:g} Gbit/s sustained (not yet established) |",
+        f"| Highest Poseidon2 permutation cost that meets each ceiling (modeled) | {machines} machines: {_ns(t40)}; with {spare:g} percent spare: {_ns(t40s)}; merge budget: {_ns(tmerge)}; cost: {_ns(tcost)}; delay: {_ns(tdelay)} | the input is {ns:,.1f} ns (measured) |",
     ]
 
 
@@ -1074,7 +1096,7 @@ def shape_table(inputs=None):
         layer_ = shape[name]
         ext = lde_bytes(layer_["rows"], layer_["width"], _get(inputs, blowups[name]), inputs)
         lines.append(f"| {names[name]} (modeled) | {layer_['rows']:,} | {ext / GIB:,.1f} GiB | {peaks[name] / GIB:,.1f} GiB, {_yes(peaks[name] <= ceiling)} "
-                     f"| 128 GiB a machine (not yet established) |")
+                     f"| {_limit(ceiling, GIB, 'GiB')} a machine (not yet established) |")
     return lines
 
 
@@ -1096,6 +1118,8 @@ def choice_table(inputs=None, records=None):
 
 
 def volume_table(inputs=None, records=None):
+    machines = _get(inputs, "aggregator_machines")
+    spare = _get(inputs, "burst_spare") * 100
     records = load_records() if records is None else records
     rows = [volume(v, inputs, records) for v in VOLUMES]
     head = " | ".join(f"{v['per_day']:,} a day" for v in rows)
@@ -1105,12 +1129,12 @@ def volume_table(inputs=None, records=None):
         lines.append(f"| {name} (modeled) | " + " | ".join(fn(v) for v in rows) + f" | {ceiling} |")
 
     row("Reveals a block, and each aggregator's", lambda v: f"{_get(v['inputs'], 'private_per_block'):,}: {', '.join(str(n) for n in v['shares'])}", "none")
-    row("Batches the largest aggregator proves, padded to its arity", lambda v: f"{v['fleet']['private']['bundles'][0]['batches']:,}", "none")
+    row("Batches the largest aggregator proves, padded to its arity", lambda v: f"{max(b['batches'] for b in v['fleet']['private']['bundles']):,}", "none")
     row("Machine-seconds a block, private and public", lambda v: f"{v['fleet']['private']['machine_seconds']:,.1f} and {v['fleet']['public']['machine_seconds']:,.1f}", "none")
-    row("The network's aggregator machines, and with 50 percent spare", lambda v: f"{v['fleet']['network_machines']:,} and {v['fleet']['network_machines_with_spare']:,}", "40 machines (not yet established)")
+    row(f"The network's aggregator machines, and with {spare:g} percent spare", lambda v: f"{v['fleet']['network_machines']:,} and {v['fleet']['network_machines_with_spare']:,}", f"{machines} machines (not yet established)")
     row("Machine-seconds a private reveal", lambda v: f"{v['fleet']['private']['per_reveal']:,.4f}", "none")
-    row("Cost a private reveal at 2 US dollars a machine-hour", lambda v: f"{v['fleet']['cents_per_reveal']:,.4f} US cents, {_yes(v['fleet']['meets_cost'])}", "0.1 US cents (not yet established)")
-    row("p99 delay, largest aggregator", lambda v: f"{v['fleet']['private']['p99_delay']:,.1f} s, {_yes(v['fleet']['meets_delay'])}", "5 minutes (not yet established)")
+    row(f"Cost a private reveal at {_get(inputs, 'price_per_machine_hour'):g} US dollars a machine-hour", lambda v: f"{v['fleet']['cents_per_reveal']:,.4f} US cents, {_yes(v['fleet']['meets_cost'])}", f"{_get(inputs, 'cost_ceiling_cents'):g} US cents (not yet established)")
+    row("p99 delay, largest aggregator", lambda v: f"{v['fleet']['private']['p99_delay']:,.1f} s, {_yes(v['fleet']['meets_delay'])}", f"{_limit(_get(inputs, 'delay_ceiling_seconds'), 60, 'minutes', 's')} (not yet established)")
     return lines
 
 
@@ -1134,14 +1158,15 @@ def quiet_table(inputs=None, records=None):
         for name, r in paths:
             lines.append(f"| {name} (modeled) | {n} | {r['machine_seconds']:,.1f} | {r['cents_per_reveal']:,.4f} US cents, "
                          f"{_yes(r['cents_per_reveal'] <= _get(inputs, 'cost_ceiling_cents'))} | {r['p99_delay']:,.1f} s | {r['block_bytes']:,} |")
-    q = quiet_block(1, inputs, records)
-    lines.append(f"| Direct-path reveals a block holds: under the 10,485,760-byte cap alone, and under today's gas rule (modeled) | "
+    lines.append(f"| Direct-path reveals a block holds: under the {_get(inputs, 'message_cap_bytes'):,}-byte cap alone, and under today's gas rule (modeled) | "
                  f"| | | | {q['direct_per_block']:,} and {q['direct_per_block_gas']:,} |")
     return lines
 
 
 def public_table(inputs=None):
     b = block_bytes(inputs)
+    count = b["root_count"]
+    roots = "Three private roots" if count == 3 else f"{count} private root{'s' if count != 1 else ''}"
     q = public_aggregation(inputs)
     return [
         "| Figure (all modeled) | Value |",
@@ -1149,11 +1174,12 @@ def public_table(inputs=None):
         f"| Cells to prove one ML-DSA-44 verification (modeled) | {q['cells_per_verification']:,} |",
         f"| Chunk proofs a block, {_get(inputs, 'chunk_verifications')} verifications each, extension of one (modeled) | {q['chunks']:,}, {q['chunk_lde'] / GIB:,.1f} GiB |",
         f"| Machine-seconds a block, and a public transaction (modeled) | {q['machine_seconds']:,.1f} and {q['per_transaction']:,.4f} |",
-        f"| Root proof after the shrink, every bundle (modeled) | {b['root_bytes']:,} bytes |",
+        f"| Private root proof after the shrink, per bundle (modeled) | {b['root_bytes']:,} bytes |",
+        f"| Public root proof after the shrink (modeled) | {b['public_root_bytes']:,} bytes |",
         f"| Private non-proof parts with lookup tags (modeled) | {b['private_non_proof']:,} bytes |",
-        f"| Three private roots (modeled) | {b['private_roots']:,} bytes |",
+        f"| {roots} (modeled) | {b['private_roots']:,} bytes |",
         f"| Public binding bytes and the public root (modeled) | {b['public']:,} bytes |",
-        f"| Block before bodies, headers and framing (modeled) | {b['total']:,} bytes, under the 10,485,760-byte cap: {'yes' if b['fits'] else 'no'} |",
+        f"| Block before bodies, headers and framing (modeled) | {b['total']:,} bytes, under the {_get(inputs, 'message_cap_bytes'):,}-byte cap: {'yes' if b['fits'] else 'no'} |",
         f"| Headroom, and a public transaction's share of it (modeled) | {b['headroom']:,} bytes, {b['per_transaction']:,.1f} bytes |",
         f"| Raw-signature transactions a block carries when no public proof is built (modeled) | {raw_fallback_capacity(inputs):,} |",
         f"| A reveal proof at {_get(inputs, 'queries')} queries, sent to an aggregator (modeled) | {leaf_proof_bytes(inputs):,} bytes |",
@@ -1182,7 +1208,7 @@ def header_table(inputs=None):
         "| Attacker's valid work against the honest chain's (all modeled) | Bits a sample, one year | Assurance of the restore's samples, one year |",
         "|---|---|---|",
     ]
-    blocks = chain(365, inputs)["blocks"]
+    blocks = chain(_get(inputs, "days_per_year"), inputs)["blocks"]
     samples = samples_needed(blocks, inputs)
     for ratio in (0.25, 0.5, 0.75, 0.9):
         bits, _ = sample_bits(blocks, _with(inputs, attacker_work_ratio=ratio))

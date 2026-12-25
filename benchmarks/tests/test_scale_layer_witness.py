@@ -133,12 +133,15 @@ class Page(unittest.TestCase):
         self.assertIn("row for a statement this check does not know: Reveal over lookups", self.problems(text))
 
     def test_the_open_item_back(self):
-        line = row_line("Root")
         anchor = "| Statement | Prover | Its witness | Cross-AIR terminals |"
         text = replace_once(DOC_TEXT, anchor, "- **Open: zero knowledge of the lookup terminals.** Unsettled.\n\n"
                             + anchor)
-        self.assertIn(line, text)
         self.assertIn("the open item on the lookup terminals is still on the page", self.problems(text))
+
+    def test_invalid_separator(self):
+        lines = DOC_TEXT.splitlines()
+        lines[lines.index(lw.TABLE_HEADER) + 1] = "ordinary prose"
+        self.assertTrue(lw.doc_rows("\n".join(lines))[1])
 
     def test_no_table(self):
         text = replace_once(DOC_TEXT, lw.TABLE_HEADER, "| Statement | Witness |")
@@ -225,6 +228,21 @@ class Sources(unittest.TestCase):
         path = "client/src/lib.rs"
         text = SOURCES[path] + "\nfn p() { let _ = ghost_proofs::layers::prove_batch(&k, &a, &b, 0, &s, &c, z); }\n"
         self.assertEqual(self.problems(with_source(path, text)), [])
+
+    def test_nested_type_parameters(self):
+        source = "fn prove_layer_of<T: Trait<Vec<u8>>>(key: &LayerKey) {}"
+        self.assertEqual(lw.params(source, "prove_layer_of"), {"key": "&LayerKey"})
+
+    def test_local_lookup_comments(self):
+        path = lw.LOOKUP_CHECK
+        text = SOURCES[path] + "\n// push_interaction(bus, value)\n"
+        self.assertEqual(self.problems(with_source(path, text)), [])
+
+    def test_dependency_tables_and_aliases(self):
+        for manifest in ('[dependencies.p3-lookup]\nversion = "1"',
+                         '[dev-dependencies]\nalias = { package = "p3-lookup", version = "1" }'):
+            self.assertIn("client/Cargo.toml depends on p3-lookup; only proofs/Cargo.toml may",
+                          lw.check_sources({}, {"client/Cargo.toml": manifest}))
 
     def test_the_lookup_check_stays_local(self):
         text = SOURCES[lw.LOOKUP_CHECK].replace("push_local_interaction(", "push_interaction(\"range\", ")

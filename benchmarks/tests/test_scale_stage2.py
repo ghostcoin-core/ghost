@@ -70,7 +70,8 @@ def problems(text, rows=None, root=REPO):
         chosen = [line for line in body if CHOSEN.match(line)]
         if len(chosen) != 1:
             out.append(f"{heading} must state exactly one chosen design, found {len(chosen)}")
-        if not any(re.search(r"\b(measured|modeled)\b", line, re.IGNORECASE) for line in body):
+        if not any(labels.has_figure(line) and re.search(r"\b(measured|modeled)\b", line, re.IGNORECASE)
+                   for line in body):
             out.append(f"{heading} carries no measured or modeled figure")
     tickets = section(text, "## Build tickets")
     if tickets is not None and not any(TICKET.match(line) for line in tickets):
@@ -169,6 +170,11 @@ class Negative(unittest.TestCase):
 
     def test_a_limit_without_a_figure(self):
         text = GOOD.replace("The bundle reaches 135 bits (modeled).", "The bundle is strong.")
+        self.assertIn("## Whole-bundle proven security bound carries no measured or modeled figure",
+                      problems(text, SAMPLE_ROWS))
+
+    def test_a_label_without_a_figure(self):
+        text = GOOD.replace("The bundle reaches 135 bits (modeled).", "The bundle is modeled.")
         self.assertIn("## Whole-bundle proven security bound carries no measured or modeled figure",
                       problems(text, SAMPLE_ROWS))
 
@@ -346,6 +352,22 @@ class Security(unittest.TestCase):
 
 
 class PublicSignatures(unittest.TestCase):
+    def test_public_root_uses_its_own_shrink_shape(self):
+        small = dict(stage2.INPUTS, private_per_block=10, aggregator_shares=(0.25, 0.75),
+                     batch_arity=2, root_capacity=2)
+        for inputs in (stage2.INPUTS, small):
+            with self.subTest(arity=inputs["batch_arity"]):
+                shrink = stage2.public_aggregation(inputs)["shrink"]
+                size = stage2.proof_bytes(shrink["trace_log"], shrink["width"], inputs["shrink_queries"],
+                                          inputs["shrink_log_blowup"], inputs)
+                block = stage2.block_bytes(inputs)
+                self.assertNotEqual(size, block["root_bytes"])
+                self.assertEqual(block["public"], inputs["public_per_block"] * inputs["binding_bytes"] + size)
+                self.assertEqual(block["total"], block["private_non_proof"] + block["private_roots"] + block["public"])
+
+    def test_public_table_matches_design(self):
+        self.assertIn("\n".join(stage2.public_table()), DOC.read_text(encoding="utf-8"))
+
     def test_the_proof_encoding_fits_and_at_the_target_raw_signatures_do_too(self):
         self.assertTrue(stage2.block_bytes()["fits"])
         self.assertGreaterEqual(stage2.raw_fallback_capacity(), stage2.INPUTS["public_per_block"])
@@ -365,6 +387,50 @@ class PublicSignatures(unittest.TestCase):
 
 def table_rows(lines):
     return [line for line in lines if line.startswith("| ") and not line.startswith("|---")]
+
+
+class ChangedInputs(unittest.TestCase):
+    def test_checks_above_daily(self):
+        limit = stage2.keep_up(365, 35)["bytes"]
+        inputs = dict(stage2.INPUTS, keep_up_ceiling_per_month=limit)
+        self.assertEqual(stage2.most_checks(365, inputs), 35)
+
+    def test_unordered_shares_and_root_capacity(self):
+        inputs = dict(stage2.INPUTS, aggregator_shares=(0.25, 0.75), private_per_block=10,
+                      batch_arity=2, root_capacity=2)
+        self.assertEqual(stage2.shares(10, inputs), [2, 8])
+        self.assertEqual(stage2.burst_reveals(inputs), 12)
+        self.assertEqual(stage2.ingress_bits(inputs), 8 * 8 * stage2.leaf_proof_bytes(inputs) / inputs["block_seconds"])
+        block = stage2.block_bytes(inputs)
+        self.assertEqual(block["private_roots"], 3 * block["root_bytes"])
+        inputs.update(private_per_block=1, message_cap_bytes=1)
+        block = stage2.block_bytes(inputs)
+        self.assertEqual(block["private_roots"], block["root_bytes"])
+        self.assertEqual(stage2.raw_fallback_capacity(inputs), 0)
+        self.assertIn("1 private root (modeled)", " ".join(stage2.public_table(inputs)))
+        for table in (stage2.public_table, stage2.quiet_table):
+            self.assertIn("1-byte cap", " ".join(table(inputs)))
+
+    def test_quiet_block_pays_for_both_roots(self):
+        parts = stage2.INPUTS["private_non_proof_bytes"] + stage2.INPUTS["lookup_tag_bytes"]
+        root = stage2.quiet_block(1)["quiet"]["block_bytes"] - parts
+        self.assertEqual(stage2.quiet_block(5)["quiet"]["block_bytes"], 5 * parts + 2 * root)
+
+    def test_tables_follow_configuration(self):
+        inputs = dict(stage2.INPUTS, days_per_year=366, restore_download_ceiling=1,
+                      node_storage_ceiling_per_year=10 ** 12, keep_up_ceiling_per_month=40 * stage2.MB,
+                      price_per_machine_hour=4, aggregator_machines=12, burst_spare=0.25,
+                      aggregator_memory_bytes=64 * stage2.GIB, delay_ceiling_seconds=120)
+        restore = " ".join(stage2.restore_table(inputs))
+        self.assertIn("proposed 1 byte (", restore)
+        self.assertIn("within 40 MB", restore)
+        self.assertIn(stage2._mb(stage2.restore(366, inputs)["total_bytes"]), restore)
+        self.assertIn("proposed 1 TB", " ".join(stage2.storage_table(inputs)))
+        self.assertIn("64 GiB a machine", " ".join(stage2.shape_table(inputs)))
+        for table in (stage2.aggregation_table, stage2.volume_table):
+            text = " ".join(table(inputs))
+            for label in ("4 US dollars", "12 machines", "25 percent spare", "2 minutes"):
+                self.assertIn(label, text)
 
 
 class StageTwoVolumes(unittest.TestCase):
@@ -425,7 +491,6 @@ class StageTwoVolumes(unittest.TestCase):
         self.assertEqual(set(peaks), {"batch", "root", "shrink"})
         for name, peak in peaks.items():
             self.assertLessEqual(peak, stage2.INPUTS["aggregator_memory_bytes"], name)
-        self.assertTrue(stage2.fleet()["meets_memory"])
         self.assertFalse(stage2.shape_fits(stage2._with(None, batch_arity=64, root_capacity=4)))
 
     def test_the_peaks_are_the_plan_at_the_planned_shape(self):

@@ -92,6 +92,11 @@ class FormulaTest(unittest.TestCase):
         self.assertEqual(header_sample_bits.sample_count(0.5, 64, five), 702)
         self.assertEqual(stage2.samples_needed(stage2.chain(365)["blocks"]), 599)
 
+    def test_fully_checked_table(self):
+        inputs = dict(stage2.INPUTS)
+        inputs["tail_headers"] = inputs["blocks_per_day"] * inputs["days_per_year"]
+        self.assertIn("unnecessary", " ".join(header_sample_bits.table(inputs)))
+
     def test_edges(self):
         self.assertEqual(header_sample_bits.bits_per_sample(0.001, 0.01), math.inf)
         self.assertEqual(header_sample_bits.sample_count(0.001, 64, 0.01), 1)

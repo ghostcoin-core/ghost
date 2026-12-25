@@ -94,7 +94,7 @@ fi
 
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-work=$(cd "$work" && pwd -P)
+work=$(CDPATH='' cd -- "$work" && pwd -P)
 node_dir="$work/node"
 mkdir "$node_dir"
 

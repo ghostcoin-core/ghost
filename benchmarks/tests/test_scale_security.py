@@ -26,8 +26,6 @@ class Combine(unittest.TestCase):
 
     def test_the_weakest_term_dominates(self):
         self.assertAlmostEqual(sb.combine([128, 150]), 128 - math.log2(1 + 2.0 ** -22), places=12)
-        self.assertLess(sb.combine([128, 150]), 128)
-        self.assertGreater(sb.combine([128, 150]), 127.999)
 
     def test_infinite_and_empty(self):
         self.assertEqual(sb.combine([math.inf, 90]), 90)
@@ -64,7 +62,6 @@ class Conversion(unittest.TestCase):
         self.assertEqual(sb.johnson_query_bits(3, 43), 64.5)
         # The estimator's 80 matches the Johnson query term with the 16
         # grinding bits in full; at half it is 72.5.
-        self.assertEqual(sb.johnson_query_bits(3, 43) + 16, 80.5)
         self.assertEqual(sb.classical_bits(sb.johnson_query_bits(3, 43), 16), 72.5)
         self.assertEqual(sb.quantum_bits(sb.johnson_query_bits(3, 43), 16), 40.25)
 
@@ -86,7 +83,6 @@ class Bundle(unittest.TestCase):
         twelve = sb.whole_bundle_bits([130], 12)
         self.assertEqual(one, 130)
         self.assertEqual(two, 129)
-        self.assertLess(twelve, two)
         self.assertAlmostEqual(twelve, 130 - math.log2(12), places=12)
 
     def test_once_terms_are_not_repeated(self):

@@ -145,49 +145,16 @@ REQUIRED = {
 FORBIDDEN_TOKEN_RE = re.compile(r"\b(sorry|admit|axiom|native_decide)\b")
 
 
+scan_lean = runpy.run_path(str(HERE.parent / "lean_source.py"))["strip_lean_comments"]
+
+
 def strip_lean_comments(text, *, mask_strings=False):
-    out = []
-    i = 0
-    n = len(text)
-    depth = 0
-    quoted = False
-    while i < n:
-        if quoted:
-            if text[i] == '"':
-                quoted = False
-            out.append(" " if mask_strings and quoted and text[i] != "\n" else text[i])
-            if text[i] == "\\" and i + 1 < n:
-                i += 1
-                out.append(" " if mask_strings and text[i] != "\n" else text[i])
-            i += 1
-        elif depth == 0 and text[i] == '"':
-            quoted = True
-            out.append(text[i])
-            i += 1
-        elif depth == 0 and text[i : i + 2] == "--":
-            j = text.find("\n", i)
-            if j == -1:
-                break
-            out.append("\n")
-            i = j + 1
-        elif text[i : i + 2] == "/-":
-            out.append(" ")
-            depth += 1
-            i += 2
-        elif depth > 0 and text[i : i + 2] == "-/":
-            depth -= 1
-            i += 2
-        elif depth == 0 or text[i] == "\n":
-            out.append(text[i])
-            i += 1
-        else:
-            i += 1
-    return "".join(out)
+    lines = scan_lean(text, mask_strings=mask_strings)
+    return "\n".join(line for _, line in lines) + ("\n" if text.endswith("\n") else "")
 
 
 def check_no_forbidden_tokens(path):
-    stripped = strip_lean_comments(path.read_text(encoding="utf-8"), mask_strings=True)
-    for line_no, line in enumerate(stripped.splitlines(), 1):
+    for line_no, line in scan_lean(path.read_text(encoding="utf-8")):
         # Allow Lean's `#print axioms ...` diagnostic commands only.
         if line.lstrip().startswith("#print axioms "):
             continue

@@ -71,6 +71,10 @@ class Structure(unittest.TestCase):
         text = "```sh\npython3 run.py --runs 50\n```\n~~~\n3,500\n~~~\nAfter 7 runs.\n"
         self.assertEqual(failing(text), [7])
 
+    def test_fence_length_delimiter_and_prose(self):
+        text = "~~~~\n~~~\n```\n~~~~ example\n3 seconds\n~~~~~\n#42 took 7 seconds\n100MB/s"
+        self.assertEqual(failing(text), [7, 8])
+
     def test_headings_are_skipped(self):
         self.assertEqual(failing("## 10 million a day\n\n### Step 2\n"), [])
 
@@ -156,6 +160,11 @@ def problems(text):
 
 
 class Obligations(unittest.TestCase):
+    def test_table_must_render(self):
+        page = obligations_page()
+        self.assertTrue(problems("~~~\n" + page + "\n~~~"))
+        self.assertTrue(problems(page.replace("|---|---|---|---|\n", "")))
+
     def test_five_rows_each_with_one_status_pass(self):
         self.assertEqual(problems(obligations_page()), [])
 

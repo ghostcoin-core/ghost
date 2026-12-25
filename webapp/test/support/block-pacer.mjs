@@ -57,6 +57,7 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
   const head = async (deadline) => BigInt(await call(deadline, "eth_blockNumber"));
   let stopError = null;
   let pendingStarts = 0;
+  let cycleNeedsMining = false;
 
   async function minerStart(deadline) {
     // The deadline ends the wait, but cannot cancel the underlying RPC.
@@ -67,8 +68,10 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
         try {
           await rpc("miner_start", [1]);
         } finally {
-          // The caller may already have stopped the miner before this start took effect.
-          if (!waiting) await minerStop().catch((err) => console.error(`block pacer: late stop: ${err.message}`));
+          // A newer cycle still needs the miner and will stop it in its own finally.
+          if (!waiting && !cycleNeedsMining) {
+            await minerStop().catch((err) => console.error(`block pacer: late stop: ${err.message}`));
+          }
           pendingStarts -= 1;
         }
       });
@@ -115,6 +118,7 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
   async function cycle() {
     const before = await head(Date.now() + SEAL_LIMIT_MS);
     if (!running) return;
+    cycleNeedsMining = true;
     try {
       await minerStart(Date.now() + SEAL_LIMIT_MS);
       await untilSealed(before);
@@ -122,6 +126,7 @@ export function startBlockPacer({ rpc, intervalMs = 2000, warmUpBlocks = 1000, w
     } catch (err) {
       if (err !== EXPIRED) throw err;
     } finally {
+      cycleNeedsMining = false;
       await minerStop();
     }
   }

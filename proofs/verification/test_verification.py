@@ -74,6 +74,17 @@ theorem sample : True := by sorry
         self.assertEqual(stats["theorems"], 1)
         self.assertEqual(stats["printed"], {"sample"})
 
+    def test_lean_raw_strings(self):
+        coverage = load("check-coverage.py")
+        coverage.ROOT = coverage.VERIF = self.work
+        source = self.work / "Sample.lean"
+        for literal in ('r#"a"b"#', 'r##"a"#\nsorry /- "##'):
+            with self.subTest(literal=literal):
+                source.write_text(f"def msg := {literal}\ntheorem sample : True := by trivial\n#print axioms sample")
+                stats = coverage.scan_lean_packages()["(root)"]
+                self.assertEqual(stats["theorems"], 1)
+                self.assertEqual(stats["printed"], {"sample"})
+
     def test_coverage_inputs(self):
         coverage = load("check-coverage.py")
         coverage.CI_WORKFLOW = self.work / "workflow"

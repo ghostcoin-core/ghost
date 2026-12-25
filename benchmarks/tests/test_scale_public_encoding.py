@@ -24,11 +24,13 @@ def changed(**changes):
 
 
 class Raw(unittest.TestCase):
+    def test_all_private_block(self):
+        self.assertEqual(pe.raw(changed(public_per_block=0))["body_bytes_per_transaction"], 0)
+
     def test_raw_bytes_at_the_target(self):
         r = pe.raw()
         self.assertEqual(r["public_bytes"], 13_069_000)
         self.assertEqual(r["with_private_non_proof"], 14_283_500)
-        self.assertGreater(r["with_private_non_proof"], CAP)
         self.assertEqual(r["message_cap_bytes"], CAP)
         self.assertFalse(r["fits"])
         self.assertEqual(r["with_aggregate_proofs"], 14_283_500 + 3 * 1_310_720)
@@ -45,7 +47,6 @@ class Raw(unittest.TestCase):
         room = CAP - 3_500 * 347 - 3 * 1_310_720
         self.assertEqual(pe.public_capacity("raw"), room // 3_734)
         self.assertEqual(pe.public_capacity("raw"), 1_429)
-        self.assertLess(pe.public_capacity("raw"), 3_500)
 
 
 class Proof(unittest.TestCase):
@@ -83,7 +84,6 @@ class Proof(unittest.TestCase):
 
     def test_proof_capacity(self):
         self.assertEqual(pe.public_capacity("proof"), 10_500)
-        self.assertGreaterEqual(pe.public_capacity("proof"), 3_500)
         # A capacity is never more than fits: one more transaction overflows.
         n = pe.public_capacity("proof", changed(verifications_per_proof=100))
         self.assertTrue(pe.proof(changed(verifications_per_proof=100, public_per_block=n))["fits"])

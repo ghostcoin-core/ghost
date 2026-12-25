@@ -138,6 +138,17 @@ class Validate(unittest.TestCase):
 
 
 class Verdict(unittest.TestCase):
+    def test_mixed_hashes_require_measured_conversion(self):
+        inputs = dict(rc.INPUTS, reveals_per_block=350)
+        merge = sample(architecture=B, label="measured", parameters="keccak-256/poseidon2-babybear-w24",
+                       threads=32, prover_threads=32, median_seconds=0.25, slowest_seconds=0.28)
+        conversion = dict(merge, layer="conversion")
+        self.assertEqual(rc.fleet([merge], inputs)[B]["verdict"], rc.NOT_ESTABLISHED)
+        proxy = dict(conversion, label="measured (proxy)")
+        self.assertEqual(rc.fleet([merge, proxy], inputs)[B]["verdict"], rc.NOT_ESTABLISHED)
+        self.assertEqual(rc.fleet([merge, conversion], inputs)[B]["verdict"], rc.MET)
+        self.assertEqual(rc.fleet([dict(merge, architecture=C)], inputs)[C]["verdict"], rc.MET)
+
     def test_a_proxy_over_the_ceiling_is_missed(self):
         result = rc.fleet([sample(median_seconds=10.0, slowest_seconds=10.0)])
         self.assertEqual(result[A]["verdict"], rc.MISSED)
@@ -150,6 +161,24 @@ class Verdict(unittest.TestCase):
     def test_memory_over_the_ceiling_is_missed(self):
         big = modeled(permutation_count=26_140, trace_rows=2 ** 20, median_seconds=1.0, slowest_seconds=1.0)
         self.assertEqual(rc.fleet([big])[A]["verdict"], rc.MISSED)
+
+    def test_shared_fleet_and_incomplete_measurements(self):
+        merge = sample(label="measured", prover_threads=32, median_seconds=0.23, slowest_seconds=0.25)
+        conversion = dict(merge, layer="conversion", median_seconds=3.3, slowest_seconds=3.4)
+        inputs = dict(rc.INPUTS, reveals_per_block=350, machines=40, block_seconds=30)
+        self.assertEqual(rc.fleet([merge, conversion], inputs)[A]["verdict"], rc.MISSED)
+        self.assertEqual(rc.fleet([conversion], inputs)[A]["verdict"], rc.NOT_ESTABLISHED)
+        huge = dict(conversion, trace_rows=2 ** 20)
+        self.assertEqual(rc.fleet([huge], inputs)[A]["verdict"], rc.MISSED)
+        scaled = dict(merge, prover_threads=1, median_seconds=6.4, slowest_seconds=6.5)
+        self.assertEqual(rc.fleet([scaled], inputs)[A]["verdict"], rc.NOT_ESTABLISHED)
+
+    def test_invalid_architecture_is_reported_by_line(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "records.jsonl"
+            path.write_text("\n" + json.dumps(sample(architecture=[])), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "line 2: unknown architecture"):
+                rc.load(path)
 
     def test_only_a_real_measurement_can_meet(self):
         real = sample(label="measured", parameters="keccak-256 recursive verifier (synthetic test record)",

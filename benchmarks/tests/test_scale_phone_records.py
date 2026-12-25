@@ -52,12 +52,12 @@ def emulated(**changes):
         os="macOS 27.0.1",
         proof_seconds=13.15,
         peak_browser_memory_mib=935.0,
-        threads_available=True,
         thread_count=1,
     )
     base.update(changes)
     record = sample(**base)
-    record.pop("memory_tool")
+    if "memory_tool" not in changes:
+        record.pop("memory_tool")
     return record
 
 
@@ -85,6 +85,8 @@ class Validate(unittest.TestCase):
                       pr.problems(sample(device_model="emulated mid-range phone, not a real device")))
 
     def test_physical_names_its_memory_tool(self):
+        for tool in (None, False, 42, " "):
+            self.assertTrue(any("memory_tool" in p for p in pr.problems(sample(memory_tool=tool))))
         record = sample()
         del record["memory_tool"]
         self.assertTrue(any("memory_tool" in p for p in pr.problems(record)))
@@ -145,6 +147,7 @@ class Summary(unittest.TestCase):
 
     def test_an_emulation_claiming_to_be_physical_is_refused(self):
         bad = emulated(device_kind="physical", memory_tool="macOS footprint")
+        self.assertEqual(bad["memory_tool"], "macOS footprint")
         with self.assertRaises(ValueError):
             pr.summarize(session() + [bad])
 
@@ -199,6 +202,22 @@ class Convert(unittest.TestCase):
         "total_bytes": 1_311_067,
         "outcome": "completed",
     }
+
+    def test_harness_preserves_invalid_values_and_size_source(self):
+        def convert(**changes):
+            record = dict(self.HARNESS, threads_used=False, thread_count=1)
+            record.update(changes)
+            return pr.from_harness(record, "physical", "Sample Phone", "Sample OS", "Browser", 10, "meter")
+
+        for field, value in (("threads_available", "false"), ("thread_count", 0),
+                             ("thread_count", None), ("proof_bytes", 0)):
+            self.assertTrue(any(field in p for p in pr.problems(convert(**{field: value}))))
+        fallback = convert(proof_bytes=None)
+        self.assertEqual(fallback["proof_bytes"], self.HARNESS["total_bytes"])
+        self.assertIn("total_bytes", fallback["proof_bytes_source"])
+        incomplete = convert(proof_bytes=None, outcome="failed")
+        self.assertIsNone(incomplete["proof_bytes"])
+        self.assertNotIn("proof_bytes_source", incomplete)
 
     def test_harness_device_label_is_replaced(self):
         r = pr.from_harness(self.HARNESS, "physical", "Sample Phone 7 (synthetic test record)", "Android 16",

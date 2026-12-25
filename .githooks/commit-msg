@@ -15,11 +15,23 @@ if [ "$cleanup" = default ] && [ "${GIT_EDITOR:-}" != : ]; then
   cleanup='strip'
 fi
 
-# Verbose editor commits append the staged diff below the scissors line.
+# In strip mode a manual scissors line is just a comment. Git's verbose
+# template follows it with commented instructions and a diff header.
 message() {
   if [ "$comment" != auto ] && [ "${GIT_EDITOR:-}" != : ] &&
      { [ "$cleanup" = strip ] || [ "$cleanup" = scissors ]; }; then
-    awk -v cut="$comment ------------------------ >8 ------------------------" '$0 == cut { exit } { print }'
+    awk -v prefix="$comment" -v mode="$cleanup" '
+      $0 == prefix " ------------------------ >8 ------------------------" {
+        if (mode == "scissors") exit
+        template = 1
+        next
+      }
+      template == 1 && $0 == prefix " Do not modify or remove the line above." { template = 2; next }
+      template == 2 && $0 == prefix " Everything below it will be ignored." { template = 3; next }
+      template == 3 && index($0, prefix) == 1 { next }
+      template == 3 && /^diff --git / { exit }
+      { template = 0; print }
+    '
   else
     cat
   fi

@@ -26,6 +26,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import budget  # noqa: E402
+from budget import _exact, _number  # noqa: E402
 
 RECORDS = HERE.parent.parent / "docs" / "scale" / "recursion-proxy.jsonl"
 
@@ -89,8 +90,9 @@ def problems(record, inputs=None):
     if out:
         return out
     arch = record["architecture"]
-    if arch not in ARCHITECTURES:
+    if not isinstance(arch, str) or arch not in ARCHITECTURES:
         out.append(f"unknown architecture {arch!r}")
+        arch = None
     if record["layer"] not in LAYERS:
         out.append(f"layer must be one of {', '.join(LAYERS)}")
     label = record["label"]
@@ -165,14 +167,6 @@ def load(path=RECORDS):
     return records
 
 
-def _exact(value):
-    return Fraction(str(value))
-
-
-def _number(value):
-    return int(value) if value.denominator == 1 else float(value)
-
-
 def per_machine_seconds(record, inputs=None):
     """Seconds of one proof on one aggregator machine, its cores used perfectly: a lower bound."""
     inputs = INPUTS if inputs is None else inputs
@@ -212,6 +206,7 @@ def layer_figures(record, proofs, inputs=None):
         "permutations": record["permutation_count"],
         "trace_rows": record["trace_rows"],
         "proofs": proofs,
+        "assumed_scaling": record["prover_threads"] < inputs["cores_per_machine"],
         "single_proof_seconds": seconds,
         "machine_seconds": budget.machine_seconds(proofs, seconds),
         "min_wall_seconds": budget.min_wall_seconds(proofs, seconds, inputs["machines"]),
@@ -220,22 +215,23 @@ def layer_figures(record, proofs, inputs=None):
     }
 
 
-def verdict(merge, conversion, inputs=None):
+def verdict(merge, conversion, inputs=None, *, requires_conversion=False):
     """Met, missed or not yet established, from the merge and conversion figures."""
     inputs = INPUTS if inputs is None else inputs
-    if merge is None:
-        return NOT_ESTABLISHED
     ceiling = _exact(inputs["merge_seconds_ceiling"])
     memory = inputs["memory_per_machine_gib"] * 2 ** 30
     layers = [f for f in (merge, conversion) if f is not None]
     over = (
-        _exact(merge["single_proof_seconds"]) > ceiling
+        (merge is not None and _exact(merge["single_proof_seconds"]) > ceiling)
+        or sum(_exact(f["machine_seconds"]) for f in layers) > inputs["machines"] * inputs["block_seconds"]
         or any(f["trace_lde_bytes"] > memory for f in layers)
         or any(_exact(f["min_wall_seconds"]) > inputs["block_seconds"] for f in layers)
     )
     if over:
         return MISSED
-    if merge["label"] == "measured" and (conversion is None or conversion["label"] == "measured"):
+    if merge is None or (requires_conversion and conversion is None):
+        return NOT_ESTABLISHED
+    if all(f["label"] == "measured" and not f.get("assumed_scaling", True) for f in layers):
         return MET
     # A proxy under every ceiling is a lower bound under it, which shows nothing.
     return NOT_ESTABLISHED
@@ -251,7 +247,8 @@ def fleet(records, inputs=None):
         merge_record = choose(records, arch, "merge")
         conversion = None if conversion_record is None else layer_figures(conversion_record, inputs["reveals_per_block"], inputs)
         merge = None if merge_record is None else layer_figures(merge_record, merges, inputs)
-        out[arch] = {"conversion": conversion, "merge": merge, "verdict": verdict(merge, conversion, inputs)}
+        result = verdict(merge, conversion, inputs, requires_conversion=len(HASHES[arch]) > 1)
+        out[arch] = {"conversion": conversion, "merge": merge, "verdict": result}
     return out
 
 

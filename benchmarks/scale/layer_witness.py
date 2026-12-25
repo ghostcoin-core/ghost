@@ -28,6 +28,7 @@ Exits 1 and prints each problem when the repository fails.
 import os
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent.parent
@@ -60,6 +61,13 @@ PUBLIC_INPUTS = {
 
 # Every statement proven with the batch STARK: its row on the page, the function that proves
 # it, and the inputs that make its witness, with their exact types.
+LAYER_PROVER = {
+    "file": "proofs/src/layers/keys.rs",
+    "function": "prove_layer_of",
+    "public": ("key", "child", "tag", "zk_seed", "unchecked"),
+    "witness": {"children": "&[(Vec<u8>, Claim)]"},
+}
+
 STATEMENTS = (
     {
         "row": "Batch over reveal proofs",
@@ -68,27 +76,9 @@ STATEMENTS = (
         "public": ("key", "air", "binding_slots", "tag", "start", "zk_seed", "unchecked"),
         "witness": {"children": "&[(Vec<u8>, Vec<F>)]"},
     },
-    {
-        "row": "Batch over chunk proofs",
-        "file": "proofs/src/layers/keys.rs",
-        "function": "prove_layer_of",
-        "public": ("key", "child", "tag", "zk_seed", "unchecked"),
-        "witness": {"children": "&[(Vec<u8>, Claim)]"},
-    },
-    {
-        "row": "Root",
-        "file": "proofs/src/layers/keys.rs",
-        "function": "prove_layer_of",
-        "public": ("key", "child", "tag", "zk_seed", "unchecked"),
-        "witness": {"children": "&[(Vec<u8>, Claim)]"},
-    },
-    {
-        "row": "Shrink",
-        "file": "proofs/src/layers/keys.rs",
-        "function": "prove_layer_of",
-        "public": ("key", "child", "tag", "zk_seed", "unchecked"),
-        "witness": {"children": "&[(Vec<u8>, Claim)]"},
-    },
+    {"row": "Batch over chunk proofs", **LAYER_PROVER},
+    {"row": "Root", **LAYER_PROVER},
+    {"row": "Shrink", **LAYER_PROVER},
     {
         "row": "ML-DSA-44 chunk",
         "file": "proofs/src/mldsa/mod.rs",
@@ -164,6 +154,8 @@ def doc_rows(text):
     if TABLE_HEADER not in [re.sub(r"\s+", " ", b.strip()) for b in body]:
         return {}, [f"{SECTION} has no table headed {TABLE_HEADER}"]
     start = [re.sub(r"\s+", " ", b.strip()) for b in body].index(TABLE_HEADER)
+    if start + 1 >= len(body) or not re.fullmatch(r"\s*\|(?:\s*:?-+:?\s*\|){4}\s*", body[start + 1]):
+        return {}, [f"{SECTION} has no valid table separator"]
     rows = {}
     for line in body[start + 2:]:
         if not line.startswith("|"):
@@ -227,15 +219,30 @@ def split_top(text):
 
 def params(source, function):
     """{name: type} of a Rust function's parameters, or None when it is not there."""
-    match = re.search(r"\bfn\s+" + re.escape(function) + r"\b\s*(?:<[^>]*>)?\s*\(", source)
+    match = re.search(r"\bfn\s+" + re.escape(function) + r"\b\s*", source)
     if match is None:
         return None
-    depth, i = 1, match.end()
+    i = match.end()
+    if source.startswith("<", i):
+        depth = 1
+        i += 1
+        while i < len(source) and depth:
+            if source[i] == "<":
+                depth += 1
+            elif source[i] == ">" and source[i - 1] != "-":
+                depth -= 1
+            i += 1
+        while i < len(source) and source[i].isspace():
+            i += 1
+    if not source.startswith("(", i):
+        return None
+    start = i + 1
+    depth, i = 1, start
     while i < len(source) and depth:
         depth += {"(": 1, ")": -1}.get(source[i], 0)
         i += 1
     out = {}
-    for p in split_top(source[match.end():i - 1]):
+    for p in split_top(source[start:i - 1]):
         name, _, ty = p.partition(":")
         out[name.strip()] = re.sub(r"\s+", " ", ty.strip())
     return out
@@ -282,6 +289,19 @@ def check_provers(sources):
     return problems
 
 
+def _dependencies(manifest):
+    for name, table in manifest.items():
+        if not isinstance(table, dict):
+            continue
+        if name in ("dependencies", "dev-dependencies", "build-dependencies"):
+            for alias, spec in table.items():
+                yield alias
+                if isinstance(spec, dict) and isinstance(spec.get("package"), str):
+                    yield spec["package"]
+        else:
+            yield from _dependencies(table)
+
+
 def check_sources(sources, manifests):
     """Problems of who proves the batch STARK and who sends lookups across AIRs."""
     problems = []
@@ -289,17 +309,20 @@ def check_sources(sources, manifests):
         code = "\n".join(line.split("//", 1)[0] for line in text.splitlines())
         if PROVE_CALL.search(code) and path not in PROVERS:
             problems.append(f"{path} proves with the batch STARK; list the statement and its witness first")
-        if GLOBAL_SEND.search(code) and path not in GLOBAL_SENDERS:
-            problems.append(f"{path} sends a lookup across AIRs; list the statement and its witness first")
-    check = sources.get(LOOKUP_CHECK)
-    if check is not None:
-        if GLOBAL_SEND.search(check):
-            problems.append(f"{LOOKUP_CHECK} must use local lookups only")
+        if GLOBAL_SEND.search(code):
+            if path not in GLOBAL_SENDERS:
+                problems.append(f"{path} sends a lookup across AIRs; list the statement and its witness first")
+            if path == LOOKUP_CHECK:
+                problems.append(f"{LOOKUP_CHECK} must use local lookups only")
+    if LOOKUP_CHECK in sources:
         if not re.search(r"#\[cfg\(test\)\]\s*mod\s+lookup_check\s*;", sources.get(LIB, "")):
             problems.append(f"{LOOKUP_CHECK} must stay a test-only module of {LIB}")
     for path, text in sorted(manifests.items()):
+        if path == LOOKUP_MANIFEST:
+            continue
+        dependencies = set(_dependencies(tomllib.loads(text)))
         for crate in LOOKUP_CRATES:
-            if re.search(r"^\s*" + re.escape(crate) + r"\s*=", text, re.MULTILINE) and path != LOOKUP_MANIFEST:
+            if crate in dependencies or re.search(r"^\s*" + re.escape(crate) + r"\s*=", text, re.MULTILINE):
                 problems.append(f"{path} depends on {crate}; only {LOOKUP_MANIFEST} may")
     return problems
 
