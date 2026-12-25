@@ -152,6 +152,14 @@ def rebuild_decisions(node, work):
     print("Compared 81 pairs of build results against the recorded CI decisions.")
 
 
+def check_results(result, tests):
+    print(result.stdout, end="", flush=True)
+    result.check_returncode()
+    for name in tests:
+        if result.stdout.count(f"--- PASS: {name} (") != 1:
+            raise SystemExit(f"Expected one successful {name}")
+
+
 def project(node, work):
     root = HERE.parents[2]
     for name, digest in PUBLISHERS.items():
@@ -201,11 +209,7 @@ def project(node, work):
         "-run", "^(" + "|".join(tests) + ")$", ".",
     ], cwd=authority, env=dict(os.environ, OFFLINE_OBSERVATIONS=str(output)),
         stdout=subprocess.PIPE, text=True, check=False)
-    print(result.stdout, end="", flush=True)
-    result.check_returncode()
-    for name in tests:
-        if result.stdout.count(f"--- PASS: {name} (") != 1:
-            raise SystemExit(f"Expected one successful {name}")
+    check_results(result, tests)
     if len(output.read_text().splitlines()) != 17:
         raise SystemExit("Incomplete offline approval observations")
     for package, tests in (
@@ -217,11 +221,7 @@ def project(node, work):
             "go", "test", "-mod=readonly", "-count=1", "-v", "-run",
             "^(" + "|".join(tests) + ")$", package,
         ], cwd=node, stdout=subprocess.PIPE, text=True, check=False)
-        print(result.stdout, end="", flush=True)
-        result.check_returncode()
-        for name in tests:
-            if result.stdout.count(f"--- PASS: {name} (") != 1:
-                raise SystemExit(f"Expected one successful {name}")
+        check_results(result, tests)
     print("Checked 240 installer decisions, approval verification and the publication gates.")
 
 

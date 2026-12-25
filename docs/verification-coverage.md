@@ -33,7 +33,7 @@ check in one command with `scripts/verify-release.sh`.
 
 | Package | Level | CI job | Files | Lines | Theorems | Scope |
 | --- | --- | --- | ---: | ---: | ---: | --- |
-| [`(root)`](../proofs/verification/README.md) | `L1` | `reveal-conservation` | 110 | 11720 | 734 | Ordinary coin/data conservation, one-use markers, openings, rule switch, framing, journal, frontier, roots, receipts, and deposit-to-spend funding |
+| [`(root)`](../proofs/verification/README.md) | `L1` | `reveal-conservation` | 110 | 11719 | 734 | Ordinary coin/data conservation, one-use markers, openings, rule switch, framing, journal, frontier, roots, receipts, and deposit-to-spend funding |
 | [`activation`](../proofs/verification/activation/README.md) | `L1` | `protocol-verification` | 3 | 339 | 19 | Block and time rules, rescue sunset, public test profile stability and excluded transitions |
 | [`amounts`](../proofs/verification/amounts/README.md) | `L1` | `reveal-conservation` | 11 | 879 | 82 | Exact forward and reverse 96-bit amount witness existence for ordinary v2 reveal |
 | [`best`](../proofs/verification/best/README.md) | `L1` | `escrow-ledger` | 13 | 1026 | 77 | Heaviest-work branch selection and confirmation survival under reorganization |
@@ -42,11 +42,11 @@ check in one command with `scripts/verify-release.sh`.
 | [`bundle`](../proofs/verification/bundle/README.md) | `L1` | `escrow-ledger` | 13 | 884 | 72 | Private bundle gas reservation, fee windows, skipped entries, and local vs historical replay |
 | [`bundlelink`](../proofs/verification/bundlelink/README.md) | `L1` | `reveal-conservation` | 8 | 567 | 47 | Byte-order correspondence from grouped reveal wire bodies to proof inputs and receipts |
 | [`chain`](../proofs/verification/chain/README.md) | `L1` | `escrow-ledger` | 11 | 671 | 45 | Retained supply including the empty public test genesis, private pool, escrow, retired fees and issuance |
-| [`circuits`](../proofs/verification/circuits/README.md) | `L2` | `circuit-verification` | 12 | 9986 | 315 | Full-height symbolic AIR verification for all 7 Keccak statement circuits (L1-L7 soundness and C1 completeness), Poseidon2 width-24 AIR (426 symbolic equations), and AST-pinned recursive/ML-DSA-44 table checks |
+| [`circuits`](../proofs/verification/circuits/README.md) | `L2` | `circuit-verification` | 12 | 9969 | 315 | Full-height symbolic AIR verification for all 7 Keccak statement circuits (L1-L7 soundness and C1 completeness), Poseidon2 width-24 AIR (426 symbolic equations), and AST-pinned recursive/ML-DSA-44 table checks |
 | [`claim`](../proofs/verification/claim/README.md) | `L1` | `reveal-conservation` | 4 | 442 | 33 | Wallet claim, partial/full payout change routing, fee ceiling, and save check |
 | [`clientcrypto`](../proofs/verification/clientcrypto/README.md) | `L1` | `protocol-verification` | 6 | 2184 | 118 | Domain-tag disjointness across all 44 client/policy tags, 24-word key injectivity, fixed 380-byte note framing, and 72-bit nonce birthday bound |
 | [`clock`](../proofs/verification/clock/README.md) | `L1` | `escrow-ledger` | 19 | 1387 | 102 | ASERT difficulty, signed rounding, timestamp window, and 256-bit work agreement between node and client |
-| [`codeproofs`](../proofs/verification/codeproofs/README.md) | `L3` | `code-verification` | 7 | 4534 | 223 | Mechanically AST-extracted Rust (syn) and Go (go/parser) production functions, Plonky3 degree-8 evaluator bridge, and live compiled differential proofs |
+| [`codeproofs`](../proofs/verification/codeproofs/README.md) | `L3` | `code-verification` | 7 | 4531 | 223 | Mechanically AST-extracted Rust (syn) and Go (go/parser) production functions, Plonky3 degree-8 evaluator bridge, and live compiled differential proofs |
 | [`consent`](../proofs/verification/consent/README.md) | `L1` | `escrow-ledger` | 6 | 606 | 35 | Web app commit approval ceiling, signed fields, and single-submission safety |
 | [`datareturn`](../proofs/verification/datareturn/README.md) | `L1` | `reveal-conservation` | 9 | 928 | 70 | Bounded reader and file fingerprint equivalence, data recovery and release vs revocation receipts |
 | [`display`](../proofs/verification/display/README.md) | `L1` | `reveal-conservation` | 14 | 1248 | 63 | Checked coin history paging, resume, and display confirmation rules |
@@ -64,9 +64,9 @@ check in one command with `scripts/verify-release.sh`.
 | [`links`](../proofs/verification/links/README.md) | `L1` | `reveal-conservation` | 9 | 643 | 46 | Ordered marker-set sentinel walk covering every charged marker in strict key order |
 | [`lookup`](../proofs/verification/lookup/README.md) | `L1` | `reveal-conservation` | 9 | 828 | 52 | Authenticated lookup index completeness, ordering, and bounded witness cost |
 | [`meter`](../proofs/verification/meter/README.md) | `L1` | `escrow-ledger` | 11 | 1361 | 53 | Instruction-level gas metering proving Guard release and cancel fit the 250,000 action allowance |
-| [`miner`](../proofs/verification/miner/README.md) | `L1` | `protocol-verification` | 6 | 1856 | 63 | Miner candidate rollback and import parity, frozen-policy coinbase exclusion, snap-sync pivot validation, and release checkpoint guards |
+| [`miner`](../proofs/verification/miner/README.md) | `L1` | `protocol-verification` | 6 | 1862 | 63 | Miner candidate rollback and import parity, frozen-policy coinbase exclusion, snap-sync pivot validation, and release checkpoint guards |
 | [`mixed`](../proofs/verification/mixed/README.md) | `L1` | `escrow-ledger` | 8 | 600 | 48 | Shared single-use coin/data markers and action nonces across mixed ordinary, bundle, and policy histories |
-| [`p2p`](../proofs/verification/p2p/README.md) | `L1` | `protocol-verification` | 7 | 3359 | 131 | Hybrid ML-KEM-768 + X25519 handshake state machine, discovery amplification/table caps, peer ban LRU/subnet tracker, and public RPC limits |
+| [`p2p`](../proofs/verification/p2p/README.md) | `L1` | `protocol-verification` | 7 | 3365 | 131 | Hybrid ML-KEM-768 + X25519 handshake state machine, discovery amplification/table caps, peer ban LRU/subnet tracker, and public RPC limits |
 | [`payment`](../proofs/verification/payment/README.md) | `L1` | `reveal-conservation` | 7 | 568 | 46 | Block-level linkage from registered keys to public-root signature slots |
 | [`pir`](../proofs/verification/pir/README.md) | `L1` | `protocol-verification` | 6 | 1711 | 75 | PIR snapshot retention ring, bounded server work, bulk fallback ranges, and query-shape index independence |
 | [`policy`](../proofs/verification/policy/README.md) | `L1` | `escrow-ledger` | 12 | 1154 | 68 | Escrow slot conservation, action nonces, forfeiture, and 8-word storage reload |
@@ -83,13 +83,13 @@ check in one command with `scripts/verify-release.sh`.
 | [`rootbatch`](../proofs/verification/rootbatch/README.md) | `L1` | `reveal-conservation` | 8 | 922 | 67 | First-height root index publication and orphan-branch exclusion |
 | [`rootwire`](../proofs/verification/rootwire/README.md) | `L1` | `reveal-conservation` | 6 | 375 | 33 | Round-trip wire encoding from node ordered root inputs to proof library decoders |
 | [`routing`](../proofs/verification/routing/README.md) | `L1` | `import-verification` | 9 | 990 | 54 | Known, future and pruned block routing, skip conditions, queue order and refusal boundaries |
-| [`security`](../proofs/verification/security/README.md) | `L4` | `security-verification` | 8 | 2639 | 147 | Mechanized cryptographic game-hopping reductions and exact rational advantage bounds for S1-S6, S6r, A1-A2, B0a-B3, Z1-Z2, and R1-R4 |
+| [`security`](../proofs/verification/security/README.md) | `L4` | `security-verification` | 8 | 2631 | 147 | Mechanized cryptographic game-hopping reductions and exact rational advantage bounds for S1-S6, S6r, A1-A2, B0a-B3, Z1-Z2, and R1-R4 |
 | [`signed`](../proofs/verification/signed/README.md) | `L1` | `reveal-conservation` | 7 | 451 | 37 | Four-layer public-root signature grouping up to 7,424 active payments |
-| [`starkmath`](../proofs/verification/starkmath/README.md) | `L1` | `security-verification` | 7 | 3231 | 362 | BabyBear prime and degree-8 extension algebra, DEEP quotient and arity-2 FRI folding identities, standalone 128/64 STARK gates, and recursive bundle obligation gating |
+| [`starkmath`](../proofs/verification/starkmath/README.md) | `L1` | `security-verification` | 7 | 3237 | 362 | BabyBear prime and degree-8 extension algebra, DEEP quotient and arity-2 FRI folding identities, standalone 128/64 STARK gates, and recursive bundle obligation gating |
 | [`stock`](../proofs/verification/stock/README.md) | `L1` | `escrow-ledger` | 7 | 675 | 46 | Separation of outstanding private coin balances from live data reserves |
 | [`storage`](../proofs/verification/storage/README.md) | `L1` | `import-verification` | 8 | 816 | 51 | Ordered block writes, backend-specific retention and clean reopen observations |
 | [`txgate`](../proofs/verification/txgate/README.md) | `L1` | `protocol-verification` | 6 | 1540 | 73 | Block type gate (0x50-0x57 only), quantum-safe account schemes and rescue sunset, v1/v2 reveal separation, and precompiles 0x51, 0x61, and 0x62 |
-| [`txpool`](../proofs/verification/txpool/README.md) | `L1` | `protocol-verification` | 7 | 2583 | 92 | Subpool routing, 0x57 pool refusal, bounded capacity/eviction, marker anti-squatting, public-root pool limits, and verifier-panic isolation |
+| [`txpool`](../proofs/verification/txpool/README.md) | `L1` | `protocol-verification` | 7 | 2594 | 92 | Subpool routing, 0x57 pool refusal, bounded capacity/eviction, marker anti-squatting, public-root pool limits, and verifier-panic isolation |
 | [`units`](../proofs/verification/units/README.md) | `L1` | `escrow-ledger` | 8 | 607 | 60 | Exact 18-decimal SPECTER-to-wei and 32-byte field encoding across browser and native client |
 | [`updates`](../proofs/verification/updates/README.md) | `L1` | `escrow-ledger` | 13 | 1232 | 74 | Numbered node update authority continuity, hybrid offline approval, and interrupted install safety |
 | [`validation`](../proofs/verification/validation/README.md) | `L1` | `import-verification` | 8 | 889 | 49 | Block body, post-state, seven header fields and first rejection order in the selected validator |

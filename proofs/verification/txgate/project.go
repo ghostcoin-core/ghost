@@ -9,6 +9,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -32,7 +33,30 @@ func parse(root, rel string) *ast.File {
 	return f
 }
 
-func evalUint(expr ast.Expr, consts map[string]ast.Expr, seen map[string]bool) uint64 {
+type declKey struct{ pkg, name string }
+
+// Projection outputs requested by bare name must have a unique source.
+func unique[T any](decls map[declKey]T, name string) (string, T) {
+	var pkg string
+	var value T
+	for key, decl := range decls {
+		if key.name != name {
+			continue
+		}
+		if pkg != "" {
+			panic("ambiguous declaration " + name)
+		}
+		pkg, value = key.pkg, decl
+	}
+	if pkg == "" {
+		panic("missing declaration " + name)
+	}
+	return pkg, value
+}
+
+type values map[declKey]ast.Expr
+
+func (vals values) evalUint(expr ast.Expr, pkg string, seen map[declKey]bool) uint64 {
 	switch e := expr.(type) {
 	case *ast.BasicLit:
 		if e.Kind != token.INT {
@@ -43,46 +67,52 @@ func evalUint(expr ast.Expr, consts map[string]ast.Expr, seen map[string]bool) u
 			panic(err)
 		}
 		return v
-	case *ast.Ident:
-		if seen[e.Name] {
-			panic("cyclic const " + e.Name)
+	case *ast.Ident, *ast.SelectorExpr:
+		key := declKey{pkg, text(e)}
+		if sel, ok := e.(*ast.SelectorExpr); ok {
+			key = declKey{text(sel.X), sel.Sel.Name}
 		}
-		rhs, ok := consts[e.Name]
+		if seen[key] {
+			panic("cyclic const " + text(e))
+		}
+		rhs, ok := vals[key]
 		if !ok {
-			panic("unknown const " + e.Name)
+			panic("unknown const " + text(e))
 		}
-		seen[e.Name] = true
-		v := evalUint(rhs, consts, seen)
-		delete(seen, e.Name)
+		seen[key] = true
+		v := vals.evalUint(rhs, key.pkg, seen)
+		delete(seen, key)
 		return v
-	case *ast.SelectorExpr:
-		name := e.Sel.Name
-		rhs, ok := consts[name]
-		if !ok {
-			panic("unknown selector const " + text(e))
-		}
-		return evalUint(rhs, consts, seen)
 	case *ast.BinaryExpr:
-		l := evalUint(e.X, consts, seen)
-		r := evalUint(e.Y, consts, seen)
+		l := vals.evalUint(e.X, pkg, seen)
+		r := vals.evalUint(e.Y, pkg, seen)
 		switch e.Op {
 		case token.ADD:
+			if l > math.MaxUint64-r {
+				panic("out of range: " + text(e))
+			}
 			return l + r
 		case token.SUB:
+			if l < r {
+				panic("out of range: " + text(e))
+			}
 			return l - r
 		case token.MUL:
+			if r != 0 && l > math.MaxUint64/r {
+				panic("out of range: " + text(e))
+			}
 			return l * r
 		default:
 			panic("unsupported binary op " + e.Op.String())
 		}
 	case *ast.ParenExpr:
-		return evalUint(e.X, consts, seen)
+		return vals.evalUint(e.X, pkg, seen)
 	default:
 		panic("unsupported uint expr " + text(expr))
 	}
 }
 
-func evalString(expr ast.Expr, consts map[string]ast.Expr) string {
+func (vals values) evalString(expr ast.Expr, pkg string) string {
 	switch e := expr.(type) {
 	case *ast.BasicLit:
 		if e.Kind != token.STRING {
@@ -94,14 +124,14 @@ func evalString(expr ast.Expr, consts map[string]ast.Expr) string {
 		}
 		return s
 	case *ast.Ident:
-		rhs, ok := consts[e.Name]
+		rhs, ok := vals[declKey{pkg, e.Name}]
 		if !ok {
 			panic("unknown string const " + e.Name)
 		}
-		return evalString(rhs, consts)
+		return vals.evalString(rhs, pkg)
 	case *ast.CallExpr:
 		if text(e.Fun) == "[]byte" && len(e.Args) == 1 {
-			return evalString(e.Args[0], consts)
+			return vals.evalString(e.Args[0], pkg)
 		}
 		panic("unsupported string call " + text(e))
 	default:
@@ -133,10 +163,11 @@ func hex16List(vals []uint64) string {
 	return "[" + strings.Join(parts, ", ") + "]"
 }
 
-func collectDecls(files []*ast.File) (map[string]ast.Expr, map[string]*ast.FuncDecl) {
-	vals := map[string]ast.Expr{}
-	funcs := map[string]*ast.FuncDecl{}
+func collectDecls(files []*ast.File) (values, map[declKey]*ast.FuncDecl) {
+	vals := values{}
+	funcs := map[declKey]*ast.FuncDecl{}
 	for _, f := range files {
+		pkg := f.Name.Name
 		for _, d := range f.Decls {
 			switch decl := d.(type) {
 			case *ast.GenDecl:
@@ -145,14 +176,29 @@ func collectDecls(files []*ast.File) (map[string]ast.Expr, map[string]*ast.FuncD
 					if !ok || len(vs.Names) != 1 || len(vs.Values) != 1 {
 						continue
 					}
-					vals[vs.Names[0].Name] = vs.Values[0]
+					name := vs.Names[0].Name
+					if name == "_" {
+						continue
+					}
+					key := declKey{pkg, name}
+					if vals[key] != nil {
+						panic("duplicate declaration " + name)
+					}
+					vals[key] = vs.Values[0]
 				}
 			case *ast.FuncDecl:
-				if decl.Recv == nil {
-					funcs[decl.Name.Name] = decl
-				} else {
-					funcs[text(decl.Recv.List[0].Type)+"."+decl.Name.Name] = decl
+				name := decl.Name.Name
+				if name == "init" || name == "_" {
+					continue
 				}
+				if decl.Recv != nil {
+					name = text(decl.Recv.List[0].Type) + "." + name
+				}
+				key := declKey{pkg, name}
+				if funcs[key] != nil {
+					panic("duplicate function " + name)
+				}
+				funcs[key] = decl
 			}
 		}
 	}
@@ -172,14 +218,15 @@ func parseAddressExpr(expr ast.Expr) string {
 	panic("unexpected address expression: " + s)
 }
 
-func opcodeList(expr ast.Expr, vals map[string]ast.Expr) []uint64 {
+func opcodeList(name string, vals values) []uint64 {
+	pkg, expr := unique(vals, name)
 	lit, ok := expr.(*ast.CompositeLit)
 	if !ok {
 		panic("expected composite literal for opcode list")
 	}
 	out := make([]uint64, 0, len(lit.Elts))
 	for _, elt := range lit.Elts {
-		out = append(out, evalUint(elt, vals, map[string]bool{}))
+		out = append(out, vals.evalUint(elt, pkg, map[declKey]bool{}))
 	}
 	return out
 }
@@ -220,25 +267,16 @@ func main() {
 	}
 	vals, funcs := collectDecls(files)
 	u := func(name string) uint64 {
-		rhs, ok := vals[name]
-		if !ok {
-			panic("missing constant " + name)
-		}
-		return evalUint(rhs, vals, map[string]bool{})
+		pkg, rhs := unique(vals, name)
+		return vals.evalUint(rhs, pkg, map[declKey]bool{})
 	}
 	str := func(name string) string {
-		rhs, ok := vals[name]
-		if !ok {
-			panic("missing string constant " + name)
-		}
-		return evalString(rhs, vals)
+		pkg, rhs := unique(vals, name)
+		return vals.evalString(rhs, pkg)
 	}
 
 	// 1. Extract CheckTxType switch arms from core/types/transaction_signing.go.
-	checkTxFn := funcs["CheckTxType"]
-	if checkTxFn == nil {
-		panic("missing CheckTxType")
-	}
+	checkTxPkg, checkTxFn := unique(funcs, "CheckTxType")
 	var admittedTypes, secpTypes []uint64
 	checkDefaultRefuses := false
 	ast.Inspect(checkTxFn.Body, func(n ast.Node) bool {
@@ -259,11 +297,11 @@ func main() {
 				}
 			case strings.Contains(bodyText, "return nil"):
 				for _, e := range cc.List {
-					admittedTypes = append(admittedTypes, evalUint(e, vals, map[string]bool{}))
+					admittedTypes = append(admittedTypes, vals.evalUint(e, checkTxPkg, map[declKey]bool{}))
 				}
 			case strings.Contains(bodyText, "ErrSecp256k1TxType"):
 				for _, e := range cc.List {
-					secpTypes = append(secpTypes, evalUint(e, vals, map[string]bool{}))
+					secpTypes = append(secpTypes, vals.evalUint(e, checkTxPkg, map[declKey]bool{}))
 				}
 			}
 		}
@@ -274,10 +312,7 @@ func main() {
 	}
 
 	// 2. Extract IsGhostReveal switch arm from core/types/tx_ghost_private.go.
-	isRevealFn := funcs["*Transaction.IsGhostReveal"]
-	if isRevealFn == nil {
-		panic("missing IsGhostReveal")
-	}
+	isRevealPkg, isRevealFn := unique(funcs, "*Transaction.IsGhostReveal")
 	var revealTypes []uint64
 	ast.Inspect(isRevealFn.Body, func(n ast.Node) bool {
 		cc, ok := n.(*ast.CaseClause)
@@ -286,17 +321,14 @@ func main() {
 		}
 		if strings.Contains(text(cc), "return true") {
 			for _, e := range cc.List {
-				revealTypes = append(revealTypes, evalUint(e, vals, map[string]bool{}))
+				revealTypes = append(revealTypes, vals.evalUint(e, isRevealPkg, map[declKey]bool{}))
 			}
 		}
 		return true
 	})
 
 	// 3. Extract decodeTyped switch arms from core/types/transaction.go.
-	decodeTypedFn := funcs["*Transaction.decodeTyped"]
-	if decodeTypedFn == nil {
-		panic("missing decodeTyped")
-	}
+	decodeTypedPkg, decodeTypedFn := unique(funcs, "*Transaction.decodeTyped")
 	var decodedTypes []uint64
 	ast.Inspect(decodeTypedFn.Body, func(n ast.Node) bool {
 		cc, ok := n.(*ast.CaseClause)
@@ -304,17 +336,14 @@ func main() {
 			return true
 		}
 		for _, e := range cc.List {
-			decodedTypes = append(decodedTypes, evalUint(e, vals, map[string]bool{}))
+			decodedTypes = append(decodedTypes, vals.evalUint(e, decodeTypedPkg, map[declKey]bool{}))
 		}
 		return true
 	})
 
 	// 4. Extract accepted schemes from ghostSchemeSizes, GhostCanonicalScheme,
 	// and signatureVerifySizes.
-	schemeSizesFn := funcs["ghostSchemeSizes"]
-	if schemeSizesFn == nil {
-		panic("missing ghostSchemeSizes")
-	}
+	schemeSizesPkg, schemeSizesFn := unique(funcs, "ghostSchemeSizes")
 	var accountSchemes []uint64
 	ast.Inspect(schemeSizesFn.Body, func(n ast.Node) bool {
 		cc, ok := n.(*ast.CaseClause)
@@ -323,16 +352,13 @@ func main() {
 		}
 		if strings.Contains(text(cc), ", true") {
 			for _, e := range cc.List {
-				accountSchemes = append(accountSchemes, evalUint(e, vals, map[string]bool{}))
+				accountSchemes = append(accountSchemes, vals.evalUint(e, schemeSizesPkg, map[declKey]bool{}))
 			}
 		}
 		return true
 	})
 
-	canonFn := funcs["GhostCanonicalScheme"]
-	if canonFn == nil {
-		panic("missing GhostCanonicalScheme")
-	}
+	canonPkg, canonFn := unique(funcs, "GhostCanonicalScheme")
 	var rescueCanonTarget uint64
 	ast.Inspect(canonFn.Body, func(n ast.Node) bool {
 		ifs, ok := n.(*ast.IfStmt)
@@ -342,7 +368,7 @@ func main() {
 		if strings.Contains(text(ifs.Cond), "GhostSchemeSLHDSARescue") {
 			for _, bs := range ifs.Body.List {
 				if ret, ok := bs.(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
-					rescueCanonTarget = evalUint(ret.Results[0], vals, map[string]bool{})
+					rescueCanonTarget = vals.evalUint(ret.Results[0], canonPkg, map[declKey]bool{})
 				}
 			}
 		}
@@ -352,10 +378,7 @@ func main() {
 		panic("failed to extract GhostCanonicalScheme target")
 	}
 
-	sigSizesFn := funcs["signatureVerifySizes"]
-	if sigSizesFn == nil {
-		panic("missing signatureVerifySizes")
-	}
+	sigSizesPkg, sigSizesFn := unique(funcs, "signatureVerifySizes")
 	var sigVerifyAccepted []uint64
 	ast.Inspect(sigSizesFn.Body, func(n ast.Node) bool {
 		cc, ok := n.(*ast.CaseClause)
@@ -364,7 +387,7 @@ func main() {
 		}
 		if strings.Contains(text(cc), ", true") {
 			for _, e := range cc.List {
-				sigVerifyAccepted = append(sigVerifyAccepted, evalUint(e, vals, map[string]bool{}))
+				sigVerifyAccepted = append(sigVerifyAccepted, vals.evalUint(e, sigSizesPkg, map[declKey]bool{}))
 			}
 		}
 		return true
@@ -372,10 +395,7 @@ func main() {
 
 	// 5. Inspect callStatementChecker (core/vm/statement_checker.go) for gas-first
 	// and fail-closed panic/unsupported handling.
-	checkerFn := funcs["*EVM.callStatementChecker"]
-	if checkerFn == nil {
-		panic("missing callStatementChecker")
-	}
+	_, checkerFn := unique(funcs, "*EVM.callStatementChecker")
 	gasChargeIdx, verifyCallIdx := -1, -1
 	panicBranchFailClosed := false
 	panicStickyGuard := false
@@ -445,10 +465,7 @@ func main() {
 	checkerGasBeforeVerify := gasChargeIdx >= 0 && verifyCallIdx > gasChargeIdx
 
 	// 6. Inspect VerifyPreimage (core/ghostpriv/preimage.go) for panic wrapping.
-	preimageFn := funcs["VerifyPreimage"]
-	if preimageFn == nil {
-		panic("missing VerifyPreimage")
-	}
+	_, preimageFn := unique(funcs, "VerifyPreimage")
 	preimageWrapsPanic := false
 	ast.Inspect(preimageFn.Body, func(n ast.Node) bool {
 		ifs, ok := n.(*ast.IfStmt)
@@ -536,7 +553,8 @@ func main() {
 		"PolicyRegistryAccount", "EscrowAccount", "ActionCallerAddress",
 		"CommitEntryAddress", "PrivTotalsAccount", "DataCommitEntryAddress", "GhostKeyRegistryAccount",
 	} {
-		fmt.Printf("def node%s : Nat := %s\n", name, parseAddressExpr(vals[name]))
+		_, expr := unique(vals, name)
+		fmt.Printf("def node%s : Nat := %s\n", name, parseAddressExpr(expr))
 	}
 	fmt.Printf("def nodeSigVerifyAcceptedSchemes : List Nat := %s\n", hex16List(sigVerifyAccepted))
 	for _, name := range []string{
@@ -556,8 +574,8 @@ func main() {
 	fmt.Println()
 
 	// Frozen and constructor opcodes.
-	fmt.Printf("def nodeFrozenOpcodes : List Nat := %s\n", hexList(opcodeList(vals["FrozenOpcodes"], vals)))
-	fmt.Printf("def nodeConstructorOpcodes : List Nat := %s\n", hexList(opcodeList(vals["ConstructorOpcodes"], vals)))
+	fmt.Printf("def nodeFrozenOpcodes : List Nat := %s\n", hexList(opcodeList("FrozenOpcodes", vals)))
+	fmt.Printf("def nodeConstructorOpcodes : List Nat := %s\n", hexList(opcodeList("ConstructorOpcodes", vals)))
 	for _, name := range []string{"CALL", "CALLCODE", "DELEGATECALL", "STATICCALL", "CREATE", "CREATE2", "SELFDESTRUCT"} {
 		fmt.Printf("def code%s : Nat := 0x%02x\n", name, u(name))
 	}

@@ -105,13 +105,13 @@ func (s stmts) expectSubstr(substr string) {
 func parseUintExpr(raw string) uint64 {
 	clean := strings.ReplaceAll(strings.TrimSpace(raw), "_", "")
 	if m := regexp.MustCompile(`^1 << (\d+)$`).FindStringSubmatch(clean); m != nil {
-		shift, err := strconv.ParseUint(m[1], 10, 64)
+		shift, err := strconv.ParseUint(m[1], 0, 64)
 		if err != nil || shift >= 64 {
 			panic("bad shift expression: " + raw)
 		}
 		return uint64(1) << shift
 	}
-	v, err := strconv.ParseUint(clean, 10, 64)
+	v, err := strconv.ParseUint(clean, 0, 64)
 	if err != nil {
 		panic("expected unsigned integer expression, got: " + raw)
 	}

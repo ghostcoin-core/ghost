@@ -24,6 +24,8 @@ def arrays(path):
     states = []
     for line in path.read_text().splitlines():
         n, j, t, p, u, q, dest = map(int, line.split())
+        if not 0 <= n <= len(states):
+            raise SystemExit("Unexpected snapshot index")
         if n == len(states):
             states.append([])
         if j != len(states[n]):

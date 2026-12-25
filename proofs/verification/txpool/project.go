@@ -9,6 +9,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -62,7 +63,7 @@ func assertOrder(haystack, first, second, label string) {
 	}
 }
 
-func evalUint(expr ast.Expr, env map[string]uint64) (uint64, bool) {
+func evalUint(expr ast.Expr, pkg string, env map[string]uint64) (uint64, bool) {
 	switch e := expr.(type) {
 	case *ast.BasicLit:
 		if e.Kind != token.INT {
@@ -75,30 +76,33 @@ func evalUint(expr ast.Expr, env map[string]uint64) (uint64, bool) {
 		}
 		return v, true
 	case *ast.Ident:
-		v, ok := env[e.Name]
+		v, ok := env[pkg+"."+e.Name]
 		return v, ok
 	case *ast.SelectorExpr:
-		if v, ok := env[e.Sel.Name]; ok {
+		if v, ok := env[text(e)]; ok {
 			return v, true
 		}
 		return 0, false
 	case *ast.ParenExpr:
-		return evalUint(e.X, env)
+		return evalUint(e.X, pkg, env)
 	case *ast.CallExpr:
 		if len(e.Args) == 1 {
 			if id, ok := e.Fun.(*ast.Ident); ok && (id.Name == "uint64" || id.Name == "uint32" || id.Name == "uint16" || id.Name == "int" || id.Name == "byte") {
-				return evalUint(e.Args[0], env)
+				return evalUint(e.Args[0], pkg, env)
 			}
 		}
 		return 0, false
 	case *ast.BinaryExpr:
-		x, okx := evalUint(e.X, env)
-		y, oky := evalUint(e.Y, env)
+		x, okx := evalUint(e.X, pkg, env)
+		y, oky := evalUint(e.Y, pkg, env)
 		if !okx || !oky {
 			return 0, false
 		}
 		switch e.Op {
 		case token.ADD:
+			if x > math.MaxUint64-y {
+				return 0, false
+			}
 			return x + y, true
 		case token.SUB:
 			if x < y {
@@ -106,6 +110,9 @@ func evalUint(expr ast.Expr, env map[string]uint64) (uint64, bool) {
 			}
 			return x - y, true
 		case token.MUL:
+			if y != 0 && x > math.MaxUint64/y {
+				return 0, false
+			}
 			return x * y, true
 		case token.QUO:
 			if y == 0 {
@@ -133,11 +140,12 @@ func collectConsts(files []*ast.File, env map[string]uint64) {
 						continue
 					}
 					for i, ident := range vs.Names {
-						if _, exists := env[ident.Name]; exists {
+						key := f.Name.Name + "." + ident.Name
+						if _, exists := env[key]; exists {
 							continue
 						}
-						if v, ok := evalUint(vs.Values[i], env); ok {
-							env[ident.Name] = v
+						if v, ok := evalUint(vs.Values[i], f.Name.Name, env); ok {
+							env[key] = v
 							changed = true
 						}
 					}
@@ -172,7 +180,7 @@ func extractDefaultConfig(f *ast.File, env map[string]uint64) map[string]uint64 
 					continue
 				}
 				key := text(kv.Key)
-				if v, ok := evalUint(kv.Value, env); ok {
+				if v, ok := evalUint(kv.Value, f.Name.Name, env); ok {
 					out[key] = v
 				}
 			}
@@ -205,8 +213,18 @@ func switchCaseNames(fn *ast.FuncDecl) [][]string {
 }
 
 func mustConst(env map[string]uint64, name string) uint64 {
-	v, ok := env[name]
-	if !ok {
+	var v uint64
+	found := false
+	for key, value := range env {
+		_, ident, _ := strings.Cut(key, ".")
+		if ident == name {
+			if found {
+				panic("ambiguous constant: " + name)
+			}
+			v, found = value, true
+		}
+	}
+	if !found {
 		panic("missing constant: " + name)
 	}
 	return v
@@ -252,8 +270,8 @@ func main() {
 	fBackend := parseGo(root, "eth/backend.go")
 
 	env := map[string]uint64{
-		"AddressLength": 20,
-		"HashLength":    32,
+		"common.AddressLength": 20,
+		"common.HashLength":    32,
 	}
 	allFiles := []*ast.File{
 		fTx, fSign, fPriv, fAcc, fPol, fAct, fBun, fRoot, fDir,

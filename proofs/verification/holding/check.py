@@ -47,50 +47,22 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Second.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : (run none events).accepted = 2 := by decide\n")
-    bridge["must_reject"](bad, "Second.lean", "a second answer to one outstanding request")
-    (bad / "Never.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : (verify true true 1 1 none).1 = .accepted := by decide\n")
-    bridge["must_reject"](bad, "Never.lean", "an unissued request")
-    (bad / "Changed.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : matchesView (sampleView 7) trial = true := by decide\n")
-    bridge["must_reject"](bad, "Changed.lean", "a changed spent-marker root")
-    (bad / "Tree.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : matchesView (sampleView 5) trial = true := by decide\n")
-    bridge["must_reject"](bad, "Tree.lean", "a changed data root")
-    (bad / "Network.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : matchesView (sampleView 1) trial = true := by decide\n")
-    bridge["must_reject"](bad, "Network.lean", "a switched network")
-    (bad / "Depth.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : matchesView (sampleView 2) trial = true := by decide\n")
-    bridge["must_reject"](bad, "Depth.lean", "an unsettled tree")
-    (bad / "Expires.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : (verify true true 19 20 (some ⟨20,false⟩)).1 = .accepted := by decide\n")
-    bridge["must_reject"](bad, "Expires.lean", "an answer crossing its deadline")
-    (bad / "Short.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : deadline (maxTime - 1) 3 = 1 := by decide\n")
-    bridge["must_reject"](bad, "Short.lean", "a deadline wrapping around")
-    (bad / "Used.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : (issue 7 3 (some ⟨8,true⟩)).1 = true := by decide\n")
-    bridge["must_reject"](bad, "Used.lean", "an early reissue of a used value")
-    (bad / "Failed.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : (verify true false 5 5 (some ⟨8,false⟩)).2 = some ⟨8,true⟩ := by decide\n")
-    bridge["must_reject"](bad, "Failed.lean", "a bad answer consuming a live request")
-    (bad / "Tied.lean").write_text(
-        "import HoldCases\nopen Ghost.HoldCheck\n"
-        "example : (clean 12 14 [(12,1),(12,3),(13,2),(14,4)]).length = 3 := by decide\n")
-    bridge["must_reject"](bad, "Tied.lean", "keeping a tied expired deadline")
+    bridge["reject_examples"](bad, "import HoldCases\nopen Ghost.HoldCheck\n", (
+        ("Second", "(run none events).accepted = 2", "a second answer to one outstanding request"),
+        ("Never", "(verify true true 1 1 none).1 = .accepted", "an unissued request"),
+        ("Changed", "matchesView (sampleView 7) trial = true", "a changed spent-marker root"),
+        ("Tree", "matchesView (sampleView 5) trial = true", "a changed data root"),
+        ("Network", "matchesView (sampleView 1) trial = true", "a switched network"),
+        ("Depth", "matchesView (sampleView 2) trial = true", "an unsettled tree"),
+        ("Expires", "(verify true true 19 20 (some ⟨20,false⟩)).1 = .accepted",
+         "an answer crossing its deadline"),
+        ("Short", "deadline (maxTime - 1) 3 = 1", "a deadline wrapping around"),
+        ("Used", "(issue 7 3 (some ⟨8,true⟩)).1 = true", "an early reissue of a used value"),
+        ("Failed", "(verify true false 5 5 (some ⟨8,false⟩)).2 = some ⟨8,true⟩",
+         "a bad answer consuming a live request"),
+        ("Tied", "(clean 12 14 [(12,1),(12,3),(13,2),(14,4)]).length = 3",
+         "keeping a tied expired deadline"),
+    ))
     print(f"Checked {len(seen)} data holding request results.")
 
 

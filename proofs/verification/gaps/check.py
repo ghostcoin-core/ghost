@@ -37,38 +37,16 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Tie.lean").write_text(
-        "import BorrowExamples\nopen Ghost.Borrow\n"
-        "example : flags (word 9) (word 9) 0 = 1 := by decide\n")
-    bridge["must_reject"](bad, "Tie.lean", "a strict borrow at equality")
-    (bad / "Reversed.lean").write_text(
-        "import BorrowExamples\nopen Ghost.Borrow\n"
-        "example : flags (word 12) (word 11) 0 = 1 := by decide\n")
-    bridge["must_reject"](bad, "Reversed.lean", "a reversed comparison")
-    (bad / "Wrap.lean").write_text(
-        "import BorrowExamples\nopen Ghost.Borrow\n"
-        "example : differences (word 0) (word 1) 31 = 0 := by decide\n")
-    bridge["must_reject"](bad, "Wrap.lean", "zero for the low byte of minus one")
-    (bad / "Short.lean").write_text(
-        "import BorrowExamples\nopen Ghost.Borrow\n"
-        "example : flags (word 0) (word 1) 0 = 0 := by decide\n")
-    bridge["must_reject"](bad, "Short.lean", "dropping the last carry across 32 bytes")
-    (bad / "Head.lean").write_text(
-        "import BorrowExamples\nopen Ghost.Borrow\n"
-        "example : (encode (word 1) (word 2) (word 3)).last = 1 := by decide\n")
-    bridge["must_reject"](bad, "Head.lean", "a false end marker")
-    (bad / "Tail.lean").write_text(
-        "import BorrowExamples\nopen Ghost.Borrow\n"
-        "example : (encode (word 1) (word 2) (word 0)).last = 0 := by decide\n")
-    bridge["must_reject"](bad, "Tail.lean", "a skipped sentinel")
-    (bad / "Input.lean").write_text(
-        "import BorrowExamples\nopen Ghost.Borrow\n"
-        "example : delta 0 255 1 = -255 := by decide\n")
-    bridge["must_reject"](bad, "Input.lean", "an omitted incoming borrow")
-    (bad / "Mask.lean").write_text(
-        "import BorrowExamples\nopen Ghost.Borrow\n"
-        "example : mask (flags (word 0) (word (256^31))) 32 = 1 := by decide\n")
-    bridge["must_reject"](bad, "Mask.lean", "reversing the borrow flag order")
+    bridge["reject_examples"](bad, "import BorrowExamples\nopen Ghost.Borrow\n", (
+        ("Tie", "flags (word 9) (word 9) 0 = 1", "a strict borrow at equality"),
+        ("Reversed", "flags (word 12) (word 11) 0 = 1", "a reversed comparison"),
+        ("Wrap", "differences (word 0) (word 1) 31 = 0", "zero for the low byte of minus one"),
+        ("Short", "flags (word 0) (word 1) 0 = 0", "dropping the last carry across 32 bytes"),
+        ("Head", "(encode (word 1) (word 2) (word 3)).last = 1", "a false end marker"),
+        ("Tail", "(encode (word 1) (word 2) (word 0)).last = 0", "a skipped sentinel"),
+        ("Input", "delta 0 255 1 = -255", "an omitted incoming borrow"),
+        ("Mask", "mask (flags (word 0) (word (256^31))) 32 = 1", "reversing the borrow flag order"),
+    ))
     print(f"Checked {len(seen)} strict interval results.")
 
 

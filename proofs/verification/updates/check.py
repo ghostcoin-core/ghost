@@ -43,46 +43,24 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "NoPin.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : authentic fixture none 200 first = true := by decide\n")
-    bridge["must_reject"](bad, "NoPin.lean", "an unconfigured authority")
-    (bad / "Unsigned.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : authentic {fixture with offline := fun _ _ => false} (some 1) 200 first = true := by decide\n")
-    bridge["must_reject"](bad, "Unsigned.lean", "a single online signature")
-    (bad / "Rewind.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : admits (state 5 7) 5 true ⟨6,1,1⟩ = true := by decide\n")
-    bridge["must_reject"](bad, "Rewind.lean", "lowering the floor after interruption")
-    (bad / "Substitute.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : admits (state 7 7) 7 true ⟨7,1,2⟩ = true := by decide\n")
-    bridge["must_reject"](bad, "Substitute.lean", "a different installer at the same build")
-    (bad / "Expired.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : authentic fixture (some 1) 2592100 first = true := by decide\n")
-    bridge["must_reject"](bad, "Expired.lean", "an approval at its expiry second")
-    (bad / "Enroll.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : admits (state 5 0) 5 true ⟨7,1,1⟩ = true := by decide\n")
-    bridge["must_reject"](bad, "Enroll.lean", "automatic enrollment")
-    (bad / "Replaced.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : admits (state 7 7) 7 true ⟨8,2,2⟩ = true := by decide\n")
-    bridge["must_reject"](bad, "Replaced.lean", "a new authority on an enrolled node")
-    (bad / "OldAsset.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : ready fixture (some 1) 200 (state 7 7) true {second with asset := 1} true = true := by decide\n")
-    bridge["must_reject"](bad, "OldAsset.lean", "an asset from the old release")
-    (bad / "UnverifiedProgram.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : ready fixture (some 1) 200 (state 7 7) true second false = true := by decide\n")
-    bridge["must_reject"](bad, "UnverifiedProgram.lean", "different running installer code")
-    (bad / "Reissued.lean").write_text(
-        "import UpdateCases\nopen Ghost.Updates\n"
-        "example : authentic fixture (some 1) 200 {first with build := 8} = true := by decide\n")
-    bridge["must_reject"](bad, "Reissued.lean", "substituting unparsed metadata")
+    bridge["reject_examples"](bad, "import UpdateCases\nopen Ghost.Updates\n", (
+        ("NoPin", "authentic fixture none 200 first = true", "an unconfigured authority"),
+        ("Unsigned", "authentic {fixture with offline := fun _ _ => false} (some 1) 200 first = true",
+         "a single online signature"),
+        ("Rewind", "admits (state 5 7) 5 true ⟨6,1,1⟩ = true", "lowering the floor after interruption"),
+        ("Substitute", "admits (state 7 7) 7 true ⟨7,1,2⟩ = true",
+         "a different installer at the same build"),
+        ("Expired", "authentic fixture (some 1) 2592100 first = true",
+         "an approval at its expiry second"),
+        ("Enroll", "admits (state 5 0) 5 true ⟨7,1,1⟩ = true", "automatic enrollment"),
+        ("Replaced", "admits (state 7 7) 7 true ⟨8,2,2⟩ = true", "a new authority on an enrolled node"),
+        ("OldAsset", "ready fixture (some 1) 200 (state 7 7) true {second with asset := 1} true = true",
+         "an asset from the old release"),
+        ("UnverifiedProgram", "ready fixture (some 1) 200 (state 7 7) true second false = true",
+         "different running installer code"),
+        ("Reissued", "authentic fixture (some 1) 200 {first with build := 8} = true",
+         "substituting unparsed metadata"),
+    ))
     bootstrap = (
         "import UpdateCases\nimport Hybrid\nopen Ghost.Updates\n"
         "def passBoth : Approvals := ⟨fixture.offline,fixture.offline⟩\n")

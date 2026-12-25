@@ -39,38 +39,17 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Off.lean").write_text(
-        "import LayerExamples\nopen Ghost.Layers\n"
-        "example : select decimal 0 81 3 = 81 := by decide\n")
-    bridge["must_reject"](bad, "Off.lean", "a padded slot changing the running digest")
-    (bad / "On.lean").write_text(
-        "import LayerExamples\nopen Ghost.Layers\n"
-        "example : select decimal 1 81 3 = 3 := by decide\n")
-    bridge["must_reject"](bad, "On.lean", "an active slot being ignored")
-    (bad / "Reordered.lean").write_text(
-        "import LayerExamples\nopen Ghost.Layers\n"
-        "example : [1,3,4].foldl trial.absorb joined.port.first ⟨0,by decide⟩ = 314 := by decide\n")
-    bridge["must_reject"](bad, "Reordered.lean", "swapping two distinct inputs")
-    (bad / "Hole.lean").write_text(
-        "import LayerExamples\nopen Ghost.Layers\n"
-        "example : pack decimal 3 2 = [1,0,1] := by decide\n")
-    bridge["must_reject"](bad, "Hole.lean", "resuming after inactive padding")
-    (bad / "Over.lean").write_text(
-        "import LayerExamples\nopen Ghost.Layers\n"
-        "example : capacity = 233 := by decide\n")
-    bridge["must_reject"](bad, "Over.lean", "one reveal over capacity")
-    (bad / "Lost.lean").write_text(
-        "import LayerExamples\nopen Ghost.Layers\n"
-        "example : joined.port.count = 2 := by decide\n")
-    bridge["must_reject"](bad, "Lost.lean", "counting batches instead of their children")
-    (bad / "ZeroTag.lean").write_text(
-        "import LayerExamples\nopen Ghost.Layers\n"
-        "example : b.index = 0 := by decide\n")
-    bridge["must_reject"](bad, "ZeroTag.lean", "reusing the first batch index")
-    (bad / "Skip.lean").write_text(
-        "import LayerExamples\nopen Ghost.Layers\n"
-        "example : shape 8 7 = (8,7,127,53) := by decide\n")
-    bridge["must_reject"](bad, "Skip.lean", "reversing the active mask")
+    bridge["reject_examples"](bad, "import LayerExamples\nopen Ghost.Layers\n", (
+        ("Off", "select decimal 0 81 3 = 81", "a padded slot changing the running digest"),
+        ("On", "select decimal 1 81 3 = 3", "an active slot being ignored"),
+        ("Reordered", "[1,3,4].foldl trial.absorb joined.port.first ⟨0,by decide⟩ = 314",
+         "swapping two distinct inputs"),
+        ("Hole", "pack decimal 3 2 = [1,0,1]", "resuming after inactive padding"),
+        ("Over", "capacity = 233", "one reveal over capacity"),
+        ("Lost", "joined.port.count = 2", "counting batches instead of their children"),
+        ("ZeroTag", "b.index = 0", "reusing the first batch index"),
+        ("Skip", "shape 8 7 = (8,7,127,53)", "reversing the active mask"),
+    ))
     print(f"Checked {len(seen)} ordered layer results.")
 
 

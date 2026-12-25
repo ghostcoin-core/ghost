@@ -122,10 +122,10 @@ func parseRustBudget(src, name string) (maxSeqs, maxSeqLen, maxElems, maxDepth i
 	}
 	body := m[1]
 	field := func(k string) int64 {
-		fre := regexp.MustCompile(k + `\s*:\s*([0-9_]+)`)
+		fre := regexp.MustCompile(`(?:^|,)\s*` + k + `\s*:\s*([0-9][0-9_]*)\s*(?:,|$)`)
 		fm := fre.FindStringSubmatch(body)
 		if fm == nil {
-			panic(fmt.Sprintf("missing budget field %s in %s", k, name))
+			panic(fmt.Sprintf("missing or unsupported budget field %s in %s", k, name))
 		}
 		v, err := strconv.ParseInt(strings.ReplaceAll(fm[1], "_", ""), 10, 64)
 		if err != nil {
@@ -273,7 +273,11 @@ func main() {
 	statusMalformed := parseRustConstInt(ffiRs, "GHOST_PROOFS_MALFORMED_INPUT")
 	statusBadArg := parseRustConstInt(ffiRs, "GHOST_PROOFS_BAD_ARGUMENT")
 	statusPanicked := parseRustConstInt(ffiRs, "GHOST_PROOFS_PANICKED")
-	requireEq("GHOST_PROOFS_ACCEPTED", statusAccepted, cProofs["GHOST_PROOFS_ACCEPTED"])
+	accepted, ok := cProofs["GHOST_PROOFS_ACCEPTED"]
+	if !ok {
+		panic("missing or unsupported GHOST_PROOFS_ACCEPTED")
+	}
+	requireEq("GHOST_PROOFS_ACCEPTED", statusAccepted, accepted)
 	requireEq("GHOST_PROOFS_REJECTED", statusRejected, cProofs["GHOST_PROOFS_REJECTED"])
 	requireEq("GHOST_PROOFS_MALFORMED_INPUT", statusMalformed, cProofs["GHOST_PROOFS_MALFORMED_INPUT"])
 	requireEq("GHOST_PROOFS_BAD_ARGUMENT", statusBadArg, cProofs["GHOST_PROOFS_BAD_ARGUMENT"])

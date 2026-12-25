@@ -95,50 +95,44 @@ def main(work):
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
 
+    preamble = "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
     negatives = [
         (
             "CollidingDomainTags.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : tagBytes .secret = tagBytes .revealSecret := by decide\n",
             "colliding domain separation tags for s and r",
         ),
         (
             "SameBlindingIndex.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : keyDerivePreimage (List.replicate 33 0) (.blinding 0) = "
             "keyDerivePreimage (List.replicate 33 0) (.blinding 1) := by decide\n",
             "identical blinding preimage for index 0 and index 1",
         ),
         (
             "LookupReusesNonceTag.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : noteTagPreimage (List.replicate 32 7) 0 = "
             "noteLookupPreimage (List.replicate 32 7) 0 := by decide\n",
             "lookup tag reusing the nonce-prefix tag",
         ),
         (
             "GuardReusesAccountTag.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : guardSecretPreimage (List.replicate 32 1) 0 = "
             "walletAccountPreimage (List.replicate 32 1) 1 0 := by decide\n",
             "Guard secret reusing the wallet account derivation tag",
         ),
         (
             "CorruptedWordChecksum.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : decodeWords (fun _ => 0) (encodeRadix wordlistLen wordCount 1) = some 0 := by decide\n",
             "accepting a corrupted 24-word checksum byte",
         ),
         (
             "CorruptedDigitChecksum.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : decodeDigits (fun _ => 0) "
             "(encodeRadix 10 secretDigits 0 ++ encodeRadix 10 digitGroupSize 1) = some 0 := by decide\n",
             "accepting a corrupted 21st digit checksum group",
         ),
         (
             "OutOfRangeDigits.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : decodeDigits (fun _ => 0) "
             "(encodeRadix 10 secretDigits secretSpace ++ encodeRadix 10 digitGroupSize 0) = "
             "some secretSpace := by decide\n",
@@ -146,38 +140,33 @@ def main(work):
         ),
         (
             "LegacyDigitFormat.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : fromDigitCount legacyStandardDigits = some () := by decide\n",
             "accepting the retired 12-group (48-digit) legacy key format",
         ),
         (
             "ShortNoteLength.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : noteBytes = 379 := by decide\n",
             "a 379-byte note wire length",
         ),
         (
             "LongNoteLength.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : noteBytes = 381 := by decide\n",
             "a 381-byte note wire length",
         ),
         (
             "BadNonceLength.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : (makeNonce [1, 2, 3] (List.replicate 8 0)).length = noteNonceBytes := by decide\n",
             "an 11-byte truncated ChaCha20-Poly1305 nonce",
         ),
         (
             "TightBirthdayViolation.lean",
-            "import ClientCryptoCases\nopen Ghost.ClientCrypto\n"
             "example : 2 * 4 * (4 ^ 2 - fallingFact 4 2) ≤ 1 * 4 ^ 2 := by decide\n",
             "a birthday collision numerator tighter than q * (q - 1)",
         ),
     ]
 
     for filename, content, reason in negatives:
-        (bad / filename).write_text(content)
+        (bad / filename).write_text(preamble + content)
         bridge["must_reject"](bad, filename, reason)
 
     print(f"Checked {len(seen)} client cryptography results and {len(negatives)} negative controls.")

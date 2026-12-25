@@ -51,16 +51,12 @@ def require(ok, message):
 
 
 def verify_pins(node):
-    for rel, expected in RUST_SOURCES.items():
-        path = REPO_ROOT / rel
-        require(path.is_file(), f"Missing Rust source: {rel}")
-        actual = sha256(path.read_bytes()).hexdigest()
-        require(actual == expected, f"Rust source pin mismatch for {rel}: got {actual}, want {expected}")
-    for rel, expected in GO_SOURCES.items():
-        path = node / rel
-        require(path.is_file(), f"Missing Go source: {rel}")
-        actual = sha256(path.read_bytes()).hexdigest()
-        require(actual == expected, f"Go source pin mismatch for {rel}: got {actual}, want {expected}")
+    for label, root, sources in (("Rust", REPO_ROOT, RUST_SOURCES), ("Go", node, GO_SOURCES)):
+        for rel, expected in sources.items():
+            path = root / rel
+            require(path.is_file(), f"Missing {label} source: {rel}")
+            actual = sha256(path.read_bytes()).hexdigest()
+            require(actual == expected, f"{label} source pin mismatch for {rel}: got {actual}, want {expected}")
 
 
 def build_extractor_lockfile():
@@ -143,6 +139,7 @@ def run_go_extractor(node, work):
 
 def run_go_differential(node, work):
     obs_path = work / "go_observations.txt"
+    obs_path.unlink(missing_ok=True)
     overlay_path = work / "go_overlay.json"
     overlay = {
         "Replace": {
@@ -437,6 +434,7 @@ def main(argv):
     require(len(args) == 2, "Usage: project.py <ghost_node_dir> <work_dir> [--write]")
     node = Path(args[0]).resolve()
     work = Path(args[1]).resolve()
+    require(work != HERE, "Use a separate work directory for projection")
     work.mkdir(parents=True, exist_ok=True)
 
     verify_pins(node)

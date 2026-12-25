@@ -40,7 +40,7 @@ def main(work):
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
     # A changed word must invalidate the comparison with recorded node state.
     bad = work / "negative"
-    bad.mkdir()
+    bad.mkdir(exist_ok=True)
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
     (bad / "LostDebit.lean").write_text(

@@ -173,7 +173,7 @@ func structFieldCount(f *ast.File, typeName string) int {
 			if !ok {
 				panic(typeName + " is not a struct")
 			}
-			return len(st.Fields.List)
+			return st.Fields.NumFields()
 		}
 	}
 	panic("missing struct " + typeName)
@@ -182,7 +182,7 @@ func structFieldCount(f *ast.File, typeName string) int {
 func hasBuildTag(f *ast.File, want string) bool {
 	for _, cg := range f.Comments {
 		for _, c := range cg.List {
-			if strings.TrimSpace(c.Text) == "//go:build "+want {
+			if c.Pos() < f.Package && strings.TrimSpace(c.Text) == "//go:build "+want {
 				return true
 			}
 		}

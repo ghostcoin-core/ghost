@@ -279,7 +279,6 @@ fn traces(builder: &InteractionSymbolicBuilder<F>) -> u32 {
         let entry = r / EXPAND_ROWS;
         if entry >= inputs.len() {
             assert!(p.iter().all(|x| *x == F::ZERO));
-            assert_eq!(m[313], F::ONE);
             for (i, cell) in m.iter().enumerate() {
                 let expected = if i == 313 {
                     F::ONE

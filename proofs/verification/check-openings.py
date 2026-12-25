@@ -187,7 +187,7 @@ def check_axioms(log, name):
     for line in log.splitlines():
         if not line.strip():
             continue
-        m = re.fullmatch(r"'([\w.]+)' (?:does not depend on any axioms|depends on axioms: \[([^\]]+)\])", line)
+        m = re.fullmatch(r"'([\w.']+)' (?:does not depend on any axioms|depends on axioms: \[([^\]]+)\])", line)
         require(m, f"Unexpected output for {name}: {line}")
         deps = set(m[2].split(", ")) if m[2] else set()
         require(deps <= AXIOMS, f"{m[1]} uses unexpected axioms {deps - AXIOMS}")
@@ -202,6 +202,13 @@ def must_reject(bad, test, reason):
     require(result.returncode == 1 and "decide" in result.stdout and "false" in result.stdout,
             f"Expected Lean to reject {reason}.\n" + result.stdout)
     print(f"The kernel rejected {reason}.")
+
+
+def reject_examples(bad, preamble, cases):
+    for name, statement, reason in cases:
+        test = name + ".lean"
+        (bad / test).write_text(preamble + f"example : {statement} := by decide\n")
+        must_reject(bad, test, reason)
 
 
 def drift(work):
@@ -263,13 +270,18 @@ def recovery_drift(work):
     must_reject(bad, "NoUndo.lean", "the missing rollback after marking an input")
 
 
-def decision_drift(work):
-    # Substitute release for revocation in a copy of the terminal check.
-    # Earlier gas, marker, selected block, path and position stay fixed.
-    bad = work / "swapped"
+def scratch_copy(work, name):
+    bad = work / name
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
+    return bad
+
+
+def decision_drift(work):
+    # Substitute release for revocation in a copy of the terminal check.
+    # Earlier gas, marker, selected block, path and position stay fixed.
+    bad = scratch_copy(work, "swapped")
     source = (work / "TrieCases.lean").read_text()
     field = "item := act false"
     require(source.count(field) == 1, "Review the mixed decision")
@@ -283,10 +295,7 @@ def balance_drift(work):
     # Model the second credit overwriting the earlier payout. Require
     # the posting correspondence itself to reject it, without the final
     # balance assertions from the example.
-    bad = work / "lost-credit"
-    bad.mkdir()
-    for obj in work.glob("*.olean"):
-        shutil.copyfile(obj, bad / obj.name)
+    bad = scratch_copy(work, "lost-credit")
     source = (work / "CashCases.lean").read_text()
     setup = source[:source.index("theorem refundAndRetry")]
     old = "else 502994297176621480"
@@ -300,10 +309,7 @@ def balance_drift(work):
 def position_drift(work):
     # Move just the leaf position in the recorded deposit from zero to
     # one. The big-endian position ends at byte seven of the log.
-    bad = work / "relocated"
-    bad.mkdir()
-    for obj in work.glob("*.olean"):
-        shutil.copyfile(obj, bad / obj.name)
+    bad = scratch_copy(work, "relocated")
     source = (work / "FundedCases.lean").read_text()
     check = source[source.index("theorem openingPosition"):source.index("theorem fundedAlternatives")]
     require(check.count("coinOrigin.loc") == 1, "Review the deposit position equation")
@@ -330,10 +336,7 @@ def frontier_drift(work):
 
 
 def amount_drift(work):
-    bad = work / "amount-offset"
-    bad.mkdir()
-    for obj in work.glob("*.olean"):
-        shutil.copyfile(obj, bad / obj.name)
+    bad = scratch_copy(work, "amount-offset")
     (bad / "Change.lean").write_text(
         "import ProfileExamples\nopen Ghost Ghost.Variants\n"
         "example : amount (hidden (sampleGrid policy) 960) = 4 := by decide\n")
@@ -345,10 +348,7 @@ def amount_drift(work):
 
 
 def rule_drift(work):
-    bad = work / "wrong-rule"
-    bad.mkdir()
-    for obj in work.glob("*.olean"):
-        shutil.copyfile(obj, bad / obj.name)
+    bad = scratch_copy(work, "wrong-rule")
     (bad / "Plain.lean").write_text(
         "import RuleCases\nopen Ghost.Rule\n"
         "example : switch plainCase.tr = 1 := by decide\n")
@@ -360,10 +360,7 @@ def rule_drift(work):
 
 
 def frame_drift(work):
-    bad = work / "wrong-frame"
-    bad.mkdir()
-    for obj in work.glob("*.olean"):
-        shutil.copyfile(obj, bad / obj.name)
+    bad = scratch_copy(work, "wrong-frame")
     (bad / "Mixed.lean").write_text(
         "import FrameBinding\nopen Ghost.Frame\n"
         "example : (wire (sample .withdraw 0)).head? = some 2 := by decide\n")
@@ -425,11 +422,15 @@ def main(work, node, library):
             f"import FrontWork\nopen Ghost.Opening.Frontier\nexample : {claim} := by decide\n")
         must_reject(work, test, claim)
     check_table(work, current, pinned, "rootwire", "RootLayout.lean", work.glob("*.olean"))
-    holding = work / "holding"
-    run([sys.executable, "-B", HERE / "holding/project.py", holding], work)
-    for obj in work.glob("*.olean"):
-        shutil.copyfile(obj, holding / obj.name)
-    run([sys.executable, "-B", HERE / "holding/check.py", holding], work)
+
+    def project_and_check(name, dependencies):
+        target = work / name
+        run([sys.executable, "-B", HERE / name / "project.py", target], work)
+        for obj in dependencies.glob("*.olean"):
+            shutil.copyfile(obj, target / obj.name)
+        run([sys.executable, "-B", HERE / name / "check.py", target], work)
+
+    project_and_check("holding", work)
     links = work / "links"
     links.mkdir()
     for obj in work.glob("*.olean"):
@@ -455,16 +456,8 @@ def main(work, node, library):
         for obj in source.glob("*.olean"):
             shutil.copyfile(obj, payment / obj.name)
     run([sys.executable, "-B", HERE / "payment/check.py", payment], work)
-    display = work / "display"
-    run([sys.executable, "-B", HERE / "display/project.py", display], work)
-    for obj in work.glob("*.olean"):
-        shutil.copyfile(obj, display / obj.name)
-    run([sys.executable, "-B", HERE / "display/check.py", display], work)
-    claim = work / "claim"
-    run([sys.executable, "-B", HERE / "claim/project.py", claim], work)
-    for obj in work.glob("*.olean"):
-        shutil.copyfile(obj, claim / obj.name)
-    run([sys.executable, "-B", HERE / "claim/check.py", claim], work)
+    project_and_check("display", work)
+    project_and_check("claim", work)
     grouped = work / "bundlelink"
     grouped.mkdir()
     for source in (work / "rootwire", work / "layers"):
@@ -482,11 +475,7 @@ def main(work, node, library):
     balance_drift(work)
     position_drift(work)
     frontier_drift(work)
-    recovered = work / "datareturn"
-    run([sys.executable, "-B", HERE / "datareturn/project.py", recovered], work)
-    for obj in (work / "rootwire").glob("*.olean"):
-        shutil.copyfile(obj, recovered / obj.name)
-    run([sys.executable, "-B", HERE / "datareturn/check.py", recovered], work)
+    project_and_check("datareturn", work / "rootwire")
     print("Checked the retained-use and accounting theorems against both projections.")
 
 

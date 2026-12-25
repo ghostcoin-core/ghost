@@ -64,47 +64,26 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Indivisible.lean").write_text(
-        "import BatchRows\nopen Ghost.Meter\n"
-        "example : fitsIndividually blockLimit blockLimit original = true := by decide\n")
-    bridge["must_reject"](bad, "Indivisible.lean", "admitting the original batch by moving block boundaries")
-    (bad / "TooMuch.lean").write_text(
-        "import BatchRows\nopen Ghost.Meter\n"
-        "example : closingBill.reserveAt (closingBill.maxUniform blockLimit + 1) ≤ blockLimit := by decide\n")
-    bridge["must_reject"](bad, "TooMuch.lean", "adding one unit to every return at the measured maximum")
-    (bad / "Lost.lean").write_text(
-        "import MaxRate\nopen Ghost.Meter\n"
-        "example : cap 64 = 64 := by decide\n")
-    bridge["must_reject"](bad, "Lost.lean", "forwarding a whole sixty-fourth")
-    (bad / "Round.lean").write_text(
-        "import MaxRate\nopen Ghost.Meter\n"
-        "example : required 63 = 64 := by decide\n")
-    bridge["must_reject"](bad, "Round.lean", "rounding the last sub-64 amount upward")
-    (bad / "Need.lean").write_text(
-        "import MaxRate\nopen Ghost.Meter\n"
-        "example : need (priced release) = 75997 := by decide\n")
-    bridge["must_reject"](bad, "Need.lean", "using only net expense as the initial budget")
-    (bad / "Late.lean").write_text(
-        "import MaxRate\nopen Ghost.Meter\n"
-        "example : need (priced cancel) = 35153 := by decide\n")
-    bridge["must_reject"](bad, "Late.lean", "starting one gas below the cancellation requirement")
-    (bad / "Wrong.lean").write_text(
-        "import MaxRate\nopen Ghost.Meter\n"
-        "example : expense (close beforeCancel estimate) = 250000 := by decide\n")
-    bridge["must_reject"](bad, "Wrong.lean", "using all of the proposed action budget")
-    (bad / "Last.lean").write_text(
-        "import MaxRate\nopen Ghost.Meter\n"
-        "example : limit allowance (expense beforeCancel) = 242490 := by decide\n")
-    bridge["must_reject"](bad, "Last.lean", "forwarding one gas past the checked boundary")
-    (bad / "Log.lean").write_text(
-        "import MaxRate\nopen Ghost.Meter\n"
-        "example : estimate = recommit + appendCost := by decide\n")
-    bridge["must_reject"](bad, "Log.lean", "omitting the closing logs")
-    (bad / "Transfer.lean").write_text(
-        "import MaxRate\nopen Ghost.Meter\n"
-        "example : limit allowance (expense beforePay) = 242489 := by decide\n")
-    bridge["must_reject"](bad, "Transfer.lean", "confusing the two successful paths")
-    for name, statement, reason in (
+    bridge["reject_examples"](bad, "import BatchRows\nopen Ghost.Meter\n", (
+        ("Indivisible", "fitsIndividually blockLimit blockLimit original = true",
+         "admitting the original batch by moving block boundaries"),
+        ("TooMuch", "closingBill.reserveAt (closingBill.maxUniform blockLimit + 1) ≤ blockLimit",
+         "adding one unit to every return at the measured maximum"),
+    ))
+    bridge["reject_examples"](bad, "import MaxRate\nopen Ghost.Meter\n", (
+        ("Lost", "cap 64 = 64", "forwarding a whole sixty-fourth"),
+        ("Round", "required 63 = 64", "rounding the last sub-64 amount upward"),
+        ("Need", "need (priced release) = 75997", "using only net expense as the initial budget"),
+        ("Late", "need (priced cancel) = 35153", "starting one gas below the cancellation requirement"),
+        ("Wrong", "expense (close beforeCancel estimate) = 250000",
+         "using all of the proposed action budget"),
+        ("Last", "limit allowance (expense beforeCancel) = 242490",
+         "forwarding one gas past the checked boundary"),
+        ("Log", "estimate = recommit + appendCost", "omitting the closing logs"),
+        ("Transfer", "limit allowance (expense beforePay) = 242489",
+         "confusing the two successful paths"),
+    ))
+    bridge["reject_examples"](bad, "import Selection\nopen Ghost.Meter\n", (
         ("Upfront", "prefixCount 129000 blockLimit [⟨129744, ⟨125349, 0, 1⟩⟩] = 1",
          "accepting a receipt when the signed limit cannot fit"),
         ("StorageRefund", "prefixCount blockLimit 359556 [⟨282744, ⟨163195, 32639, 1⟩⟩] = 1",
@@ -125,12 +104,7 @@ def main(work):
         ("Undercharge", "closingWork - 3 * changeGas + 3 * 1031 ≤ 240000",
          "exceeding the repeated write allowance by one per word"),
         ("OldDebit", "trialAction * 1 ≤ baseAction * 1", "charging a higher fee to an exact original debit"),
-    ):
-        test = name + ".lean"
-        (bad / test).write_text(
-            "import Selection\nopen Ghost.Meter\n"
-            f"example : {statement} := by decide\n")
-        bridge["must_reject"](bad, test, reason)
+    ))
     print(f"Checked {len(seen)} Guard gas results.")
 
 

@@ -43,41 +43,25 @@ def main(work):
         seen.update(bridge["check_axioms"](output, name))
     require(REQUIRED == seen, f"Changed kernel results {sorted(REQUIRED ^ seen)}")
     bad = work / "negative"
-    bad.mkdir()
+    bad.mkdir(exist_ok=True)
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Swapped.lean").write_text(
-        "import PaymentExamples\nopen Ghost Ghost.PaymentBridge\n"
-        "example : Registry.accept exampleCheck 12 false root [second,first] = true := by decide\n")
-    bridge["must_reject"](bad, "Swapped.lean", "swapping two covered payments")
-    (bad / "Omit.lean").write_text(
-        "import PaymentExamples\nopen Ghost Ghost.PaymentBridge\n"
-        "example : Registry.accept exampleCheck 12 false root [first] = true := by decide\n")
-    bridge["must_reject"](bad, "Omit.lean", "a missing second payment")
-    (bad / "Network.lean").write_text(
-        "import PaymentExamples\nopen Ghost Ghost.PaymentBridge\n"
-        "example : Registry.accept exampleCheck 13 false root [first,second] = true := by decide\n")
-    bridge["must_reject"](bad, "Network.lean", "a different network")
-    (bad / "Stored.lean").write_text(
-        "import PaymentExamples\nopen Ghost Ghost.PaymentBridge\n"
-        "example : Registry.accept exampleCheck 12 false root [first,{second with recorded := 9}] = true := by decide\n")
-    bridge["must_reject"](bad, "Stored.lean", "changing the live key")
-    (bad / "HashAt.lean").write_text(
-        "import PaymentExamples\nopen Ghost Ghost.PaymentBridge\n"
-        "example : Registry.accept exampleCheck 12 false root [first,{second with hash := 6}] = true := by decide\n")
-    bridge["must_reject"](bad, "HashAt.lean", "using the preceding transaction hash")
-    (bad / "First.lean").write_text(
-        "import PaymentExamples\nopen Ghost Ghost.PaymentBridge\n"
-        "example : (raw 12 pair)[94]? = some 7 := by decide\n")
-    bridge["must_reject"](bad, "First.lean", "preserving only the last transaction hash")
-    (bad / "SameBytes.lean").write_text(
-        "import PaymentExamples\nopen Ghost Ghost.PaymentBridge\n"
-        "example : raw 12 pair = raw 12 [another,firstRow] := by decide\n")
-    bridge["must_reject"](bad, "SameBytes.lean", "identical frames for different orders")
-    (bad / "Address.lean").write_text(
-        "import PaymentExamples\nopen Ghost Ghost.PaymentBridge\n"
-        "example : (row firstRow)[19]? = some 5 := by decide\n")
-    bridge["must_reject"](bad, "Address.lean", "placing a key byte in the account field")
+    bridge["reject_examples"](bad, "import PaymentExamples\nopen Ghost Ghost.PaymentBridge\n", (
+        ("Swapped", "Registry.accept exampleCheck 12 false root [second,first] = true",
+         "swapping two covered payments"),
+        ("Omit", "Registry.accept exampleCheck 12 false root [first] = true",
+         "a missing second payment"),
+        ("Network", "Registry.accept exampleCheck 13 false root [first,second] = true",
+         "a different network"),
+        ("Stored", "Registry.accept exampleCheck 12 false root [first,{second with recorded := 9}] = true",
+         "changing the live key"),
+        ("HashAt", "Registry.accept exampleCheck 12 false root [first,{second with hash := 6}] = true",
+         "using the preceding transaction hash"),
+        ("First", "(raw 12 pair)[94]? = some 7", "preserving only the last transaction hash"),
+        ("SameBytes", "raw 12 pair = raw 12 [another,firstRow]",
+         "identical frames for different orders"),
+        ("Address", "(row firstRow)[19]? = some 5", "placing a key byte in the account field"),
+    ))
     print(f"Checked {len(seen)} block payment link results.")
 
 

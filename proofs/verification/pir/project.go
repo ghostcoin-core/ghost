@@ -9,8 +9,11 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"maps"
+	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -60,6 +63,9 @@ func (e env) eval(expr ast.Expr) (uint64, bool) {
 		}
 		switch x.Op {
 		case token.ADD:
+			if l > math.MaxUint64-r {
+				return 0, false
+			}
 			return l + r, true
 		case token.SUB:
 			if l < r {
@@ -67,6 +73,9 @@ func (e env) eval(expr ast.Expr) (uint64, bool) {
 			}
 			return l - r, true
 		case token.MUL:
+			if r != 0 && l > math.MaxUint64/r {
+				return 0, false
+			}
 			return l * r, true
 		case token.QUO:
 			if r == 0 {
@@ -74,6 +83,9 @@ func (e env) eval(expr ast.Expr) (uint64, bool) {
 			}
 			return l / r, true
 		case token.SHL:
+			if l > math.MaxUint64>>r {
+				return 0, false
+			}
 			return l << r, true
 		case token.SHR:
 			return l >> r, true
@@ -90,46 +102,60 @@ func parseFile(path string) *ast.File {
 	return f
 }
 
-func loadConsts(file *ast.File, prefix string, values env, tableNames *[]string) {
-	for _, decl := range file.Decls {
-		gd, ok := decl.(*ast.GenDecl)
-		if !ok || gd.Tok != token.CONST {
-			continue
-		}
-		var iotaIdx uint64
-		var lastExpr ast.Expr
-		var isTableBlock bool
-		for _, spec := range gd.Specs {
-			vs := spec.(*ast.ValueSpec)
-			if vs.Type != nil && render(vs.Type) == "Table" {
-				isTableBlock = true
-			}
-			for i, name := range vs.Names {
-				var expr ast.Expr
-				if i < len(vs.Values) {
-					expr = vs.Values[i]
-					lastExpr = expr
-				} else {
-					expr = lastExpr
-				}
-				if isTableBlock && tableNames != nil {
-					*tableNames = append(*tableNames, name.Name)
-				}
-				if expr == nil {
-					continue
-				}
-				values["iota"] = iotaIdx
-				if v, ok := values.eval(expr); ok {
-					values[name.Name] = v
-					if prefix != "" {
-						values[prefix+"."+name.Name] = v
-					}
-				}
-			}
-			iotaIdx++
-		}
-		delete(values, "iota")
+// Resolve forward references locally. Only qualified names cross package boundaries.
+func loadConsts(values env, prefix string, snapshot *ast.File, files ...*ast.File) []string {
+	local := maps.Clone(values)
+	type binding struct {
+		name  string
+		expr  ast.Expr
+		index uint64
 	}
+	var pending []binding
+	var tables []string
+	for _, file := range files {
+		for _, decl := range file.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.CONST {
+				continue
+			}
+			var exprs []ast.Expr
+			var isTable bool
+			for index, spec := range gd.Specs {
+				vs := spec.(*ast.ValueSpec)
+				if len(vs.Values) != 0 {
+					exprs = vs.Values
+					isTable = vs.Type != nil && render(vs.Type) == "Table"
+				}
+				if len(exprs) != len(vs.Names) {
+					panic("invalid constant declaration")
+				}
+				for i, name := range vs.Names {
+					if isTable && file == snapshot {
+						tables = append(tables, name.Name)
+					}
+					pending = append(pending, binding{name.Name, exprs[i], uint64(index)})
+				}
+			}
+		}
+	}
+	for len(pending) > 0 {
+		unresolved := pending[:0]
+		for _, b := range pending {
+			local["iota"] = b.index
+			v, ok := local.eval(b.expr)
+			if !ok {
+				unresolved = append(unresolved, b)
+				continue
+			}
+			local[b.name] = v
+			values[prefix+b.name] = v
+		}
+		if len(unresolved) == len(pending) {
+			break
+		}
+		pending = unresolved
+	}
+	return tables
 }
 
 func extractByteArrayVar(file *ast.File, varName string) []uint64 {
@@ -148,14 +174,25 @@ func extractByteArrayVar(file *ast.File, varName string) []uint64 {
 				if !ok {
 					panic("expected composite literal for " + varName)
 				}
-				var out []uint64
+				array, ok := cl.Type.(*ast.ArrayType)
+				if !ok || array.Len == nil || render(array.Elt) != "byte" {
+					panic("expected byte array for " + varName)
+				}
 				e := env{}
-				for _, elt := range cl.Elts {
-					v, ok := e.eval(elt)
-					if !ok {
-						panic("non-constant element in " + varName)
+				size := uint64(len(cl.Elts))
+				if _, inferred := array.Len.(*ast.Ellipsis); !inferred {
+					size, ok = e.eval(array.Len)
+					if !ok || size < uint64(len(cl.Elts)) {
+						panic("invalid array length for " + varName)
 					}
-					out = append(out, v)
+				}
+				out := make([]uint64, size)
+				for i, elt := range cl.Elts {
+					v, ok := e.eval(elt)
+					if !ok || v > 255 {
+						panic("invalid byte element in " + varName)
+					}
+					out[i] = v
 				}
 				return out
 			}
@@ -273,10 +310,23 @@ func callOrder(fn *ast.FuncDecl, names ...string) []string {
 		want[n] = true
 	}
 	var seen []string
-	ast.Inspect(fn.Body, func(n ast.Node) bool {
+	var visit func(ast.Node) bool
+	visit = func(n ast.Node) bool {
+		// Creating a function value does not execute its body.
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
 		call, ok := n.(*ast.CallExpr)
 		if !ok {
 			return true
+		}
+		// The function and arguments are evaluated before the call.
+		ast.Inspect(call.Fun, visit)
+		for _, arg := range call.Args {
+			ast.Inspect(arg, visit)
+		}
+		if lit, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok {
+			ast.Inspect(lit.Body, visit)
 		}
 		switch f := call.Fun.(type) {
 		case *ast.Ident:
@@ -288,18 +338,15 @@ func callOrder(fn *ast.FuncDecl, names ...string) []string {
 				seen = append(seen, f.Sel.Name)
 			}
 		}
-		return true
-	})
+		return false
+	}
+	ast.Inspect(fn.Body, visit)
 	return seen
 }
 
-func indexOf(items []string, target string) int {
-	for i, s := range items {
-		if s == target {
-			return i
-		}
-	}
-	return -1
+func precedes(calls []string, first, second string) bool {
+	i := slices.Index(calls, first)
+	return i >= 0 && i < slices.Index(calls, second)
 }
 
 func mustVal(e env, key string) uint64 {
@@ -331,48 +378,25 @@ func main() {
 
 	// Parse cross-package constants first.
 	schemaFile := parseFile(filepath.Join(root, "core/rawdb/schema.go"))
-	loadConsts(schemaFile, "rawdb", values, nil)
-
-	depthFile := parseFile(filepath.Join(root, "core/ghosttree/depth_32.go"))
-	loadConsts(depthFile, "ghosttree", values, nil)
-
-	pagesFile := parseFile(filepath.Join(root, "core/ghosttree/pages.go"))
-	loadConsts(pagesFile, "ghosttree", values, nil)
-
-	historyFile := parseFile(filepath.Join(root, "core/ghosttree/history.go"))
-	loadConsts(historyFile, "ghosttree", values, nil)
-
-	serveTreeFile := parseFile(filepath.Join(root, "core/ghosttree/serve.go"))
-	loadConsts(serveTreeFile, "ghosttree", values, nil)
-
-	bucketsFile := parseFile(filepath.Join(root, "core/ghosttree/buckets.go"))
-	loadConsts(bucketsFile, "ghosttree", values, nil)
+	loadConsts(values, "rawdb.", nil, schemaFile)
+	loadConsts(values, "ghosttree.", nil,
+		parseFile(filepath.Join(root, "core/ghosttree/depth_32.go")),
+		parseFile(filepath.Join(root, "core/ghosttree/pages.go")),
+		parseFile(filepath.Join(root, "core/ghosttree/history.go")),
+		parseFile(filepath.Join(root, "core/ghosttree/serve.go")),
+		parseFile(filepath.Join(root, "core/ghosttree/buckets.go")))
 
 	// Parse core/ghostpir source files.
-	paramsFile := parseFile(filepath.Join(root, "core/ghostpir/params.go"))
-	loadConsts(paramsFile, "", values, nil)
-
 	wireFile := parseFile(filepath.Join(root, "core/ghostpir/wire.go"))
-	loadConsts(wireFile, "", values, nil)
-
-	var tableNames []string
 	snapshotFile := parseFile(filepath.Join(root, "core/ghostpir/snapshot.go"))
-	loadConsts(snapshotFile, "", values, &tableNames)
-
 	bulkFile := parseFile(filepath.Join(root, "core/ghostpir/bulk.go"))
-	loadConsts(bulkFile, "", values, nil)
-
-	tablesFile := parseFile(filepath.Join(root, "core/ghostpir/tables.go"))
-	loadConsts(tablesFile, "", values, nil)
-
-	indexFile := parseFile(filepath.Join(root, "core/ghostpir/index.go"))
-	loadConsts(indexFile, "", values, nil)
-
-	databasesFile := parseFile(filepath.Join(root, "core/ghostpir/databases.go"))
-	loadConsts(databasesFile, "", values, nil)
-
-	capacityFile := parseFile(filepath.Join(root, "core/ghostpir/capacity.go"))
-	loadConsts(capacityFile, "", values, nil)
+	tableNames := loadConsts(values, "", snapshotFile,
+		parseFile(filepath.Join(root, "core/ghostpir/params.go")),
+		wireFile, snapshotFile, bulkFile,
+		parseFile(filepath.Join(root, "core/ghostpir/tables.go")),
+		parseFile(filepath.Join(root, "core/ghostpir/index.go")),
+		parseFile(filepath.Join(root, "core/ghostpir/databases.go")),
+		parseFile(filepath.Join(root, "core/ghostpir/capacity.go")))
 
 	budgetFile := parseFile(filepath.Join(root, "core/ghostpir/budget.go"))
 	serverFile := parseFile(filepath.Join(root, "core/ghostpir/server.go"))
@@ -389,23 +413,21 @@ func main() {
 
 	// 2. decodeQuery validates the wire header before unpacking coefficients.
 	decodeCalls := callOrder(findFunc(wireFile, "", "decodeQuery"), "checkHeader", "unpackBits")
-	if len(decodeCalls) < 2 || indexOf(decodeCalls, "checkHeader") >= indexOf(decodeCalls, "unpackBits") {
+	if !precedes(decodeCalls, "checkHeader", "unpackBits") {
 		panic("review decodeQuery header check order")
 	}
 
 	// 3. Server.AnswerContext decodes and bounds the query before answerDecoded.
 	ansCalls := callOrder(findFunc(serverFile, "*Server", "AnswerContext"), "decodeQuery", "answerDecoded")
-	if len(ansCalls) < 2 || indexOf(ansCalls, "decodeQuery") >= indexOf(ansCalls, "answerDecoded") {
+	if !precedes(ansCalls, "decodeQuery", "answerDecoded") {
 		panic("review Server.AnswerContext decode order")
 	}
 
 	// 4. BulkServer.QueryContext checks client budget, locks, decodes query, commits total, then answers.
-	qCalls := callOrder(findFunc(serverFile, "*BulkServer", "QueryContext"), "chargeClient", "TryLock", "decodeQuery", "commitTotal", "answerDecoded")
-	for i := 0; i+1 < len(qCalls); i++ {
-		want := []string{"chargeClient", "TryLock", "decodeQuery", "commitTotal", "answerDecoded"}
-		if len(qCalls) != len(want) || qCalls[i] != want[i] || qCalls[len(want)-1] != want[len(want)-1] {
-			panic(fmt.Sprintf("review BulkServer.QueryContext call order: %v", qCalls))
-		}
+	want := []string{"chargeClient", "TryLock", "decodeQuery", "commitTotal", "answerDecoded"}
+	qCalls := callOrder(findFunc(serverFile, "*BulkServer", "QueryContext"), want...)
+	if !slices.Equal(qCalls, want) {
+		panic(fmt.Sprintf("review BulkServer.QueryContext call order: %v", qCalls))
 	}
 
 	fmt.Println("-- Extracted from the pinned node Go AST by project.go.")

@@ -75,6 +75,8 @@ def main(work):
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
 
+    shape = "def s0 : Shape := ⟨1, 380, 300, 10, 1, 6, 5⟩\n"
+    columns = "def validCols5 : List (List Nat) := List.replicate 5 (List.replicate ringN 0)\n"
     negatives = [
         (
             "RingOverflow.lean",
@@ -130,24 +132,21 @@ def main(work):
         (
             "OversizedQuery.lean",
             "import ServeBounds\nopen Ghost.PIRProtocol\n"
-            "def s0 : Shape := ⟨1, 380, 300, 10, 1, 6, 5⟩\n"
-            "def validCols5 : List (List Nat) := List.replicate 5 (List.replicate ringN 0)\n"
+            f"{shape}{columns}"
             "example : (decodeQueryGate s0 ⟨queryMagic, 1, 5, expectedQueryBytes 5 + 1, validCols5⟩).isOk = true := by decide\n",
             "accepting a query one byte over expectedQueryBytes",
         ),
         (
             "MismatchedSeed.lean",
             "import ServeBounds\nopen Ghost.PIRProtocol\n"
-            "def s0 : Shape := ⟨1, 380, 300, 10, 1, 6, 5⟩\n"
-            "def validCols5 : List (List Nat) := List.replicate 5 (List.replicate ringN 0)\n"
+            f"{shape}{columns}"
             "example : (decodeQueryGate s0 ⟨queryMagic, 2, 5, expectedQueryBytes 5, validCols5⟩).isOk = true := by decide\n",
             "accepting a query for a stale snapshot seed",
         ),
         (
             "MismatchedGridCount.lean",
             "import ServeBounds\nopen Ghost.PIRProtocol\n"
-            "def s0 : Shape := ⟨1, 380, 300, 10, 1, 6, 5⟩\n"
-            "def validCols5 : List (List Nat) := List.replicate 5 (List.replicate ringN 0)\n"
+            f"{shape}{columns}"
             "example : (decodeQueryGate s0 ⟨queryMagic, 1, 6, expectedQueryBytes 5, validCols5⟩).isOk = true := by decide\n",
             "accepting a query whose header column count mismatches the grid",
         ),
@@ -171,7 +170,7 @@ def main(work):
         (
             "RefusedDoesWork.lean",
             "import ServeBounds\nopen Ghost.PIRProtocol\n"
-            "def s0 : Shape := ⟨1, 380, 300, 10, 1, 6, 5⟩\n"
+            f"{shape}"
             "example : (serveRequest s0 true ⟨queryMagic, 1, 5, expectedQueryBytes 5 + 1, []⟩).macWork > 0 := by decide\n",
             "charging matrix work for a malformed query",
         ),

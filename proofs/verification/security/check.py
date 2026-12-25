@@ -86,9 +86,7 @@ FORBIDDEN_PATTERNS = (
 )
 
 
-def strip_comments(source):
-    text = re.sub(r"/-.*?-/", "", source, flags=re.DOTALL)
-    return re.sub(r"--[^\n]*", "", text)
+strip_comments = runpy.run_path(str(HERE.parent / "lean_source.py"))["lean_code"]
 
 
 def scan_forbidden(path):

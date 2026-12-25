@@ -75,14 +75,28 @@ def parse_inline_tag(source, call_pattern, label):
 
 def scan_client_domain_tags():
     """Verify no non-test ghost/* domain tag in client/src/ was missed."""
+    # Match whole literals and comments so their delimiters don't end a test item.
+    tokens = re.compile(
+        r"""//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|"""
+        r"#\[cfg\(test\)\]|[{}()\[\];]", re.DOTALL)
     found = set()
     for path in sorted((ROOT / "client/src").rglob("*.rs")):
-        text = path.read_text()
-        body = text.split("#[cfg(test)]")[0]
-        for line in body.splitlines():
-            code = line.split("//")[0]
-            for m in re.finditer(r'b?"(ghost/[^"]+)"', code):
-                found.add(m.group(1))
+        skipping = False
+        depth = 0
+        for match in tokens.finditer(path.read_text()):
+            token = match[0]
+            if skipping:
+                if token in "{([":
+                    depth += 1
+                elif token in "})]":
+                    depth -= 1
+                if depth == 0 and token in ("}", ";"):
+                    skipping = False
+            elif token == "#[cfg(test)]":
+                skipping = True
+            elif token.startswith('"ghost/') and len(token) > len('"ghost/"'):
+                found.add(token[1:-1])
+        require(not skipping, f"Unfinished test item in {path.name}")
     return found
 
 
@@ -189,7 +203,6 @@ def build_layout(files):
     ]
     all_tags = client_tags + proof_policy_tags
 
-    # Extract key, derivation, commitment, account, guard, and note constants.
     key_bytes_len = parse_const_int(d, "KEY_BYTES")
     key_format_code = parse_const_int(kw, "CODE")
     word_count = parse_const_int(kw, "WORDS")
@@ -389,7 +402,6 @@ def run_rust_driver(work):
         env=env,
         stdout=subprocess.PIPE,
         text=True,
-        check=False,
     )
     print(result.stdout, end="", flush=True)
     result.check_returncode()
@@ -414,17 +426,21 @@ def project(work):
         require(actual == digest, f"Review clientcrypto mapping for {name}: expected {digest}, got {actual}")
         files[name] = data.decode("utf-8")
 
-    work.mkdir(parents=True, exist_ok=True)
     layout_path = work / "ClientCryptoLayout.lean"
+    outputs = (layout_path, work / "ClientCryptoRows.lean")
+    for output in outputs:
+        reference = HERE / output.name
+        require(reference.is_file(), f"Missing checked-in {reference.name}")
+        require(not any(path.exists() and path.samefile(reference) for path in outputs),
+                f"Would overwrite {reference.name}")
+    work.mkdir(parents=True, exist_ok=True)
     layout_path.write_text(build_layout(files))
     run_rust_driver(work)
 
-    for name in ("ClientCryptoLayout.lean", "ClientCryptoRows.lean"):
-        expected = HERE / name
-        require(expected.is_file(), f"Missing checked-in {name}")
+    for output in outputs:
         require(
-            (work / name).read_bytes() == expected.read_bytes(),
-            f"Projected {name} differs from checked-in copy",
+            output.read_bytes() == (HERE / output.name).read_bytes(),
+            f"Projected {output.name} differs from checked-in copy",
         )
     print("Verified pinned client sources, extracted layout, and live Rust observations.")
 

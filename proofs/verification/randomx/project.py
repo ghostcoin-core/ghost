@@ -47,6 +47,10 @@ def project(node, work):
             raise SystemExit(f"Review the RandomX mapping for {name}")
     work.mkdir(parents=True, exist_ok=True)
     layout = work / "RandomXLayout.lean"
+    rows = work / "RandomXRows.lean"
+    for reference in (HERE / layout.name, HERE / rows.name):
+        if not reference.is_file() or any(path.exists() and path.samefile(reference) for path in (layout, rows)):
+            raise SystemExit(f"Expected an independent reference for {reference.name}")
     with layout.open("wb") as out:
         subprocess.run(
             ["go", "run", str(HERE / "project.go"), str(node)],
@@ -61,7 +65,6 @@ def project(node, work):
         raise SystemExit("RandomX overlay destination already exists")
     overlay = work / "overlay.json"
     overlay.write_text(json.dumps({"Replace": {str(dst): str(HERE / "record_test.go")}}))
-    rows = work / "RandomXRows.lean"
     result = subprocess.run(
         [
             "go", "test", "-mod=readonly", "-count=1", "-overlay", str(overlay),

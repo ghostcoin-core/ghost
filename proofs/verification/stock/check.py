@@ -35,7 +35,7 @@ def main(work):
         seen.update(bridge["check_axioms"](output, name))
     require(REQUIRED == seen, f"Changed kernel results {sorted(REQUIRED ^ seen)}")
     bad = work / "negative"
-    bad.mkdir()
+    bad.mkdir(exist_ok=True)
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
     (bad / "Again.lean").write_text(

@@ -49,50 +49,23 @@ def main(work):
     bad.mkdir()
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    (bad / "Prior.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : accept (chosen 10) start (branch 9) = true := by decide\n")
-    bridge["must_reject"](bad, "Prior.lean", "accepting the old branch after replacement")
-    (bad / "Forgot.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : accept (chosen 9) start ((branch 9).drop 1) = true := by decide\n")
-    bridge["must_reject"](bad, "Forgot.lean", "a missing first block")
-    (bad / "Stale.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : readAt ⟨1,12⟩ (report ⟨1,11⟩ .unspent none) = some (.unspent,none) := by decide\n")
-    bridge["must_reject"](bad, "Stale.lean", "status from a different tip")
-    (bad / "Missing.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : purpose (.spent 1) none = some 1 := by decide\n")
-    bridge["must_reject"](bad, "Missing.lean", "a marker set treated as proof of release")
-    (bad / "Wrong.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : purpose (.spent 1) (some [2,1]) = some 1 := by decide\n")
-    bridge["must_reject"](bad, "Wrong.lean", "reading the following receipt")
-    (bad / "ChangedSalt.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : scan absent ⟨some 9,42⟩ (some validNote) = .found := by decide\n")
-    bridge["must_reject"](bad, "ChangedSalt.lean", "a changed public salt")
-    (bad / "Duplicate.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : scan (fun _ => some (42,3)) validLeaf (some validNote) = .found := by decide\n")
-    bridge["must_reject"](bad, "Duplicate.lean", "a repeated opening counted twice")
-    (bad / "Conflict.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : scan (fun _ => some (42,4)) validLeaf (some validNote) = .skip := by decide\n")
-    bridge["must_reject"](bad, "Conflict.lean", "an inconsistent length silently ignored")
-    (bad / "Short.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : sizeResult 64 = 103 := by decide\n")
-    bridge["must_reject"](bad, "Short.lean", "a file missing a tag byte")
-    (bad / "Late.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : sizeResult 274877906880 ≠ 0 := by decide\n")
-    bridge["must_reject"](bad, "Late.lean", "a copy above the block counter bound")
-    (bad / "Leftover.lean").write_text(
-        "import RecoveryExamples\nopen Ghost.Recovery\n"
-        "example : rewind [] (branch 9) 0 = [(4,1)] := by decide\n")
-    bridge["must_reject"](bad, "Leftover.lean", "retaining a discarded branch log")
+    bridge["reject_examples"](bad, "import RecoveryExamples\nopen Ghost.Recovery\n", (
+        ("Prior", "accept (chosen 10) start (branch 9) = true",
+         "accepting the old branch after replacement"),
+        ("Forgot", "accept (chosen 9) start ((branch 9).drop 1) = true", "a missing first block"),
+        ("Stale", "readAt ⟨1,12⟩ (report ⟨1,11⟩ .unspent none) = some (.unspent,none)",
+         "status from a different tip"),
+        ("Missing", "purpose (.spent 1) none = some 1", "a marker set treated as proof of release"),
+        ("Wrong", "purpose (.spent 1) (some [2,1]) = some 1", "reading the following receipt"),
+        ("ChangedSalt", "scan absent ⟨some 9,42⟩ (some validNote) = .found", "a changed public salt"),
+        ("Duplicate", "scan (fun _ => some (42,3)) validLeaf (some validNote) = .found",
+         "a repeated opening counted twice"),
+        ("Conflict", "scan (fun _ => some (42,4)) validLeaf (some validNote) = .skip",
+         "an inconsistent length silently ignored"),
+        ("Short", "sizeResult 64 = 103", "a file missing a tag byte"),
+        ("Late", "sizeResult 274877906880 ≠ 0", "a copy above the block counter bound"),
+        ("Leftover", "rewind [] (branch 9) 0 = [(4,1)]", "retaining a discarded branch log"),
+    ))
     for name, events, reason in (
         ("ExtraByte", "[.piece 5 [], .piece 6 []]", "accepting data after the declared length"),
         ("ShortRead", "[]", "accepting EOF before one declared byte"),

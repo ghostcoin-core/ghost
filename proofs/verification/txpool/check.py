@@ -58,9 +58,7 @@ FORBIDDEN = (
 )
 
 
-def strip_comments(text):
-    text = re.sub(r"/-.*?-/", "", text, flags=re.S)
-    return re.sub(r"--.*", "", text)
+strip_comments = runpy.run_path(str(HERE.parent / "lean_source.py"))["lean_code"]
 
 
 def main(work):

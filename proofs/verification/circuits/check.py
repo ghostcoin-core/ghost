@@ -232,7 +232,6 @@ def run_negative_controls(work):
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        check=False,
     )
     require(
         mut_res.returncode != 0

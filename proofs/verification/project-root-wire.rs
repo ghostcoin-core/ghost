@@ -89,6 +89,7 @@ fn root_frames() {
         )
         .unwrap();
     }
+    assert!(checked > 0, "no root frames checked");
     text.truncate(text.len() - 2);
     writeln!(
         text,

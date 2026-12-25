@@ -89,7 +89,6 @@ def stage_and_run(work, write_back=False):
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             text=True,
-            check=False,
         )
         print(res.stdout, end="", flush=True)
         require(res.returncode == 0, "Rust symbolic AIR exporter failed")
