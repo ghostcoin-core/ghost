@@ -563,3 +563,13 @@ test("an error is one fixed plain line in the card, never the exception's text",
   assert.equal(rejected.log.sent, 0);
   assert.equal(rejected.log.cancels, 1, "the key is dropped");
 });
+
+test("Vanish starts with the amount submitted before the minimum check", async () => {
+  const page = startPage();
+  page.$("vanish-amount").value = "1.5";
+  page.$("vanish-form").fire("submit");
+  await Promise.resolve(); // The submit handler has started the minimum check.
+  page.$("vanish-amount").value = "0.0001";
+  await settle();
+  assert.equal(page.$("vanish-key-amount").textContent, "1.5");
+});

@@ -158,7 +158,8 @@ a {
   text-decoration: none;
 }
 
-.visually-hidden {
+.visually-hidden,
+.word-grid {
   clip: rect(0 0 0 0);
   height: 1px;
   overflow: hidden;
@@ -230,7 +231,6 @@ button:disabled {
   opacity: 0.45;
 }
 
-/* The main button: solid ink, white text. */
 button.primary {
   background: var(--ink);
   color: var(--on-ink);
@@ -247,17 +247,14 @@ button.wide {
   width: 100%;
 }
 
-/* The second button: an ink outline. */
 button.outline,
 button.secondary {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
-/* A text button: ink, underlined. */
 button.link {
   border-bottom: 2px solid currentColor;
   border-radius: 0;
-  color: var(--ink);
   font-size: 0.9rem;
   padding: 0 0 2px;
 }
@@ -381,7 +378,6 @@ button.link {
   color: var(--on-ink);
   display: flex;
   font-size: 14px;
-  font-weight: 800;
   gap: 9px;
   padding: 11px 18px;
 }
@@ -439,7 +435,6 @@ body[data-size="l"] .stage {
   margin-bottom: clamp(30px, 4.4vh, 44px);
 }
 
-/* The one shadow of the page: under the card. */
 .stage::after {
   background: rgba(16, 16, 19, 0.3);
   border-radius: 50%;
@@ -506,23 +501,23 @@ body[data-size="l"] {
   opacity: 0;
 }
 
-.glare {
-  background: radial-gradient(circle at var(--gx, 30%) var(--gy, 20%), rgba(255, 255, 255, 0.3), transparent 46%);
+.glare,
+.glint {
   inset: 0;
   mix-blend-mode: screen;
   pointer-events: none;
   position: absolute;
 }
 
+.glare {
+  background: radial-gradient(circle at var(--gx, 30%) var(--gy, 20%), rgba(255, 255, 255, 0.3), transparent 46%);
+}
+
 .glint {
   background: linear-gradient(105deg, transparent 32%, rgba(255, 122, 217, 0.28) 40%, rgba(181, 140, 255, 0.4) 45%, rgba(255, 255, 255, 0.75) 50%, rgba(140, 255, 224, 0.4) 55%, rgba(255, 243, 160, 0.25) 60%, transparent 68%) no-repeat;
   background-position: 120% 0;
   background-size: 260% 100%;
-  inset: 0;
-  mix-blend-mode: screen;
   opacity: 0;
-  pointer-events: none;
-  position: absolute;
 }
 
 /* The app tile: the Vanish/Summon switch on top, the screens below. */
@@ -565,11 +560,9 @@ body[data-screen="summoning"] .folder {
 }
 
 .tab {
-  background: none;
   border-radius: 13px;
   color: var(--quiet);
   font-size: 15.5px;
-  font-weight: 800;
   padding: 12px;
 }
 
@@ -601,7 +594,9 @@ body[data-screen="summoning"] .folder {
   padding: 14px 16px 14px 20px;
 }
 
-.well:focus-within {
+.well:focus-within,
+.payout-box:focus-within,
+.groups label:focus-within {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
@@ -631,7 +626,6 @@ body[data-screen="summoning"] .folder {
 button.max {
   border-radius: 999px;
   box-shadow: inset 0 0 0 1.5px var(--ink);
-  color: var(--ink);
   font-size: 12.5px;
   margin-left: 4px;
   padding: 5px 12px;
@@ -652,9 +646,7 @@ button.max:hover:not(:disabled) {
 
 .amount-box input {
   background: none;
-  border: 0;
   box-shadow: none;
-  color: var(--ink);
   flex: 1;
   font-family: var(--font);
   font-size: 56px;
@@ -664,14 +656,6 @@ button.max:hover:not(:disabled) {
   margin: 0;
   min-width: 0;
   padding: 0;
-}
-
-.amount-box input:focus {
-  box-shadow: none;
-}
-
-.amount-box input::placeholder {
-  color: var(--quiet);
 }
 
 .token {
@@ -709,10 +693,6 @@ button.max:hover:not(:disabled) {
   resize: none;
 }
 
-.key-box textarea:focus {
-  box-shadow: none;
-}
-
 .key-ok {
   align-items: center;
   color: var(--go);
@@ -748,10 +728,6 @@ body[data-screen="summon-coin"] .key-ok {
   padding: 12px 16px 12px 20px;
 }
 
-.payout-box:focus-within {
-  box-shadow: inset 0 0 0 2px var(--ink);
-}
-
 .payout-box span {
   color: var(--quiet);
   flex: none;
@@ -771,12 +747,6 @@ body[data-screen="summon-coin"] .key-ok {
   min-width: 0;
   padding: 4px 0;
 }
-
-.payout-box input:focus {
-  box-shadow: none;
-}
-
-/* Warnings: amber boxes. */
 
 .warn-box,
 .quantum-note {
@@ -809,25 +779,15 @@ body[data-screen="summon-coin"] .key-ok {
   padding: 10px 14px;
 }
 
-.warning-line:empty {
-  display: none;
-}
-
 /* The 24 words: real text, read by screen readers and copied by Copy. The
    card above the tile shows them to the eye, so the list itself is kept
    off screen; the card is hidden from screen readers, so they read the
    words once. */
 .word-grid {
-  clip: rect(0 0 0 0);
   font-family: var(--mono);
-  height: 1px;
   list-style: none;
   margin: 0;
-  overflow: hidden;
   padding: 0;
-  position: absolute;
-  white-space: nowrap;
-  width: 1px;
 }
 
 .word-grid li {
@@ -870,10 +830,6 @@ body[data-screen="summon-coin"] .key-ok {
   text-transform: uppercase;
 }
 
-.groups label:focus-within {
-  box-shadow: inset 0 0 0 2px var(--ink);
-}
-
 .groups input {
   background: none;
   font-family: var(--mono);
@@ -899,8 +855,6 @@ body[data-screen="summon-coin"] .key-ok {
 .back-line {
   margin: 0 0 22px;
 }
-
-/* Waiting: the foil bar. */
 
 .bar {
   background: var(--wall);
@@ -1051,6 +1005,7 @@ body[data-screen="summon-coin"] .key-ok {
   font-size: 0.9rem;
 }
 
+.warning-line:empty,
 .status:empty,
 .error-line:empty,
 .activity p:empty,
@@ -1106,8 +1061,6 @@ button.secondary {
   filter: blur(0.45em);
   user-select: none;
 }
-
-/* Footer: one amber warning line. */
 
 .bottom {
   padding: 10px var(--pad) 22px;
@@ -1240,7 +1193,6 @@ button.secondary {
   font-weight: 800;
 }
 
-/* The small black card with its foil ring. */
 .mini-card {
   aspect-ratio: 1;
   background: var(--card-black);
@@ -1358,10 +1310,6 @@ button.secondary {
     transition: opacity 0.16s;
   }
 
-  .stage::after {
-    transition: opacity 0.4s;
-  }
-
   body[data-screen="vanished"] .glint {
     animation: glint 4.2s 0.7s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
@@ -1430,10 +1378,6 @@ button.secondary {
 }
 
 @media (max-width: 600px) {
-  body {
-    --cw: 280px;
-  }
-
   body[data-size="m"] {
     --cw: 320px;
   }
@@ -1505,10 +1449,6 @@ button.secondary {
 
   .well {
     padding-left: 16px;
-  }
-
-  h2 {
-    font-size: 30px;
   }
 
   .pair {

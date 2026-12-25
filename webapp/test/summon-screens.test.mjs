@@ -775,3 +775,47 @@ test("a replaced payment with missing evidence leaves Done and checks again with
   assert.equal(page.$("summon-inclusion").textContent, "Last seen in block 12.");
   assert.equal(page.log.reveals.length, 1);
 });
+
+test("a replacement key pasted and blurred during opening is checked once", async () => {
+  const page = startPage();
+  const first = KEY.replace("worde", "notaword");
+  const opening = paste(page, first);
+  const replacement = paste(page, KEY);
+  page.$("summon-key").fire("blur");
+  await Promise.all([opening, replacement]);
+  assert.deepEqual(page.log.opens, [first, KEY]);
+  assert.equal(page.$("summon-error").textContent, "");
+  assert.equal(page.$("summon-amount-area").hidden, false);
+});
+
+test("leaving Summon drops both the opening key and its queued replacement", async () => {
+  const page = startPage();
+  const opening = paste(page, KEY);
+  const replacement = paste(page, KEY.replace("worde", "notaword"));
+  page.$("tab-vanish").fire("click");
+  await Promise.all([opening, replacement]);
+  assert.deepEqual(page.log.opens, [KEY]);
+  assert.equal(page.$("summon-key").value, "");
+  assert.equal(page.$("summon-amount-area").hidden, true);
+});
+
+test("editing the amount or pressing Max clears only amount errors", async () => {
+  const page = startPage();
+  await paste(page, KEY);
+  for (const max of [false, true]) {
+    await summon(page, "3");
+    assert.ok(page.$("summon-error").textContent);
+    if (max) page.$("summon-max").fire("click");
+    else {
+      page.$("summon-amount").value = "1";
+      page.$("summon-amount").fire("input");
+    }
+    assert.equal(page.$("summon-error").textContent, "");
+  }
+  page.$("summon-payout").value = "";
+  await summon(page, "1");
+  const error = page.$("summon-error").textContent;
+  assert.ok(error);
+  page.$("summon-max").fire("click");
+  assert.equal(page.$("summon-error").textContent, error);
+});
