@@ -7,26 +7,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { concat, fromHex, toHex } from "../../webapp/src/bytes.mjs";
-import { COMMIT_DATA_BYTES, COMMIT_DATA_VERSION } from "../../webapp/src/flow.mjs";
-import { checkRequest, createWallet, formatGhost, vaultStore } from "../src/wallet.mjs";
-import { PASSWORD, fakeIndexedDB, loadTestGhost, scriptedUi, spyGhost, spySubtle, testRandom, until } from "./fakes.mjs";
+import { fromHex, toHex } from "../../webapp/src/bytes.mjs";
+import { checkRequest, formatGhost, vaultStore } from "../src/wallet.mjs";
+import { PASSWORD, find, loadTestGhost, scriptedUi } from "./fakes.mjs";
+import { ACCOUNT, PARAMS, RECEIVE, testWallet } from "./wallet-fixtures.mjs";
 
-const APP = "https://app.example";
 const ghost = await loadTestGhost();
 
-const COMMIT_DATA = toHex(concat([COMMIT_DATA_VERSION, Uint8Array.from({ length: COMMIT_DATA_BYTES - 2 }, (_, i) => (i * 7 + 3) & 0xff)]));
-const PARAMS = {
-  chainId: "0x76aae9",
-  genesisHash: `0x${"ab".repeat(32)}`,
-  nonce: "0x3",
-  maxPriorityFeePerGas: "0x3b9aca00",
-  maxFeePerGas: "0xb2d05e00",
-  gasLimit: "0x1df78",
-  to: `0x67686f7374${"0".repeat(28)}05`,
-  value: "0xde0b6b3a7640000",
-  data: COMMIT_DATA,
-};
 // ghost_rescue: no to, value or data; the balance instead (2 GHOST).
 const RESCUE_PARAMS = {
   chainId: "0x76aae9",
@@ -43,8 +30,6 @@ const DESTINATION = `0x${"5a".repeat(20)}`;
 const GENESIS = fromHex(PARAMS.genesisHash);
 const CHAIN_ID = 7777001n;
 
-const ACCOUNT = { id: 1, method: "ghost_getAccount" };
-const RECEIVE = { id: 4, method: "ghost_newReceiveAddress" };
 const signFrom = (from, id = 2) => ({ id, method: "ghost_signTransaction", params: from ? { ...PARAMS, from } : PARAMS });
 const rescue = (params = {}, id = 6) => ({ id, method: "ghost_rescue", params: { ...RESCUE_PARAMS, ...params } });
 
@@ -52,38 +37,16 @@ const SIGN_CALLS = ["ghost_wallet_sign", "ghost_wallet_sign_rescue_key", "ghost_
 
 // A wallet with fresh stand-ins; the approval screen answers the password
 // and `typed.destination`, what the user typed in the wallet.
-function setUp({ idb = fakeIndexedDB(), typed = { destination: DESTINATION } } = {}) {
-  const random = testRandom();
-  const spy = spyGhost(ghost);
+function setUp({ idb, typed = { destination: DESTINATION } } = {}) {
   const ui = scriptedUi({ approve: () => ({ password: PASSWORD, destination: typed.destination }) });
-  const opener = {
-    sent: [],
-    postMessage(data, origin) {
-      opener.sent.push({ data: structuredClone(data), origin });
-    },
-  };
-  const wallet = createWallet({ ghost: spy, store: vaultStore(idb), ui, subtle: spySubtle(), credentials: null, random, origins: [APP], opener });
-  async function ask(data) {
-    const before = opener.sent.length;
-    wallet.onMessage({ data, origin: APP, source: opener });
-    await until(() => opener.sent.length > before);
-    return opener.sent.at(-1).data;
-  }
-  // The signing calls made while `run` ran.
+  const wallet = testWallet(ghost, { idb, ui });
+  const { spy, random } = wallet;
   async function signsDuring(run) {
     const from = spy.calls.length;
     const result = await run();
     return { result, signs: spy.calls.slice(from).filter((c) => SIGN_CALLS.includes(c)) };
   }
-  return { ask, ui, idb, random, spy, typed, signsDuring, words: () => ghost.walletNew(random.log[0]) };
-}
-
-function find(haystack, needle) {
-  outer: for (let i = 0; i + needle.length <= haystack.length; i += 1) {
-    for (let j = 0; j < needle.length; j += 1) if (haystack[i + j] !== needle[j]) continue outer;
-    return i;
-  }
-  return -1;
+  return { ...wallet, typed, signsDuring, words: () => ghost.walletNew(random.log[0]) };
 }
 
 // The scheme an envelope carries: the 2-byte string before the account's

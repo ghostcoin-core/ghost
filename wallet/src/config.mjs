@@ -1,5 +1,3 @@
-// The wallet's two settings, kept in one place for a reviewer.
-
 // Only the production web app may ask for an address or signature.
 // Preview hosts and alternate domains are outside the wallet's trust list.
 export const WEBAPP_ORIGINS = Object.freeze(["https://app.specter.cash"]);

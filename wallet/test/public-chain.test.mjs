@@ -103,7 +103,6 @@ test("every per-chain table of the wallet covers the web app's public test netwo
   assert.ok(Object.isFrozen(CHAIN_IDS));
   assert.ok(CHAIN_IDS.includes(PUBLIC), "the wallet signs on 6777972");
   assert.ok(CHAIN_IDS.includes(INTERNAL), "the wallet still signs on 7777001");
-  assert.ok(CHAIN_IDS.includes(PUBLIC_CHAIN_ID), "the chain public nodes must answer is one the wallet signs for");
   // Every network the web app knows is one the wallet signs for and has a
   // commit entry for: a chain-list mismatch fails here.
   for (const chainId of Object.keys(NETWORKS)) {
@@ -252,8 +251,6 @@ function fakePage() {
   const spy = spyGhost(ghost);
   const ui = scriptedUi();
   const page = {
-    popup: null,
-    spy,
     ui,
     open() {
       const popup = {
@@ -275,7 +272,6 @@ function fakePage() {
         },
       };
       const wallet = createWallet({ ghost: spy, store: vaultStore(fakeIndexedDB()), ui, subtle: globalThis.crypto.subtle, credentials: null, random: testRandom(), origins: [APP], opener });
-      page.popup = popup;
       setImmediate(() => wallet.announce());
       return popup;
     },

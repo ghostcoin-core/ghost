@@ -27,7 +27,6 @@ function fakePage(reply) {
   const page = {
     events: [],
     opened: 0,
-    popup: null,
     open() {
       page.opened += 1;
       const popup = {
@@ -44,7 +43,6 @@ function fakePage(reply) {
           deliver({ data: { id: data.id, result: reply(data) }, origin: WALLET, source: popup });
         },
       };
-      page.popup = popup;
       deliver({ data: { ready: true }, origin: WALLET, source: popup });
       return popup;
     },
@@ -162,4 +160,19 @@ test("main.mjs focuses the wallet's window and titles its window and tab", async
   attention(null);
   assert.equal(doc.title, "Specter wallet");
   assert.equal(win.focused, 1, "answering does not focus again");
+});
+
+test("choosing a passkey clears both password fields before a retry", async () => {
+  const source = await readFile(resolve(repoDir, "wallet/src/main.mjs"), "utf8");
+  const screens = source.slice(source.indexOf("const $ ="), source.indexOf("function decodeBase64"));
+  const fields = {};
+  const document = { getElementById: (id) => (fields[id] ??= {}) };
+  const ui = new Function("document", `${screens}\nreturn ui;`)(document);
+  const choice = ui.chooseLock(true);
+  document.getElementById("lock-password").value = "sample";
+  document.getElementById("lock-password-again").value = "sample";
+  fields["lock-passkey"].onclick();
+  assert.deepEqual(await choice, { kind: "passkey" });
+  assert.equal(fields["lock-password"].value, "");
+  assert.equal(fields["lock-password-again"].value, "");
 });

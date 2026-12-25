@@ -14,8 +14,8 @@
 // Usage: node wallet/build.mjs [out]   (GHOST_WEBAPP_WASM: another module)
 
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,12 +45,44 @@ const page = readFileSync(join(repo, "wallet/index.html"), "utf8").replace(
 );
 files.set("index.html", Buffer.from(page));
 
-rmSync(out, { recursive: true, force: true });
-const release = {};
-for (const path of [...files.keys()].sort()) {
+const paths = [...files.keys()].sort();
+function manifest(read) {
+  const release = {};
+  for (const path of paths) release[path] = createHash("sha256").update(read(path)).digest("hex");
+  return `${JSON.stringify({ files: release }, null, 2)}\n`;
+}
+
+// Only overwrite an intact wallet release. Check every entry before writing.
+function checkOutput() {
+  const refuse = () => {
+    throw new Error("Choose an empty directory or an unmodified wallet build");
+  };
+  const dir = lstatSync(out, { throwIfNoEntry: false });
+  if (!dir) return;
+  if (!dir.isDirectory()) refuse();
+  const outputs = [...paths, "RELEASE.json"].map((path) => join(out, path));
+  const expected = new Set(outputs);
+  function checkEntries(folder, entries) {
+    for (const entry of entries) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory() && outputs.some((file) => file.startsWith(path + sep))) {
+        checkEntries(path, readdirSync(path, { withFileTypes: true }));
+      } else if (!entry.isFile() || !expected.delete(path) || lstatSync(path).nlink !== 1) {
+        refuse();
+      }
+    }
+  }
+  const entries = readdirSync(out, { withFileTypes: true });
+  if (!entries.length) return;
+  checkEntries(out, entries);
+  if (expected.size) refuse();
+  const previous = manifest((path) => readFileSync(join(out, path)));
+  if (readFileSync(join(out, "RELEASE.json"), "utf8") !== previous) refuse();
+}
+checkOutput();
+for (const path of paths) {
   mkdirSync(dirname(join(out, path)), { recursive: true });
   writeFileSync(join(out, path), files.get(path));
-  release[path] = createHash("sha256").update(files.get(path)).digest("hex");
 }
-writeFileSync(join(out, "RELEASE.json"), `${JSON.stringify({ files: release }, null, 2)}\n`);
+writeFileSync(join(out, "RELEASE.json"), manifest((path) => files.get(path)));
 console.log(`built ${out}`);
