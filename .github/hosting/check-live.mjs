@@ -44,8 +44,15 @@ export async function checkLive(site, dir, request = fetch, pause = wait) {
   for (let attempt = 1; ; attempt++) {
     try {
       await check(manifest);
-      await check("");
-      for (const name of names) await check(name);
+      // Keep the manifest reads as barriers. Drain each batch, even on
+      // failure, so no file check can outlive its attempt.
+      const paths = ["", ...names];
+      const batchSize = 8;
+      for (let i = 0; i < paths.length; i += batchSize) {
+        const results = await Promise.allSettled(paths.slice(i, i + batchSize).map(check));
+        const failure = results.find(result => result.status === "rejected");
+        if (failure) throw failure.reason;
+      }
       await check(manifest);
       return names.length;
     } catch (error) {

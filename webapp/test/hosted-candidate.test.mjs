@@ -141,6 +141,39 @@ for (const site of ["wallet", web]) {
     }
   });
 
+  test(site + " drains bounded file checks between manifests and before retrying", async t => {
+    const extra = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i + ".txt", "ok"]));
+    const dir = fixture(t, site, extra);
+    const { manifest } = inspect(site, dir);
+    const headers = JSON.parse(readFileSync(join(dir, "config.json"))).routes[0].headers;
+    const events = [];
+    let active = 0, peak = 0, retries = 0;
+    const count = await checkLive(site, dir, async url => {
+      const name = new URL(url).pathname.slice(1);
+      events.push([name, active]);
+      peak = Math.max(peak, ++active);
+      try {
+        if (name === "" && retries === 0) throw new Error("retry the first batch");
+        await new Promise(resolve => setImmediate(resolve));
+        return new Response(readFileSync(join(dir, "static", name || "index.html")), { headers });
+      } finally {
+        active--;
+      }
+    }, () => {
+      events.push(["retry", active]);
+      retries++;
+    });
+    assert.equal(peak, 8);
+    assert.equal(active, 0);
+    assert.deepEqual(events.filter(([name]) => name === manifest || name === "retry"),
+      [[manifest, 0], ["retry", 0], [manifest, 0], [manifest, 0]]);
+    assert.equal(events[0][0], manifest);
+    assert.equal(events[9][0], "retry");
+    assert.equal(events[10][0], manifest);
+    assert.equal(events.at(-1)[0], manifest);
+    assert.equal(events.length, 10 + count + 3);
+  });
+
   test(site + " checks every live file, header and alias in a single bounded attempt", async t => {
     const dir = fixture(t, site);
     const { manifest } = inspect(site, dir);

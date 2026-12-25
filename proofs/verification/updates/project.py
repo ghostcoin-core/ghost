@@ -11,7 +11,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 PUBLISHERS = {
     ".github/hosting/check-site.mjs": "fe70dfdeac495f6c67b4da8fb052525d4eb91fd54a670372c0f857ebb0cce083",
-    ".github/hosting/check-live.mjs": "c6232ccfba6fe840c1528c7f11eef4829e01b673e7381cb9b84d46d58cfa87bf",
+    ".github/hosting/check-live.mjs": "ffd7a709adea5ea90c49552f306cdfcbe0ebd9a862874d1be07f81288f5bb47f",
     ".github/workflows/deploy-wallet.yml": "37d2c975d6f9c62e4686fc7a57b0cfc7b9392f399bcbbd25328d8b037c11c9b9",
     ".github/workflows/deploy-webapp.yml": "2f4397aa27916c61fa073e31f2f08a2401babaeb9042d5b4d0f2e2df9b9177e6",
 }
