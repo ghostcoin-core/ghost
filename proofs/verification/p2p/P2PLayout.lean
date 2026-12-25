@@ -1,4 +1,4 @@
-/- Projected by project.go from the pinned ghost-node sources (3f80470e). -/
+/- Projected by project.go from the pinned ghost-node sources (5865a725). -/
 namespace Ghost.P2P
 
 -- Quantum-safe transport (p2p/qsconn)

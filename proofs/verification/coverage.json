@@ -1,5 +1,5 @@
 {
-  "node_commit": "3f80470e1ac7d0f073ceac8ce492c8140a71718c",
+  "node_commit": "5865a7259d9e6f7690afcf28d0275d2c78d66db6",
   "packages": [
     {
       "name": "(root)",
@@ -317,7 +317,7 @@
       "name": "writes",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Storage write inventory and nested EVM frame isolation preserving spent markers"
+      "summary": "Storage write inventory, nested EVM frame isolation and ordered equivalence of paired lookup and marker index paths"
     }
   ],
   "entrypoints": [
@@ -931,10 +931,13 @@
       ],
       "theorems": [
         "Ghost.Opening.Frontier.authenticated",
+        "Ghost.Opening.Frontier.verifiedReplay",
+        "Ghost.Opening.Frontier.resumeReplay",
+        "Ghost.Opening.Frontier.releaseWork",
         "Ghost.Range.authenticPosition",
         "Ghost.RootBatch.entriesFit"
       ],
-      "assumptions": "Authentic header chain and marker root inclusion for non-membership."
+      "assumptions": "Authentic header chain and marker root inclusion for non-membership. Restore assumes local path binding, the verified prefix and ordered records in one tree."
     },
     {
       "id": "C14",
@@ -1071,7 +1074,8 @@
         "quota",
         "display",
         "pir",
-        "clientcrypto"
+        "clientcrypto",
+        "writes"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -1079,9 +1083,11 @@
         "Ghost.Quota.alwaysBounded",
         "Ghost.Display.amountCountOnce",
         "Ghost.PIRProtocol.distinctTargetSameObservation",
-        "Ghost.ClientCrypto.distinct_roles_disjoint_preimage"
+        "Ghost.ClientCrypto.distinct_roles_disjoint_preimage",
+        "Ghost.Writes.Paired.pathEquivalence",
+        "Ghost.Writes.Paired.branchCapacity"
       ],
-      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability."
+      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads."
     },
     {
       "id": "C22",

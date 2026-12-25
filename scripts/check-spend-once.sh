@@ -44,7 +44,7 @@ else
   extract ghost-node "$pin" "$source_dir" \
     core/ghostpriv/testdata/rp24_constants.json \
     core/ghostpriv/{commit,escrow,ghostpriv,reveal,verifier_cgo}.go \
-    core/ghosttree/{depth_32,history,indexedset,lookup,lookupdigest,markerset,pages,roots,tree}.go \
+    core/ghosttree/{depth_32,history,indexedset,lookup,lookupdigest,markerset,pages,restore,roots,tree}.go \
     core/{blockchain,state_processor,state_transition}.go core/rawdb/{accessors_ghosttree,schema}.go \
     core/state/{journal,statedb,state_object}.go \
     core/types/{tx_ghost_private,transaction,hashing,receipt,log}.go params/ghost/{treeaccounts,privaccounts,gaslimit}.go \

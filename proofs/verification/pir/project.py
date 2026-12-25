@@ -19,7 +19,7 @@ PINS = {
     "core/ghostpir/snapshot.go": "c6d8b7d10878661da559e6337694b9c3be42fac385f0296ba2f6f838c4fa54ea",
     "core/ghostpir/server.go": "2d5b74eb7425ac15a5f88da9f051e6f89aed41426e34d0ce5e08575249c730f4",
     "core/ghostpir/client.go": "3fef04b321a84e29d86883d1c2fcd28b966d30777535197effcf68126eb3e0b6",
-    "core/ghostpir/bulk.go": "28d2a95ca069bfd1b5d3b678a478ea943ef2b27d2eaa694f53e0251c7856e963",
+    "core/ghostpir/bulk.go": "46a04507d60981173741bc7d1851cc95c664243c5e8d2293f165f979700a1ec9",
     "core/ghostpir/budget.go": "435da64194d91fbba05a679765f51f0e23bfc8a3374e9fba37ef0cee2992ba43",
     "core/ghostpir/capacity.go": "3602972a59c51bb711828701d32e9851817ecda4587b061e8e9d75136dd0180f",
     "core/ghosttree/depth_32.go": "80164ffcb9ea6706ca824b8076880f712d4f060ed01c29c3f8aeba5879f8bde5",

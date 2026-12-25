@@ -94,3 +94,30 @@ end Ghost.Opening.Frontier
 		panic(err)
 	}
 }
+
+// The restore path computes the same carry and root as the state tree,
+// retaining a page digest as a side result. Check the exact loop bodies.
+func projectRestore(file *ast.File) {
+	function(file, "restoreAppend").exact(
+		"cur := leaf",
+		"for l := 0; l < p.Depth; l++ { if s.count>>l&1 == 0 { s.frontier[l] = cur break } cur = node(kind, l, s.frontier[l], cur) if l+1 == PageLevels { page = cur } }",
+		"s.count++",
+		"if s.count == p.capacity() { s.finalRoot = cur }",
+		"return page",
+	)
+	function(file, "restoreRoot").exact(
+		"if s.count == p.capacity() { return s.finalRoot }",
+		"z := p.zeros(k)",
+		"cur := z[0]",
+		"for l := 0; l < p.Depth; l++ { if s.count>>l&1 != 0 { cur = node(k, l, s.frontier[l], cur) } else { cur = node(k, l, cur, z[l]) } }",
+		"return cur",
+	)
+	init := function(file, "NewRestoreTail")
+	loop := init[len(init)-2].(*ast.RangeStmt)
+	body(loop.Body.List).contains(
+		"s.index, s.count = e.Index, e.Count",
+		"if s.count > 0 { if len(e.Siblings) != h.p.Depth { return nil, fmt.Errorf(\"%w: %v snapshot path has %d siblings\", ErrCorruptHistory, k, len(e.Siblings)) } s.count-- z := h.p.zeros(k) for l, sibling := range e.Siblings { if s.count>>l&1 == 0 && sibling != z[l] { return nil, fmt.Errorf(\"%w: %v snapshot path extends past the final leaf\", ErrRootMismatch, k) } } copy(s.frontier[:], e.Siblings) s.restoreAppend(h.p, k, e.Leaf) }",
+		"want := HeaderRoot(header, k)",
+		"if want == nil || s.restoreRoot(h.p, k) != *want { return nil, fmt.Errorf(\"%w: %v snapshot at block %d\", ErrRootMismatch, k, n) }",
+	)
+}

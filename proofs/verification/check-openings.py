@@ -13,7 +13,7 @@ MODULES = (
     "MarkerStep SpendOnce OpeningLayout NodeWire "
     "Opening Wire Retained Accounting Leaf Membership Identity Change Interval Index Holding Content Binding "
     "FrontStep FrontInvariant FrontRoot FrontPath FrontCount FrontArchive FrontHistory "
-    "FrontSelect FrontRead FrontStore FrontBoundary FrontMachine "
+    "FrontSelect FrontRead FrontStore FrontBoundary FrontMachine FrontRestore FrontAnchor FrontWork "
     "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases "
     "ExecutionStep Journal Execution Isolation Calls CallHistory Notices Receipt ReceiptEncoding "
     "RuleLayout RuleCells RuleSelection RuleRange RuleMatch RuleAuthority RuleSample RuleWitnesses RuleCases "
@@ -52,6 +52,9 @@ REQUIRED = {
     ).split()),
     *("Ghost.Opening.Frontier." + t for t in (
         "retainedFunding coinAppend dataAppends "
+        "beforeLast siblingsSupplyLeft restoreSnapshot restoredRoot replayCorrect replayFromLast replayFromEmpty "
+        "finishEven carryReadback endFold seedReadback equalSiblings anchorAccepted verifiedReplay "
+        "resumeReplay potentialBound paidCarry exactWork boundedWork releaseWork "
         "pushLoopMatches rootLoopMatches atMostDepth exitsFull readsBound fixedDepth "
         "initialTape storeHere storeEarlier tapeStep newlyAdded headCoherent lastInTree locate "
         "historicalPath nextAgrees legal roomNext advances rolled fullNow justFilled nextBlock "
@@ -412,6 +415,15 @@ def main(work, node, library):
         output = run([*LEAN, "-o", f"{name}.olean", path.name], work, LEAN_PATH=str(work))
         seen.update(check_axioms(output, name))
     require(REQUIRED <= seen, f"Missing kernel results {sorted(REQUIRED - seen)}")
+    for name, claim in [
+        ("NoCarry", "carryWork 32 4095 1 = 0"),
+        ("ConstantCarry", "carryWork 32 0 8 = 8"),
+        ("SkipFinal", "carries 32 (2^32 - 1) < 32"),
+    ]:
+        test = f"{name}.lean"
+        (work / test).write_text(
+            f"import FrontWork\nopen Ghost.Opening.Frontier\nexample : {claim} := by decide\n")
+        must_reject(work, test, claim)
     check_table(work, current, pinned, "rootwire", "RootLayout.lean", work.glob("*.olean"))
     holding = work / "holding"
     run([sys.executable, "-B", HERE / "holding/project.py", holding], work)

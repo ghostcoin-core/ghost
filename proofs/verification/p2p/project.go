@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-const revision = "3f80470e1ac7d0f073ceac8ce492c8140a71718c"
+const revision = "5865a7259d9e6f7690afcf28d0275d2c78d66db6"
 
 type parsedFile struct {
 	file   *ast.File
