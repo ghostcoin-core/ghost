@@ -12,7 +12,11 @@ def strip_lean_comments(text: str, *, mask_strings=True) -> list[tuple[int, str]
     block_depth = 0
     in_str = False
     raw_end = None
-    for lineno, raw in enumerate(text.splitlines(), 1):
+    # Unicode separators inside a Lean line comment do not end it.
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    for lineno, raw in enumerate(lines, 1):
         if not (in_str or raw_end or block_depth) and '"' not in raw and "--" not in raw and "/-" not in raw:
             out.append((lineno, raw))
             continue

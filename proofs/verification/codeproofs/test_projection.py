@@ -8,6 +8,15 @@ import project
 
 
 class ProjectionTests(unittest.TestCase):
+    def test_unicode_separator_does_not_end_line_comment(self):
+        example = "example : True := by trivial"
+        for newline in ("\n", "\r\n", "\r"):
+            with self.subTest(newline=newline):
+                source = f"-- note\u2028sorry{newline}{example}"
+                expected = [(1, ""), (2, example)]
+                self.assertEqual(check.scan_lean(source), expected)
+                self.assertEqual(check.scan_lean(source + newline), expected)
+
     def test_nested_comments_preserve_lines_and_token_boundaries(self):
         with tempfile.TemporaryDirectory(dir=project.HERE) as tmp:
             path = Path(tmp) / "Example.lean"

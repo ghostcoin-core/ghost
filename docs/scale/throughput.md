@@ -13,7 +13,7 @@ The current budget defaults to 350 transactions per stream per block and gives r
 
 With the default public load, 361 machines keep up at 500 reveals per block. No fleet tried keeps up at 3,500, so the report uses the largest fleet tried for those scenarios. Even its steady backlog of 36,108 exceeds the limit of 35,000. Neither sweep meets the 300 s p99 ceiling (modeled).
 
-### Comparison with the historical public load
+## Comparison with the historical public load
 
 For the comparison below, the public load is explicitly 3,500 per block, with the current raw capacity, seed 1 and 80 blocks of arrivals (modeled).
 
