@@ -4,6 +4,23 @@ See the [verification coverage matrix](../../docs/verification-coverage.md)
 for the complete claim-by-claim and entry-point proof index across all
 verification packages.
 
+The [transaction gate proof](txgate/README.md) covers admitted transaction
+types, quantum-safe signature schemes, rescue sunset, and precompiles `0x51`,
+`0x61` and `0x62`. The [transaction pool proof](txpool/README.md) checks
+subpool routing, capacity and eviction bounds, marker anti-squatting and
+public-root admission. The [RandomX proof](randomx/README.md) checks key-block
+scheduling, cache residency and header seal validation. The
+[P2P and RPC proof](p2p/README.md) checks the hybrid quantum-safe handshake,
+discovery amplification bounds, peer banning and public RPC limits. The
+[miner and sync proof](miner/README.md) checks candidate rollback parity,
+snap-sync pivot boundaries and release checkpoint guards. The
+[PIR protocol proof](pir/README.md) checks snapshot retention, bounded server
+work and query-shape index independence. The
+[client cryptography proof](clientcrypto/README.md) checks domain-tag
+disjointness, 24-word key encoding and fixed 380-byte note framing. The
+[FFI boundary proof](ffibounds/README.md) checks untrusted decode ceilings,
+fail-closed panic mapping and release build-tag gates.
+
 The [amount encoding proof](units/README.md) connects the payment a user
 enters to its displayed value and the 32-byte commit and reveal fields.
 The [claim and payout proof](claim/README.md) connects the wallet choices,
