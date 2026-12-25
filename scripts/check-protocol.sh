@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reproduce the protocol, consensus, network, PIR, client-crypto and FFI Lean proofs.
+# Reproduce the protocol, block import, network, PIR, client and FFI Lean proofs.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -8,6 +8,11 @@ case "$(lean --version)" in
   *) echo "This check uses Lean 4.24.0." >&2; exit 1 ;;
 esac
 
+suite=all
+case ${1:-} in
+  --protocol) suite=protocol; shift ;;
+  --imports) suite=imports; shift ;;
+esac
 pin=$(<webapp/test/e2e/NODE_COMMIT)
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
 
@@ -25,22 +30,34 @@ if (( $# == 0 )); then
 elif (( $# == 1 )); then
   repo=$1
 else
-  echo "usage: $0 [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --imports] [local-node-repository]" >&2
   exit 2
 fi
 
 git -C "$repo" archive "$pin" | tar xf - -C "$node"
 export GOTOOLCHAIN=local
 
-for pkg in txgate txpool randomx p2p miner pir activation rollback ffibounds; do
-  echo "== Checking proofs/verification/$pkg =="
-  verify="proofs/verification/$pkg"
+check_package() {
+  local pkg=$1 verify="proofs/verification/$1"
+  echo "== Checking $verify =="
   python3 -B "$verify/project.py" "$node" "$work/$pkg"
   python3 -B "$verify/check.py" "$work/$pkg"
-done
+}
 
-echo "== Checking proofs/verification/clientcrypto =="
-python3 -B proofs/verification/clientcrypto/project.py "$work/clientcrypto"
-python3 -B proofs/verification/clientcrypto/check.py "$work/clientcrypto"
+if [[ $suite != imports ]]; then
+  for pkg in txgate txpool randomx p2p miner pir activation rollback ffibounds; do
+    check_package "$pkg"
+  done
+  echo "== Checking proofs/verification/clientcrypto =="
+  python3 -B proofs/verification/clientcrypto/project.py "$work/clientcrypto"
+  python3 -B proofs/verification/clientcrypto/check.py "$work/clientcrypto"
+  echo "Checked all 10 protocol verification packages against $pin."
+fi
 
-echo "Checked all 10 protocol verification packages against $pin."
+if [[ $suite != protocol ]]; then
+  # The composed import proof uses the objects freshly checked above it.
+  for pkg in processor validation iteration publication importer history storage routing blockgas; do
+    check_package "$pkg"
+  done
+  echo "Checked the block import verification packages against $pin."
+fi
