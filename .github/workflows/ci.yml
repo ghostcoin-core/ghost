@@ -207,7 +207,41 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Check transaction gates, pool, RandomX, P2P, miner, PIR, client crypto and FFI proofs
-        run: scripts/check-protocol.sh
+        run: scripts/check-protocol.sh --protocol
+
+  import-verification:
+    name: import-verification
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      LEAN_ARCHIVE: lean-4.24.0-linux.tar.zst
+      LEAN_SHA256: b14f5e5159219dd1a1956c3b806813319f5e94ccd5bdfd56f54520609a5bb5ec
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/${{ env.LEAN_ARCHIVE }}
+          key: lean-${{ env.LEAN_SHA256 }}
+      - name: Install the pinned Lean toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          if [ ! -f "$LEAN_ARCHIVE" ]; then
+            curl --fail --silent --show-error --location --proto '=https' --retry 2 \
+              "https://releases.lean-lang.org/lean4/v4.24.0/$LEAN_ARCHIVE" -o "$LEAN_ARCHIVE"
+          fi
+          echo "$LEAN_SHA256  $LEAN_ARCHIVE" | sha256sum --check
+          tar --zstd --no-same-owner -xf "$LEAN_ARCHIVE"
+          echo "$RUNNER_TEMP/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: 1.26.9
+          cache-dependency-path: webapp/test/e2e/NODE_COMMIT
+      - name: Check block iteration, execution, validation and publication together
+        run: scripts/check-protocol.sh --imports
 
   security-verification:
     name: security-verification
@@ -333,7 +367,7 @@ jobs:
   # interface jobs, core tests or source-linked Lean checks do not pass.
   rust-proofs:
     name: rust-proofs
-    needs: [rust-proofs-core, proof-interfaces, reveal-conservation, escrow-ledger, protocol-verification, security-verification, code-verification, circuit-verification]
+    needs: [rust-proofs-core, proof-interfaces, reveal-conservation, escrow-ledger, protocol-verification, import-verification, security-verification, code-verification, circuit-verification]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
@@ -345,10 +379,11 @@ jobs:
           LEAN: ${{ needs.reveal-conservation.result }}
           ESCROW: ${{ needs.escrow-ledger.result }}
           PROTOCOL: ${{ needs.protocol-verification.result }}
+          IMPORTS: ${{ needs.import-verification.result }}
           SECURITY: ${{ needs.security-verification.result }}
           CODE: ${{ needs.code-verification.result }}
           CIRCUITS: ${{ needs.circuit-verification.result }}
-        run: test "$CORE" = success && test "$INTERFACES" = success && test "$LEAN" = success && test "$ESCROW" = success && test "$PROTOCOL" = success && test "$SECURITY" = success && test "$CODE" = success && test "$CIRCUITS" = success
+        run: test "$CORE" = success && test "$INTERFACES" = success && test "$LEAN" = success && test "$ESCROW" = success && test "$PROTOCOL" = success && test "$IMPORTS" = success && test "$SECURITY" = success && test "$CODE" = success && test "$CIRCUITS" = success
 
   proof-interfaces:
     name: proof-interfaces (${{ matrix.suite }})

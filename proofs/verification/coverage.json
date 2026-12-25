@@ -32,6 +32,12 @@
       "summary": "Canonical bit decomposition in recursive verification"
     },
     {
+      "name": "blockgas",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Full reservation before refund, cumulative receipt bounds and exact gas totals in accepted headers"
+    },
+    {
       "name": "bundle",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -134,10 +140,28 @@
       "summary": "ML-DSA-44 in-circuit signature hint rounding and bit-packing arithmetic"
     },
     {
+      "name": "history",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Canonical history selection, revert and replay order, durable prefixes and interrupted reset"
+    },
+    {
       "name": "holding",
       "level": "L1",
       "ci_job": "reveal-conservation",
       "summary": "Off-chain data holding request binding, deadlines, and single-use challenge redemption"
+    },
+    {
+      "name": "importer",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Fresh-block import from header and body through processor output, validation, publication and batch prefix"
+    },
+    {
+      "name": "iteration",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Header result ordering, iterator caching, sender recovery schedule and cancellation prefixes"
     },
     {
       "name": "layers",
@@ -200,6 +224,18 @@
       "summary": "Escrow slot conservation, action nonces, forfeiture, and 8-word storage reload"
     },
     {
+      "name": "processor",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Block transaction dispatch, ordered public root and binding pairing, receipt and log outputs, withdrawal and finalization gates"
+    },
+    {
+      "name": "publication",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Candidate storage, fork choice and ordered canonical, side and reorganization notices"
+    },
+    {
       "name": "quota",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -260,6 +296,12 @@
       "summary": "Round-trip wire encoding from node ordered root inputs to proof library decoders"
     },
     {
+      "name": "routing",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Known, future and pruned block routing, skip conditions, queue order and refusal boundaries"
+    },
+    {
       "name": "security",
       "level": "L4",
       "ci_job": "security-verification",
@@ -282,6 +324,12 @@
       "level": "L1",
       "ci_job": "escrow-ledger",
       "summary": "Separation of outstanding private coin balances from live data reserves"
+    },
+    {
+      "name": "storage",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Ordered block writes, backend-specific retention and clean reopen observations"
     },
     {
       "name": "txgate",
@@ -308,6 +356,12 @@
       "summary": "Numbered node update authority continuity, hybrid offline approval, and interrupted install safety"
     },
     {
+      "name": "validation",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Block body, post-state, seven header fields and first rejection order in the selected validator"
+    },
+    {
       "name": "witness",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -331,7 +385,8 @@
         "txpool",
         "ffibounds",
         "codeproofs",
-        "circuits"
+        "circuits",
+        "processor"
       ],
       "theorems": [
         "Ghost.Variants.wholeTrail",
@@ -345,7 +400,8 @@
         "Ghost.CodeProofs.Differential.diff_go_decode_reveal",
         "Ghost.Circuits.coinRevealV1_sound",
         "Ghost.Circuits.coinRevealV1_C1_complete",
-        "Ghost.Circuits.L7_crossType_disjoint"
+        "Ghost.Circuits.L7_crossType_disjoint",
+        "Ghost.Processor.dispatchExact"
       ],
       "assumptions": "Amount layout, full-height AIR constraints, AST-extracted Go decode dispatch, v1/v2 disjointness, framing, and FFI bounds checked; STARK soundness and optional v1 retirement remain outside L3."
     },
@@ -365,7 +421,8 @@
         "security",
         "starkmath",
         "codeproofs",
-        "circuits"
+        "circuits",
+        "processor"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -389,7 +446,8 @@
         "Ghost.Circuits.coinRevealV2_L1_L6",
         "Ghost.Circuits.coinRevealV2_C1_complete",
         "Ghost.Circuits.keccakBlock_sound",
-        "Ghost.Circuits.all7_geometry_partitions"
+        "Ghost.Circuits.all7_geometry_partitions",
+        "Ghost.Processor.dispatchExact"
       ],
       "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness/ZK, and Go/Rust compiler correctness."
     },
@@ -405,7 +463,8 @@
         "datareturn",
         "security",
         "starkmath",
-        "circuits"
+        "circuits",
+        "processor"
       ],
       "theorems": [
         "Ghost.Spend.releaseExcludesRevoke",
@@ -420,7 +479,8 @@
         "Ghost.Circuits.dataReveal_sound",
         "Ghost.Circuits.dataReveal_C1_complete",
         "Ghost.Circuits.dataHold_sound",
-        "Ghost.Circuits.dataHold_dataReveal_shared_marker"
+        "Ghost.Circuits.dataHold_dataReveal_shared_marker",
+        "Ghost.Processor.dispatchExact"
       ],
       "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness, and off-chain plaintext verification against content fingerprint."
     },
@@ -436,7 +496,8 @@
         "txgate",
         "txpool",
         "clientcrypto",
-        "security"
+        "security",
+        "processor"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
@@ -448,7 +509,8 @@
         "Ghost.TxPool.validateOnlyAccount",
         "Ghost.ClientCrypto.accountAddress_rescue_unified",
         "Ghost.Security.Branch.r4_registered_account_auth",
-        "Ghost.Security.Branch.r4_slh_rescue_auth"
+        "Ghost.Security.Branch.r4_slh_rescue_auth",
+        "Ghost.Processor.dispatchExact"
       ],
       "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness."
     },
@@ -463,7 +525,8 @@
         "chain",
         "security",
         "codeproofs",
-        "circuits"
+        "circuits",
+        "processor"
       ],
       "theorems": [
         "Ghost.Variants.policyEmpty",
@@ -475,7 +538,8 @@
         "Ghost.CodeProofs.Go.go_OpenEscrowSlot_valid",
         "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant",
         "Ghost.Circuits.policyReveal_sound",
-        "Ghost.Circuits.policyReveal_C1_complete"
+        "Ghost.Circuits.policyReveal_C1_complete",
+        "Ghost.Processor.dispatchExact"
       ],
       "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM/StateDB execution outside extracted pure Go transitions."
     },
@@ -490,7 +554,8 @@
         "mixed",
         "security",
         "codeproofs",
-        "circuits"
+        "circuits",
+        "processor"
       ],
       "theorems": [
         "Ghost.Escrow.actionTrace",
@@ -504,7 +569,8 @@
         "Ghost.CodeProofs.Go.go_EscrowSlot_closed_immutable",
         "Ghost.CodeProofs.Differential.diff_go_escrow_transitions",
         "Ghost.Circuits.knowAction_sound",
-        "Ghost.Circuits.knowAction_C1_complete"
+        "Ghost.Circuits.knowAction_C1_complete",
+        "Ghost.Processor.dispatchExact"
       ],
       "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, stop-root secrecy, and EVM/StateDB execution outside extracted pure Go transitions."
     },
@@ -520,7 +586,8 @@
         "mixed",
         "security",
         "starkmath",
-        "circuits"
+        "circuits",
+        "processor"
       ],
       "theorems": [
         "Ghost.Bundle.revertSkipped",
@@ -534,7 +601,8 @@
         "Ghost.StarkMath.Bundle.current_bundle_not_proven",
         "Ghost.Circuits.poseidon2_air_sound",
         "Ghost.Circuits.recursive_chain_sound",
-        "Ghost.Circuits.logup_wire_bus_sound"
+        "Ghost.Circuits.logup_wire_bus_sound",
+        "Ghost.Processor.dispatchExact"
       ],
       "assumptions": "Explicit R2 bundle cutoff charges recExtract + poseidon2Coll; all 5 recursive STARK obligations in docs/scale/bundle-security.md remain open."
     },
@@ -551,7 +619,8 @@
         "hint",
         "bits",
         "security",
-        "circuits"
+        "circuits",
+        "processor"
       ],
       "theorems": [
         "Ghost.Signed.authorizedSlot",
@@ -566,7 +635,9 @@
         "Ghost.Circuits.mldsa_slot_sound",
         "Ghost.Circuits.z_norm_sound",
         "Ghost.Circuits.hint_omega_sound",
-        "Ghost.Circuits.recursive_chain_sound"
+        "Ghost.Circuits.recursive_chain_sound",
+        "Ghost.Processor.dispatchExact",
+        "Ghost.Processor.processIff"
       ],
       "assumptions": "Recursive STARK extraction (recExtract), ML-DSA-44 unforgeability (mldsaEuf), Plonky3 batch-STARK soundness, and full cross-table ML-DSA equation/key-identity/challenge wiring (assumed as explicit premises in MldsaAir.mldsa_slot_sound)."
     },
@@ -578,14 +649,17 @@
         "registry",
         "payment",
         "txgate",
-        "txpool"
+        "txpool",
+        "processor"
       ],
       "theorems": [
         "Ghost.Registry.coverage",
         "Ghost.Registry.noRescue",
         "Ghost.PaymentBridge.allPayments",
         "Ghost.TxGate.sigHashDomainSeparated",
-        "Ghost.TxPool.routedImpliesConsensusAccepted"
+        "Ghost.TxPool.routedImpliesConsensusAccepted",
+        "Ghost.Processor.dispatchExact",
+        "Ghost.Processor.processIff"
       ],
       "assumptions": "Requires matching 0x56 public root and recursive STARK / ML-DSA soundness."
     },
@@ -595,12 +669,14 @@
       "level": "L1",
       "packages": [
         "txgate",
-        "txpool"
+        "txpool",
+        "processor"
       ],
       "theorems": [
         "Ghost.TxGate.allNonGhostRefused",
         "Ghost.TxGate.processorOnlyAdmitted",
-        "Ghost.TxPool.directRevealRefused"
+        "Ghost.TxPool.directRevealRefused",
+        "Ghost.Processor.dispatchExact"
       ],
       "assumptions": "AST-pinned Go block and pool gate correspondence; compiler correctness assumed."
     },
@@ -610,12 +686,14 @@
       "level": "L1",
       "packages": [
         "txgate",
-        "txpool"
+        "txpool",
+        "processor"
       ],
       "theorems": [
         "Ghost.TxGate.noSecp256k1Sender",
         "Ghost.TxGate.allNonGhostRefused",
-        "Ghost.TxPool.routedImpliesConsensusAccepted"
+        "Ghost.TxPool.routedImpliesConsensusAccepted",
+        "Ghost.Processor.dispatchExact"
       ],
       "assumptions": "AST-pinned Go block, signer, and pool gate correspondence; compiler correctness assumed."
     },
@@ -927,7 +1005,9 @@
       "packages": [
         "(root)",
         "range",
-        "rootbatch"
+        "rootbatch",
+        "validation",
+        "importer"
       ],
       "theorems": [
         "Ghost.Opening.Frontier.authenticated",
@@ -935,9 +1015,13 @@
         "Ghost.Opening.Frontier.resumeReplay",
         "Ghost.Opening.Frontier.releaseWork",
         "Ghost.Range.authenticPosition",
-        "Ghost.RootBatch.entriesFit"
+        "Ghost.RootBatch.entriesFit",
+        "Ghost.Validation.randomXStateIff",
+        "Ghost.Validation.validationIff",
+        "Ghost.Import.allTrees",
+        "Ghost.Import.noEarlyTrees"
       ],
-      "assumptions": "Authentic header chain and marker root inclusion for non-membership. Restore assumes local path binding, the verified prefix and ordered records in one tree."
+      "assumptions": "Authentic header chain and marker root inclusion for non-membership. Restore assumes local path binding, the verified prefix and ordered records in one tree. Validator checks use the observed execution and trie outputs and the selected header rules."
     },
     {
       "id": "C14",
@@ -962,14 +1046,17 @@
       "packages": [
         "(root)",
         "rootbatch",
-        "best"
+        "best",
+        "history"
       ],
       "theorems": [
         "Ghost.Root.orphanExcluded",
         "Ghost.RootBatch.entriesFit",
-        "Ghost.Best.droppedByWork"
+        "Ghost.Best.droppedByWork",
+        "Ghost.History.ancestorVerdict",
+        "Ghost.History.matchesRebuild"
       ],
-      "assumptions": "Honest branch selection and faithful root-index storage."
+      "assumptions": "Honest branch selection and faithful root-index storage. History assumes stable parent links and a valid starting prefix."
     },
     {
       "id": "C16",
@@ -1258,14 +1345,30 @@
       "packages": [
         "chain",
         "registry",
-        "payment"
+        "payment",
+        "processor",
+        "validation",
+        "iteration",
+        "importer",
+        "blockgas"
       ],
       "theorems": [
         "Ghost.Supply.completeSupply",
         "Ghost.Registry.coverage",
-        "Ghost.PaymentBridge.allPayments"
+        "Ghost.PaymentBridge.allPayments",
+        "Ghost.Processor.processIff",
+        "Ghost.Processor.successOutput",
+        "Ghost.Validation.stateIff",
+        "Ghost.Iteration.traceExact",
+        "Ghost.Import.writeIff",
+        "Ghost.Import.receiptLink",
+        "Ghost.BlockGas.mustReserve",
+        "Ghost.BlockGas.noOverflow",
+        "Ghost.BlockGas.everyReceipt",
+        "Ghost.BlockGas.writtenGas",
+        "Ghost.BlockGas.differentTotal"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12)."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation."
     },
     {
       "id": "C31",
@@ -1506,7 +1609,12 @@
         "retry",
         "rootbatch",
         "txpool",
-        "miner"
+        "miner",
+        "publication",
+        "importer",
+        "history",
+        "storage",
+        "routing"
       ],
       "theorems": [
         "Ghost.Spend.recordedOnce",
@@ -1516,9 +1624,22 @@
         "Ghost.Retry.sameIff",
         "Ghost.RootBatch.entriesFit",
         "Ghost.TxPool.spentCanonicalMarkerRejected",
-        "Ghost.Miner.reorgAcrossValidatesOldSuffix"
+        "Ghost.Miner.reorgAcrossValidatesOldSuffix",
+        "Ghost.Publication.canonicalOrder",
+        "Ghost.Import.becomesCanonical",
+        "Ghost.Import.acceptedPrefix",
+        "Ghost.History.publishedAsFresh",
+        "Ghost.History.durablePrefix",
+        "Ghost.History.resumeSuffix",
+        "Ghost.History.interruptedReset",
+        "Ghost.Storage.successIff",
+        "Ghost.Storage.exactAcks",
+        "Ghost.Storage.retainedValue",
+        "Ghost.Routing.skipIff",
+        "Ghost.Routing.writtenPrefix",
+        "Ghost.Routing.additionsOrdered"
       ],
-      "assumptions": "Probabilistic PoW finality (A4) and storage persistence."
+      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results."
     },
     {
       "id": "C43",
