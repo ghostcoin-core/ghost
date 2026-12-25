@@ -68,14 +68,14 @@ The paired implementation stores the separate branch of the added leaf
 in a local array, writes each common ancestor once, then schedules the
 buffered branch. This preserves the first occurrence of each slot.
 
-* [PairedPaths](PairedPaths.lean) proves when the two shifted positions
+- [PairedPaths](PairedPaths.lean) proves when the two shifted positions
   coincide and why reading the low sibling is enough at the fork. The
   parent and zero-slot fallback functions are arbitrary deterministic
   functions shared by the two algorithms.
-* [PlannedWrites](PlannedWrites.lean) models the first-write list and
+- [PlannedWrites](PlannedWrites.lean) models the first-write list and
   last-write map. Moving the final shared writes ahead of a disjoint
   branch leaves both observations unchanged, including earlier edits.
-* [PathOrder](PathOrder.lean) proves equality for every pair of in-range
+- [PathOrder](PathOrder.lean) proves equality for every pair of in-range
   positions, all leaf values, and any initial store. At depth 40 the
   branch fits the array. With distinct positions and first common level
   J, the paired computation makes 40 + J − 1 parent calls instead of 80.
