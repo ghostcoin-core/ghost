@@ -1,11 +1,17 @@
 {
-  "node_commit": "3f80470e1ac7d0f073ceac8ce492c8140a71718c",
+  "node_commit": "5865a7259d9e6f7690afcf28d0275d2c78d66db6",
   "packages": [
     {
       "name": "(root)",
       "level": "L1",
       "ci_job": "reveal-conservation",
       "summary": "Ordinary coin/data conservation, one-use markers, openings, rule switch, framing, journal, frontier, roots, receipts, and deposit-to-spend funding"
+    },
+    {
+      "name": "activation",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Block and time rules, rescue sunset, public test profile stability and excluded transitions"
     },
     {
       "name": "amounts",
@@ -236,6 +242,12 @@
       "summary": "Wallet payment retry identity pinning across fee updates and replacement blocks"
     },
     {
+      "name": "rollback",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "StateDB revision search, descending journal replay, nested rollback and observable state effects"
+    },
+    {
       "name": "rootbatch",
       "level": "L1",
       "ci_job": "reveal-conservation",
@@ -305,7 +317,7 @@
       "name": "writes",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Storage write inventory and nested EVM frame isolation preserving spent markers"
+      "summary": "Storage write inventory, nested EVM frame isolation and ordered equivalence of paired lookup and marker index paths"
     }
   ],
   "entrypoints": [
@@ -919,10 +931,13 @@
       ],
       "theorems": [
         "Ghost.Opening.Frontier.authenticated",
+        "Ghost.Opening.Frontier.verifiedReplay",
+        "Ghost.Opening.Frontier.resumeReplay",
+        "Ghost.Opening.Frontier.releaseWork",
         "Ghost.Range.authenticPosition",
         "Ghost.RootBatch.entriesFit"
       ],
-      "assumptions": "Authentic header chain and marker root inclusion for non-membership."
+      "assumptions": "Authentic header chain and marker root inclusion for non-membership. Restore assumes local path binding, the verified prefix and ordered records in one tree."
     },
     {
       "id": "C14",
@@ -1059,7 +1074,8 @@
         "quota",
         "display",
         "pir",
-        "clientcrypto"
+        "clientcrypto",
+        "writes"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -1067,9 +1083,11 @@
         "Ghost.Quota.alwaysBounded",
         "Ghost.Display.amountCountOnce",
         "Ghost.PIRProtocol.distinctTargetSameObservation",
-        "Ghost.ClientCrypto.distinct_roles_disjoint_preimage"
+        "Ghost.ClientCrypto.distinct_roles_disjoint_preimage",
+        "Ghost.Writes.Paired.pathEquivalence",
+        "Ghost.Writes.Paired.branchCapacity"
       ],
-      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability."
+      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads."
     },
     {
       "id": "C22",
@@ -1119,13 +1137,16 @@
       "level": "L1",
       "packages": [
         "(root)",
-        "units"
+        "units",
+        "rollback"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
-        "Ghost.Units.parseIff"
+        "Ghost.Units.parseIff",
+        "Ghost.Rollback.snapshotIsolation",
+        "Ghost.Rollback.fundingConservation"
       ],
-      "assumptions": "Keccak commitment binding (A1) and Go deposit handler equivalence."
+      "assumptions": "Keccak commitment binding (A1) and Go deposit handler equivalence. Rollback covers projected journal effects. The compiled coin and data deposit amounts are examples."
     },
     {
       "id": "C25",
@@ -1564,9 +1585,17 @@
       "id": "C47",
       "summary": "Fork upgrades activate only at set block heights when operators upgrade",
       "level": "TCB",
-      "packages": [],
-      "theorems": [],
-      "assumptions": "General fork activation across node operators is a consensus/operational property; only individual height guards (such as rescue sunset) are modeled in Lean."
+      "packages": [
+        "activation"
+      ],
+      "theorems": [
+        "Ghost.Activation.firstActive",
+        "Ghost.Activation.upgradePrefix",
+        "Ghost.Activation.scheduleAgreement",
+        "Ghost.Activation.noDelayedSwitch",
+        "Ghost.Activation.forbiddenNeverEnabled"
+      ],
+      "assumptions": "The pinned public test profile and individual transition predicates are checked. Operator adoption, future upgrades, migration and incident response remain outside the model."
     },
     {
       "id": "C48",

@@ -10,6 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
+    "PairedPaths PlannedWrites PathOrder "
     "WriteLayout WriteRules StorageFrames WriteHistory StorageDomains StorageRows StorageCases "
 ).split()
 REQUIRED = {"Ghost.Writes." + name for name in (
@@ -19,6 +20,11 @@ REQUIRED = {"Ghost.Writes." + name for name in (
     "retained everyMarker domains harmless metadataQuiet separatedEdits guardedAndStored nested "
     "observedWrite preserved scopeRestored allTrials retainedExample chargedAfterClear "
 ).split()}
+REQUIRED.update("Ghost.Writes.Paired." + name for name in (
+    "lengthLe xorZero samePosition within siblingDistinct lowerValue sharedRead addedValue belowFork "
+    "orderAppend valueAppend remembered noReorder overwritten untouched moveShared "
+    "levelSplit sharedKeys distinctKeys plannedValues pathEquivalence branchCapacity parentSavings rootIndex lowRead "
+).split())
 
 
 def main(work):
@@ -71,6 +77,17 @@ def main(work):
         "import StorageCases\nopen Ghost.Writes\n"
         "example : marker .data = marker .coin := by decide\n")
     bridge["must_reject"](bad, "Separation.lean", "aliasing the two marker accounts")
+    for name, claim, reason in (
+        ("Fork", "fork 7 8 = 3", "merging the paths before they agree"),
+        ("LastWrite", "value (0,0) 0 [((0,0), 1), ((0,0), 2)] = 1",
+         "keeping the stale shared slot"),
+        ("Reorder", "order [] [((0,0), 3), ((1,0), 5), ((0,0), 8)] = [(1,0), (0,0)]",
+         "moving the overwritten slot to the end"),
+    ):
+        (bad / f"{name}.lean").write_text(
+            "import PathOrder\nopen Ghost.Writes.Paired\n"
+            f"example : {claim} := by decide\n")
+        bridge["must_reject"](bad, f"{name}.lean", reason)
     print(f"Checked {len(seen)} storage preservation results.")
 
 
