@@ -19,7 +19,14 @@ work and query-shape index independence. The
 [client cryptography proof](clientcrypto/README.md) checks domain-tag
 disjointness, 24-word key encoding and fixed 380-byte note framing. The
 [FFI boundary proof](ffibounds/README.md) checks untrusted decode ceilings,
-fail-closed panic mapping and release build-tag gates.
+fail-closed panic mapping and release build-tag gates. The
+[cryptographic reduction suite](security/README.md) mechanizes the concrete
+game-hopping security bounds (`S1`–`S6`, `S6r`, `A1`–`A2`, `B0a`–`B3`, `Z1`–`Z2`
+and `R1`–`R4`) in exact rational arithmetic. The
+[STARK math and security-gate suite](starkmath/README.md) checks BabyBear
+primality and degree-8 extension algebra, DEEP quotient and arity-2 FRI folding
+identities, the standalone 128/64 proven security gate, and the five-obligation
+recursive bundle gate.
 
 The [amount encoding proof](units/README.md) connects the payment a user
 enters to its displayed value and the 32-byte commit and reveal fields.
