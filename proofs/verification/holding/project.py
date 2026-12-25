@@ -13,7 +13,7 @@ PINS = {
     "client/src/header_sample.rs": "646ccc33e37513b40b05e2221b9b611dac177e05aa8c1927edb7ebb1b3776850",
     "client/src/tree_state.rs": "328c54b0af7c455cbca3fa31725dd6859894affaaeeb7784b7ed0fae98eebb1a",
     "client/src/seal.rs": "d03c73ff713e3877b1ec5b393dc068ffbcaae213ce327e88dd2b01ced5145191",
-    "client/src/data.rs": "b7d791d844dc16e21a13efd4d36ea55af609c40e6c09be45d087a6c2f6ba5794",
+    "client/src/data.rs": "6eea7e43d4f168549ebe1b3800bf3a430380dde109b948a75098483c847d5e8f",
 }
 
 

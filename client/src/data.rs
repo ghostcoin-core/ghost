@@ -9,6 +9,10 @@
 //! chain identifier. [`FoundData::prove_data_reveal`] takes the holder's key
 //! and the checked record without asking the caller to handle an opening.
 //!
+//! For a file larger than memory, use [`prepare_data_commit_from_reader`]
+//! and [`PreparedDataCommit::checked_funding_from_reader`] with separate
+//! passes over the file. Check a recovered record with [`FoundData::matches_reader`].
+//!
 //! To keep a copy of the bytes use [`prepare_data_with_copy`] instead.
 //! Store the encrypted copy separately. On recovery, [`FoundData::open_data_copy`]
 //! checks both the copy and its correspondence to the commitment before
@@ -32,11 +36,13 @@ mod backup;
 mod copy;
 mod funding;
 mod hold;
+mod reader;
 mod wire;
 pub use backup::DataBackupError;
 pub use copy::{DataCopyError, EncryptedDataCopy, prepare_data_with_copy};
 pub use funding::{DATA_COMMIT_ENTRY, DataFunding, DataFundingError, DataFundingTerms};
 pub use hold::{DataHoldTerms, IssuedDataHold};
+pub use reader::prepare_data_commit_from_reader;
 pub use wire::{DATA_REVEAL_BYTES, DATA_REVEAL_GAS, DATA_REVEAL_TX_TYPE};
 
 use core::fmt;
@@ -59,6 +65,10 @@ use crate::{
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DataError {
+    /// The reader ended early or supplied more bytes than declared.
+    ContentLength,
+    /// The source could not be read through the final end-of-file check.
+    Read,
     /// A reserved all-zero commit fingerprint or lookup tag.
     ReservedField,
     /// The selected tip or its network rules changed after recovery.
@@ -92,6 +102,8 @@ pub enum DataError {
 impl fmt::Display for DataError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ContentLength => f.write_str("the file length differs from the declared length"),
+            Self::Read => f.write_str("could not read the complete file"),
             Self::ReservedField => f.write_str("reserved data commit field"),
             Self::WrongTip => f.write_str("repeat data recovery against the selected tip"),
             Self::Spent => f.write_str("the data commitment has already been used"),
@@ -157,8 +169,18 @@ pub fn prepare_data_commit<R: CryptoRng + ?Sized>(
     content: &Content,
     rng: &mut R,
 ) -> Result<(PhantomKey, PreparedDataCommit), DataError> {
+    prepare_fingerprint(chain_id, content.len() as u64, content.fingerprint(), rng)
+}
+
+// Both input paths generate the same note and payment from checked bytes.
+fn prepare_fingerprint<R: CryptoRng + ?Sized>(
+    chain_id: u64,
+    content_length: u64,
+    fingerprint: crate::ContentFingerprint,
+    rng: &mut R,
+) -> Result<(PhantomKey, PreparedDataCommit), DataError> {
     let key = PhantomKey::generate_default(rng);
-    let commit = key.data_commit_from_fingerprint(content.fingerprint(), Salt::random(rng));
+    let commit = key.data_commit_from_fingerprint(fingerprint, Salt::random(rng));
     let note_key = key.note_key();
     let tag = lookup_tag(&note_key, 0);
     if commit.fingerprint.as_bytes() == &[0; 32] || tag == ZERO_TAG {
@@ -169,7 +191,7 @@ pub fn prepare_data_commit<R: CryptoRng + ?Sized>(
         number: 0,
         amount: Amount::new(0).expect("zero fits an amount"),
         content_fingerprint: commit.content_fingerprint,
-        content_length: content.len() as u64,
+        content_length,
         rule: Rule::EMPTY,
         salt: commit.salt,
     };
@@ -265,7 +287,7 @@ impl FoundData {
     /// Prove a single reveal or revocation locally. The supplied chain
     /// must still be the selected chain at the tip used for recovery.
     /// The original file is optional, including when revoking a lost file.
-    /// Check [`Self::matches_content`] before representing any file as a match.
+    /// Check [`Self::matches_content`] or [`Self::matches_reader`] before claiming a file matches.
     ///
     /// Supply [`ProvenChain::data_reveal_fee`] or a still valid previous
     /// window fee. Both the reserve and the cover rule are checked.

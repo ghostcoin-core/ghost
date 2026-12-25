@@ -10,11 +10,13 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "RecoveredFile RecoveredNote RecoveredStatus RefreshRange RefreshHistory RecoveredDecision "
+    "RecoveredFile StreamedFile RecoveredNote RecoveredStatus RefreshRange RefreshHistory RecoveredDecision "
     "CheckedRange RecoveryExamples "
 ).split()
 REQUIRED = {"Ghost.Recovery." + name for name in (
     "sizes separateChains actualBytes injective sizeLimit partition saved recover contentIdentity "
+    "readBounds remainingExact feedIff streamCost streamedIff unchangedFile readerMatchesIff readerIdentity "
+    "readerFrames readerCases "
     "fieldsIff acceptIff accepted repeated conflict noDuplicates freshRead wrongHistory found "
     "fromReceipt retainedAt noPurposeWithoutReceipts covers splice reaches contiguous unambiguous "
     "splitAt lastOf newest shifted replacement snoc retreat reverseSteps uniqueTail joins "
@@ -91,6 +93,15 @@ def main(work):
         "import RecoveryExamples\nopen Ghost.Recovery\n"
         "example : rewind [] (branch 9) 0 = [(4,1)] := by decide\n")
     bridge["must_reject"](bad, "Leftover.lean", "retaining a discarded branch log")
+    for name, events, reason in (
+        ("ExtraByte", "[.piece 5 [], .piece 6 []]", "accepting data after the declared length"),
+        ("ShortRead", "[]", "accepting EOF before one declared byte"),
+        ("FailedProbe", "[.piece 5 [], .failure]", "ignoring a failed EOF check"),
+    ):
+        (bad / (name + ".lean")).write_text(
+            "import StreamedFile\nopen Ghost.Recovery\n"
+            f"example : streamedInput 1 {events} = .accepted (fileInput [5]) := by decide\n")
+        bridge["must_reject"](bad, name + ".lean", reason)
     print(f"Checked {len(seen)} authenticated recovery results.")
 
 

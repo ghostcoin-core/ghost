@@ -5,7 +5,7 @@
 //!
 //! A chunk is a batch STARK of the five layer tables (wires, arithmetic,
 //! Poseidon2 permutation, bits, packing) and ten ML-DSA tables
-//! ([`tables`]): Keccak-f\[1600\] rounds of the pinned `p3_keccak_air` AIR
+//! (`tables`): Keccak-f\[1600\] rounds of the pinned `p3_keccak_air` AIR
 //! for SHAKE-128 and SHAKE-256, and arithmetic modulo 8,380,417 over BabyBear
 //! in limbs. The tables are laid out for the batch layer that verifies a
 //! chunk proof: no wide table reads its next row, and values cross rows

@@ -12,10 +12,13 @@ PINS = {
     "client/src/restore/data/history.rs": "8888ae563cdb2f2350c97d128372a9dc73d9c1283efda876c650f2e921a84f98",
     "client/src/restore/history.rs": "ffb192de9a6061d5a219315f13a44066cce3d96a34c18617905609056ca67eb5",
     "client/src/restore/data/refresh.rs": "392f34c991d879e356e36990bd7e9ea33a726ebe17b32d3e92263afc8d36a2af",
-    "client/src/data/backup.rs": "226f73718b656b97d78fbe9ce9e183a5a74182f9f0590a223260aa24f2352f95",
+    "client/src/data.rs": "6eea7e43d4f168549ebe1b3800bf3a430380dde109b948a75098483c847d5e8f",
+    "client/src/data/reader.rs": "d4ce22f0158882a8bdb0d1b103aec1b5a07fa8d996281d838a3756142a677876",
+    "client/src/wipe.rs": "6951247bd71e6b8048d78760e43ab524b5254ff5f8fc76ba3e7309848faa6bb4",
+    "client/src/data/backup.rs": "ffc59e78e0a0d4d58b4461e37b63eb109080773de75359383c9630a7a77aa598",
     "client/src/data/copy.rs": "66f305710a91e6a15dfde5603c3ee701570c00b2cdd9eb982f5b7a0c5e01f4c0",
     "client/src/commit.rs": "c991cec46833ec008739aa9ff03dc1fed3eb96e994723f87ea95a7e12447bb6b",
-    "client/src/hash.rs": "8859b4e3a090caffbd187935864a96364359afed5fe2d289b9cac0ef68b7f228",
+    "client/src/hash.rs": "045c90fe8ed1597777cd6ecbe12d2b926945d34659e14d871bd43a2ca34216ff",
     "client/src/lookup/data_markers.rs": "6edc16fb185cdc3c101d9cfe1254874a1256333f03896908d02550b6fbb4a51f",
     "proofs/src/binding.rs": "718998a651b04bdcec218d2e9672dc3efbbd3215556d331cabc3394d206f4c72",
 }
@@ -35,7 +38,14 @@ def project(work):
         files[name] = data.decode()
     work.mkdir()
     copy = files["client/src/data/copy.rs"]
+    hashes = files["client/src/hash.rs"]
+    wipe = files["client/src/wipe.rs"]
     parts = {
+        "WIPE": wipe[wipe.index("use core::"):],
+        "TAG": between(hashes, "pub const TAG_CONTENT_FINGERPRINT:", "\n"),
+        "PREFIX": between(hashes, "pub(crate) fn update_tagged(", "\nfn tagged<"),
+        "READER": between(files["client/src/data/reader.rs"],
+                          "const CHUNK:", "\npub(super) fn fingerprint("),
         "NOTE": between(files["client/src/restore/data.rs"],
                         "if note.type_tag != DATA_V2", "        Ok(Some(DataOpening"),
         "COPY": between(copy, "const NONCE:", "\n/// A failure"),
@@ -55,7 +65,7 @@ def project(work):
     subprocess.run(["rustc", "--edition=2021", "-Dwarnings", "observe.rs", "-o", "observe"],
                    cwd=work, check=True)
     result = subprocess.run([work / "observe"], cwd=work, stdout=subprocess.PIPE, check=True)
-    expected = "1d532390f9f3768f2e465b5eafbea6d5bb7ccf3882a09c31f0ef9a91b77d3649"
+    expected = "a345fb0dcf834e9da603cc006cf690d94496259ebcbc61e514412f0210759b48"
     if sha256(result.stdout).hexdigest() != expected:
         raise SystemExit("Review the 64-bit recovery cases")
     (work / "RecoveryObserved.lean").write_bytes(result.stdout)

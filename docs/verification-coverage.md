@@ -11,9 +11,9 @@ check in one command with `scripts/verify-release.sh`.
 | --- | --- |
 | Pinned node commit | `5865a7259d9e6f7690afcf28d0275d2c78d66db6` |
 | Lean verification packages | 53 |
-| Lean source files | 595 |
-| Lean lines | 83040 |
-| Checked theorems and lemmas | 4832 |
+| Lean source files | 596 |
+| Lean lines | 83215 |
+| Checked theorems and lemmas | 4842 |
 | Forbidden constructs (`sorry`, `admit`, custom `axiom`, `native_decide`) | 0 |
 | Threat-model claims with Lean proofs (`L1`–`L4`) | 38 / 48 |
 | Chain entry points and precompiles with Lean proofs (`L1`–`L4`) | 15 / 15 |
@@ -47,7 +47,7 @@ check in one command with `scripts/verify-release.sh`.
 | [`clock`](../proofs/verification/clock/README.md) | `L1` | `escrow-ledger` | 19 | 1387 | 102 | ASERT difficulty, signed rounding, timestamp window, and 256-bit work agreement between node and client |
 | [`codeproofs`](../proofs/verification/codeproofs/README.md) | `L3` | `code-verification` | 7 | 4534 | 223 | Mechanically AST-extracted Rust (syn) and Go (go/parser) production functions, Plonky3 degree-8 evaluator bridge, and live compiled differential proofs |
 | [`consent`](../proofs/verification/consent/README.md) | `L1` | `escrow-ledger` | 6 | 606 | 35 | Web app commit approval ceiling, signed fields, and single-submission safety |
-| [`datareturn`](../proofs/verification/datareturn/README.md) | `L1` | `reveal-conservation` | 8 | 753 | 60 | Data commitment recovery and release vs revocation receipt reporting |
+| [`datareturn`](../proofs/verification/datareturn/README.md) | `L1` | `reveal-conservation` | 9 | 928 | 70 | Bounded reader and file fingerprint equivalence, data recovery and release vs revocation receipts |
 | [`display`](../proofs/verification/display/README.md) | `L1` | `reveal-conservation` | 14 | 1248 | 63 | Checked coin history paging, resume, and display confirmation rules |
 | [`emission`](../proofs/verification/emission/README.md) | `L1` | `escrow-ledger` | 11 | 632 | 52 | Block reward schedule monotonicity, bounds, and tail emission on both chains |
 | [`expand`](../proofs/verification/expand/README.md) | `L1` | `reveal-conservation` | 12 | 1038 | 90 | ML-DSA-44 in-circuit matrix expansion coefficient selection, order, and padding |

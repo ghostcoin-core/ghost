@@ -236,8 +236,110 @@ fn note_cases() {
     println!("def noteResults : List Nat := {codes:?}\n");
 }
 
+// Capture the actual byte sequence sent to the library's Hasher::update.
+// No cryptographic primitives or private data are needed in this projection.
+use std::io::{self, ErrorKind, Read};
+trait Hasher {
+    fn update(&mut self, bytes: &[u8]);
+}
+impl Hasher for Vec<u8> {
+    fn update(&mut self, bytes: &[u8]) {
+        self.extend_from_slice(bytes);
+    }
+}
+// WIPE
+// TAG
+// PREFIX
+// READER
+
+type Step = Result<&'static [u8], ErrorKind>;
+struct Script<'a> {
+    steps: &'a [Step],
+    requests: Vec<usize>,
+}
+impl Read for Script<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        self.requests.push(out.len());
+        let Some((next, tail)) = self.steps.split_first() else {
+            return Ok(0);
+        };
+        self.steps = tail;
+        let bytes = (*next)?;
+        // An overreported count tests the reader's explicit error path.
+        if bytes.len() <= out.len() {
+            out[..bytes.len()].copy_from_slice(bytes);
+        }
+        Ok(bytes.len())
+    }
+}
+
+fn reader_cases() {
+    let mut frames = vec![];
+    for n in [0, 1, 8191, 8192, 8193, (1u64 << 32) + 17, u64::MAX] {
+        let mut reader = Script {
+            steps: &[],
+            requests: vec![],
+        };
+        let mut input = vec![];
+        assert_eq!(read_content(n, &mut reader, &mut input), Ok(n == 0));
+        assert_eq!(reader.requests.len(), 1);
+        frames.push(format!("  ({n},{},{input:?})", reader.requests[0]));
+    }
+    println!(
+        "def readFrames : List (Nat × Nat × List Nat) := [\n{}]\n",
+        frames.join(",\n")
+    );
+
+    let again = Err(ErrorKind::Interrupted);
+    let failed = Err(ErrorKind::Other);
+    let first: Step = Ok(&[0]);
+    let last: Step = Ok(&[128, 255]);
+    let scripts: &[&[Step]] = &[
+        &[],
+        &[again],
+        &[failed],
+        &[first],
+        &[first, failed],
+        &[first, last],
+        &[first, last, first],
+        &[first, last, failed],
+        &[again, first, again, last, again],
+        &[Ok(&[0, 128, 255])],
+    ];
+    let mut rows = vec![];
+    for n in [0, 1, 3, 4] {
+        for &steps in scripts {
+            let mut reader = Script {
+                steps,
+                requests: vec![],
+            };
+            let mut input = vec![];
+            let result = match read_content(n, &mut reader, &mut input) {
+                Ok(true) => format!(".accepted {input:?}"),
+                Ok(false) => ".mismatch".to_owned(),
+                Err(_) => ".failed".to_owned(),
+            };
+            let events = steps
+                .iter()
+                .map(|step| match step {
+                    Ok(bytes) => format!(".piece {} {:?}", bytes[0], &bytes[1..]),
+                    Err(ErrorKind::Interrupted) => ".interrupted".to_owned(),
+                    Err(_) => ".failure".to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            rows.push(format!("  ({n},[{events}],{result})"));
+        }
+    }
+    println!(
+        "def readRows : List (Nat × List ReadEvent × ReadResult) := [\n{}]\n",
+        rows.join(",\n")
+    );
+}
+
 fn main() {
-    println!("namespace Ghost.Recovery\n");
+    println!("import StreamedFile\nnamespace Ghost.Recovery\n");
+    reader_cases();
     note_cases();
     let mut results = vec![];
     let mut count = 0;

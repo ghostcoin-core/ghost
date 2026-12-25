@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
 PINS = {
-    "client/src/hash.rs": "8859b4e3a090caffbd187935864a96364359afed5fe2d289b9cac0ef68b7f228",
+    "client/src/hash.rs": "045c90fe8ed1597777cd6ecbe12d2b926945d34659e14d871bd43a2ca34216ff",
     "client/src/derive.rs": "7d8e5bdf68fa3c017918daf9d5f8d88c19cfbff7bf9e2218c26fe32873dba670",
     "client/src/key.rs": "336155ed39149a4fe0efc4438296c45d33337681c2b6e8c033ace4b7a60381e7",
     "client/src/key_words.rs": "a20791bab725a38f2aaabf41d11b8f3a307157ff52c2bb523afb52319bb6dc2f",
