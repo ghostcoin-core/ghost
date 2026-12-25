@@ -62,7 +62,7 @@ need_tool() {
   fi
 }
 
-for tool in lean python3 git go cargo node tar; do
+for tool in lean python3 git go cargo node tar awk; do
   need_tool "$tool"
 done
 
@@ -130,6 +130,20 @@ fi
 
 # Always archive the exact pinned commit so offline runs ignore dirty trees or other branches.
 git -C "$node_repo" archive "$pin" | tar -xf - -C "$node_dir"
+
+# The ledger checks require the release toolchain, including its patch level.
+# Read the archived directive before spending time on the earlier proof suites.
+# The ledger still checks the pinned release selector and runs it independently.
+release_go=$(awk '$1 == "toolchain" {sub(/\r$/, ""); print $2}' "$node_dir/go.mod")
+if [[ ! "$release_go" =~ ^go[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "verify-release: expected one exact toolchain in the pinned go.mod" >&2
+  exit 1
+fi
+local_go=$(go env GOVERSION)
+if [[ "$local_go" != "$release_go" ]]; then
+  echo "verify-release: expected $release_go, found $local_go. Put $release_go first on PATH." >&2
+  exit 1
+fi
 
 run_step() {
   local label=$1
