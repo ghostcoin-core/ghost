@@ -129,6 +129,18 @@ fn a_data_reveal_with_a_fee_equal_to_the_reserve_verifies() {
 }
 
 #[test]
+fn the_data_prover_rejects_invalid_fees() {
+    let _one = one_at_a_time();
+    for (fee, error) in [
+        (DATA_RESERVE + 1, ProofError::FeeAboveReserve),
+        (V_MAX + 1, ProofError::AmountOutOfRange),
+    ] {
+        let req = request(DataPurpose::Reveal, fee);
+        assert_eq!(prove_salted_data_reveal(&params(), &opening(), &req, zk(4)).err(), Some(error));
+    }
+}
+
+#[test]
 fn a_data_reveal_with_a_fee_above_the_reserve_is_rejected() {
     let tx = DataReveal {
         purpose: DataPurpose::Reveal,

@@ -261,16 +261,34 @@ pub fn rej_ntt_poly(rho: &[u8; 32], s: u8, r: u8) -> ([u32; N], usize) {
 /// `ExpandA(rho)` (FIPS 204, algorithm 32), with the most candidates any
 /// entry read.
 pub fn expand_a(rho: &[u8; 32]) -> ([[[u32; N]; L]; K], usize) {
+    let (a, counts) = expand_a_with_counts(rho);
+    (a, counts.most_candidates)
+}
+
+#[derive(Default)]
+struct MatrixCounts {
+    most_candidates: usize,
+    permutations: usize,
+}
+
+impl MatrixCounts {
+    fn record(&mut self, read: usize) {
+        self.most_candidates = self.most_candidates.max(read);
+        self.permutations += read.div_ceil(SHAKE128_RATE / 3);
+    }
+}
+
+fn expand_a_with_counts(rho: &[u8; 32]) -> ([[[u32; N]; L]; K], MatrixCounts) {
     let mut a = [[[0u32; N]; L]; K];
-    let mut most = 0;
+    let mut counts = MatrixCounts::default();
     for (r, row) in a.iter_mut().enumerate() {
         for (s, entry) in row.iter_mut().enumerate() {
             let (p, read) = rej_ntt_poly(rho, s as u8, r as u8);
             *entry = p;
-            most = most.max(read);
+            counts.record(read);
         }
     }
-    (a, most)
+    (a, counts)
 }
 
 /// `SampleInBall(c~)` (FIPS 204, algorithm 29), with coefficients in
@@ -467,10 +485,9 @@ pub fn compute(
     }
     let pk = decode_public_key(pk_bytes);
     let sig = decode_signature(sig_bytes).ok_or(Refusal::Hint)?;
-    let mut perms = 0;
-    let (a, most_candidates) = expand_a(&pk.rho);
-    // Five SHAKE-128 blocks a matrix entry when no entry reads more.
-    perms += K * L * most_candidates.div_ceil(SHAKE128_RATE / 3);
+    let (a, counts) = expand_a_with_counts(&pk.rho);
+    let most_candidates = counts.most_candidates;
+    let mut perms = counts.permutations;
     let mut tr_sponge = Shake::shake256();
     tr_sponge.absorb(pk_bytes);
     let tr = tr_sponge.squeeze_vec(64);
@@ -553,6 +570,17 @@ pub fn key_identity(pk: &[u8; PUBLIC_KEY_BYTES]) -> [u8; 32] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn matrix_permutations_count_each_entry_separately() {
+        let mut counts = MatrixCounts::default();
+        counts.record(281); // One entry needs a sixth block.
+        for _ in 1..K * L {
+            counts.record(280);
+        }
+        assert_eq!(counts.most_candidates, 281);
+        assert_eq!(counts.permutations, 81);
+    }
 
     #[test]
     fn the_ntt_inverts() {

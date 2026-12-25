@@ -85,12 +85,12 @@ impl Claim {
     }
 
     /// The claim of consecutive layers' claims: from the first one's start
-    /// to the last one's end. `None` for no claims.
+    /// to the last one's end. `None` for no claims or a total count above `u32::MAX`.
     pub fn joined(parts: &[Claim]) -> Option<Self> {
         Some(Self {
             start: parts.first()?.start,
             end: parts.last()?.end,
-            count: parts.iter().map(|p| p.count).sum(),
+            count: parts.iter().try_fold(0u32, |sum, p| sum.checked_add(p.count))?,
         })
     }
 

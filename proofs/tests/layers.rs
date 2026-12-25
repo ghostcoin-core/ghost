@@ -9,6 +9,18 @@ use p3_symmetric::Permutation;
 
 type F = BabyBear;
 
+#[test]
+fn joined_claim_counts_must_fit_in_u32() {
+    let claim = |count| Claim {
+        start: layers::START_DIGEST,
+        end: layers::START_DIGEST,
+        count,
+    };
+    assert_eq!(Claim::joined(&[]), None);
+    assert_eq!(Claim::joined(&[claim(u32::MAX - 1), claim(1)]), Some(claim(u32::MAX)));
+    assert_eq!(Claim::joined(&[claim(u32::MAX), claim(1)]), None);
+}
+
 /// Layer proving runs one test at a time to bound memory.
 static PROVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
