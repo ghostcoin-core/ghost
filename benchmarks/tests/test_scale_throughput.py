@@ -81,6 +81,17 @@ class Window(unittest.TestCase):
         self.assertEqual(result["blocks"], 3)
         self.assertEqual(result["public_p99_delay"], 3 * BASE["block_seconds"])
 
+    def test_raw_public_drain_does_not_extend_private_billing(self):
+        inputs = dict(blocks=1, reveals_per_block=1, arrival_window_seconds=0, random_block_times=False)
+        private = run(**inputs)
+        mixed = run(**inputs, public_per_block=3500)
+        self.assertEqual(mixed["p99_delay"], 60)
+        self.assertEqual(mixed["fleet_seconds"], 60)
+        self.assertEqual(mixed["elapsed_seconds"], 90)
+        self.assertEqual(mixed["public_p99_delay"], 90)
+        self.assertAlmostEqual(mixed["cost_per_reveal"], 40 * 2 * 60 / 3600)
+        self.assertEqual(mixed["cost_per_reveal"], private["cost_per_reveal"])
+
     def test_distinct_late_ancestors(self):
         leaves = [tp._Reveal(0, i >= 2, i < 2) for i in range(4)]
         self.assertEqual(tp._Bundle(leaves, None).stages, [1, 1])

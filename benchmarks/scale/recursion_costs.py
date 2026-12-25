@@ -10,8 +10,8 @@ a record.
 A proxy record is a lower bound on a real recursive layer: it proves only the Keccak-f[1600]
 permutations a verifier performs. So a proxy can show a ceiling missed, never met; only a
 record labelled "measured" (a real recursive verifier, which no piece has run yet) can show
-it met. Seconds from a prover of fewer threads than the machine has cores are divided by the
-cores as if the work spread perfectly, which only lowers them.
+it met, and only at the target thread count. For fewer threads, the model assumes perfect
+speedup to the target core count, which only lowers the estimated time.
 
 Usage: python3 benchmarks/scale/recursion_costs.py [RECORDS.jsonl]
 """
@@ -51,6 +51,7 @@ ARCHITECTURES = {
     "keccak-leaves-poseidon2-aggregation": "(b) Keccak leaves, Poseidon2 aggregation",
     "poseidon2-leaves-poseidon2-aggregation": "(c) Poseidon2 leaves, Poseidon2 aggregation",
 }
+CONVERSION_REQUIRED = {"keccak-leaves-keccak-aggregation", "keccak-leaves-poseidon2-aggregation"}
 # The hash construction each architecture's records must name (designs.md, rule 3).
 HASHES = {
     "keccak-leaves-keccak-aggregation": ("keccak-256",),
@@ -185,15 +186,16 @@ def gib(nbytes):
     return _number(Fraction(nbytes, 2 ** 30))
 
 
-def choose(records, architecture, layer):
+def choose(records, architecture, layer, inputs=None):
     """The record that stands for a layer at its counted size: a real measurement first, then a
     full-size proxy, then a model. Quick-path proxies are the model's anchors, not the layer."""
+    cores = (INPUTS if inputs is None else inputs)["cores_per_machine"]
     rank = {"measured": 0, "measured (proxy)": 1, "modeled": 2}
     candidates = [
         r for r in records
         if r["architecture"] == architecture and r["layer"] == layer and not r["quick"]
     ]
-    return min(candidates, key=lambda r: rank[r["label"]], default=None)
+    return min(candidates, key=lambda r: (rank[r["label"]], r["prover_threads"] != cores), default=None)
 
 
 def layer_figures(record, proofs, inputs=None):
@@ -206,7 +208,7 @@ def layer_figures(record, proofs, inputs=None):
         "permutations": record["permutation_count"],
         "trace_rows": record["trace_rows"],
         "proofs": proofs,
-        "assumed_scaling": record["prover_threads"] < inputs["cores_per_machine"],
+        "assumed_scaling": record["prover_threads"] != inputs["cores_per_machine"],
         "single_proof_seconds": seconds,
         "machine_seconds": budget.machine_seconds(proofs, seconds),
         "min_wall_seconds": budget.min_wall_seconds(proofs, seconds, inputs["machines"]),
@@ -243,11 +245,11 @@ def fleet(records, inputs=None):
     merges = budget.merges_per_block({"private_per_block": inputs["reveals_per_block"]})
     out = {}
     for arch in ARCHITECTURES:
-        conversion_record = choose(records, arch, "conversion")
-        merge_record = choose(records, arch, "merge")
+        conversion_record = choose(records, arch, "conversion", inputs)
+        merge_record = choose(records, arch, "merge", inputs)
         conversion = None if conversion_record is None else layer_figures(conversion_record, inputs["reveals_per_block"], inputs)
         merge = None if merge_record is None else layer_figures(merge_record, merges, inputs)
-        result = verdict(merge, conversion, inputs, requires_conversion=len(HASHES[arch]) > 1)
+        result = verdict(merge, conversion, inputs, requires_conversion=arch in CONVERSION_REQUIRED)
         out[arch] = {"conversion": conversion, "merge": merge, "verdict": result}
     return out
 

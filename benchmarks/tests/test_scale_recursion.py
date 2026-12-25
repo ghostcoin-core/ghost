@@ -183,9 +183,22 @@ class Verdict(unittest.TestCase):
     def test_only_a_real_measurement_can_meet(self):
         real = sample(label="measured", parameters="keccak-256 recursive verifier (synthetic test record)",
                       prover_threads=32, median_seconds=0.25, slowest_seconds=0.28)
-        self.assertEqual(rc.fleet([real])[A]["verdict"], rc.MET)
+        conversion = dict(real, layer="conversion", median_seconds=0.05)
+        self.assertEqual(rc.fleet([real])[A]["verdict"], rc.NOT_ESTABLISHED)
+        self.assertEqual(rc.fleet([real, conversion])[A]["verdict"], rc.MET)
         slow = dict(real, median_seconds=0.35, slowest_seconds=0.4)
         self.assertEqual(rc.fleet([slow])[A]["verdict"], rc.MISSED)
+
+    def test_both_layers_need_target_threads(self):
+        merge = sample(label="measured", threads=32, prover_threads=32, median_seconds=0.23)
+        conversion = dict(merge, layer="conversion", median_seconds=0.05)
+        for threads in (16, 64):
+            other_merge = dict(merge, threads=threads, prover_threads=threads)
+            other_conversion = dict(conversion, threads=threads, prover_threads=threads)
+            for records in ([other_merge, conversion], [merge, other_conversion], [other_merge, other_conversion]):
+                self.assertEqual(rc.fleet(records)[A]["verdict"], rc.NOT_ESTABLISHED)
+            records = [other_merge, other_conversion, merge, conversion]
+            self.assertEqual(rc.fleet(records)[A]["verdict"], rc.MET)
 
     def test_quick_records_do_not_stand_for_a_layer(self):
         result = rc.fleet([sample(quick=True, median_seconds=10.0, slowest_seconds=10.0)])

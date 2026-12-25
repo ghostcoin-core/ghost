@@ -1,13 +1,52 @@
 # Throughput and inclusion delay of the aggregator fleet
 
-This page models how many private reveals an aggregator fleet folds into bundles per block, and how long a reveal waits from arrival to inclusion, at 500 and then 3,500 private reveals per block beside the public stream, with bursts, machine failures, the largest aggregator disappearing and streams of invalid proofs (all modeled). It is part of the first stage (feasibility and security) of the scale work, follows the rules of designs.md (rules 4, 5 and 6 above all) and judges against the ceilings of workload.md, which do not change here. The target stays 3,500 private reveals and 3,500 public transactions per block, 10 million of each a day (modeled: the founder's target); the 500 runs are a step toward it, not a substitute for it.
+The current model counts each shared ancestor once when several late failures require rebuilding a bundle. It counts arrivals through the actual window cutoff and drains the raw public queue separately. Private billing includes idle time through the block that finishes private work after arrivals end, excluding any later public-only blocks. All results below are modeled.
 
-Every figure carries one of the labels of workload.md: measured, modeled or not yet established. Nothing on this page is measured. Every modeled figure is printed by benchmarks/scale/throughput.py, a discrete-event model whose inputs are the `INPUTS` dict at the top of the file, tested by benchmarks/tests/test_scale_throughput.py. The model's generator is seeded (seed 1, modeled: an input), so the commands below reproduce every table of this page exactly:
+The current budget defaults to 350 transactions per stream per block and gives raw public capacity of 1,722 per block (modeled). The report sweeps 500 and 3,500 private reveals with that default public load.
+
+| Scenario | Machines | Offered a block | Sustained a block | Backlog at the end of arrivals | p50 delay, modeled | p99 delay, modeled | Drain after overload | Cost a reveal |
+|---|---|---|---|---|---|---|---|---|
+| 500: steady, 361 machines | 361 | 500 | 494.3 (modeled) | 4,783 (modeled) | 238.0 s (modeled) | 346.2 s (modeled) | 200.5 s (modeled) | 1.3038 US cents (modeled) |
+| 500: late failures at a tenth of the target | 361 | 500 | 353.5 (modeled) | 15,288 (modeled) | 788.4 s (modeled) | 1,220.4 s (modeled) | 1,154.2 s (modeled) | 1.7820 US cents (modeled) |
+| 3,500: steady, 25,270 machines | 25,270 | 3,500 | 3,215.0 (modeled) | 36,108 (modeled) | 225.3 s (modeled) | 450.9 s (modeled) | 236.0 s (modeled) | 13.2166 US cents (modeled) |
+| 3,500: late failures at a tenth of the target | 25,270 | 3,500 | 3,423.4 (modeled) | 52,493 (modeled) | 399.1 s (modeled) | 612.2 s (modeled) | 348.1 s (modeled) | 13.7788 US cents (modeled) |
+
+With the default public load, 361 machines keep up at 500 reveals per block. No fleet tried keeps up at 3,500, so the report uses the largest fleet tried for those scenarios. Even its steady backlog of 36,108 exceeds the limit of 35,000. Neither sweep meets the 300 s p99 ceiling (modeled).
+
+### Comparison with the historical public load
+
+For the comparison below, the public load is explicitly 3,500 per block, with the current raw capacity, seed 1 and 80 blocks of arrivals (modeled).
+
+| Scenario | Machines | Offered a block | Sustained a block | Backlog at the end of arrivals | p50 delay, modeled | p99 delay, modeled | Drain after overload | Cost a reveal |
+|---|---|---|---|---|---|---|---|---|
+| 500: late failures at a tenth of the target | 361 | 500 | 357.1 (modeled) | 15,035 (modeled) | 723.6 s (modeled) | 1,202.8 s (modeled) | 1,126.3 s (modeled) | 1.7681 US cents (modeled) |
+| 500: steady | 361 | 500 | 499.9 (modeled) | 4,053 (modeled) | 230.0 s (modeled) | 317.5 s (modeled) | 224.2 s (modeled) | 1.3158 US cents (modeled) |
+| 3,500: late failures at a tenth of the target | 2,780 | 3,500 | 2,985.8 (modeled) | 89,070 (modeled) | 651.2 s (modeled) | 1,038.7 s (modeled) | 1,008.6 s (modeled) | 1.8801 US cents (modeled) |
+| 3,500: steady | 2,780 | 3,500 | 3,330.6 (modeled) | 34,872 (modeled) | 250.2 s (modeled) | 392.8 s (modeled) | 182.4 s (modeled) | 1.4244 US cents (modeled) |
+
+Late failures still push both fleets below the offered rate. At 500 reveals per block the corrected late-failure run sustains 357.1 instead of the historical 332.2, with p99 down from 1,326.0 s to 1,202.8 s (modeled). At 3,500 reveals the rebuilds and other late-failure work cost 1,717,197.3 machine-seconds, or 61.3 per late failure, and p99 rises from 392.8 s steady to 1,038.7 s (modeled). In that steady run the public backlog reaches 161,182 at the cutoff and public p99 reaches 2,733.1 s with full draining (modeled).
+
+Run the comparison from the repository root and then the default report with the following commands.
 
 ```sh
+PYTHONPATH=benchmarks/scale python3 - <<'PY'
+import throughput as t
+for rate, machines in [(500,361),(3500,2780)]:
+    for late in (True,False):
+        r=t.simulate(blocks=80, public_per_block=3500, reveals_per_block=rate, machines=machines,
+                     invalid_per_block=rate//10 if late else 0, late_failure_fraction=float(late))
+        print(t.scenario_row(f"{rate:,}: " + ("late failures at a tenth of the target" if late else "steady"),r))
+        print(r['work'], r['public_backlog_at_window_end'], r['public_p99_delay'])
+PY
 python3 benchmarks/scale/throughput.py
 python3 benchmarks/tests/test_scale_throughput.py
 ```
+
+## Historical report at revision `a5b0e0d`
+
+All remaining tables and conclusions describe that revision, including its 3,500 public arrivals and capacity of 1,429 per block (modeled). It estimated rebuilds by level, sampled backlog at the last block in the window and could stop public draining when private work finished. To reproduce the historical report, run `python3 benchmarks/scale/throughput.py` in that revision with its accompanying inputs.
+
+This page models how many private reveals an aggregator fleet folds into bundles per block, and how long a reveal waits from arrival to inclusion, at 500 and then 3,500 private reveals per block beside the public stream, with bursts, machine failures, the largest aggregator disappearing and streams of invalid proofs (all modeled). It is part of the first stage (feasibility and security) of the scale work, follows the rules of designs.md (rules 4, 5 and 6 above all) and judges against the ceilings of workload.md, which do not change here. The target stays 3,500 private reveals and 3,500 public transactions per block, 10 million of each a day (modeled: the founder's target); the 500 runs are a step toward it, not a substitute for it.
 
 **Result.** With the conversion and merge seconds of architecture (a)'s recursion proxy, which are lower bounds on a real recursive layer (modeled in recursion.md), the 40 machines of workload.md include about 43 of 500 reveals a block and none of 3,500 (modeled). Keeping up with 3,500 a block takes about 2,780 machines (modeled), each of which would also need more than the 128 GiB of memory workload.md proposes (modeled in recursion.md). No fleet size tried, up to ten times the work bound, holds the 5-minute p99 delay ceiling (modeled): one conversion and a merge for each of the 11 levels of the largest aggregator's tree take 166.0 s before the waits for two proof-of-work blocks (modeled). At full use a reveal costs 21.6585 machine-seconds (modeled), which meets the 0.1 US cent ceiling of workload.md only below 0.1662 US dollars a machine-hour (modeled). Private reveals keep being included when the largest aggregator disappears, at the remaining aggregators' capacity (modeled).
 

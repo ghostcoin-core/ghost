@@ -297,6 +297,7 @@ class Simulation:
         self.blocks = []
         self.backlog = []
         self.window_backlog = None
+        self.fleet_end = None
         self.honest_arrived = 0
         self.honest_included = 0
         self.late_dropped = 0
@@ -543,8 +544,10 @@ class Simulation:
                     drain_blocks += 1
                     if drain_blocks >= p["drain_limit_blocks"]:
                         break
-                if (time >= arrival_end and not self.public["queue"] and not self.waiting()
+                if (time >= arrival_end and self.fleet_end is None and not self.waiting()
                         and not self.rerouting and not any(a.queued or a.bundles or a.done for a in self.aggs)):
+                    self.fleet_end = time
+                if self.fleet_end is not None and not self.public["queue"]:
                     break
                 self.push(time + self.next_block_interval(), "block", block_index)
             elif kind == "fail":
@@ -585,7 +588,8 @@ class Simulation:
         counts = split_machines(round(p["public_per_block"]), tuple(mix.values()))
         public_arrived = bisect_right(pub["arrivals"], arrival_end)
         elapsed = self.blocks[-1][1] if self.blocks else 0.0
-        machine_hours = p["machines"] * elapsed / 3600
+        fleet_seconds = elapsed if self.fleet_end is None else self.fleet_end
+        machine_hours = p["machines"] * fleet_seconds / 3600
         cost = p["price_per_machine_hour"] * machine_hours / self.honest_included if self.honest_included else None
         return {
             "inputs": p,
@@ -605,6 +609,7 @@ class Simulation:
             "backlog_at_window_end": self.waiting() if self.window_backlog is None else self.window_backlog,
             "drain_seconds": self.drain_seconds(arrival_end),
             "elapsed_seconds": elapsed,
+            "fleet_seconds": fleet_seconds,
             "work": dict(self.work),
             "late_dropped": self.late_dropped,
             "queue_dropped": dict(self.queue_dropped),
@@ -774,7 +779,7 @@ def report(quick=False):
             )
         if "fail at" in name:
             notes.append(f"{name}: {w['wasted']:,.1f} machine-seconds lost to the failure (modeled)")
-    r = rows[1][1]
+    r = dict(fleet["tried"])[held]  # Steady run at the target rate.
     notes.append(
         f"Public transactions a block under the {base['public_encoding']} encoding: capacity {r['public_capacity']:,}, "
         f"offered {base['public_per_block']:,}, included {r['public_sustained_per_block']:,.1f} a block, "
