@@ -17,6 +17,8 @@ pub enum DataBackupError {
     Backup,
     /// The intended plaintext differs in length or fingerprint.
     Content,
+    /// The source could not be read through the final end-of-file check.
+    Read,
     /// The provided encrypted copy is unusable for this file.
     Copy(DataCopyError),
     /// The payer's network or account terms do not authorize the request.
@@ -28,6 +30,7 @@ impl fmt::Display for DataBackupError {
         match self {
             Self::Backup => f.write_str("the saved key did not recover this data commitment"),
             Self::Content => f.write_str("the file does not match the data commitment"),
+            Self::Read => f.write_str("could not read the complete file"),
             Self::Copy(error) => error.fmt(f),
             Self::Funding(error) => error.fmt(f),
         }
@@ -72,6 +75,29 @@ impl PreparedDataCommit {
             return Err(DataBackupError::Backup);
         }
         Ok((key, contents))
+    }
+
+    /// Check the saved key and an independent reading of the complete
+    /// original against the authenticated note before giving a request
+    /// to the payer. Open the file again from the beginning. Its expected
+    /// length comes from the note. The reader must signal EOF at that length.
+    ///
+    /// This path is for holders keeping no encrypted copy. Use
+    /// [`Self::checked_funding`] to verify a stored copy as well.
+    pub fn checked_funding_from_reader(
+        &self,
+        reentered: &str,
+        reader: impl std::io::Read,
+        terms: DataFundingTerms,
+    ) -> Result<DataFunding, DataBackupError> {
+        let payment = self.funding(terms).map_err(DataBackupError::Funding)?;
+        let (_, note) = self.open_backup(reentered)?;
+        let fingerprint = super::reader::fingerprint(note.content_length, reader)
+            .map_err(|_| DataBackupError::Read)?;
+        if fingerprint != Some(note.content_fingerprint) {
+            return Err(DataBackupError::Content);
+        }
+        Ok(payment)
     }
 
     /// On the holder's device, re-enter the saved words or digits, read

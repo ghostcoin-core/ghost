@@ -14,7 +14,7 @@ PINS = {
     "client/src/commit.rs": "c991cec46833ec008739aa9ff03dc1fed3eb96e994723f87ea95a7e12447bb6b",
     "client/src/data/wire.rs": "95a423e4812d8786d4e4211f78e6486c22d789839a30255cb3526f68f6a4e853",
     "client/src/spend.rs": "866af97d169d2bc525d7010e0dc9b68234b2ee7a22a37d39fd5c4deca5daffa0",
-    "proofs/src/stark.rs": "0260e57437dbb08b915dbed4a067a11431fdd31568390ad2b4f10c0f4a21e295",
+    "proofs/src/stark.rs": "007ba03b7b2eed024e58a92e6360e8a137264f54bc56052d3c1c2da22825563a",
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
 }
 NODE_PINS = {

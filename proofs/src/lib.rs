@@ -46,19 +46,16 @@
 //! The data holding prover and verifier work in the default build. The
 //! `unsettled-points-test` feature adds test fixtures and test-only provers.
 //!
-//! **Proof system** (decision 0003): Plonky3's uni-STARK over BabyBear with a
-//! degree-5 extension, hiding FRI at blowup 2^3 (rate 1/8) with 43 queries,
-//! 16 bits of grinding on the queries and 16 before the batching challenge,
-//! Keccak-256 for every commitment, zero-knowledge on. The security gate holds
-//! it to the post-quantum rule of spec 09, section 4.1: 129 conjectured bits
-//! from the queries alone, and at least 128 for every term of the library's
-//! estimator with grinding counted at half, so about 64 against a quantum
-//! attacker. It is transparent and the proof is verified as it is, never
-//! wrapped in an elliptic-curve proof. Inside the proofs the only hash is
-//! Keccak-256 with the original padding, the hash of spec 01. The scale
-//! build's prover and verifier keep that statement and move only the proof's
-//! commitments and transcript to Poseidon2 over BabyBear, with the degree-8
-//! extension and 96 queries (see `scale.rs`).
+//! **Proof system** (decision 0003). The ordinary prover and verifier use
+//! Plonky3's uni-STARK over BabyBear with hiding FRI and Keccak-256 commitments.
+//! See [`EXTENSION_DEGREE`], [`LOG_BLOWUP`], [`NUM_QUERIES`], [`QUERY_POW_BITS`]
+//! and [`BATCH_POW_BITS`] for the settings used to build the configuration.
+//!
+//! The scale version of the version 2 coin reveal keeps the same statement
+//! and Keccak-256 operations inside the trace. Its proof commitments and
+//! transcript use Poseidon2 over BabyBear. Its settings are [`SCALE_EXTENSION_DEGREE`],
+//! [`SCALE_LOG_BLOWUP`], [`SCALE_NUM_QUERIES`], [`SCALE_QUERY_POW_BITS`] and
+//! [`SCALE_BATCH_POW_BITS`].
 //!
 //! **What stays private.** No public input is `s`, `r`, `b`, a salt, `v`,
 //! `v'`, a position or a path. The types that hold them implement neither `Debug`

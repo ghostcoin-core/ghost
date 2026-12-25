@@ -1,6 +1,6 @@
 //! A C interface to the coin reveal verifiers and the root proof verifiers,
 //! so a node written in another language links the same
-//! [`verify_salted_coin_reveal`] and [`verify_coin_reveal_v2`] the provers
+//! [`crate::verify_salted_coin_reveal`] and [`crate::verify_coin_reveal_v2`] the provers
 //! are checked against, and the same verifier of the recursion layers' shrink
 //! (see "Root proofs" below).
 //!

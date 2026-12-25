@@ -11,9 +11,9 @@ HERE = Path(__file__).resolve().parent
 GHOST = HERE.parents[2]
 
 GHOST_PINS = {
-    "proofs/src/ffi.rs": "c36aae9ade19ad9e829af29c23cf2cc0a525e905addadde5d031c58b832e638f",
+    "proofs/src/ffi.rs": "b6106afc28b3df8fdef7596ccde2afe4fe0de3f9d9dc6a8776004e43992173c6",
     "proofs/src/bounded.rs": "606d28aecd307e43e166275a30067c234f772df6b8a0f0edd26fa78dc23381a6",
-    "proofs/src/stark.rs": "0260e57437dbb08b915dbed4a067a11431fdd31568390ad2b4f10c0f4a21e295",
+    "proofs/src/stark.rs": "007ba03b7b2eed024e58a92e6360e8a137264f54bc56052d3c1c2da22825563a",
     "proofs/src/native.rs": "3efcb3391ce47fb58b78015d1c9fdfff1bd7b4ed4474d4fc006f5b8cefc75be7",
     "proofs/include/ghost_proofs.h": "579cffa01aa3786e99647f55163fd722899062f78bd714cb3ac405dc1ecef39e",
     "proofs/keys/bundle-root-key.hex": "3db833e14761829c92e67a6f5e99f5044e35c8ac09e6eaccd2afed6d7080655e",

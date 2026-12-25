@@ -57,6 +57,40 @@ fn each_payload_has_its_own_key_and_an_authenticated_salted_note() {
 }
 
 #[test]
+fn compare_a_new_reader_with_a_record_recovered_from_checked_receipts() {
+    use std::io::{self, Read};
+
+    struct Failed;
+    impl Read for Failed {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::ErrorKind::UnexpectedEof.into())
+        }
+    }
+
+    let mut sampler = sampler();
+    let mut rng = StdRng::seed_from_u64(813);
+    let bytes = (0..=255).cycle().take(8193).collect::<Vec<u8>>();
+    let (key, prepared) = ghost_client::prepare_data_commit_from_reader(
+        CHAIN_ID, bytes.len() as u64, bytes.as_slice(), &mut rng,
+    ).unwrap();
+    let leaf = decode(&prepared);
+    let root = data_root(std::slice::from_ref(&leaf));
+    let block = receipt(1, &[commit(0, &leaf)]);
+    let entries = vec![(vec![block], root), (vec![], root), (vec![], root)];
+    let empty = hex(field(TREES, "marker-set-empty", "root"));
+    let (chain, blocks) = history(&mut sampler, entries, empty);
+    let records = chain.restore_data_from_receipts(&key, CHAIN_ID, 1, blocks).unwrap();
+    let record = &records[0];
+    assert_eq!(record.matches_reader(bytes.as_slice()), Ok(true));
+    assert_eq!(record.matches_reader(&bytes[1..]), Ok(false));
+    assert_eq!(record.matches_reader(bytes.as_slice().chain(io::repeat(0))), Ok(false));
+    assert_eq!(record.matches_reader(bytes.as_slice().chain(Failed)), Err(DataError::Read));
+    let mut changed = bytes;
+    changed[8192] ^= 1;
+    assert_eq!(record.matches_reader(changed.as_slice()), Ok(false));
+}
+
+#[test]
 fn recovered_digits_authorize_either_purpose_without_a_file_or_raw_opening() {
     let mut sampler = sampler();
     let mut rng = StdRng::seed_from_u64(165);

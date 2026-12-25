@@ -57,13 +57,17 @@ pub const TAG_DATA_MARKER_SET_NODE: &str = "ghost/data-marker-set-node/v1";
 /// Block lookup digest, the header field `lookupDigest` (Keccak-256).
 pub const TAG_BLOCK_LOOKUP_DIGEST: &str = "ghost/block-lookup-digest/v1";
 
-fn tagged<H: Hasher>(mut hasher: H, tag: &str, parts: &[&[u8]]) -> [u8; 32] {
+pub(crate) fn update_tagged(hasher: &mut impl Hasher, tag: &str, parts: &[&[u8]]) {
     let len = u8::try_from(tag.len()).expect("a tag is shorter than 256 bytes");
     hasher.update(&[len]);
     hasher.update(tag.as_bytes());
     for part in parts {
         hasher.update(part);
     }
+}
+
+fn tagged<H: Hasher>(mut hasher: H, tag: &str, parts: &[&[u8]]) -> [u8; 32] {
+    update_tagged(&mut hasher, tag, parts);
     let mut out = [0u8; 32];
     hasher.finalize(&mut out);
     out

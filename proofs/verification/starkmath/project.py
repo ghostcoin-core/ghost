@@ -10,10 +10,10 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 
 PINS = {
-    "proofs/src/stark.rs": "0260e57437dbb08b915dbed4a067a11431fdd31568390ad2b4f10c0f4a21e295",
+    "proofs/src/stark.rs": "007ba03b7b2eed024e58a92e6360e8a137264f54bc56052d3c1c2da22825563a",
     "proofs/src/scale.rs": "a3a22260bbf8ef2fe48d43912a3b3816b8a99ca558c4c959049a585b46a3e9e2",
     "proofs/src/layers/security.rs": "10935f01744a163b4994be49ef13da916e9ab08554e91c9723437a93a5588c43",
-    "proofs/src/layers/mod.rs": "97b1efb262e6687f9ca2dd61be25f9cb02f1bb39572adb01ca045b20eedb123e",
+    "proofs/src/layers/mod.rs": "7c481a0a2035790097f6c0b61e37787ed5e612ca9a2dc8125c006414b5e701cf",
     "docs/scale/bundle-security.md": "8a7f8db45dc51858322d20cee859a3d776bdb20863e8154dbb040e339e775732",
     "proofs/verification/FieldLaw.lean": "cb05ebeec74c7e5070067488e88ce3db39a407bff85c26f8e702d232ea4ec6eb",
 }

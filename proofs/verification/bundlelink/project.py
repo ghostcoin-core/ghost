@@ -9,7 +9,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "proofs/src/layers/mod.rs": "97b1efb262e6687f9ca2dd61be25f9cb02f1bb39572adb01ca045b20eedb123e",
+    "proofs/src/layers/mod.rs": "7c481a0a2035790097f6c0b61e37787ed5e612ca9a2dc8125c006414b5e701cf",
     "proofs/src/binding.rs": "718998a651b04bdcec218d2e9672dc3efbbd3215556d331cabc3394d206f4c72",
 }
 NODE_PINS = {
