@@ -4,6 +4,45 @@ See the [verification coverage matrix](../../docs/verification-coverage.md)
 for the complete claim-by-claim and entry-point proof index across all
 verification packages.
 
+## One-command full release verification
+
+To reproduce every Lean 4.24.0 verification suite, the coverage and
+zero-sorry matrix audit, and the production root-key digest and CI-gate
+checks from the repository root, install Lean 4.24.0, Rust 1.99.1, Go,
+Python 3, Node.js, and Git, then run:
+
+```sh
+scripts/verify-release.sh
+```
+
+Online mode fetches the pinned `ghost-node` revision
+([NODE_COMMIT](../../webapp/test/e2e/NODE_COMMIT)) and pinned proof-library
+revision (`python3 -B proofs/verification/stage-opening.py --revision`) once
+into an isolated temporary directory, then executes all nine verification
+stages:
+
+1. `scripts/check-reveal-conservation.sh`
+2. `scripts/check-spend-once.sh --openings`
+3. `scripts/check-ledger.sh`
+4. `scripts/check-protocol.sh`
+5. `scripts/check-security.sh`
+6. `scripts/check-circuits.sh`
+7. `scripts/check-codeproofs.sh`
+8. `python3 -B proofs/verification/check-coverage.py`
+9. Production root-key digest cross-checks (`proofs/keys/`, `proofs/src/ffi.rs`,
+   the pinned proof library, and the pinned `ghost-node` binary constants) plus
+   `scripts/check-production-root-keys-job.sh`.
+
+To run completely offline against local copies of the pinned `ghost-node`
+git repository and the pinned `proofs/` directory (with `CARGO_NET_OFFLINE=true`
+and `GOPROXY=off`, using pre-populated local Cargo and Go module caches):
+
+```sh
+scripts/verify-release.sh /path/to/ghost-node /path/to/pinned/proofs
+```
+
+## Verification packages
+
 The [transaction gate proof](txgate/README.md) covers admitted transaction
 types, quantum-safe signature schemes, rescue sunset, and precompiles `0x51`,
 `0x61` and `0x62`. The [transaction pool proof](txpool/README.md) checks

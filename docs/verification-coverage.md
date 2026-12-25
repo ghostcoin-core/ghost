@@ -2,6 +2,8 @@
 
 Generated from [coverage.json](../proofs/verification/coverage.json) by
 `python3 -B proofs/verification/check-coverage.py --write`. Do not edit by hand.
+Reproduce every Lean verification suite, coverage check, and root-key digest
+check in one command with `scripts/verify-release.sh`.
 
 ## Summary
 
