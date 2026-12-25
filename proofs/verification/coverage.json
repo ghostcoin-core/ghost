@@ -236,10 +236,22 @@
       "summary": "Round-trip wire encoding from node ordered root inputs to proof library decoders"
     },
     {
+      "name": "security",
+      "level": "L4",
+      "ci_job": "security-verification",
+      "summary": "Mechanized cryptographic game-hopping reductions and exact rational advantage bounds for S1-S6, S6r, A1-A2, B0a-B3, Z1-Z2, and R1-R4"
+    },
+    {
       "name": "signed",
       "level": "L1",
       "ci_job": "reveal-conservation",
       "summary": "Four-layer public-root signature grouping up to 7,424 active payments"
+    },
+    {
+      "name": "starkmath",
+      "level": "L1",
+      "ci_job": "security-verification",
+      "summary": "BabyBear prime and degree-8 extension algebra, DEEP quotient and arity-2 FRI folding identities, standalone 128/64 STARK gates, and recursive bundle obligation gating"
     },
     {
       "name": "stock",
@@ -308,7 +320,7 @@
     {
       "id": "tx-0x50-v2",
       "label": "Ordinary coin reveal v2",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "amounts",
@@ -317,7 +329,9 @@
         "chain",
         "stock",
         "quotes",
-        "retry"
+        "retry",
+        "security",
+        "starkmath"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -327,34 +341,45 @@
         "Ghost.Frame.intentBound",
         "Ghost.Journal.allOrNone",
         "Ghost.Writes.preserved",
-        "Ghost.Supply.completeSupply"
+        "Ghost.Supply.completeSupply",
+        "Ghost.Security.Coin.s1_membership",
+        "Ghost.Security.Coin.s3_uncorrupted_ordinary_spend",
+        "Ghost.Security.Privacy.s4_unlinkability",
+        "Ghost.Security.Branch.b3_whole_branch_security",
+        "Ghost.StarkMath.Security.shipped_standalone_passes_gate"
       ],
-      "assumptions": "STARK soundness, Keccak collision resistance, full-height AIR evaluator correspondence, and Go/Rust compiler correctness."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK soundness/ZK, full-height AIR evaluator correspondence, and Go/Rust compiler correctness."
     },
     {
       "id": "tx-0x51",
       "label": "Data reveal or revoke",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "mixed",
         "writes",
         "stock",
-        "datareturn"
+        "datareturn",
+        "security",
+        "starkmath"
       ],
       "theorems": [
         "Ghost.Spend.releaseExcludesRevoke",
         "Ghost.Opening.revokeRulesOutRelease",
         "Ghost.Frame.releaseDiffers",
         "Ghost.Opening.dataBound",
-        "Ghost.Stock.coveredParts"
+        "Ghost.Stock.coveredParts",
+        "Ghost.Security.DataPolicy.s6_content_fingerprint_binding",
+        "Ghost.Security.DataPolicy.s6_holding_unspentness",
+        "Ghost.Security.Branch.z2_whole_branch_data_auth",
+        "Ghost.StarkMath.Security.shipped_standalone_passes_gate"
       ],
-      "assumptions": "STARK soundness, Keccak collision resistance, and off-chain plaintext verification against content fingerprint."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK soundness, and off-chain plaintext verification against content fingerprint."
     },
     {
       "id": "tx-0x52",
       "label": "Signed quantum-safe account transaction",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "chain",
@@ -362,7 +387,8 @@
         "writes",
         "txgate",
         "txpool",
-        "clientcrypto"
+        "clientcrypto",
+        "security"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
@@ -372,70 +398,85 @@
         "Ghost.TxGate.senderOnlyAccountTx",
         "Ghost.TxGate.sigHashDomainSeparated",
         "Ghost.TxPool.validateOnlyAccount",
-        "Ghost.ClientCrypto.accountAddress_rescue_unified"
+        "Ghost.ClientCrypto.accountAddress_rescue_unified",
+        "Ghost.Security.Branch.r4_registered_account_auth",
+        "Ghost.Security.Branch.r4_slh_rescue_auth"
       ],
-      "assumptions": "ML-DSA-44 and SLH-DSA signature verification hardness and Go/Rust compiler correctness."
+      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness."
     },
     {
       "id": "tx-0x53",
       "label": "Policy reveal v1",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "policy",
         "mixed",
-        "chain"
+        "chain",
+        "security"
       ],
       "theorems": [
         "Ghost.Variants.policyEmpty",
         "Ghost.Escrow.accounting",
         "Ghost.Mixed.bundleMarks",
-        "Ghost.Supply.completeSupply"
+        "Ghost.Supply.completeSupply",
+        "Ghost.Security.Coin.s5_rule_binding",
+        "Ghost.Security.Branch.b1_policy_reveal_preserves"
       ],
-      "assumptions": "STARK soundness, policy registration integrity, and EVM execution outside frozen Guard."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM execution outside frozen Guard."
     },
     {
       "id": "tx-0x54",
       "label": "Policy action v1",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "policy",
         "guard",
         "meter",
-        "mixed"
+        "mixed",
+        "security"
       ],
       "theorems": [
         "Ghost.Escrow.actionTrace",
         "Ghost.Guard.cancelCloses",
         "Ghost.Meter.actualCancel",
-        "Ghost.Mixed.bundleMarks"
+        "Ghost.Mixed.bundleMarks",
+        "Ghost.Security.DataPolicy.a1_policy_action_outer_debit",
+        "Ghost.Security.DataPolicy.a2_guard_release_enforced",
+        "Ghost.Security.DataPolicy.a2_guard_cancel_enforced"
       ],
-      "assumptions": "STARK soundness, stop-root secrecy, and EVM/native execution."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, stop-root secrecy, and EVM/native execution."
     },
     {
       "id": "tx-0x55",
       "label": "Private bundle root",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "bundle",
         "bundlelink",
         "layers",
         "rootwire",
-        "mixed"
+        "mixed",
+        "security",
+        "starkmath"
       ],
       "theorems": [
         "Ghost.Bundle.revertSkipped",
         "Ghost.Grouped.paired",
         "Ghost.Layers.activeExecution",
         "Ghost.RootWire.allItems",
-        "Ghost.Mixed.bundleMarks"
+        "Ghost.Mixed.bundleMarks",
+        "Ghost.Security.Branch.r1_ordered_root_inputs",
+        "Ghost.Security.Branch.r2_private_bundle_backing",
+        "Ghost.Security.Branch.b3_with_bundles_security",
+        "Ghost.StarkMath.Bundle.current_bundle_not_proven"
       ],
-      "assumptions": "5 open recursive STARK security obligations in docs/scale/bundle-security.md and Plonky3 batch-STARK soundness."
+      "assumptions": "Explicit R2 bundle cutoff charges recExtract + poseidon2Coll; all 5 recursive STARK obligations in docs/scale/bundle-security.md remain open."
     },
     {
       "id": "tx-0x56",
       "label": "Public signature root",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "signed",
         "payment",
@@ -443,7 +484,8 @@
         "rootwire",
         "expand",
         "hint",
-        "bits"
+        "bits",
+        "security"
       ],
       "theorems": [
         "Ghost.Signed.authorizedSlot",
@@ -452,9 +494,11 @@
         "Ghost.RootWire.allItems",
         "Ghost.Expand.sameResidue",
         "Ghost.Hint.reduced",
-        "Ghost.Bits.recover"
+        "Ghost.Bits.recover",
+        "Ghost.Security.Branch.r3_public_root_signatures",
+        "Ghost.Security.Branch.r4_registered_account_auth"
       ],
-      "assumptions": "Recursive STARK extraction, ML-DSA-44 unforgeability, and full circuit AIR soundness."
+      "assumptions": "Recursive STARK extraction (recExtract), ML-DSA-44 unforgeability (mldsaEuf), and full circuit AIR soundness."
     },
     {
       "id": "tx-0x57",
@@ -584,88 +628,117 @@
     {
       "id": "C1",
       "summary": "Only the holder can act; no admin, miner, or committee can take a commitment",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "writes",
-        "guard"
+        "guard",
+        "security"
       ],
       "theorems": [
         "Ghost.Opening.onePerCommitment",
         "Ghost.Rule.restrictedCannotPay",
         "Ghost.Writes.preserved",
-        "Ghost.Guard.bothFloors"
+        "Ghost.Guard.bothFloors",
+        "Ghost.Security.Coin.s3_uncorrupted_ordinary_spend",
+        "Ghost.Security.Coin.s3_guard_words_only_spend",
+        "Ghost.Security.Branch.z1_whole_branch_coin_auth",
+        "Ghost.Security.Branch.z2_whole_branch_data_auth"
       ],
-      "assumptions": "Hash/STARK soundness, holder custody (A7), and miner censorship outside scope."
+      "assumptions": "Primitive hardness in CryptoAssumptions, holder custody (A7), and miner censorship outside scope."
     },
     {
       "id": "C2",
       "summary": "Quantum-safe cryptography throughout at NIST Category 1+",
       "level": "TCB",
-      "packages": [],
-      "theorems": [],
-      "assumptions": "Cryptographic primitive hardness (A1, A2, A12), standalone STARK gate (starkmath in Track 4B), and 5 open recursive bundle obligations."
+      "packages": [
+        "starkmath"
+      ],
+      "theorems": [
+        "Ghost.StarkMath.Security.shipped_standalone_passes_gate",
+        "Ghost.StarkMath.EF8.challengeSpace_gt_2_247",
+        "Ghost.StarkMath.Bundle.current_bundle_not_proven"
+      ],
+      "assumptions": "Standalone v2 passes the proven 128-bit classical / 64-bit quantum gate in starkmath; underlying primitive hardness (A1, A2, A12) and the 5 open recursive bundle obligations remain TCB."
     },
     {
       "id": "C3",
       "summary": "No cryptographic link between commit and reveal",
-      "level": "TCB",
-      "packages": [],
-      "theorems": [],
-      "assumptions": "STARK zero-knowledge (A3), unlinkability reduction scheduled in Track 4A security, and statistical correlation excluded (A10)."
+      "level": "L4",
+      "packages": [
+        "security"
+      ],
+      "theorems": [
+        "Ghost.Security.Privacy.s4_unlinkability",
+        "Ghost.Security.Privacy.s4_single_attempt",
+        "Ghost.Security.Privacy.s4_ideal_advantage_zero"
+      ],
+      "assumptions": "Mechanized game-hopping reduction to 2*sha3Prf + q*(q-1)/(2*2^72) + aeadInd + q*starkZk (A1, A3); amounts, timing, and network correlation explicitly excluded (A10)."
     },
     {
       "id": "C4",
       "summary": "Two kinds of reveal: one-time spend/release and repeatable proof of holding",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
-        "holding"
+        "holding",
+        "security"
       ],
       "theorems": [
         "Ghost.Opening.onePerCommitment",
         "Ghost.Opening.holdingDoesNotSpend",
         "Ghost.Opening.noHoldAfterRetainedUse",
-        "Ghost.HoldCheck.usedBeforeExpiry"
+        "Ghost.HoldCheck.usedBeforeExpiry",
+        "Ghost.Security.Coin.s2_one_marker_per_commitment",
+        "Ghost.Security.DataPolicy.s6_holding_unspentness",
+        "Ghost.Security.DataPolicy.s6r_holding_proof_reuse"
       ],
-      "assumptions": "Authentic marker-set root, STARK soundness, and verifier challenge hygiene (A11)."
+      "assumptions": "Authentic marker-set root, primitive hardness in CryptoAssumptions, and verifier challenge hygiene (A11)."
     },
     {
       "id": "C5",
       "summary": "Rules fixed at commit are enforced on reveal",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "guard",
         "policy",
-        "meter"
+        "meter",
+        "security"
       ],
       "theorems": [
         "Ghost.Rule.restrictedCannotPay",
         "Ghost.Rule.fundedRule",
         "Ghost.Guard.bothFloors",
         "Ghost.Guard.cancelCloses",
-        "Ghost.Escrow.accounting"
+        "Ghost.Escrow.accounting",
+        "Ghost.Security.Coin.s5_rule_binding",
+        "Ghost.Security.DataPolicy.a1_policy_action_outer_debit",
+        "Ghost.Security.DataPolicy.a2_guard_release_enforced",
+        "Ghost.Security.DataPolicy.a2_guard_cancel_enforced"
       ],
-      "assumptions": "STARK soundness, hash binding, and timestamp drift within allowed consensus bounds."
+      "assumptions": "Primitive hardness in CryptoAssumptions and timestamp drift within allowed consensus bounds."
     },
     {
       "id": "C6",
       "summary": "Chain can prove a commitment has not been revealed as of a block",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "links",
         "gaps",
-        "holding"
+        "holding",
+        "security"
       ],
       "theorems": [
         "Ghost.Opening.holdingUnspent",
         "Ghost.Links.orderAgrees",
         "Ghost.Borrow.realGap",
-        "Ghost.HoldCheck.usedBeforeExpiry"
+        "Ghost.HoldCheck.usedBeforeExpiry",
+        "Ghost.Security.DataPolicy.ordered_gap_excludes_member",
+        "Ghost.Security.DataPolicy.s6_holding_unspentness"
       ],
-      "assumptions": "Authentic marker-set root on canonical chain (A4, A9, A11)."
+      "assumptions": "Authentic marker-set root on canonical chain (A4, A9, A11) and primitive hardness in CryptoAssumptions."
     },
     {
       "id": "C7",
@@ -703,9 +776,17 @@
       "id": "C10",
       "summary": "Designed for post-quantum security within defined threat model",
       "level": "TCB",
-      "packages": [],
-      "theorems": [],
-      "assumptions": "Same cryptographic and STARK soundness assumptions as C2."
+      "packages": [
+        "starkmath",
+        "security"
+      ],
+      "theorems": [
+        "Ghost.StarkMath.Security.shipped_standalone_passes_gate",
+        "Ghost.StarkMath.Bundle.current_bundle_not_proven",
+        "Ghost.Security.Branch.r4_registered_account_auth",
+        "Ghost.Security.Branch.r4_slh_rescue_auth"
+      ],
+      "assumptions": "Standalone parameter gate and cryptographic reductions are checked; underlying post-quantum primitive hardness and the 5 open recursive bundle obligations remain TCB."
     },
     {
       "id": "C11",
@@ -752,10 +833,18 @@
     {
       "id": "C14",
       "summary": "Off-chain content viewing without granting reveal authority",
-      "level": "TCB",
-      "packages": [],
-      "theorems": [],
-      "assumptions": "Requires key-derivation domain separation and cryptographic viewer security reduction (scheduled in Track 1 clientcrypto and Track 4A security)."
+      "level": "L4",
+      "packages": [
+        "clientcrypto",
+        "security"
+      ],
+      "theorems": [
+        "Ghost.ClientCrypto.distinct_roles_disjoint_preimage",
+        "Ghost.ClientCrypto.keyDerive_injective",
+        "Ghost.Security.DataPolicy.s6_content_fingerprint_binding",
+        "Ghost.Security.Branch.z2_whole_branch_data_auth"
+      ],
+      "assumptions": "Holds when only derived/off-chain content and fingerprint are shared without the reveal secret (A1, A7); viewer copying stays outside chain scope (C7)."
     },
     {
       "id": "C15",
@@ -776,12 +865,13 @@
     {
       "id": "C16",
       "summary": "Proofs bound to purpose, recipient, amount, marker, fee, chain, version, domain",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "rootwire",
         "bundlelink",
-        "holding"
+        "holding",
+        "security"
       ],
       "theorems": [
         "Ghost.Frame.intentBound",
@@ -789,9 +879,12 @@
         "Ghost.Opening.paymentBound",
         "Ghost.Opening.dataBound",
         "Ghost.Opening.holdingBound",
-        "Ghost.RootWire.allItems"
+        "Ghost.RootWire.allItems",
+        "Ghost.Security.Coin.s5_cross_type_binding",
+        "Ghost.Security.DataPolicy.s6_content_fingerprint_binding",
+        "Ghost.Security.DataPolicy.s6r_holding_proof_reuse"
       ],
-      "assumptions": "Keccak binding and STARK transcript soundness (A1, A2, A11)."
+      "assumptions": "Keccak binding and STARK transcript soundness in CryptoAssumptions (A1, A2, A11)."
     },
     {
       "id": "C17",
@@ -880,20 +973,25 @@
     {
       "id": "C22",
       "summary": "Coin commitments arise only from deposits, issuance, or conserving reveals; data cannot mint",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "chain",
-        "stock"
+        "stock",
+        "security"
       ],
       "theorems": [
         "Ghost.conservation",
         "Ghost.Opening.fromDeposit",
         "Ghost.Opening.separateDomains",
         "Ghost.Supply.completeSupply",
-        "Ghost.Stock.coveredParts"
+        "Ghost.Stock.coveredParts",
+        "Ghost.Security.Coin.s1_membership",
+        "Ghost.Security.Coin.s5_cross_type_binding",
+        "Ghost.Security.Branch.b3_whole_branch_security",
+        "Ghost.Security.Branch.b3_with_bundles_security"
       ],
-      "assumptions": "STARK soundness and hash collision resistance (A1, A2)."
+      "assumptions": "Primitive hardness in CryptoAssumptions (A1, A2); applied recursive bundles explicitly charge recExtract + poseidon2Coll."
     },
     {
       "id": "C23",
@@ -1054,10 +1152,18 @@
     {
       "id": "C33",
       "summary": "Hash-based zero-knowledge proofs with no trusted setup and privacy mode on",
-      "level": "TCB",
-      "packages": [],
-      "theorems": [],
-      "assumptions": "Plonky3 hiding FRI/MMCS implementation (A2, A3); security gate proof scheduled in Track 4B starkmath."
+      "level": "L1",
+      "packages": [
+        "starkmath"
+      ],
+      "theorems": [
+        "Ghost.StarkMath.Poly.deep_quotient_iff",
+        "Ghost.StarkMath.Fri.shipped_fri_arity2_constant",
+        "Ghost.StarkMath.Security.shipped_standalone_passes_gate",
+        "Ghost.StarkMath.Security.salt5_exceeds_128_bits",
+        "Ghost.StarkMath.Security.zk_min_height_fits"
+      ],
+      "assumptions": "Pinned Rust hiding-FRI/MMCS/Keccak-256 configuration and standalone 128/64 gate verified; Plonky3 prover/verifier soundness, ZK hardness (A2, A3), and the 5 recursive bundle obligations remain TCB."
     },
     {
       "id": "C34",
@@ -1070,7 +1176,7 @@
     {
       "id": "C35",
       "summary": "Quantum-safe accounts from genesis (ML-DSA-44/SLH-DSA; secp256k1 refused)",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "registry",
         "signed",
@@ -1079,7 +1185,8 @@
         "hint",
         "txgate",
         "p2p",
-        "clientcrypto"
+        "clientcrypto",
+        "security"
       ],
       "theorems": [
         "Ghost.Registry.noRescue",
@@ -1089,9 +1196,13 @@
         "Ghost.Hint.reduced",
         "Ghost.TxGate.noSecp256k1Sender",
         "Ghost.P2P.Handshake.requiresHybridAndPQAuth",
-        "Ghost.ClientCrypto.accountAddress_rescue_unified"
+        "Ghost.ClientCrypto.accountAddress_rescue_unified",
+        "Ghost.Security.Branch.r3_public_root_signatures",
+        "Ghost.Security.Branch.r4_registered_account_auth",
+        "Ghost.Security.Branch.r4_sunset_blocks_hybrid_ml",
+        "Ghost.Security.Branch.r4_slh_rescue_auth"
       ],
-      "assumptions": "ML-DSA-44, SLH-DSA, and ML-KEM-768 cryptographic hardness (A12)."
+      "assumptions": "ML-DSA-44, SLH-DSA, and ML-KEM-768 cryptographic hardness (A12) and recursive extraction for 0x56/0x57 public-root slots."
     },
     {
       "id": "C36",
@@ -1244,13 +1355,14 @@
     {
       "id": "C43",
       "summary": "Revoke consumes data commitment so subsequent proofs of holding fail",
-      "level": "L1",
+      "level": "L4",
       "packages": [
         "(root)",
         "links",
         "gaps",
         "holding",
-        "datareturn"
+        "datareturn",
+        "security"
       ],
       "theorems": [
         "Ghost.Spend.releaseExcludesRevoke",
@@ -1258,9 +1370,11 @@
         "Ghost.Links.orderAgrees",
         "Ghost.Borrow.realGap",
         "Ghost.HoldCheck.usedBeforeExpiry",
-        "Ghost.Recovery.acceptIffRange"
+        "Ghost.Recovery.acceptIffRange",
+        "Ghost.Security.DataPolicy.s6_holding_unspentness",
+        "Ghost.Security.Branch.z2_whole_branch_data_auth"
       ],
-      "assumptions": "Verifier checks current marker-set root on canonical chain (A4, A11)."
+      "assumptions": "Verifier checks current marker-set root on canonical chain (A4, A11) and primitive hardness in CryptoAssumptions."
     },
     {
       "id": "C44",
