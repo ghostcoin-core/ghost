@@ -46,6 +46,9 @@ def strip_lean_comments(text: str) -> list[tuple[int, str]]:
     out = []
     block_depth = 0
     for lineno, raw in enumerate(text.splitlines(), 1):
+        if not block_depth and '"' not in raw and "--" not in raw and "/-" not in raw:
+            out.append((lineno, raw))
+            continue
         i = 0
         n = len(raw)
         buf = []
@@ -122,27 +125,31 @@ def scan_lean_packages():
         printed = set()
         for f in files:
             raw = f.read_text(encoding="utf-8")
-            total_lines += len(raw.splitlines())
+            lines = strip_lean_comments(raw)
+            total_lines += len(lines)
             ns_stack: list[str] = []
-            for lineno, code in strip_lean_comments(raw):
+            for lineno, code in lines:
                 s = code.strip()
                 if not s:
                     continue
-                if re.search(r"\bsorry\b", s):
+                # Only run a pattern when its required literal is present.
+                if "sorry" in s and re.search(r"\bsorry\b", s):
                     fail(f"forbidden 'sorry' in {f.relative_to(ROOT)}:{lineno}")
-                if re.search(r"\bnative_decide\b", s):
+                if "native_decide" in s and re.search(r"\bnative_decide\b", s):
                     fail(f"forbidden 'native_decide' in {f.relative_to(ROOT)}:{lineno}")
-                if re.match(r"^(?:private\s+|protected\s+)?axiom\s+", s):
+                if "axiom" in s and re.match(r"^(?:private\s+|protected\s+)?axiom\s+", s):
                     fail(f"forbidden custom axiom in {f.relative_to(ROOT)}:{lineno}")
-                if re.match(r"^(?:private\s+|protected\s+)?opaque\s+", s):
+                if "opaque" in s and re.match(r"^(?:private\s+|protected\s+)?opaque\s+", s):
                     fail(f"forbidden opaque definition in {f.relative_to(ROOT)}:{lineno}")
                 # Check tactic 'admit' (standalone tactic line, 'by admit', or '; admit'; not 'simp [admit, ...]' referring to def admit)
-                if (
+                if "admit" in s and (
                     re.match(r"^(?:[·|]\s*)?admit\s*$", s)
                     or re.search(r"\bby\s+admit(?:\s*[;)\]}]|$)", s)
                     or re.search(r";\s*admit(?:\s*[;)\]}]|$)", s)
                 ):
                     fail(f"forbidden 'admit' tactic in {f.relative_to(ROOT)}:{lineno}")
+                if not s.startswith(("theorem", "lemma", "private", "protected", "namespace", "end", "#print")):
+                    continue
                 if re.match(r"^(?:private\s+|protected\s+)?(?:theorem|lemma)\s+", s):
                     theorems += 1
                 m_ns = re.match(r"^namespace\s+([\w.]+)", s)

@@ -15,11 +15,11 @@ export async function verifyGuide(tag, request = fetch) {
     ["", "install.sh", "Wget/1.22"], ["", "install.sh", "wget2/2.1.0"],
     ["", "win", "PowerShell/7.4"], ["", "win", "Mozilla/5.0 PowerShell/7.4.6"],
     ["", "win", "Mozilla/5.0 WindowsPowerShell/5.1"]);
-  for (const base of origins) {
-    for (const [path, name, agent] of checks) {
-      const res = await request(base + "/" + path, {
-        headers: { "User-Agent": agent }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12000),
-      });
+  async function check(base, [path, name, agent]) {
+    const res = await request(base + "/" + path, {
+      headers: { "User-Agent": agent }, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12000),
+    });
+    try {
       if (res.status !== 200) throw new Error("unexpected status for " + name);
       for (const [header, value] of Object.entries(config.routes[0].headers)) {
         if (res.headers.get(header) !== value) throw new Error("unexpected " + header + " for " + name);
@@ -37,14 +37,27 @@ export async function verifyGuide(tag, request = fetch) {
       if (name === "index.html" && !/^text\/html(?:;|$)/i.test(res.headers.get("content-type"))) {
         throw new Error("unexpected guide type");
       }
-      const expected = files.get(name);
-      let at = 0;
-      for await (const chunk of res.body) {
-        if (!expected.subarray(at, at + chunk.length).equals(chunk)) throw new Error("different bytes for " + name);
-        at += chunk.length;
-      }
-      if (at !== expected.length) throw new Error("incomplete " + name);
+    } catch (error) {
+      // Validation failed before the body iterator could close the stream.
+      await res.body?.cancel().catch(() => {});
+      throw error;
     }
+    const expected = files.get(name);
+    let at = 0;
+    for await (const chunk of res.body) {
+      if (!expected.subarray(at, at + chunk.length).equals(chunk)) throw new Error("different bytes for " + name);
+      at += chunk.length;
+    }
+    if (at !== expected.length) throw new Error("incomplete " + name);
+  }
+
+  // Keep at most six requests per origin in flight, including body reads.
+  const batchSize = 6;
+  for (let i = 0; i < checks.length; i += batchSize) {
+    const batch = checks.slice(i, i + batchSize);
+    const results = await Promise.allSettled(origins.flatMap(base => batch.map(row => check(base, row))));
+    const failure = results.find(result => result.status === "rejected");
+    if (failure) throw failure.reason;
   }
   return origins.length * checks.length;
 }

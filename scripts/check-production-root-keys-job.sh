@@ -51,31 +51,40 @@ ignored_tests() {
   ' "$1"
 }
 
-# job_ids WORKFLOW: the ids of WORKFLOW's jobs, one a line.
-job_ids() {
-  awk '
+# Scan once per workflow, grouping repeated headers by ID as before. Emit
+# each matching job's checks followed by its unmodified command line.
+root_key_jobs() {
+  awk -v push="    if: github.event_name == 'push'" '
+    push_header && /^    branches: \[main\][[:space:]]*$/ { on_main = 1 }
+    { push_header = /^  push:[[:space:]]*$/ }
     /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
-    in_jobs && /^[^[:space:]#]/ { in_jobs = 0 }
+    in_jobs && /^[^[:space:]#]/ { in_jobs = 0; id = "" }
     in_jobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
       id = $1
       sub(/:$/, "", id)
-      print id
-    }
-  ' "$1"
-}
-
-# job_block WORKFLOW ID: the lines of job ID, its header excluded.
-job_block() {
-  awk -v id="$2" '
-    /^jobs:[[:space:]]*$/ { in_jobs = 1; next }
-    in_jobs && /^[^[:space:]#]/ { in_jobs = 0; inside = 0 }
-    in_jobs && /^  [A-Za-z0-9_-]+:[[:space:]]*$/ {
-      header = $1
-      sub(/:$/, "", header)
-      inside = (header == id)
       next
     }
-    inside { print }
+    id == "" { next }
+    /--test production_root_keys([[:space:]]|$)/ {
+      if (++runs[id] == 1) order[++count] = id
+      command[id] = $0
+    }
+    /^    runs-on: ubuntu-24\.04[[:space:]]*$/ { image[id] = 1 }
+    /^    timeout-minutes: [0-9]+[[:space:]]*$/ {
+      timeouts[id]++
+      if ($0 ~ /^    timeout-minutes: 30[[:space:]]*$/) thirty[id] = 1
+    }
+    /^      RUSTFLAGS: -C target-feature=\+avx2[[:space:]]*$/ { avx[id] = 1 }
+    /^    if:/ { sub(/[[:space:]]+$/, ""); if ($0 == push) after_merge[id] = 1 }
+    END {
+      for (i = 1; i <= count; i++) {
+        id = order[i]
+        valid_timeout = (timeouts[id] == 1 && thirty[id])
+        printf "%s %d %d %d %d %d\n", id, runs[id], after_merge[id], image[id], valid_timeout, avx[id]
+        print command[id]
+      }
+      if (!on_main) exit 1
+    }
   ' "$1"
 }
 
@@ -97,8 +106,9 @@ check_workflow() {
   local wf="$1" tests_rs="$2"
   local failed=0
   local ignored=() jobs=() covered=()
-  local name id block runs line harness word timeout i
+  local scan name id runs after_merge image valid_timeout avx line harness word i
   local filters skips words selected derived
+  local run_pattern='^[[:space:]]*(- )?run: cargo test --release --locked( --features [a-z,-]+)? --manifest-path proofs/Cargo\.toml --test production_root_keys -- --ignored --nocapture --exact( |$)'
 
   while IFS= read -r name; do
     [ -n "$name" ] && ignored+=("$name")
@@ -110,44 +120,40 @@ check_workflow() {
     fi
   done
 
-  # The workflow runs on a push to main.
-  if ! grep -A1 -E '^  push:[[:space:]]*$' "$wf" | grep -Eq '^    branches: \[main\][[:space:]]*$'; then
+  # The scanner also checks that the workflow runs on a push to main.
+  if ! scan=$(root_key_jobs "$wf"); then
     echo "check-production-root-keys-job: $wf does not run on a push to main" >&2
     failed=1
   fi
 
-  while IFS= read -r id; do
+  while read -r id runs after_merge image valid_timeout avx; do
     [ -n "$id" ] || continue
-    block="$(job_block "$wf" "$id")"
-    runs="$(grep -E -- '--test production_root_keys([[:space:]]|$)' <<<"$block" || true)"
-    [ -n "$runs" ] || continue
+    IFS= read -r line || return 1
     jobs+=("$id")
 
-    if [ "$(grep -c . <<<"$runs")" -ne 1 ]; then
+    if [ "$runs" -ne 1 ]; then
       echo "check-production-root-keys-job: job $id runs production_root_keys more than once" >&2
       failed=1
       continue
     fi
-    line="$runs"
 
-    if ! grep -Eq "^    if: github\\.event_name == 'push'[[:space:]]*$" <<<"$block"; then
+    if [ "$after_merge" -ne 1 ]; then
       echo "check-production-root-keys-job: job $id does not run only after merge (if: github.event_name == 'push')" >&2
       failed=1
     fi
-    if ! grep -Eq '^    runs-on: ubuntu-24\.04[[:space:]]*$' <<<"$block"; then
+    if [ "$image" -ne 1 ]; then
       echo "check-production-root-keys-job: job $id does not run on ubuntu-24.04" >&2
       failed=1
     fi
-    timeout="$(sed -n -E 's/^    timeout-minutes: ([0-9]+)[[:space:]]*$/\1/p' <<<"$block")"
-    if [ "$timeout" != 30 ]; then
+    if [ "$valid_timeout" -ne 1 ]; then
       echo "check-production-root-keys-job: job $id does not have timeout-minutes: 30" >&2
       failed=1
     fi
-    if ! grep -Eq '^      RUSTFLAGS: -C target-feature=\+avx2[[:space:]]*$' <<<"$block"; then
+    if [ "$avx" -ne 1 ]; then
       echo "check-production-root-keys-job: job $id does not build with AVX2 (RUSTFLAGS: -C target-feature=+avx2); without it the derivation runs past its limit" >&2
       failed=1
     fi
-    if ! grep -Eq '^[[:space:]]*(- )?run: cargo test --release --locked( --features [a-z,-]+)? --manifest-path proofs/Cargo\.toml --test production_root_keys -- --ignored --nocapture --exact( |$)' <<<"$line"; then
+    if [[ ! "$line" =~ $run_pattern ]]; then
       echo "check-production-root-keys-job: job $id does not run: cargo test --release --locked --manifest-path proofs/Cargo.toml --test production_root_keys -- --ignored --nocapture --exact" >&2
       failed=1
       continue
@@ -206,7 +212,7 @@ check_workflow() {
       echo "check-production-root-keys-job: job $id derives both keys; give each key its own job" >&2
       failed=1
     fi
-  done < <(job_ids "$wf")
+  done <<< "$scan"
 
   if [ "${#jobs[@]}" -eq 0 ]; then
     echo "check-production-root-keys-job: no job in $wf runs --test production_root_keys" >&2
@@ -246,6 +252,9 @@ must_refuse() {
   fi
 }
 
+must_refuse "removes the main push trigger" '/^    branches: \[main\]/d'
+must_refuse "repeats the bundle job ID" 's/^  rust-proofs-root-key-public:/  rust-proofs-root-key-bundle:/'
+must_refuse "duplicates the post-merge timeout" '/^    timeout-minutes: 30$/p'
 must_refuse "runs the tests without --ignored" 's/-- --ignored --nocapture/-- --nocapture/'
 must_refuse "runs the root key jobs on pull requests" "/^    if: github\\.event_name == 'push'/d"
 must_refuse "runs the public root key job on pull requests" "/^  rust-proofs-root-key-public:/,/^  [A-Za-z]/s/^(    if: github\\.event_name == )'push'/\\1'pull_request'/"
