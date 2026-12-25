@@ -10,8 +10,8 @@ Generated from [coverage.json](../proofs/verification/coverage.json) by
 | Pinned node commit | `3f80470e1ac7d0f073ceac8ce492c8140a71718c` |
 | Lean verification packages | 47 |
 | Lean source files | 543 |
-| Lean lines | 60572 |
-| Checked theorems and lemmas | 3673 |
+| Lean lines | 60641 |
+| Checked theorems and lemmas | 3678 |
 | Forbidden constructs (`sorry`, `admit`, custom `axiom`, `native_decide`) | 0 |
 | Threat-model claims with Lean proofs (`L1`–`L4`) | 35 / 48 |
 | Chain entry points and precompiles with Lean proofs (`L1`–`L4`) | 15 / 15 |
@@ -59,7 +59,7 @@ Generated from [coverage.json](../proofs/verification/coverage.json) by
 | [`mixed`](../proofs/verification/mixed/README.md) | `L1` | `escrow-ledger` | 8 | 600 | 48 | Shared single-use coin/data markers and action nonces across mixed ordinary, bundle, and policy histories |
 | [`p2p`](../proofs/verification/p2p/README.md) | `L1` | `protocol-verification` | 7 | 3359 | 131 | Hybrid ML-KEM-768 + X25519 handshake state machine, discovery amplification/table caps, peer ban LRU/subnet tracker, and public RPC limits |
 | [`payment`](../proofs/verification/payment/README.md) | `L1` | `reveal-conservation` | 7 | 568 | 46 | Block-level linkage from registered keys to public-root signature slots |
-| [`pir`](../proofs/verification/pir/README.md) | `L1` | `protocol-verification` | 6 | 1642 | 70 | PIR snapshot retention ring, bounded server work, bulk fallback ranges, and query-shape index independence |
+| [`pir`](../proofs/verification/pir/README.md) | `L1` | `protocol-verification` | 6 | 1711 | 75 | PIR snapshot retention ring, bounded server work, bulk fallback ranges, and query-shape index independence |
 | [`policy`](../proofs/verification/policy/README.md) | `L1` | `escrow-ledger` | 12 | 1154 | 68 | Escrow slot conservation, action nonces, forfeiture, and 8-word storage reload |
 | [`quota`](../proofs/verification/quota/README.md) | `L1` | `escrow-ledger` | 11 | 1006 | 68 | Bounded 132-probe restore snapshot admission independent of chain height |
 | [`quotes`](../proofs/verification/quotes/README.md) | `L1` | `escrow-ledger` | 6 | 564 | 38 | Reveal fee quote window persistence across browser, native client, and node |

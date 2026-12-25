@@ -60,25 +60,94 @@ theorem observedShapesValid :
     observedShapes.all checkObservedShape = true := by
   decide
 
--- Check every live Go refusal row matches decodeQueryGate error classification and zero work.
+-- Check every live Go refusal row by replaying it through decodeQueryGate and serveRequest.
 def decodeErrorCode : DecodeError → Nat
   | .errQueryShape => 1
   | .errStaleSnapshot => 2
   | .errQueryCoefficient => 3
 
+def validZeroCol : List Nat := List.replicate ringN 0
+def badCoeffCol : List Nat := modulusQ :: List.replicate (ringN - 1) 0
+
+private theorem validZeroCol_ok :
+    (validZeroCol.length == ringN && validZeroCol.all (fun c => decide (c < modulusQ))) = true := by
+  simp [validZeroCol, List.length_replicate, List.all_replicate, modulusQ]
+
+private theorem allCoeffsBelowQ_validZero (n : Nat) :
+    allCoeffsBelowQ (List.replicate n validZeroCol) = true := by
+  simp [allCoeffsBelowQ, List.all_replicate, validZeroCol_ok]
+
+private theorem allCoeffsBelowQ_badCoeff (rest : List (List Nat)) :
+    allCoeffsBelowQ (badCoeffCol :: rest) = false := by
+  simp [allCoeffsBelowQ, badCoeffCol, modulusQ]
+
+def packetOfRefusal (r : ObservedRefusal) : Shape × QueryPacket :=
+  let s : Shape := ⟨1, 380, 300, 10, 1, 6, r.expectedCols⟩
+  let cols : List (List Nat) :=
+    if r.coeffTooBig then
+      match r.expectedCols with
+      | 0 => []
+      | n + 1 => badCoeffCol :: List.replicate n validZeroCol
+    else
+      List.replicate r.expectedCols validZeroCol
+  let q : QueryPacket :=
+    ⟨if r.magicOk then queryMagic else [0, 0, 0, 0],
+     if r.seedOk then 1 else 2,
+     r.headerCount,
+     r.wireLen,
+     cols⟩
+  (s, q)
+
 def checkObservedRefusal (r : ObservedRefusal) : Bool :=
+  let (s, q) := packetOfRefusal r
+  let res := serveRequest s true q
   let gotErr :=
-    if r.wireLen != expectedQueryBytes r.expectedCols then 1
-    else if !r.magicOk then 1
-    else if !r.seedOk then 2
-    else if r.headerCount != r.expectedCols then 1
-    else if r.coeffTooBig then 3
-    else 0
-  decide (gotErr = r.errCode) && decide (gotErr ≠ 0) && (!r.answered)
+    match decodeQueryGate s q with
+    | .ok _ => 0
+    | .error e => decodeErrorCode e
+  decide (gotErr = r.errCode) && decide (gotErr ≠ 0) &&
+    (!r.answered) && (res == ⟨none, 0, 0, 0⟩)
+
+private theorem checkObservedRefusal_eq (r : ObservedRefusal)
+    (hcols : r.coeffTooBig = true → 0 < r.expectedCols) :
+    checkObservedRefusal r =
+      let gotErr :=
+        if r.wireLen != expectedQueryBytes r.expectedCols then 1
+        else if !r.magicOk then 1
+        else if !r.seedOk then 2
+        else if r.headerCount != r.expectedCols then 1
+        else if r.coeffTooBig then 3
+        else 0
+      decide (gotErr = r.errCode) && decide (gotErr ≠ 0) && (!r.answered) := by
+  unfold checkObservedRefusal packetOfRefusal serveRequest decodeQueryGate
+  by_cases hlen : r.wireLen = expectedQueryBytes r.expectedCols
+  · cases hmag : r.magicOk
+    · simp [hlen, queryMagic, decodeErrorCode]
+    · cases hseed : r.seedOk
+      · simp [hlen, decodeErrorCode]
+      · by_cases hcnt : r.headerCount = r.expectedCols
+        · cases hcoeff : r.coeffTooBig
+          · simp [hlen, hcnt, List.length_replicate, allCoeffsBelowQ_validZero]
+          · have hpos := hcols hcoeff
+            cases hEC : r.expectedCols with
+            | zero => omega
+            | succ n =>
+              simp [hlen, hcnt, hEC, List.length_replicate, allCoeffsBelowQ_badCoeff, decodeErrorCode]
+        · simp [hlen, hcnt, decodeErrorCode]
+  · simp [hlen, decodeErrorCode]
+
+private theorem all_cons_true {α : Type} (p : α → Bool) (x : α) (xs : List α)
+    (hx : p x = true) (hxs : xs.all p = true) : (x :: xs).all p = true := by
+  simp [hx, hxs]
 
 theorem observedRefusalsMatch :
     observedRefusals.all checkObservedRefusal = true := by
-  decide
+  unfold observedRefusals
+  repeat
+    apply all_cons_true
+    · rw [checkObservedRefusal_eq _ (by decide)]
+      decide
+  rfl
 
 -- Check every live Go distinct-target pair has distinct grid cells yet identical wire/server observables.
 def shapeOfPair (p : ObservedPair) : Shape :=

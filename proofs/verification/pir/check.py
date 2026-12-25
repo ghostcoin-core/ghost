@@ -131,29 +131,36 @@ def main(work):
             "OversizedQuery.lean",
             "import ServeBounds\nopen Ghost.PIRProtocol\n"
             "def s0 : Shape := ⟨1, 380, 300, 10, 1, 6, 5⟩\n"
-            "example : (decodeQueryGate s0 ⟨queryMagic, 1, 5, expectedQueryBytes 5 + 1, []⟩).isOk = true := by decide\n",
+            "def validCols5 : List (List Nat) := List.replicate 5 (List.replicate ringN 0)\n"
+            "example : (decodeQueryGate s0 ⟨queryMagic, 1, 5, expectedQueryBytes 5 + 1, validCols5⟩).isOk = true := by decide\n",
             "accepting a query one byte over expectedQueryBytes",
         ),
         (
             "MismatchedSeed.lean",
             "import ServeBounds\nopen Ghost.PIRProtocol\n"
             "def s0 : Shape := ⟨1, 380, 300, 10, 1, 6, 5⟩\n"
-            "example : (decodeQueryGate s0 ⟨queryMagic, 2, 5, expectedQueryBytes 5, []⟩).isOk = true := by decide\n",
+            "def validCols5 : List (List Nat) := List.replicate 5 (List.replicate ringN 0)\n"
+            "example : (decodeQueryGate s0 ⟨queryMagic, 2, 5, expectedQueryBytes 5, validCols5⟩).isOk = true := by decide\n",
             "accepting a query for a stale snapshot seed",
         ),
         (
             "MismatchedGridCount.lean",
             "import ServeBounds\nopen Ghost.PIRProtocol\n"
             "def s0 : Shape := ⟨1, 380, 300, 10, 1, 6, 5⟩\n"
-            "example : (decodeQueryGate s0 ⟨queryMagic, 1, 6, expectedQueryBytes 5, []⟩).isOk = true := by decide\n",
+            "def validCols5 : List (List Nat) := List.replicate 5 (List.replicate ringN 0)\n"
+            "example : (decodeQueryGate s0 ⟨queryMagic, 1, 6, expectedQueryBytes 5, validCols5⟩).isOk = true := by decide\n",
             "accepting a query whose header column count mismatches the grid",
         ),
         (
             "BadCoeffQuery.lean",
             "import ServeBounds\nopen Ghost.PIRProtocol\n"
             "def s1 : Shape := ⟨1, 380, 1, 10, 1, 1, 1⟩\n"
-            "example : (decodeQueryGate s1 ⟨queryMagic, 1, 1, expectedQueryBytes 1, [[modulusQ]]⟩).isOk = true := by decide\n",
-            "accepting a query rejected by the coefficient/vector gate",
+            "def badCol : List Nat := modulusQ :: List.replicate (ringN - 1) 0\n"
+            "example : (decodeQueryGate s1 ⟨queryMagic, 1, 1, expectedQueryBytes 1, [badCol]⟩).isOk = true := by\n"
+            "  simp [decodeQueryGate, s1, queryMagic, expectedQueryBytes, headerBytes, queryColBytes,\n"
+            "    allCoeffsBelowQ, badCol, ringN, modulusQ]\n"
+            "  decide\n",
+            "accepting a full-length query vector containing a coefficient equal to Q",
         ),
         (
             "CoeffAtModulus.lean",
