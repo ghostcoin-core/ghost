@@ -347,7 +347,6 @@ theorem contBlock_sound {H : Nat} {t : Trace}
   by_cases hjr : j < rateLimbs
   · simp only [hjr, ↓reduceIte]
     have hprev_out_lt : outLimb t (numRounds * (p - 1) + 23) j < 65536 := hprev_valid j hj
-    -- Step A: `blockBit (last_row (p - 1)) (16*j + z)` equals bit `z` of `outLimb (last_row (p - 1)) j`!
     have hprev_bits : ∀ z < 16,
         blockBit t (numRounds * (p - 1) + 23) (16 * j + z) =
           (outLimb t (numRounds * (p - 1) + 23) j / 2 ^ z) % 2 := by
@@ -363,7 +362,6 @@ theorem contBlock_sound {H : Nat} {t : Trace}
         hout_eq
       intro z hz
       exact (hinj z hz).symm
-    -- Step B: `blockBit (first_row p) (16*j + z)` equals bit `z` of `pairLE (blockByte (2j)) (blockByte (2j+1))`!
     have hcur_bits : ∀ z < 16,
         blockBit t (numRounds * p) (16 * j + z) =
           (pairLE (blockByte t (numRounds * p) (2 * j)) (blockByte t (numRounds * p) (2 * j + 1)) / 2 ^ z) % 2 := by
@@ -371,7 +369,6 @@ theorem contBlock_sound {H : Nat} {t : Trace}
       change blockBit t (numRounds * p) (16 * j + z) = (blockLimb t (numRounds * p) j / 2 ^ z) % 2
       rw [blockLimb_eq_packLimb]
       exact (packBits_bit (fun k hk => blockBit_le_one hb hr_cur (by unfold numBits rateLimbs at *; omega)) hz).symm
-    -- Step C: `xorRate` gives exact `xorLimb`!
     have hxor := hc.xorRate j hjr
     have hpack_eq : packLimb (fun z =>
           bitXor (blockBit t (numRounds * (p - 1) + 23) (16 * j + z))

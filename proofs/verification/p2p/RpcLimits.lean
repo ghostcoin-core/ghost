@@ -46,7 +46,13 @@ def reserveBucket (cfg : LimiterCfg) (b : SourceBucket) (nowSec cost : Nat) :
   let refilled := min (cfg.burst : Int) (b.tokens + ((dt * cfg.rate : Nat) : Int))
   let left := refilled - (cost : Int)
   if left + ((cfg.rate * cfg.waitSec : Nat) : Int) < 0 then none
-  else some ⟨left, nowSec⟩
+  else some ⟨left, max b.lastSec nowSec⟩
+
+-- Returning to the previous timestamp must not refill the bucket twice.
+example :
+    let cfg : LimiterCfg := ⟨10, 1, 10, 0, 1⟩
+    (reserveBucket cfg ⟨5, 10⟩ 5 1).bind (fun b => reserveBucket cfg b 10 1) =
+      some ⟨3, 10⟩ := by decide
 
 def lookupSource (src : Nat) : List (Nat × SourceBucket) → Option SourceBucket
   | [] => none
@@ -362,7 +368,7 @@ private theorem instantSpend_aux (cfg : LimiterCfg) (t : Nat) (b : SourceBucket)
       have hExact : b' = ⟨b.tokens - (cost : Int), t⟩ := by
         unfold reserveBucket at hRes
         dsimp only at hRes
-        rw [hTime, Nat.sub_self, Nat.zero_mul] at hRes
+        rw [hTime, Nat.sub_self, Nat.zero_mul, Nat.max_eq_left (Nat.le_refl t)] at hRes
         have hMinEq : min (cfg.burst : Int) (b.tokens + ((0 : Nat) : Int)) = b.tokens := by
           have : b.tokens + ((0 : Nat) : Int) = b.tokens := by omega
           rw [this]

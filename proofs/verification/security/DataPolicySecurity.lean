@@ -32,10 +32,8 @@ theorem s6_content_fingerprint_binding (A : CryptoAssumptions) (exp : S6ContentE
   have h1 := Adv.add_le_add exp.extractBound hpath
   exact Adv.le_trans exp.decompose (Adv.add_le_add h1 exp.cfPreBound)
 
-/-- Ordered marker-set gap invariant: `low` is in the set and `next` is its
-    immediate successor (or `next = 0` at the tail), so no element of `spentSet`
-    lies strictly between `low` and `next` (or strictly above `low` when
-    `next = 0`). -/
+/-- No member lies strictly between `low` and `next`, or above `low` if `next = 0`.
+    Endpoint authentication is a separate premise. -/
 def OrderedGap (spentSet : List Nat) (low next : Nat) : Prop :=
   ∀ m ∈ spentSet, m ≤ low ∨ (next ≠ 0 ∧ next ≤ m)
 

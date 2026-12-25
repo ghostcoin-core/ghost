@@ -9,7 +9,6 @@ namespace Ghost.Circuits
 def firstRow (p : Nat) : Nat := numRounds * p
 def lastRow (p : Nat) : Nat := numRounds * p + 23
 
--- Exact byte extraction from a 32-byte digest into a list of 32 bytes.
 def bytesList (f : Nat → Nat) (n : Nat) : List Nat :=
   (List.range n).map f
 
@@ -48,7 +47,6 @@ theorem all7_geometry_partitions :
     validGeometryPartition knowPreimageGeometry := by
   unfold validGeometryPartition; decide
 
--- Explicitly verify CoinRevealV2: 47 scheduled + 38 filler + 8 tail = 2,048 rows.
 theorem coinRevealV2_partition_exact :
     coinRevealV2Geometry.numPerms = 47 ∧
     coinRevealV2Geometry.fillerPerms = 38 ∧
@@ -56,7 +54,6 @@ theorem coinRevealV2_partition_exact :
     numRounds * (47 + 38) + 8 = 2048 := by
   decide
 
--- Explicitly verify DataHold: 79 scheduled + 6 filler + 8 tail = 2,048 rows.
 theorem dataHold_partition_exact :
     dataHoldGeometry.numPerms = 79 ∧
     dataHoldGeometry.fillerPerms = 6 ∧

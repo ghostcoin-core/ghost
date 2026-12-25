@@ -161,8 +161,7 @@ theorem releaseForbidsChainCheckpoint (chain : ChainCheckpointConfig)
     rcases hset with h | h <;> simp [h]
   simp [hor]
 
-/-- Any accepted release configuration resolves to no checkpoint at all, so the
-    node can only sync by verifying the chain from genesis. -/
+/-- An accepted release configuration has no checkpoint and an active pin of `(0, 0)`. -/
 theorem releaseForcesGenesisOnly (cfg : NodeCheckpointConfig)
     (chain : ChainCheckpointConfig) (cp : Option TrustedCheckpoint)
     (hok : syncCheckpoint .release cfg chain = .ok cp) :
@@ -296,8 +295,7 @@ theorem configuredCheckpointEnforcedEndToEnd
   · intro localHead hlt
     exact propagatedBlockHeldBeforeCheckpoint localHead (checkpointHeight cp) hlt
 
-/-- Any conflicting header or multi-header reply for a required block number is
-    unconditionally refused. -/
+/-- A singleton reply with the wrong block number or hash is refused. -/
 theorem requiredBlockConflictRefused (wantNum wantHash : Nat) (h : PeerHeader)
     (hbad : h.number ≠ wantNum ∨ h.hash ≠ wantHash) :
     checkRequiredBlock wantNum wantHash [h] = false := by

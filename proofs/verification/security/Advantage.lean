@@ -379,7 +379,6 @@ theorem dist_eqv_of_eqv {a b c d : Adv} (hac : eqv a c) (hbd : eqv b d) :
       _ = c.num * d.den * (a.den * b.den) := by
         rw [Nat.mul_assoc, Nat.mul_left_comm a.den b.den d.den, Nat.mul_comm a.den b.den]
         rw [Nat.mul_comm b.den a.den]
-        -- Reassociate cleanly:
         calc
           c.num * (b.den * (a.den * d.den)) = c.num * (d.den * (a.den * b.den)) := by
             apply congrArg (c.num * ·)

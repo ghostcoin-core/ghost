@@ -379,6 +379,7 @@ inductive ValidateError where
   | policyCoinbase
   | badTreeRoots
   | badStateRoot
+  | executionFailed
   deriving DecidableEq, Repr
 
 structure ValidationOps (State Addr Payload Hash : Type) where
@@ -426,7 +427,7 @@ def processAndValidate {State Tx Addr Payload Hash : Type} [DecidableEq Hash]
     (s0 : State) (header : BlockHeader Addr Hash) (txs : List Tx) :
     Except ValidateError State :=
   match importRun importExec s0 header.gasLimit txs with
-  | none => .error .badGasUsed
+  | none => .error .executionFailed
   | some imp =>
     let finState := ops.finalize imp.state header.coinbase
     match validateState ops header finState imp.receipts imp.usedGas with

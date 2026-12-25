@@ -206,8 +206,14 @@ theorem max_bundle_capped_139_fails :
     max_bundle_log_bounds.1 (by decide)
   exact h
 
-/-- Exact rational whole-bundle error sum for four proof tiers plus one digest term,
-    normalized to a common denominator `2^baseExp`. -/
+/-- The common exponent covers all four tiers and the digest. -/
+abbrev validBundleScale (bLeaf bBatch bRoot bShrink bDigest baseExp : Nat) : Prop :=
+  bLeaf ≤ baseExp ∧ bBatch ≤ baseExp ∧ bRoot ≤ baseExp ∧ bShrink ≤ baseExp ∧ bDigest ≤ baseExp
+
+example : ¬ validBundleScale 0 0 0 0 2 1 := by decide
+
+/-- Numerator of the whole-bundle sum over `2^baseExp` when `validBundleScale` holds.
+    Otherwise natural subtraction clamps negative exponent differences to zero. -/
 def scaledBundleSum (nLeaf bLeaf nBatch bBatch nRoot bRoot nShrink bShrink bDigest baseExp : Nat) : Nat :=
   nLeaf * 2 ^ (baseExp - bLeaf) +
   nBatch * 2 ^ (baseExp - bBatch) +

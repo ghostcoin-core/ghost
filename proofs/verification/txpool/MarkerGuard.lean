@@ -542,8 +542,7 @@ theorem accountReplacementNoLeak (s : LegacyPoolState) (old tx : AccountTx)
   rw [hstep]
   dsimp only
   refine ⟨replaceKey_length tx s.entries, by rw [replaceKey_map_keys]; exact inv.1, ?_, ?_⟩
-  · -- tx ∈ replaceKey tx s.entries
-    suffices ∀ es, findByKey tx.key es = some old → tx ∈ replaceKey tx es from this s.entries hfind
+  · suffices ∀ es, findByKey tx.key es = some old → tx ∈ replaceKey tx es from this s.entries hfind
     intro es hf
     induction es with
     | nil => simp [findByKey] at hf
@@ -555,7 +554,6 @@ theorem accountReplacementNoLeak (s : LegacyPoolState) (old tx : AccountTx)
       · rename_i hnk; simp only [hnk, Bool.false_eq_true, ↓reduceIte, List.mem_cons]
         exact Or.inr (ih hf)
   · intro hne hm
-    -- old ∉ replaceKey tx s.entries when old.hash ≠ tx.hash
     suffices ∀ es, (es.map AccountTx.key).Nodup → findByKey tx.key es = some old →
         old ∈ replaceKey tx es → False from this s.entries inv.1 hfind hm
     intro es hnd hf hmem

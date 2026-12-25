@@ -537,7 +537,6 @@ theorem keccakRow_sound {H : Nat} {t : Trace} (h : KeccakAirSat H t) {r : Nat} (
     simp only [iotaBits, hne, ↓reduceIte]
     rfl
 
--- Helper: `((1 + (modulus - 0)) * fSub a b) % modulus = 0 → a = b`
 private theorem transEq_of_flagZero {a b : Nat} (ha : a < modulus) (hb : b < modulus)
     (hc : ((1 + (modulus - 0)) * fSub a b) % modulus = 0) : a = b := by
   have hmod1 : (1 + (modulus - 0)) % modulus = 1 := by unfold modulus; decide

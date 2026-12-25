@@ -122,6 +122,14 @@ def peerHeldCount (s : GhostPoolState) (peer : Nat) : Nat :=
   (s.actions.filter (·.peer == peer)).length +
   (s.bundles.filter (·.peer == peer)).length
 
+def peerHeldBytes (s : GhostPoolState) (peer : Nat) : Nat :=
+  sumBy (·.size) (s.reveals.filter (·.peer == peer)) +
+  sumBy (·.size) (s.actions.filter (·.peer == peer)) +
+  sumBy (·.size) (s.bundles.filter (·.peer == peer))
+
+def peerCanAdmit (s : GhostPoolState) (peer size : Nat) (isLocal : Bool) : Bool :=
+  isLocal || (peerHeldCount s peer < peerMaxHeld && peerHeldBytes s peer + size ≤ peerMaxHeldBytes)
+
 inductive GhostPoolOp where
   | admitReveal (item : RevealItem) (isLocal : Bool)
   | admitAction (item : ActionItem) (isLocal : Bool)
@@ -132,25 +140,19 @@ inductive GhostPoolOp where
 
 def ghostPoolStep (s : GhostPoolState) : GhostPoolOp → GhostPoolState
   | .admitReveal item isLocal =>
-    let peerOk := isLocal ||
-      (peerHeldCount s item.peer < peerMaxHeld &&
-        (peerHeldCount s item.peer + 1) * item.size ≤ peerMaxHeldBytes)
+    let peerOk := peerCanAdmit s item.peer item.size isLocal
     if s.reveals.length < maxReveals && s.revealBytes + item.size ≤ maxBytes &&
         item.size ≤ ghostPolicyRevealEnvelopeSize && peerOk then
       { s with reveals := item :: s.reveals, revealBytes := s.revealBytes + item.size }
     else s
   | .admitAction item isLocal =>
-    let peerOk := isLocal ||
-      (peerHeldCount s item.peer < peerMaxHeld &&
-        (peerHeldCount s item.peer + 1) * item.size ≤ peerMaxHeldBytes)
+    let peerOk := peerCanAdmit s item.peer item.size isLocal
     if s.actions.length < maxActions && s.actionBytes + item.size ≤ maxActionBytes &&
         item.size ≤ ghostPolicyActionEnvelopeSize && peerOk then
       { s with actions := item :: s.actions, actionBytes := s.actionBytes + item.size }
     else s
   | .admitBundle item isLocal =>
-    let peerOk := isLocal ||
-      (peerHeldCount s item.peer < peerMaxHeld &&
-        (peerHeldCount s item.peer + 1) * item.size ≤ peerMaxHeldBytes)
+    let peerOk := peerCanAdmit s item.peer item.size isLocal
     if s.bundles.length < maxBundles &&
         1 ≤ item.count && item.count ≤ bundleGasCapacity s.headGasLimit &&
         item.size = bundleEnvelopeSize item.count && peerOk then
@@ -172,6 +174,17 @@ def ghostPoolStep (s : GhostPoolState) : GhostPoolOp → GhostPoolState
       reveals := r', revealBytes := sumBy (·.size) r',
       actions := a', actionBytes := sumBy (·.size) a',
       bundles := b' }
+
+-- Two large bundles leave room for only one policy reveal from the same peer.
+example :
+    let s := ghostPoolStep (ghostPoolInit 30000000)
+      (.admitBundle ⟨1, 31, bundleEnvelopeSize 31, 7⟩ false)
+    let s := ghostPoolStep s (.admitBundle ⟨2, 31, bundleEnvelopeSize 31, 7⟩ false)
+    let s := ghostPoolStep s (.admitReveal ⟨3, ghostPolicyRevealEnvelopeSize, 7⟩ false)
+    let item : RevealItem := ⟨4, ghostPolicyRevealEnvelopeSize, 7⟩
+    peerHeldCount s 7 = 3 ∧
+    (ghostPoolStep s (.admitReveal item false)).reveals.length = 1 ∧
+    (ghostPoolStep s (.admitReveal item true)).reveals.length = 2 := by decide
 
 def GhostPoolInv (s : GhostPoolState) : Prop :=
   s.reveals.length ≤ maxReveals ∧
