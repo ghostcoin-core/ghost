@@ -9,13 +9,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PINS = {
     "client/src/spend.rs": "866af97d169d2bc525d7010e0dc9b68234b2ee7a22a37d39fd5c4deca5daffa0",
-    "client/src/reveal.rs": "873843d9e86271827bf6ff51ed151f9d5f37679bf8a09c766c5215a0d67ac867",
+    "client/src/reveal.rs": "d0a575148e414d17bb7938e463deff884a9e2dfef5c22df9515eaa0f471a00bb",
     "client/src/restore.rs": "3dc5b8ec82fd377e1fa22dc33d3fa9de789f7953bc47f925f1fec5b11706c0ef",
     "client/src/derive.rs": "7d8e5bdf68fa3c017918daf9d5f8d88c19cfbff7bf9e2218c26fe32873dba670",
-    "webapp/src/flow.mjs": "caaa8280097bb31fa13f403dee06ec97881ce5fd7bc8b2d575cb9b0b47d0362b",
+    "webapp/src/flow.mjs": "5d4abea11263761a8f0797aec010efa8dffafb8e60cc2a27ac9dc1b44ff31907",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",
-    "webapp/src/wasm.mjs": "9d7fdb09672f620d7af3129b840e1a2ae613b26e229f3ebe5e489cd9e3a25627",
+    "webapp/src/wasm.mjs": "6cc12ef4bcd2cf55f1babf2bffa5ed317d6a8f20a068c83dc69deb0a7f24f989",
     "webapp/wasm/src/lib.rs": "a0b4761c3154fd23511fb75c4554c74a092a6b084c9bd2b7b0924d1214ada693",
 }
 

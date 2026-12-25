@@ -402,6 +402,14 @@ fn bits_per_sample_checks_both_inputs() {
 }
 
 #[test]
+fn bits_per_sample_is_finite_just_above_delta() {
+    let delta = 0.006_f64;
+    let ratio = delta.next_up();
+    assert_eq!(sample_count(ratio, 64.0, delta), Some(2));
+    assert!(bits_per_sample(ratio, delta).is_finite());
+}
+
+#[test]
 fn bits_per_sample_preserves_small_hit_probabilities() {
     let ratio = 1.0 - f64::EPSILON;
     let bits = bits_per_sample(ratio, 0.001);

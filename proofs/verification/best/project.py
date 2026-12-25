@@ -9,7 +9,7 @@ FILES = {
     "header_chain.rs": "7e7e4fcbc2642a1a8ac72bc000f53ab571f6e9d49910d38ecafcf591e460ffb4",
     "seal.rs": "d03c73ff713e3877b1ec5b393dc068ffbcaae213ce327e88dd2b01ced5145191",
     "confirmation.rs": "9c0d68055949c953b25f250984b20c30be097a97a88b3e819f53d357f7173aa6",
-    "header_sample.rs": "646ccc33e37513b40b05e2221b9b611dac177e05aa8c1927edb7ebb1b3776850",
+    "header_sample.rs": "b2d0dd0bf94d5d18b45aa3d0582bf623727d79e20b1aaae306a7b244d75c3ced",
     "tree_state.rs": "328c54b0af7c455cbca3fa31725dd6859894affaaeeb7784b7ed0fae98eebb1a",
 }
 

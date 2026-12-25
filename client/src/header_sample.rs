@@ -295,7 +295,13 @@ pub fn bits_per_sample(attacker_ratio: f64, delta: f64) -> f64 {
     if attacker_ratio <= delta {
         return f64::INFINITY;
     }
-    let hit = attacker_ratio.ln() / delta.ln();
+    let log_delta = delta.ln();
+    let hit = attacker_ratio.ln() / log_delta;
+    if hit > 0.5 {
+        // Compute the miss directly because adjacent inputs can have identical logarithms.
+        let miss = ((attacker_ratio - delta) / delta).ln_1p() / -log_delta;
+        return -miss.log2();
+    }
     -(-hit).ln_1p() / core::f64::consts::LN_2
 }
 
