@@ -62,6 +62,12 @@
       "summary": "ASERT difficulty, signed rounding, timestamp window, and 256-bit work agreement between node and client"
     },
     {
+      "name": "codeproofs",
+      "level": "L3",
+      "ci_job": "code-verification",
+      "summary": "Mechanically AST-extracted Rust (syn) and Go (go/parser) production functions, Plonky3 degree-8 evaluator bridge, and live compiled differential proofs"
+    },
+    {
       "name": "consent",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -300,12 +306,13 @@
     {
       "id": "tx-0x50-v1",
       "label": "Ordinary coin reveal v1",
-      "level": "L1",
+      "level": "L3",
       "packages": [
         "(root)",
         "txgate",
         "txpool",
-        "ffibounds"
+        "ffibounds",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.Variants.wholeTrail",
@@ -313,9 +320,12 @@
         "Ghost.TxGate.revealV1V2Geometry",
         "Ghost.TxGate.revealV1V2Disjoint",
         "Ghost.TxGate.revealGasDisjoint",
-        "Ghost.FfiBounds.ffiPrecheckSound"
+        "Ghost.FfiBounds.ffiPrecheckSound",
+        "Ghost.CodeProofs.Go.go_DecodeRevealDispatch_iff",
+        "Ghost.CodeProofs.Go.readAmount_rust_go_equiv",
+        "Ghost.CodeProofs.Differential.diff_go_decode_reveal"
       ],
-      "assumptions": "Amount layout, v1/v2 disjointness, framing, and FFI bounds checked; STARK soundness and optional v1 retirement remain outside L1."
+      "assumptions": "Amount layout, AST-extracted Go decode dispatch, v1/v2 disjointness, framing, and FFI bounds checked; STARK soundness and optional v1 retirement remain outside L3."
     },
     {
       "id": "tx-0x50-v2",
@@ -331,7 +341,8 @@
         "quotes",
         "retry",
         "security",
-        "starkmath"
+        "starkmath",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -346,9 +357,14 @@
         "Ghost.Security.Coin.s3_uncorrupted_ordinary_spend",
         "Ghost.Security.Privacy.s4_unlinkability",
         "Ghost.Security.Branch.b3_whole_branch_security",
-        "Ghost.StarkMath.Security.shipped_standalone_passes_gate"
+        "Ghost.StarkMath.Security.shipped_standalone_passes_gate",
+        "Ghost.CodeProofs.Rust.conservation_carries_implies_equation",
+        "Ghost.CodeProofs.Rust.coin_reveal_v2_fields_injective",
+        "Ghost.CodeProofs.Evaluator.ood_quotient_check_iff",
+        "Ghost.CodeProofs.Go.go_CoverGas_conservation",
+        "Ghost.CodeProofs.Differential.diff_plonky3_verifier_folder"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK soundness/ZK, full-height AIR evaluator correspondence, and Go/Rust compiler correctness."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK soundness/ZK, full-height AIR circuit proof, and Go/Rust compiler correctness."
     },
     {
       "id": "tx-0x51",
@@ -413,7 +429,8 @@
         "policy",
         "mixed",
         "chain",
-        "security"
+        "security",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.Variants.policyEmpty",
@@ -421,9 +438,11 @@
         "Ghost.Mixed.bundleMarks",
         "Ghost.Supply.completeSupply",
         "Ghost.Security.Coin.s5_rule_binding",
-        "Ghost.Security.Branch.b1_policy_reveal_preserves"
+        "Ghost.Security.Branch.b1_policy_reveal_preserves",
+        "Ghost.CodeProofs.Go.go_OpenEscrowSlot_valid",
+        "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM execution outside frozen Guard."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM/StateDB execution outside extracted pure Go transitions."
     },
     {
       "id": "tx-0x54",
@@ -434,7 +453,8 @@
         "guard",
         "meter",
         "mixed",
-        "security"
+        "security",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.Escrow.actionTrace",
@@ -443,9 +463,12 @@
         "Ghost.Mixed.bundleMarks",
         "Ghost.Security.DataPolicy.a1_policy_action_outer_debit",
         "Ghost.Security.DataPolicy.a2_guard_release_enforced",
-        "Ghost.Security.DataPolicy.a2_guard_cancel_enforced"
+        "Ghost.Security.DataPolicy.a2_guard_cancel_enforced",
+        "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant",
+        "Ghost.CodeProofs.Go.go_EscrowSlot_closed_immutable",
+        "Ghost.CodeProofs.Differential.diff_go_escrow_transitions"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, stop-root secrecy, and EVM/native execution."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, stop-root secrecy, and EVM/StateDB execution outside extracted pure Go transitions."
     },
     {
       "id": "tx-0x55",
@@ -567,21 +590,27 @@
     {
       "id": "precompile-0x60",
       "label": "Escrow native precompile 0x60",
-      "level": "L1",
+      "level": "L3",
       "packages": [
         "policy",
         "guard",
         "meter",
-        "writes"
+        "writes",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.Escrow.accounting",
         "Ghost.Guard.bothFloors",
         "Ghost.Guard.cancelCloses",
         "Ghost.Meter.actualRelease",
-        "Ghost.Writes.preserved"
+        "Ghost.Writes.preserved",
+        "Ghost.CodeProofs.Go.go_EscrowSlot_Balanced_iff",
+        "Ghost.CodeProofs.Go.go_PayEscrowSlot_preserves",
+        "Ghost.CodeProofs.Go.go_RecommitEscrowSlot_preserves",
+        "Ghost.CodeProofs.Go.go_DebitEscrowSlot_preserves",
+        "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant"
       ],
-      "assumptions": "EVM frame isolation and Go native implementation correspondence."
+      "assumptions": "EVM frame isolation, Go StateDB persistence, and Go compiler correctness."
     },
     {
       "id": "precompile-0x61",
@@ -704,7 +733,8 @@
         "guard",
         "policy",
         "meter",
-        "security"
+        "security",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.Rule.restrictedCannotPay",
@@ -715,9 +745,11 @@
         "Ghost.Security.Coin.s5_rule_binding",
         "Ghost.Security.DataPolicy.a1_policy_action_outer_debit",
         "Ghost.Security.DataPolicy.a2_guard_release_enforced",
-        "Ghost.Security.DataPolicy.a2_guard_cancel_enforced"
+        "Ghost.Security.DataPolicy.a2_guard_cancel_enforced",
+        "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant",
+        "Ghost.CodeProofs.Go.go_EscrowSlot_closed_immutable"
       ],
-      "assumptions": "Primitive hardness in CryptoAssumptions and timestamp drift within allowed consensus bounds."
+      "assumptions": "Primitive hardness in CryptoAssumptions, Go StateDB persistence, and timestamp drift within allowed consensus bounds."
     },
     {
       "id": "C6",
@@ -791,20 +823,24 @@
     {
       "id": "C11",
       "summary": "Off-chain verification against block headers without submitting a transaction",
-      "level": "L1",
+      "level": "L3",
       "packages": [
         "holding",
         "clock",
         "best",
-        "range"
+        "range",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.HoldCheck.usedBeforeExpiry",
         "Ghost.Clock.clientArithmetic",
         "Ghost.Best.includedOnWinner",
-        "Ghost.Range.authenticPosition"
+        "Ghost.Range.authenticPosition",
+        "Ghost.CodeProofs.Go.go_CheckTimestamp_iff",
+        "Ghost.CodeProofs.Go.timestamp_guard_rust_go_equiv",
+        "Ghost.CodeProofs.Differential.diff_go_check_timestamp"
       ],
-      "assumptions": "Verifier sees heaviest honest header chain (not eclipsed, A4, A9, A11)."
+      "assumptions": "Verifier sees heaviest honest header chain (not eclipsed, A4, A9, A11) and Rust/Go compiler correctness."
     },
     {
       "id": "C12",
@@ -871,7 +907,8 @@
         "rootwire",
         "bundlelink",
         "holding",
-        "security"
+        "security",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.Frame.intentBound",
@@ -882,7 +919,9 @@
         "Ghost.RootWire.allItems",
         "Ghost.Security.Coin.s5_cross_type_binding",
         "Ghost.Security.DataPolicy.s6_content_fingerprint_binding",
-        "Ghost.Security.DataPolicy.s6r_holding_proof_reuse"
+        "Ghost.Security.DataPolicy.s6r_holding_proof_reuse",
+        "Ghost.CodeProofs.Rust.coin_reveal_v2_fields_injective",
+        "Ghost.CodeProofs.Evaluator.public_values_forwarded_in_order"
       ],
       "assumptions": "Keccak binding and STARK transcript soundness in CryptoAssumptions (A1, A2, A11)."
     },
@@ -1043,11 +1082,12 @@
     {
       "id": "C26",
       "summary": "Partial reveals conserve value across arbitrary sequences with fresh remainders",
-      "level": "L1",
+      "level": "L3",
       "packages": [
         "(root)",
         "amounts",
-        "claim"
+        "claim",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.sequenceConservation",
@@ -1055,9 +1095,13 @@
         "Ghost.Opening.consumesChange",
         "Ghost.Opening.changeBudget",
         "Ghost.Amounts.exactGates",
-        "Ghost.Claim.afterClaim"
+        "Ghost.Claim.afterClaim",
+        "Ghost.CodeProofs.Rust.amount_is_valid_iff",
+        "Ghost.CodeProofs.Rust.conservation_carries_implies_equation",
+        "Ghost.CodeProofs.Go.readAmount_rust_go_equiv",
+        "Ghost.CodeProofs.Differential.diff_rust_carries"
       ],
-      "assumptions": "Fresh random salt/blinding per remainder (A6) and STARK soundness (A2)."
+      "assumptions": "Fresh random salt/blinding per remainder (A6), STARK soundness (A2), and Rust/Go compiler correctness."
     },
     {
       "id": "C27",
@@ -1098,18 +1142,23 @@
     {
       "id": "C29",
       "summary": "Reveal fees paid from commitment inside proof with uniform private tx shape",
-      "level": "L1",
+      "level": "L3",
       "packages": [
         "(root)",
         "quotes",
-        "bundle"
+        "bundle",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.conservation",
         "Ghost.Quote.acceptedCover",
-        "Ghost.Bundle.revertSkipped"
+        "Ghost.Bundle.revertSkipped",
+        "Ghost.CodeProofs.Go.go_CoverGas_conservation",
+        "Ghost.CodeProofs.Go.go_WindowFeeGas_conservation",
+        "Ghost.CodeProofs.Go.go_WindowFeeGas_self_cover",
+        "Ghost.CodeProofs.Differential.diff_go_cover_gas"
       ],
-      "assumptions": "Fixed proof padding and STARK zero-knowledge (A3)."
+      "assumptions": "Fixed proof padding, STARK zero-knowledge (A3), and Go compiler correctness."
     },
     {
       "id": "C30",
@@ -1154,16 +1203,19 @@
       "summary": "Hash-based zero-knowledge proofs with no trusted setup and privacy mode on",
       "level": "L1",
       "packages": [
-        "starkmath"
+        "starkmath",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.StarkMath.Poly.deep_quotient_iff",
         "Ghost.StarkMath.Fri.shipped_fri_arity2_constant",
         "Ghost.StarkMath.Security.shipped_standalone_passes_gate",
         "Ghost.StarkMath.Security.salt5_exceeds_128_bits",
-        "Ghost.StarkMath.Security.zk_min_height_fits"
+        "Ghost.StarkMath.Security.zk_min_height_fits",
+        "Ghost.CodeProofs.Evaluator.ood_quotient_check_iff",
+        "Ghost.CodeProofs.Differential.diff_plonky3_verifier_folder"
       ],
-      "assumptions": "Pinned Rust hiding-FRI/MMCS/Keccak-256 configuration and standalone 128/64 gate verified; Plonky3 prover/verifier soundness, ZK hardness (A2, A3), and the 5 recursive bundle obligations remain TCB."
+      "assumptions": "Pinned Rust hiding-FRI/MMCS/Keccak-256 configuration, standalone 128/64 gate, and Plonky3 evaluator bridge verified; Plonky3 prover/verifier cryptographic soundness, ZK hardness (A2, A3), and the 5 recursive bundle obligations remain TCB."
     },
     {
       "id": "C34",
@@ -1263,10 +1315,11 @@
     {
       "id": "C39",
       "summary": "Fixed emission schedule declining smoothly to tail reward; starting supply zero",
-      "level": "L1",
+      "level": "L3",
       "packages": [
         "emission",
-        "chain"
+        "chain",
+        "codeproofs"
       ],
       "theorems": [
         "Ghost.Emission.genesisAndFirst",
@@ -1274,9 +1327,15 @@
         "Ghost.Emission.atTail",
         "Ghost.Emission.permanentFloor",
         "Ghost.Emission.bounded",
-        "Ghost.Supply.completeSupply"
+        "Ghost.Supply.completeSupply",
+        "Ghost.CodeProofs.Go.go_BlockReward_zero",
+        "Ghost.CodeProofs.Go.go_BlockReward_one",
+        "Ghost.CodeProofs.Go.go_BlockReward_monotone",
+        "Ghost.CodeProofs.Go.go_BlockReward_tail_floor",
+        "Ghost.CodeProofs.Go.go_BlockReward_upper_bound",
+        "Ghost.CodeProofs.Differential.diff_go_block_reward"
       ],
-      "assumptions": "Proves zero genesis reward, non-increasing rewards, tail floor, and supply conservation from starting balances; zero genesis allocation and Go code equivalence remain outside L1 (code proof in Track 3 codeproofs)."
+      "assumptions": "AST-extracted Go BlockReward properties, live Go differential check, and supply conservation from starting balances verified; zero-premine genesis allocation remains verified by genesis tests rather than a Lean genesis theorem."
     },
     {
       "id": "C40",

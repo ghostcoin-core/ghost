@@ -26,7 +26,12 @@ and `R1`–`R4`) in exact rational arithmetic. The
 [STARK math and security-gate suite](starkmath/README.md) checks BabyBear
 primality and degree-8 extension algebra, DEEP quotient and arity-2 FRI folding
 identities, the standalone 128/64 proven security gate, and the five-obligation
-recursive bundle gate.
+recursive bundle gate. The
+[code-level Rust, evaluator, and Go extraction suite](codeproofs/README.md)
+mechanically translates pinned production Rust (`syn`) and Go (`go/parser`)
+functions into Lean, bridges Plonky3's degree-8 BabyBear out-of-domain
+evaluator to symbolic AIR evaluation, and differentially checks every extracted
+function against live compiled Rust, Plonky3, and Go execution.
 
 The [amount encoding proof](units/README.md) connects the payment a user
 enters to its displayed value and the 32-byte commit and reveal fields.
