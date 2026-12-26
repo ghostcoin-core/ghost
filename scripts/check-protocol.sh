@@ -45,13 +45,13 @@ check_package() {
 }
 
 if [[ $suite != imports ]]; then
-  for pkg in txgate txpool randomx p2p miner pir activation rollback ffibounds; do
+  for pkg in txgate txpool randomx p2p miner pir activation rollback ffibounds snapshotpages; do
     check_package "$pkg"
   done
   echo "== Checking proofs/verification/clientcrypto =="
   python3 -B proofs/verification/clientcrypto/project.py "$work/clientcrypto"
   python3 -B proofs/verification/clientcrypto/check.py "$work/clientcrypto"
-  echo "Checked all 10 protocol verification packages against $pin."
+  echo "Checked all 11 protocol verification packages against $pin."
 fi
 
 if [[ $suite != protocol ]]; then
