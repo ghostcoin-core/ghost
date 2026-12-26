@@ -1070,7 +1070,12 @@
         "Ghost.BindingFlow.queue",
         "Ghost.BindingFlow.paired",
         "Ghost.BindingFlow.processorSuccess",
-        "Ghost.BindingFlow.Sample.directExact"
+        "Ghost.BindingFlow.Sample.directExact",
+        "Ghost.Processor.storeInitial",
+        "Ghost.Processor.storeInstallExact",
+        "Ghost.Processor.storeShape",
+        "Ghost.Processor.storeStepRefines",
+        "Ghost.Processor.storeProcessIff"
       ],
       "assumptions": "Recursive STARK extraction (recExtract), ML-DSA-44 unforgeability (mldsaEuf), Plonky3 batch-STARK soundness, and full cross-table ML-DSA equation/key-identity/challenge wiring (assumed as explicit premises in MldsaAir.mldsa_slot_sound). The payment proof interface, observed message digest and checked header are supplied. The compiled root fixture uses a test verifier."
     },
@@ -1103,7 +1108,13 @@
         "Ghost.BindingFlow.slot",
         "Ghost.BindingFlow.actionCount",
         "Ghost.BindingFlow.Sample.ticketSlot",
-        "Ghost.BindingFlow.Sample.maximum"
+        "Ghost.BindingFlow.Sample.maximum",
+        "Ghost.Processor.storeConsumeExact",
+        "Ghost.Processor.storeReadyExact",
+        "Ghost.Processor.storeStepExact",
+        "Ghost.Processor.storeStepValid",
+        "Ghost.Processor.storeStepRefines",
+        "Ghost.Processor.storeProcessExact"
       ],
       "assumptions": "Requires matching 0x56 public root and recursive STARK / ML-DSA soundness. The binding profile is limited to plain successful calls without access lists, code or refunds, with a stable registry, consistent observations and reliable storage."
     },
@@ -2129,7 +2140,10 @@
         "Ghost.BindingFlow.Sample.observedTotal",
         "Ghost.BindingFlow.Sample.observedNonces",
         "Ghost.BindingFlow.Sample.observedReceipts",
-        "Ghost.BindingFlow.Sample.capacityFromGas"
+        "Ghost.BindingFlow.Sample.capacityFromGas",
+        "Ghost.Processor.storeLoopExact",
+        "Ghost.Processor.storeProcessExact",
+        "Ghost.Processor.storeProcessIff"
       ],
       "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap. This step covers 144 defined instructions and 110 invalid bytes on the selected table. It assumes no nested dispatch in the metered frame, representable code and gas, and the stated prepared journal, a fresh transaction log label and supplied block metadata. Account reads assume launch access rules, supplied precompile membership and stable code bytes, sizes and identities. KECCAK256 uses a supplied digest observation for each exact byte string with preimage recording off. A cancellation signal has a supplied first visible dispatch and remains set. Thread scheduling and interruption inside host calls are excluded. SELFDESTRUCT covers an existing caller under EIP-6780 with supplied registry membership and representable beneficiary and fee credits. Child execution is supplied as ordered observations. This profile excludes retained child state beyond target access and successful nonzero value transfers. Non-gas admission and excluded instructions remain outside this result. The account call uses the posted fee offer and usage, admitted value transfer and specified halt. Its successful extra journal operations are restricted to refund changes. The creation profile uses one creation, zero outer value, observed addresses and opaque code identities. The stateful profile follows one ordinary child call from a zero-value outer call with no cancellation or further host operations. The public branch proof assumes the admitted transfer profile, faithful per-account readback, supplied handler outcomes and observed header labels. The shared-account result models one ordinary nested CALLCODE or DELEGATECALL with distinct sender, caller, code account and beneficiary. Live revisions start after gas purchase and nonce update. The journal model covers one ordinary CALL or STATICCALL child, no out-of-band dirtiness or native execution, consistent initial entries and reliable state operations. The grouped transfer model assumes a complete account set and supplied authentication, header, digest and reward observations. Verification of the generated internal-network fixture covers a finite set of successful blocks."
     },
