@@ -101,6 +101,94 @@ theorem identifiers (run : d.Entered) (one : SingleCall tr) (r : Reference) :
   cases tr.last.halt.why.success <;> cases tr.middle.halt.why.success <;>
     simp [save,(before one d r).1,(before one d r).2,Function.comp_def,Copy.pos]
 
+open Ghost.Rollback (Database Entry Journal View Ledger Edit dirtied record unrecord put applyEdit
+  rewind replayPrefix revert)
+open Ghost.VMCalls (Work execute)
+
+-- Ordinary journaled execution. Explicit dirty marks outside the journal
+-- are excluded, but all entry constructors and all nested scopes are covered.
+def mass (es : List Entry) (a : Nat) : Int :=
+  (es.filter (fun e => decide (dirtied e = some a))).length
+
+def Counted (j : Journal) : Prop := ∀ a, j.ledger.dirties a = mass j.entries a
+
+theorem massAppend (xs ys : List Entry) (a : Nat) :
+    mass (xs ++ ys) a = mass xs a + mass ys a := by
+  simp [mass]
+
+theorem massOne (e : Entry) (a : Nat) :
+    mass [e] a = if dirtied e = some a then 1 else 0 := by
+  by_cases h : dirtied e = some a <;> simp [h,mass]
+
+theorem recorded {j : Journal} (ok : Counted j) (e : Entry) (v : View) :
+    Counted (record j e v) := by
+  unfold Counted at ok
+  intro a
+  cases h : dirtied e with
+  | none => simp [record,h,massAppend,massOne,ok]
+  | some b =>
+    by_cases eq : a = b
+    · subst a; simp [record,h,massAppend,massOne,put,ok]
+    · simp [record,h,massAppend,massOne,put,ok,eq,Ne.symm eq]
+
+theorem edited {j : Journal} (ok : Counted j) (x : Edit) : Counted (applyEdit j x) := by
+  unfold applyEdit
+  split
+  · exact ok
+  · exact recorded ok _ _
+
+theorem unrecorded (l : Ledger) (e : Entry) (a : Nat) :
+    (unrecord l e).dirties a + mass [e] a = l.dirties a := by
+  cases h : dirtied e with
+  | none => simp [unrecord,h,massOne]
+  | some b =>
+    by_cases eq : a = b
+    · subst a; simp [unrecord,h,massOne,put]
+    · simp [unrecord,h,massOne,put,eq,Ne.symm eq]
+
+theorem reversed (l : Ledger) (xs : List Entry) (a : Nat) :
+    (xs.reverse.foldl unrecord l).dirties a + mass xs a = l.dirties a := by
+  induction xs with
+  | nil => simp [mass]
+  | cons e xs ih =>
+    have split : mass (e :: xs) a = mass [e] a + mass xs a := massAppend [e] xs a
+    rw [List.reverse_cons,List.foldl_append,List.foldl_cons,List.foldl_nil,split,
+      ← Int.add_assoc,unrecorded]
+    exact ih
+
+theorem rewound {j : Journal} (ok : Counted j) (cut : Nat) : Counted (rewind j cut) := by
+  intro a
+  unfold rewind
+  rw [replayPrefix _ _ _ _ (Nat.le_refl _),List.take_length]
+  change ((j.entries.drop cut).reverse.foldl unrecord j.ledger).dirties a = mass (j.entries.take cut) a
+  have split := massAppend (j.entries.take cut) (j.entries.drop cut) a
+  rw [List.take_append_drop] at split
+  have compare := (reversed j.ledger (j.entries.drop cut) a).trans ((ok a).trans split)
+  omega
+
+theorem rolledBack {s t : Database} (ok : Counted s.journal) {id : Nat}
+    (back : revert s id = some t) : Counted t.journal := by
+  unfold revert at back
+  dsimp only at back
+  split at back
+  · contradiction
+  · cases back; exact rewound ok _
+
+theorem counted {s t : Database} (ok : Counted s.journal) {w : Work}
+    (ran : execute s w = some t) : Counted t.journal := by
+  induction w generalizing s t with
+  | skip => cases ran; exact ok
+  | edit x => cases ran; exact edited ok x
+  | pair x y left right =>
+    obtain ⟨mid,first,last⟩ := Option.bind_eq_some_iff.mp ran
+    exact right (left ok first) last
+  | scope failed w ih =>
+    obtain ⟨mid,first,last⟩ := Option.bind_eq_some_iff.mp ran
+    have countedMid := ih (s := (Rollback.snapshot s).2) ok first
+    split at last
+    · exact rolledBack countedMid last
+    · cases last; exact countedMid
+
 end Ghost.VMRevisions
 
 #print axioms Ghost.VMRevisions.dispatched
@@ -112,3 +200,12 @@ end Ghost.VMRevisions
 #print axioms Ghost.VMRevisions.final
 #print axioms Ghost.VMRevisions.cursors
 #print axioms Ghost.VMRevisions.identifiers
+#print axioms Ghost.VMRevisions.massAppend
+#print axioms Ghost.VMRevisions.massOne
+#print axioms Ghost.VMRevisions.recorded
+#print axioms Ghost.VMRevisions.edited
+#print axioms Ghost.VMRevisions.unrecorded
+#print axioms Ghost.VMRevisions.reversed
+#print axioms Ghost.VMRevisions.rewound
+#print axioms Ghost.VMRevisions.rolledBack
+#print axioms Ghost.VMRevisions.counted

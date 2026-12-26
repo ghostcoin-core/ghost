@@ -1,4 +1,5 @@
 import SiblingLogs
+import RevisionDirty
 
 namespace Ghost.VMSiblings
 
