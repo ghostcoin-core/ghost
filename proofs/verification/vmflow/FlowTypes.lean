@@ -63,6 +63,9 @@ structure Program where
   -- A supplied stable observation for each byte string. No hash
   -- implementation or property of the output is assumed here.
   digest : List UInt8 → Nat := fun _ => 0
+  -- None is the ordinary execution profile. A threshold encodes the
+  -- first event with a visible cancellation flag in a single frame.
+  cancelAt : Option Nat := none
 
 inductive Flat where
   | stack | jump | jumpi | pc | gas | msize | codeSize | callValue | inputSize | inputWord

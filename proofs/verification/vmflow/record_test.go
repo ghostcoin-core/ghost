@@ -24,6 +24,7 @@ type flowProgram struct {
 	gas                uint64
 	data, slots, warm  []byte
 	accounts, warmPeer bool
+	cancelEvent        int // One-based event number. Zero leaves the frame uninterrupted.
 }
 
 // Stable synthetic header values let the production GetHashFn exercise
@@ -207,6 +208,32 @@ func flowPrograms() []flowProgram {
 	add("digestReset", 300, 0x60, 52, 0x5f, 0x53, 0x60, 1, 0x5f, 0x20, 0x60, 19, 0x5f, 0x53, 0x60, 1, 0x5f, 0x20, 0)
 	add("digestRollback", 30000, 0x5f, 0x5f, 0x20, 0x5f, 0x55, 0x5f, 0x5f, 0xa0, 0x5f, 0x5f, 0xfd)
 	add("digestFault", 3000, 0x5f, 0x5f, 0x20, 0x5f, 0x5f, 0xa1, 0xfe)
+
+	// Exercise the host's actual cancellation entry point at deterministic
+	// dispatch boundaries without a concurrent goroutine or timing race.
+	cancel := func(name string, at int, gas uint64, code ...byte) {
+		cases = append(cases, flowProgram{name: name, code: code, gas: gas, cancelEvent: at})
+	}
+	cancel("cancelLoop", 7, 100, 0x5b, 0x5f, 0x56)
+	cancel("cancelValidJump", 2, 11, 0x60, 4, 0x56, 0xfe, 0x5b, 0xfe)
+	cancel("cancelBeforeTarget", 2, 63, 0x60, 42, 0x56)
+	cancel("cancelZeroCondition", 3, 57, 0x5f, 0x60, 4, 0x57, 0xfe)
+	cancel("cancelTaken", 1, 58, 0x60, 1, 0x60, 9, 0x57, 0xfe)
+	cancel("cancelUnderflow", 1, 100, 0x5b, 0x56)
+	cancel("cancelUnpaid", 1, 9, 0x5f, 0x56)
+	cancel("cancelStraight", 2, 40, 0x60, 7, 0x60, 3, 0x01, 0)
+	cancel("cancelReturned", 3, 100, 0x60, 42, 0x5f, 0x53, 0x60, 1, 0x5f, 0xf3)
+	cancel("cancelReverted", 1, 100, 0x5f, 0x5f, 0xfd)
+	for _, test := range []struct {
+		name   string
+		suffix []byte
+	}{
+		{"cancelPreserve", []byte{0x60, 42, 0x56}},
+		{"cancelDiscard", []byte{0x5f, 0x5f, 0xfd}},
+	} {
+		code := append([]byte{0x5f, 0x60, 1, 0x55, 0x5f, 0x5f, 0xa0}, test.suffix...)
+		cases = append(cases, flowProgram{name: test.name, code: code, gas: 12000, slots: []byte{1}, cancelEvent: 4})
+	}
 	return cases
 }
 
@@ -219,13 +246,14 @@ func flowBytes(bs []byte) string {
 	return flowList(items)
 }
 
-// Read-only interpreter and transaction callbacks. A deferred fault
-// after CaptureState is not a second dispatch.
+// Callbacks observe execution and issue Cancel only for scheduled
+// cases. A deferred fault after CaptureState is not a second dispatch.
 type flowTrace struct {
 	t                               *testing.T
 	env                             *vm.EVM
 	gas, limit, left, rest, counter uint64
 	events                          []string
+	cancelEvent                     int
 	requests                        []string
 	digestPending                   bool
 	digestStart, digestSize         uint64
@@ -251,6 +279,19 @@ func (x *flowTrace) CaptureFault(uint64, vm.OpCode, uint64, uint64, *vm.ScopeCon
 func (x *flowTrace) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, scope *vm.ScopeContext, rData []byte, depth int, err error) {
 	if depth != 1 {
 		x.t.Fatal("wrong depth")
+	}
+	event := len(x.events) + 1
+	if x.env.Cancelled() != (x.cancelEvent != 0 && event > x.cancelEvent) {
+		x.t.Fatal("unexpected cancellation state")
+	}
+	if event == x.cancelEvent {
+		if err != nil {
+			x.t.Fatal("cannot issue cancellation after a deferred failure")
+		}
+		x.env.Cancel()
+		if !x.env.Cancelled() {
+			x.t.Fatal("cancellation was not visible")
+		}
 	}
 	stack := scope.Stack.Data()
 	top := new(big.Int)
@@ -295,6 +336,8 @@ func (x *flowTrace) CaptureEnd(output []byte, gasUsed uint64, err error) {
 	switch {
 	case err == nil && x.last == vm.RETURN:
 		x.why = "returned"
+	case err == nil && x.env.Cancelled() && (x.last == vm.JUMP || x.last == vm.JUMPI):
+		x.why = "stop"
 	case err == nil && x.last == vm.STOP:
 		x.why = "stop"
 	case errors.Is(err, vm.ErrExecutionReverted):
@@ -401,11 +444,14 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	pool := new(GasPool).AddGas(800000)
 	header := &types.Header{Number: big.NewInt(257), ParentHash: flowHeaderValue(256), Difficulty: big.NewInt(37), BaseFee: big.NewInt(7), GasLimit: 817000, Time: g.Timestamp + 30}
 	ctx := NewEVMBlockContext(header, flowChain{}, &miner)
-	tr := &flowTrace{t: t}
+	tr := &flowTrace{t: t, cancelEvent: p.cancelEvent}
 	evm := vm.NewEVM(ctx, NewEVMTxContext(msg), st, g.Config, vm.Config{Tracer: tr})
 	receipt, err := applyTransaction(msg, g.Config, pool, st, header.Number, block, tx, &before, evm)
 	if err != nil {
 		t.Fatalf("%s: %v", p.name, err)
+	}
+	if evm.Cancelled() != (p.cancelEvent > 0) {
+		t.Fatalf("unreached or unexpected cancellation for %s", p.name)
 	}
 	if tr.gas != p.gas || tr.limit != msg.GasLimit || len(tr.events) == 0 || tr.why == "" ||
 		receipt.Type != tx.Type() || receipt.CumulativeGasUsed != before || receipt.TransactionIndex != 1 {
@@ -458,8 +504,12 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	result := fmt.Sprintf("⟨.%s,%d,%d,%s,%t,%d,%d,%d,%d,%s,%s,%s,%s,%s⟩", tr.why, tr.left, tr.counter,
 		flowBytes(tr.out), receipt.Status == types.ReceiptStatusSuccessful, receipt.GasUsed,
 		receipt.CumulativeGasUsed, tr.rest, pool.Gas(), flowList(balances), flowList(slots), flowList(logs), flowList(warm), flowList(tr.requests))
-	return fmt.Sprintf("  ⟨%q,%s,%s,%s,%s,%d,%d,\n    %s,\n    %s,%s⟩", p.name, flowBytes(p.code),
-		flowBytes(p.data), flowList(initial), flowBytes(p.warm), p.gas, intrinsic, flowList(tr.events), result, labels), len(tr.events)
+	trigger := "none"
+	if p.cancelEvent > 0 {
+		trigger = fmt.Sprintf("some %d", p.cancelEvent-1)
+	}
+	return fmt.Sprintf("  ⟨%q,%s,%s,%s,%s,%d,%d,\n    %s,\n    %s,%s,%s⟩", p.name, flowBytes(p.code),
+		flowBytes(p.data), flowList(initial), flowBytes(p.warm), p.gas, intrinsic, flowList(tr.events), result, labels, trigger), len(tr.events)
 }
 
 // These additional samples isolate return copying when a child supplied

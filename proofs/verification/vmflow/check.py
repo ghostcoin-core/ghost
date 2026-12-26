@@ -50,7 +50,10 @@ REQUIRED = {"Ghost.VMFlow." + name for name in (
     "accountsObserved compiledAccounts compiledLogs compiledState compiledWords joinChecked "
     "byteLimit expTariff powerLoopExact exponentWord exponentRow digestRow digestPrice digestExact "
     "twoInputs exponentStep digestStep powerProgress traceOnly coveredQuery observedDigest "
-    "compiledDynamic dynamicObserved"
+    "compiledDynamic dynamicObserved ordinaryUnchanged interruptedJump noJumpAfter sameFlag "
+    "Valid.sameCode activeSignal cutoffBound noLaterJump scheduledRun timedTotal interruptedEffects "
+    "trialSchedule compiledCancellation cancelObserved realSchedules pollBytes nonPolling "
+    "unchangedSuffix terminalBranch"
 ).split()}
 
 
@@ -118,6 +121,12 @@ open Ghost.VMFlow
 def program (code : List UInt8) : Program := {code}
 def result (bytes : List UInt8) (gas fuel : Nat) :=
   run (program bytes) fuel (start (program bytes) gas)
+def interruption (code : List UInt8) (gas trigger : Nat) :=
+  timedRun (program code) 32 trigger (start (program code) gas)
+def cancelWhy (code : List UInt8) (gas trigger : Nat) :=
+  (interruption code gas trigger).map (fun tr => tr.halt.why)
+def cancelLeft (code : List UInt8) (gas trigger : Nat) :=
+  (interruption code gas trigger).map (fun tr => (usage tr.halt).left)
 def exitWhy (code : List UInt8) (gas : Nat) :=
   (result code gas 32).map (fun tr => tr.halt.why)
 def path (code : List UInt8) (gas : Nat) :=
@@ -260,6 +269,20 @@ def charged (code : List UInt8) (gas : Nat) :=
         "charged [96,33,95,32,0] 100 = some 53",
         "exitWhy [96,33,95,32,0] 52 = some .stop",
         "exitWhy [96,1,95,25,32,0] 100 = some .noGas",
+        "flagged none 0 = true",
+        "flagged (some 0) 0 = false",
+        "flagged (some 1) 2 = true",
+        "cutoff (program [0]) 1 (start (program [0]) 5) = some 5",
+        "cancelWhy [96,42,86] 63 1 = some .badJump",
+        "cancelWhy [96,42,86] 63 2 = some .stop",
+        "cancelWhy [95,96,4,87,254] 57 2 = some .invalid",
+        "cancelWhy [91,86] 100 0 = some .stop",
+        "cancelWhy [95,86] 9 0 = some .stop",
+        "cancelWhy [95,95,253] 100 0 = some .stop",
+        "cancelWhy [95,95,243] 100 0 = some .stop",
+        "cancelLeft [91,95,86] 100 6 = some 78",
+        "cancelLeft [95,86] 10 0 = some 8",
+        "cancelLeft [95,95,87] 14 2 = some 10",
     )
     # Prove each negation in the kernel. Printing failed reductions of entire
     # VM traces uses much more memory than checking the negated statements.

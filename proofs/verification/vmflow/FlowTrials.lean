@@ -52,6 +52,7 @@ structure Trial where
   events : List Event
   observed : Observation
   peers : Option FixturePeers
+  trigger : Option Nat
   deriving Repr
 
 def addressLabel (firstByte : Nat) := firstByte * 2^152
@@ -73,7 +74,7 @@ def Trial.accounts (t : Trial) : List (Nat × Peer) :=
      (0x1032,{balance := 7, label := f.emptyLabel}),
      (0x1034,{nonce := 1, label := f.emptyLabel})]
 
-def Trial.program (t : Trial) : Program :=
+def Trial.frame (t : Trial) : Program :=
   let block : Context :=
     { coinbase := addressLabel 23, timestamp := 1797256830, number := 257,
       difficulty := 37, chainID := 6777972, history := (List.range 256).map (288-·),
@@ -83,6 +84,10 @@ def Trial.program (t : Trial) : Program :=
     {code := t.code, data := t.input, initial := t.initial, context := block,
      peers := t.accounts, digest := oracle}
   publicFrame frame t.offer (addressLabel 21) (addressLabel 22) 19 817000 t.access
+
+def Trial.program (t : Trial) : Program :=
+  let threshold := t.trigger.bind fun index => cutoff t.frame index (start t.frame t.gas)
+  {t.frame with cancelAt := threshold}
 
 def summary (p : Program) (o : GasFees.Offer) (h : Halt) : Observation :=
   let u := usage h
@@ -154,9 +159,25 @@ theorem observedDigest {t : Trial} {h : Halt}
   rw [← result]
   exact coveredQuery (digestWord t.program) h.world.requests xs hit
 
+theorem trialSchedule {t : Trial} {index : Nat} (checked : check t)
+    (selected : t.trigger = some index) :
+    ∃ tr qs, timedRun t.frame (t.gas+1) index (start t.frame t.gas) = some tr ∧
+      tr.events = t.events ∧ summary t.program t.offer tr.halt = t.observed ∧
+      Settled t.program t.offer t.gas t.intrinsic 17000 800000 4000101 817000 tr qs := by
+  obtain ⟨tr,qs,done,_,same,observed,charges⟩ := canonical checked
+  simp only [check,Trial.accepts,Bool.and_eq_true,decide_eq_true_eq] at checked
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨wide,profile⟩,small⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩,_⟩ := checked
+  have choose : t.program = scheduled t.frame index (start t.frame t.gas) := by
+    simp [Trial.program,scheduled,selected]
+  rw [choose] at wide profile done
+  refine ⟨tr,qs,?_,same,observed,charges⟩
+  rw [← scheduledRun (p := t.frame) wide ((supportExact _).mp profile) (beginFrame _ _ small)]
+  exact done
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.fixtureFee
 #print axioms Ghost.VMFlow.canonical
 #print axioms Ghost.VMFlow.coveredQuery
 #print axioms Ghost.VMFlow.observedDigest
+#print axioms Ghost.VMFlow.trialSchedule

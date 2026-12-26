@@ -83,10 +83,13 @@ theorem flatStep (frame : Admitted p budget s) (op : Flat) (positive : 0 < fee) 
   | none => exact noGas p budget s
   | some g =>
     obtain ⟨paid,rfl⟩ := VMMemory.paid.mp used
-    refine advanceWith frame _ rfl (show s.gas-fee < s.gas by omega) frame.aligned frame.backing ?_
     have bound := afterDebit frame.funded (Nat.sub_le s.gas fee)
-    unfold flatWorld
-    split <;> exact bound
+    simp only
+    split
+    · exact ⟨Nat.sub_le _ _,⟨by simp,by simp,fun _ => bound⟩,by simp⟩
+    · refine advanceWith frame _ rfl (show s.gas-fee < s.gas by omega) frame.aligned frame.backing ?_
+      unfold flatWorld
+      split <;> exact bound
 
 theorem loadStep (frame : Admitted p budget s) :
     Proper p budget s (loadSlot p s) := by

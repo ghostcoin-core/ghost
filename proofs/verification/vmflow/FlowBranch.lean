@@ -142,7 +142,17 @@ theorem fixedStep {n count fee : Nat} {op : Flat} (rule : fixedRow n count fee o
     (found : opcode p s = n) (args tail : List Nat) (arity : args.length = count)
     (shape : s.vm.stack = tail ++ args.reverse) (room : tail.length < 1024) :
     step p s = fixedEnd s fee tail (flatWord p s (s.gas-fee) op) := by
-  obtain ⟨decoded,_,code,notPC,next,declared,actions⟩ := rule
+  obtain ⟨decoded,inRange,code,notPC,next,declared,actions⟩ := rule
+  have legal := plainCost inRange decoded
+  have noJump : op ≠ .jump := fun h => by
+    have impossible := legal.2.2.1.mpr h
+    rw [next] at impossible
+    contradiction
+  have noJumpi : op ≠ .jumpi := fun h => by
+    have impossible := legal.2.2.2.1.mpr h
+    rw [next] at impossible
+    contradiction
+  have clear : interrupted p s op = false := by simp [interrupted,noJump,noJumpi]
   have gate : admitted p s := by
     rw [admitted,found]
     simp only [VMStack.nodeGate,VMStack.blocked,Bool.false_and,Bool.false_eq_true,↓reduceIte,
@@ -171,7 +181,7 @@ theorem fixedStep {n count fee : Nat} {op : Flat} (rule : fixedRow n count fee o
       rw [resumed inside gate,found,advancePC,fresh,actions,shape,← arity]
       exact congrArg (fun d => some (VMStack.State.mk (s.vm.pc+1) d)) (replaceArgs args tail v)
     unfold v at progress
-    simp only [advance,flatWorld,if_neg stateless,progress]
+    simp only [clear,Bool.false_eq_true,↓reduceIte,advance,flatWorld,if_neg stateless,progress]
 
 theorem readOperand (args tail : List Nat) (shape : s.vm.stack = tail ++ args.reverse)
     {i : Nat} (hit : i < args.length) : VMMemory.back s.vm.stack i = args[i]?.getD 0 := by
@@ -344,6 +354,52 @@ theorem digestStep (inside : s.vm.pc < p.code.length) (width : s.vm.pc+1 < 2^64)
   simp only [select,decoded,execute,memory,entered]
   simp [terminal,advance,resume,writeMem,after,input]
 
+theorem ordinaryUnchanged (none : p.cancelAt = .none) (s : Machine) (op : Flat) (fee : Nat) :
+    ordinary p s op fee = match VMMemory.useGas s.gas fee with
+      | Option.none => endFrame s .noGas
+      | some left => advance p {s with gas := left, world := flatWorld s op} (flatWord p s left op) := by
+  simp [ordinary,interrupted,flagged,none]
+  cases VMMemory.useGas s.gas fee <;> rfl
+
+theorem sameFlag (p : Program) (s : Machine) {a b : Option Nat}
+    (same : flagged a s.gas = flagged b s.gas) :
+    step {p with cancelAt := a} s = step {p with cancelAt := b} s := by
+  have agree (i : Instruction) :
+      execute {p with cancelAt := a} s i = execute {p with cancelAt := b} s i := by
+    cases i with
+    | plain op fee =>
+      simp only [execute,ordinary,interrupted,same]
+      rfl
+    | _ => rfl
+  simp only [step,agree]
+
+def isJump (op : Nat) := op = 86 ∨ op = 87
+
+def jumpPrice (op : Nat) := if op = 86 then 8 else 10
+
+theorem interruptedJump (gate : admitted p s) (branch : isJump (opcode p s))
+    (signal : flagged p.cancelAt s.gas) :
+    let cost := jumpPrice (opcode p s)
+    step p s = if s.gas < cost then endFrame s .noGas
+      else endFrame {s with gas := s.gas-cost} .stop := by
+  have equal : VMStack.nodeGate (row (opcode p s)) {} s.vm.stack.length = .execute := gate
+  simp only [step,← show opcode p s = VMStack.getOp p.code s.vm.pc from rfl,equal]
+  rcases branch with tag|tag
+  · rw [tag,jumps.1]
+    by_cases short : s.gas < 8 <;> simp [jumpPrice,execute,ordinary,VMMemory.useGas,short,interrupted,signal]
+  · rw [tag,jumps.2.2.2.1]
+    by_cases short : s.gas < 10 <;> simp [jumpPrice,execute,ordinary,VMMemory.useGas,short,interrupted,signal]
+
+theorem noJumpAfter {t : Machine} (moved : step p s = .next t)
+    (signal : flagged p.cancelAt s.gas) : ¬isJump (opcode p s) := by
+  intro branch
+  have gate : admitted p s := by
+    unfold admitted opcode
+    simp only [step] at moved
+    split at moved <;> first | contradiction | assumption
+  rw [interruptedJump gate branch signal] at moved
+  split at moved <;> contradiction
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.index
@@ -370,3 +426,7 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.twoInputs
 #print axioms Ghost.VMFlow.exponentStep
 #print axioms Ghost.VMFlow.digestStep
+#print axioms Ghost.VMFlow.ordinaryUnchanged
+#print axioms Ghost.VMFlow.sameFlag
+#print axioms Ghost.VMFlow.interruptedJump
+#print axioms Ghost.VMFlow.noJumpAfter

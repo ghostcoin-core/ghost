@@ -65,11 +65,15 @@ theorem mirrorPlain (sync : Mirror p a base s.world (view r)) (op : Flat) (fee :
   split
   · exact fun h => by contradiction
   next left paid =>
-    apply mirrorAdvance
-    have enough := (VMMemory.paid.mp paid).1
-    cases op <;> try exact sync
-    simp only [edits,if_pos enough]
-    exact mirrorTransient sync _ _
+    split
+    next cancelled =>
+      simp [interrupted] at cancelled
+      rcases cancelled.2 with rfl|rfl <;> exact fun _ => sync
+    · apply mirrorAdvance
+      have enough := (VMMemory.paid.mp paid).1
+      cases op <;> try exact sync
+      simp only [edits,if_pos enough]
+      exact mirrorTransient sync _ _
 
 theorem mirrorLoad (sync : Mirror p a base s.world (view r)) :
     Mirrored p a base (copyRun r (edits p a s .load)) (loadSlot p s) := by

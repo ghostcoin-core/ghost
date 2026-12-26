@@ -46,6 +46,8 @@ var memHandlers = map[string]string{
 }
 
 func control() {
+	exact("EVM.Cancel", "evm.abort.Store(true)")
+	exact("EVM.Cancelled", "returnevm.abort.Load()")
 	exact("opStop", "returnnil,errStopToken")
 	exact("opUndefined", "returnnil,&ErrInvalidOpCode{opcode:OpCode(scope.Contract.Code[*pc])}")
 	exact("opJumpdest", "returnnil,nil")

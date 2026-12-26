@@ -103,10 +103,20 @@ def advance (p : Program) (s : Machine) (value : Nat) : Step :=
   | some vm => .next {s with vm}
   | none => endFrame s .badJump
 
+def flagged (threshold : Option Nat) (gas : Nat) : Bool :=
+  threshold.any fun cutoff => decide (gas ≤ cutoff)
+
+def interrupted (p : Program) (s : Machine) (op : Flat) : Bool :=
+  flagged p.cancelAt s.gas && (op == .jump || op == .jumpi)
+
 def ordinary (p : Program) (s : Machine) (op : Flat) (fee : Nat) : Step :=
   match useGas s.gas fee with
   | none => endFrame s .noGas
-  | some left => advance p {s with gas := left, world := flatWorld s op} (flatWord p s left op)
+  | some left =>
+    -- Both jump handlers check the abort flag before popping. The
+    -- interpreter translates their stop token into a successful halt.
+    if interrupted p s op then endFrame {s with gas := left} .stop
+    else advance p {s with gas := left, world := flatWorld s op} (flatWord p s left op)
 
 -- EXP reads its base from the top of the stack and prices the next
 -- word by the number of bytes in its unsigned representation.
@@ -284,7 +294,8 @@ def execute (p : Program) (s : Machine) : Instruction → Step
   | .invalid => endFrame s .invalid
   | .outside => endFrame s .unsupported
 
--- The ordinary profile has no frozen gate or early abort.
+-- The launch profile has no frozen gate. Stack checks precede the
+-- debit and any handler-level cancellation check.
 def step (p : Program) (s : Machine) : Step :=
   let opcode := VMStack.getOp p.code s.vm.pc
   match VMStack.nodeGate (row opcode) {} s.vm.stack.length with

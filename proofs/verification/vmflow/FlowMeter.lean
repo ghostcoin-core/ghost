@@ -97,7 +97,10 @@ theorem paidHandler (ok : Valid p budget s) (i : Instruction) :
     simp only [execute,ordinary,tariff]
     split
     · exact fun h => by contradiction
-    next left used => exact paidAdvance p _ (payment used) _
+    next left used =>
+      split
+      · exact fun _ => payment used
+      · exact paidAdvance p _ (payment used) _
   | load =>
     simp only [execute,loadSlot]
     split
