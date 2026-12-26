@@ -25,7 +25,21 @@ and range guards, the loop can always stop before an unsigned wrap.
 
 ## Correspondence
 
-The archive job follows `receiptimport` and imports its checked objects.
+The archive job follows `receiptimport` and `eracodec` and imports their
+checked objects. `EraDecoded.decodedReplay` gives the same rows, accepted
+sequence and storage behavior under the modeled fresh and reused readers.
+Successful inputs need one iterator stop per file. The scratch-space result
+counts the two backing arrays in each private decoder, excluding heap
+rounding and all other allocations. `EraExample` instantiates the theorem
+on two synthetic records with all its premises discharged in Lean.
+
+`EraIndexed` follows the height from the index through each decoded row.
+For admitted metadata, stable readable sections and successful field
+decoding, the row indices are precisely the declared range. The extra
+iterator call stops even if the last height is 2⁶⁴ − 1. A one-row example
+at that height has a checked decoder result. The storage theorem also
+needs the ordinary chain, file and write checks to succeed.
+
 `project.go` translates the sizing constants, cutoff, batch comparisons,
 head selection and iteration bounds. It checks the remaining function
 shapes after normalizing these expressions. The mapping of other Go

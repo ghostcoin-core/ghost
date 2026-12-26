@@ -17,7 +17,11 @@ IMPORTS = (
 ).split()
 MODULES = (
     "EraTypes EraLayout EraPacking EraSchedule EraCounts EraRows EraContiguous EraStored EraFiles "
-    "EraReplay EraComplete EraStops EraExport EraMeasured EraCompare EraTrace"
+    "EraReplay EraComplete EraStops EraExport EraMeasured EraCompare EraTrace "
+    "EraLink EraReadCost EraDecoded EraIndexed EraExample"
+).split()
+CODEC = (
+    "CodecLayout CodecInterval CodecAccess CodecReset CodecSections CodecCursor CodecHistory CodecValues CodecRange CodecWork"
 ).split()
 GENERATED = {"EraLayout", "EraMeasured"}
 REQUIRED = {"Ghost.EraArchive." + name for name in (
@@ -35,6 +39,11 @@ REQUIRED = {"Ghost.EraArchive." + name for name in (
     "filesExact oneOnly allPayloads completedIff throughPrefix stopAtHeader stopAtReceipt "
     "staleHead failedSync failedWrite successfulCalls onlyAncient storedActions reportedSuccess "
     "receiptAck storedPairs once observedChunks observedReimport observedUnique byteCountFits "
+    "decodedRow oneEquivalent readerEquivalent outputSize oneCount acceptedFileCount "
+    "sectionsRead allStreams fileCost sequenceCost sourceCoverage sequenceLength "
+    "decodedReplay noExtraReads readsFailTogether decodedIndex indexList "
+    "indexedLength indexedHeights lastIndex allIndexed indexedReplay indexedAt finalRow "
+    "exampleReadable exampleFinalRead exampleFinalIndex exampleRead exampleRows exampleWrites exampleReplay"
 ).split()}
 
 
@@ -48,7 +57,7 @@ def invoke(work, *args, expected=0, base=None):
 
 
 def reject(work):
-    before = """import EraTrace
+    before = """import EraExample
 open Ghost.EraArchive Ghost.ReceiptImport
 
 def first : Entry := sampleEntry 1
@@ -61,6 +70,14 @@ def good : Attempt := ⟨[first], normal, [true], 1⟩
 def bad : Attempt := ⟨[first], broken, [true], 0⟩
 """
     claims = [
+        "storageBytes true [toySource] = 852180",
+        "storageBytes false [toySource] = 426090",
+        "archive (logs [toyAttempt]) = []",
+        "syncs (logs [toyAttempt]) = 2",
+        "published (stored toyAttempt.call toyAttempt.chunk).actions = [(toyBlock 1).key]",
+        "(opened (steps true toySource)).length = 3",
+        "(decodeFiles toyDecoder toyChecks true [{toySource with calls := [toyCall, toyCall]}]).isSome = true",
+        "(decodeFiles toyDecoder toyChecks true [toySource]).isSome = false",
         "cutoff = 65",
         "splitAtLimit cutoff (payload [first,second]) = 1",
         "(drain {}).emitted.length = 1",
@@ -88,6 +105,10 @@ def bad : Attempt := ⟨[first], broken, [true], 0⟩
         "reexport 10 12 2 = [[10,11],[11,12]]",
         "(reexport maxHeight maxHeight 1).flatten = [0]",
         "finish 1 129 128",
+        "(indexedFile toyChecks endFile).rows.map Row.index = [0]",
+        "(indexedFile toyChecks endFile).rows.length = 0",
+        "(source endFile).calls.length = 1",
+        "(source endFile).start + (source endFile).count < Ghost.EraCodec.modulus",
     ]
     (work / "Refuse.lean").write_text(before + "".join(f"example : {p} := by decide\n" for p in claims))
     log = invoke(work, "Refuse.lean", expected=1)
@@ -127,12 +148,13 @@ def variants(work):
 def main(work):
     require(work != HERE, "Use an isolated archive work directory")
     require({f.stem for f in HERE.glob("*.lean")} == set(MODULES), "Review archive module set")
-    built = work.parent / "receiptimport"
-    for name in IMPORTS:
-        src = name + ".lean"
-        require((built / src).read_bytes() == (HERE.parent / "receiptimport" / src).read_bytes(),
-                f"Review the imported {name} source")
-        shutil.copyfile(built / (name + ".olean"), work / (name + ".olean"))
+    for package, modules in (("receiptimport", IMPORTS), ("eracodec", CODEC)):
+        built = work.parent / package
+        for name in modules:
+            src = name + ".lean"
+            require((built / src).read_bytes() == (HERE.parent / package / src).read_bytes(),
+                    f"Review the imported {name} source")
+            shutil.copyfile(built / (name + ".olean"), work / (name + ".olean"))
     seen = set()
     for name in MODULES:
         src = name + ".lean"

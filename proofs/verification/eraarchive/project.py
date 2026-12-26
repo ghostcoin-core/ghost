@@ -15,7 +15,7 @@ ERA = "internal/era/era.go"
 PINS = {
     CMD: "ed3958b5341333e1500cb4a8878df509846d9590503aee6662f8d4eec1e27c43",
     "cmd/utils/history_test.go": "b52af764a7f977a71236de38a0fd6f07cb4836c38e3a6a7a402e9ef041379d5f",
-    ERA: "f30b6308d28450a21c6d6f5ed8512d4e6315b7cd7be1f7cee4794b246ddcdf25",
+    ERA: "b19a6d5dae43dffea65417ae134d3729dd160d86e4d0d8a65507d75fdf290777",
 }
 
 UNSUPPORTED = (

@@ -67,7 +67,7 @@ fi
 
 if [[ $suite == all || $suite == imports || $suite == archives ]]; then
   # Archive replay consumes the freshly checked receipt importer.
-  for pkg in receiptimport eraarchive; do
+  for pkg in receiptimport eracodec eraarchive sortedwitness; do
     check_package "$pkg"
   done
   echo "Checked receipt import and historical archives against $pin."
