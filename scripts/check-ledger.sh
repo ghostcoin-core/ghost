@@ -122,6 +122,17 @@ cp "$work"/{Slot,Projected,Invariant,Transition,History,Storage,Action,Ledger,Po
 cp "$emission"/{Recipe,Rewards,Bounds,Rounding,Monotone,Halving,Order,Supply,MachineReward}.olean "$supply/"
 python3 -B "$verify/check.py" "$supply"
 
+# Reuse the checked ledger for account purchases, refunds and fee postings.
+verify=proofs/verification/gasfees
+python3 -B "$verify/project.py" "$node" "$work/gasfees"
+cp "$supply"/*.olean "$work/gasfees/"
+python3 -B "$verify/check.py" "$work/gasfees"
+
+# Tie the receipt budget to the exact intrinsic charge for decoded inputs.
+verify=proofs/verification/intrinsic
+python3 -B "$verify/project.py" "$node" "$work/intrinsic"
+python3 -B "$verify/check.py" "$work/intrinsic"
+
 # Refine the same retained supply into outstanding coin and data amounts.
 stock="$work/stock"
 verify=proofs/verification/stock

@@ -128,6 +128,12 @@
       "summary": "Unique predecessor interval and 256-bit byte-subtraction borrow witnesses for marker absence"
     },
     {
+      "name": "gasfees",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Prepayment, refunds, actual charges and fee postings for account transactions"
+    },
+    {
       "name": "guard",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -156,6 +162,12 @@
       "level": "L1",
       "ci_job": "import-verification",
       "summary": "Fresh-block import from header and body through processor output, validation, publication and batch prefix"
+    },
+    {
+      "name": "intrinsic",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Typed data, access list and account charges before execution, including the receipt budget"
     },
     {
       "name": "iteration",
@@ -1356,7 +1368,9 @@
         "validation",
         "iteration",
         "importer",
-        "blockgas"
+        "blockgas",
+        "gasfees",
+        "intrinsic"
       ],
       "theorems": [
         "Ghost.Supply.completeSupply",
@@ -1372,9 +1386,20 @@
         "Ghost.BlockGas.noOverflow",
         "Ghost.BlockGas.everyReceipt",
         "Ghost.BlockGas.writtenGas",
-        "Ghost.BlockGas.differentTotal"
+        "Ghost.BlockGas.differentTotal",
+        "Ghost.GasFees.buyExact",
+        "Ghost.GasFees.intrinsicTaken",
+        "Ghost.GasFees.receiptBudget",
+        "Ghost.GasFees.refundAndFee",
+        "Ghost.GasFees.revertedGas",
+        "Ghost.GasFees.accountStep",
+        "Ghost.Intrinsic.fromLists",
+        "Ghost.Intrinsic.totalExact",
+        "Ghost.Intrinsic.machine",
+        "Ghost.Intrinsic.entryExact",
+        "Ghost.Intrinsic.receipt"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds."
     },
     {
       "id": "C31",
