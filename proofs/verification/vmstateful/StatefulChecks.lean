@@ -2,19 +2,19 @@ import StatefulObserved
 
 namespace Ghost.VMStateful
 
-theorem counts : observed.length = 48 ∧
-    (observed.map (fun t => t.events.length)).sum = 1527 ∧
-    (observed.map (fun t => t.observed.callback.events.length)).sum = 559 ∧
-    (observed.filter (fun t => t.observed.status)).length = 41 ∧
+theorem counts : observed.length = 56 ∧
+    (observed.map (fun t => t.events.length)).sum = 1793 ∧
+    (observed.map (fun t => t.observed.callback.events.length)).sum = 671 ∧
+    (observed.filter (fun t => t.observed.status)).length = 47 ∧
     (observed.filter (fun t => t.observed.protection)).length = 8 ∧
-    (observed.filter (fun t => t.observed.callback.call.kind == .static)).length = 16 := by decide +kernel
+    (observed.filter (fun t => t.observed.callback.call.kind == .static)).length = 17 := by decide +kernel
 
 theorem outcomes :
-    (observed.filter (fun t => t.observed.callback.call.child.result == .success)).length = 25 ∧
-    (observed.filter (fun t => t.observed.callback.call.child.result == .exception)).length = 18 ∧
-    (observed.filter (fun t => t.observed.callback.call.child.result == .revert)).length = 5 ∧
+    (observed.filter (fun t => t.observed.callback.call.child.result == .success)).length = 30 ∧
+    (observed.filter (fun t => t.observed.callback.call.child.result == .exception)).length = 20 ∧
+    (observed.filter (fun t => t.observed.callback.call.child.result == .revert)).length = 6 ∧
     (observed.filter (fun t => t.observed.callback.call.child.result == .success &&
-      !t.observed.status)).length = 4 := by decide +kernel
+      !t.observed.status)).length = 5 := by decide +kernel
 
 theorem calls : ordinaryCalls.all check := by decide +kernel
 theorem combined : dirtySlots.all check := by decide +kernel
@@ -23,8 +23,10 @@ theorem parentErrors : parentFailures.all check := by decide +kernel
 theorem reads : staticReads.all check := by decide +kernel
 theorem protection : staticWrites.all check := by decide +kernel
 
+theorem branchCases : controlFlow.all check := by decide +kernel
+
 theorem compiled : observed.all check := by
-  simp only [observed,List.all_append,calls,combined,childErrors,parentErrors,reads,protection]
+  simp only [observed,List.all_append,calls,combined,childErrors,parentErrors,reads,protection,branchCases]
   rfl
 
 theorem correspondence {t : Trial} (present : t ∈ observed) :
@@ -66,6 +68,7 @@ end Ghost.VMStateful
 #print axioms Ghost.VMStateful.parentErrors
 #print axioms Ghost.VMStateful.reads
 #print axioms Ghost.VMStateful.protection
+#print axioms Ghost.VMStateful.branchCases
 #print axioms Ghost.VMStateful.compiled
 #print axioms Ghost.VMStateful.correspondence
 #print axioms Ghost.VMStateful.unique

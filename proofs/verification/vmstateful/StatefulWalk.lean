@@ -7,9 +7,26 @@ open Ghost.VMFlow
 open Ghost.VMCalls (Work copyRun)
 open Ghost.Rollback (Reference Account)
 
+-- The subset shared by the two non-aliasing frames excludes operations
+-- with additional account, origin, digest, creation or host effects.
+def localInstruction : Instruction → Bool
+  | .invoke _ | .release | .outside | .inspect _
+  | .sized .extCopy | .sized .digest
+  | .plain (.source .origin) _ | .plain (.source .selfBalance) _ => false
+  | _ => true
+
 def allowed (b : Nat) :=
-  [0,1,2,3,20,21,25,48,51,52,53,54,55,56,57,61,62,80,81,82,83,
-    84,85,89,90,92,93,94,243,253,254].contains b || (95 ≤ b && b ≤ 164)
+  b < 256 && ![32,49,50,59,60,63,71,240,241,242,244,245,250,255].contains b
+
+theorem localRows :
+    (List.range 256).all (fun n => allowed n == localInstruction (decode n)) ∧
+    ((List.range 256).filter (fun n => allowed n && decode n != .invalid)).length = 132 ∧
+    ((List.range 256).filter (fun n => allowed n && decode n == .invalid)).length = 110 :=
+  by decide +kernel
+
+theorem localDispatch (p : Program) (s : Machine) :
+    allowed (opcode p s) = localInstruction (decode (opcode p s)) :=
+  beq_iff_eq.mp (List.all_eq_true.mp localRows.1 _ (List.mem_range.mpr (index p s)))
 
 def denied (ro : Bool) (p : Program) (s : Machine) :=
   ro && writes.contains (opcode p s)
@@ -154,6 +171,8 @@ def play (p : Program) (a : Nat) (ro : Bool) (n : Nat) (s : Machine) :=
 
 end Ghost.VMStateful
 
+#print axioms Ghost.VMStateful.localRows
+#print axioms Ghost.VMStateful.localDispatch
 #print axioms Ghost.VMStateful.protectedRows
 #print axioms Ghost.VMStateful.writerExact
 #print axioms Ghost.VMStateful.walked

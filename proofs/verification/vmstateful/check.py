@@ -15,10 +15,12 @@ MODULES = (
     "StatefulTable StatefulSlots StatefulProgress StatefulOwnership StatefulWalk StatefulFrame "
     "StatefulCall StatefulTransfer StatefulJournal StatefulReplay StatefulStatic StatefulBridge "
     "StatefulBudget StatefulLogs StatefulReadback StatefulTrials StatefulObserved StatefulInspect "
-    "StatefulChecks StatefulEvidence"
+    "StatefulChecks StatefulEvidence StatefulBranches StatefulFlag"
 ).split()
 GENERATED = {"StatefulTable", "StatefulObserved"}
 REQUIRED = {"Ghost.VMStateful." + name for name in (
+    "pushOne jumpIf tailRoom flagBranch branchEnd continuation "
+    "localRows localDispatch branchCases callerBoundary childBoundary childFault parentFault "
     "hiddenFocus invisible readParked parked storeParked summaryCells switched enterCounter "
     "leaveCounter same join resumeState handlerState progress untouched Other.trans otherEdit "
     "otherWork counterScoped storeScoped handlersScoped ownedStep protectedRows writerExact walked "
@@ -88,8 +90,18 @@ def changed_sources(work):
 
 def negatives(work):
     setup = """import StatefulEvidence
+import StatefulFlag
 open Ghost.VMStateful
 open Ghost.VMFlow (World Program Machine Slot readSlot)
+def resumeAt (to : UInt8) : Program := {code:=[96,to,87,0,0,91]}
+def branch (to : UInt8) (success : Bool) :=
+  selectedEnd (resumeAt to) {gas:=200,vm:={stack:=[7,9,if success then 1 else 0]}} [7,9] success
+def pcOf : Ghost.VMFlow.Step → Option Nat
+  | .next t => some t.vm.pc
+  | .halt _ => none
+def gasOf : Ghost.VMFlow.Step → Nat
+  | .next t => t.gas
+  | .halt h => (Ghost.VMFlow.usage h).left
 def p : Program := {code:=[85],initial:=[(0,11),(1,13)]}
 def zeroSlot : List Slot := [⟨0,⟨9,0⟩⟩,⟨1,⟨7,2⟩⟩]
 def parked := park p [] zeroSlot
@@ -111,7 +123,26 @@ def falseOutput (i : Nat) : Bool :=
         "allowed 241 = true",
         "allowed 250 = true",
         "allowed 255 = true",
-        "allowed 86 = true",
+        "allowed 86 = false",
+        "allowed 87 = false",
+        "allowed 91 = false",
+        "allowed 32 = true",
+        "allowed 49 = true",
+        "allowed 50 = true",
+        "allowed 71 = true",
+        "allowed 242 = true",
+        "allowed 244 = true",
+        "allowed 254 = false",
+        "seen 48 (fun x => x.inner == .badJump)",
+        "seen 49 (fun x => x.inner == .stop)",
+        "seen 49 (fun x => x.final.child.words == [0,13,0])",
+        "seen 50 (fun x => !x.status)",
+        "seen 51 (fun x => x.inner == .badJump)",
+        "seen 52 (fun x => x.callback.call.child.result == .exception)",
+        "seen 53 (fun x => x.status)",
+        "seen 53 (fun x => x.why == .noGas)",
+        "seen 54 (fun x => !x.status)",
+        "seen 55 (fun x => x.status)",
         "allowed 85 = false",
         "denied true (stop 92) (machine 5000)",
         "denied false (stop 160) (machine 5000)",
@@ -136,6 +167,21 @@ def falseOutput (i : Nat) : Bool :=
         "(walk p 20 true 1 (machine 5000)).isSome = true",
         "(walk p 20 false 1 (machine 5000)).isSome = false",
         "(play p 20 false 0 (machine 5000)).isSome = true",
+        "pcOf (branch 5 true) = some 3",
+        "pcOf (branch 5 false) = some 5",
+        "pcOf (branch 1 true) = some 1",
+        "pcOf (branch 1 false) = none",
+        "pcOf (branch 91 true) = some 91",
+        "pcOf (branch 255 false) = none",
+        "gasOf (branch 5 true) = 190",
+        "gasOf (branch 5 false) = 197",
+        "gasOf (branch 3 true) = 187",
+        "gasOf (branch 3 false) = 0",
+        "gasOf (Ghost.VMFlow.step (resumeAt 5) {gas:=3}) = 3",
+        "pcOf (Ghost.VMFlow.step (resumeAt 5) {gas:=3}) = some 1",
+        "pcOf (Ghost.VMFlow.step (resumeAt 5) {gas:=2}) = some 2",
+        "immediate (resumeAt 5) {gas:=9} = 96",
+        "immediate (stop 96) {gas:=9} = 96",
         "changed 0 0",
         "changed 0 99",
         "falseOutput 0",

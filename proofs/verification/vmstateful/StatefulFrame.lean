@@ -18,6 +18,8 @@ structure Played (p : Program) (a budget : Nat) (ro : Bool) (s : Machine) (f : F
   edits : owned a f.body
   mirror : ∀ {base : Account} {r : Reference}, Mirror p a base s.world (view r) →
     f.halt.why.success → Mirror p a base f.halt.world (view (copyRun r f.body))
+  branch : f.halt.why = .badJump → ∃ e, f.events.getLast? = some e ∧
+    (e.opcode = 86 ∨ e.opcode = 87) ∧ ¬destination p e.top
   protection : f.protection → ro ∧ f.halt.why = .invalid ∧ (usage f.halt).left = 0 ∧
     ∃ e, f.events.getLast? = some e ∧ writes.contains e.opcode
 
@@ -60,8 +62,9 @@ theorem finishFrame (profile : Profile p) (past : Walked p a budget s x)
     have fee := paidStep past.valid
     have kept := progress p x.last
     rw [stop] at proper fee kept
-    obtain ⟨less,known,_⟩ := proper
-    refine ⟨⟨?_,?_,?_,lastEvent profile past,lastDecreasing past,?_,known,join past.preserved kept,?_,?_,by intro h; contradiction⟩,
+    obtain ⟨less,known,branch⟩ := proper
+    refine ⟨⟨?_,?_,?_,lastEvent profile past,lastDecreasing past,?_,known,
+      join past.preserved kept,?_,?_,?_,by intro h; contradiction⟩,
       by simp [done]⟩
     · cases exit : h.why.exceptional with
       | true => simpa [done,endCost,usage,exit] using charge
@@ -85,6 +88,8 @@ theorem finishFrame (profile : Profile p) (past : Walked p a budget s x)
       have mirrored := mirrorStep (past.mirror sync) past.valid
       rw [stop] at mirrored
       exact mirrored success
+    · intro bad
+      exact ⟨_,by simp [done],faultEvent (branch bad)⟩
   next _ _ =>
     split at last
     · next denied =>
@@ -92,7 +97,7 @@ theorem finishFrame (profile : Profile p) (past : Walked p a budget s x)
         obtain ⟨readOnly,writer⟩ := Bool.and_eq_true_iff.mp denied
         refine ⟨⟨?_,?_,?_,lastEvent profile past,lastDecreasing past,
           (by intro h; contradiction),⟨by intro h; contradiction,by intro h; contradiction,by intro h; contradiction⟩,
-          past.preserved,?_,by intro _ _ _ h; contradiction,?_⟩,by simp [protectedEnd]⟩
+          past.preserved,?_,by intro _ _ _ h; contradiction,by intro h; contradiction,?_⟩,by simp [protectedEnd]⟩
         · simpa [protectedEnd,usage,Reason.exceptional,Reason.success] using charge
         · simp [protectedEnd,past.count]
         · simp [protectedEnd]; omega
