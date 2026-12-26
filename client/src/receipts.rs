@@ -237,19 +237,25 @@ impl std::error::Error for ReceiptError {}
 
 /// The receipts root of a block's receipts, each its consensus encoding: the
 /// Merkle Patricia trie keyed by the RLP of each receipt's index, valued by
-/// its encoding, hashed with Keccak-256.
+/// its encoding, hashed with Keccak-256. The working buffer holds one
+/// value and a bounded path of partially encoded nodes, independent of
+/// the number of receipts. Each input is borrowed once in input order.
 pub fn receipts_root<R: AsRef<[u8]>>(receipts: &[R]) -> [u8; 32] {
-    let mut items: Vec<(Vec<u8>, &[u8])> = receipts
-        .iter()
-        .enumerate()
-        .map(|(index, receipt)| {
-            let mut key = Vec::new();
-            rlp::uint(&mut key, index as u64);
-            (nibbles(&key), receipt.as_ref())
-        })
-        .collect();
-    items.sort_by(|a, b| a.0.cmp(&b.0));
-    trie_root(&items)
+    let Some(first) = receipts.first() else {
+        return EMPTY_ROOT;
+    };
+    // Borrow zero up front to preserve one AsRef call per item in input
+    // order, even when the trie visits zero after other leaves.
+    let trie = ReceiptTrie {
+        receipts,
+        zero_rank: (receipts.len() - 1).min(127),
+        zero_value: first.as_ref(),
+    };
+    // A leaf needs at most two RLP headers and an 11-byte encoded
+    // path in addition to its value. Grow for other leaves as needed.
+    let mut bytes = Vec::with_capacity(9 + 11 + 9 + trie.zero_value.len());
+    let start = trie.node(&mut bytes, 0, receipts.len(), 0);
+    keccak256(&bytes[start..])
 }
 
 /// Checks a block's receipts against its header's `receiptsRoot`, then reads
@@ -491,10 +497,22 @@ pub(crate) fn read_receipt<'a>(
         let mut log = rlp::Reader::new(logs.list().map_err(bad)?);
         let address = log.bytes().map_err(bad)?;
         let mut topic_reader = rlp::Reader::new(log.list().map_err(bad)?);
-        let mut topics = Vec::new();
+        // Commit and reveal logs need one or two topics. Retain longer
+        // lists in full for the visitor and check every topic as before.
+        let mut pair = [[0; 32]; 2];
+        let mut used = 0;
+        let mut spilled = Vec::new();
         while !topic_reader.is_empty() {
             let topic: [u8; 32] = topic_reader.bytes().map_err(bad)?.try_into().map_err(|_| bad("a topic is not 32 bytes"))?;
-            topics.push(topic);
+            if used < pair.len() {
+                pair[used] = topic;
+                used += 1;
+            } else {
+                if spilled.is_empty() {
+                    spilled.extend_from_slice(&pair);
+                }
+                spilled.push(topic);
+            }
         }
         let data = log.bytes().map_err(bad)?;
         log.end().map_err(bad)?;
@@ -502,7 +520,8 @@ pub(crate) fn read_receipt<'a>(
             return Err(bad("an address is not 20 bytes"));
         }
         if address == account {
-            visit(log_index, succeeded, &topics, data)?;
+            let topics = if spilled.is_empty() { &pair[..used] } else { &spilled };
+            visit(log_index, succeeded, topics, data)?;
         }
         log_index += 1;
     }
@@ -600,7 +619,133 @@ fn nibbles(bytes: &[u8]) -> Vec<u8> {
     bytes.iter().flat_map(|&b| [b >> 4, b & 0x0f]).collect()
 }
 
-/// The hex-prefix encoding of a path, with the leaf flag.
+// The caller provides space for a one-byte length and up to eight
+// bytes of integer, expanded into nibbles.
+fn index_key(index: u64, path: &mut [u8; 18]) -> &[u8] {
+    let be = index.to_be_bytes();
+    let (first, tail) = match index {
+        0 => (0x80, &[][..]),
+        1..=127 => (index as u8, &[][..]),
+        _ => {
+            let tail = &be[index.leading_zeros() as usize / 8..];
+            (0x80 + tail.len() as u8, tail)
+        }
+    };
+    for (pair, byte) in path.chunks_exact_mut(2).zip(core::iter::once(first).chain(tail.iter().copied())) {
+        pair[0] = byte >> 4;
+        pair[1] = byte & 15;
+    }
+    &path[..2 + 2 * tail.len()]
+}
+
+/// The RLP of an index occupies at most nine bytes. One-byte indices
+/// 1..=127 sort first, then 0 (0x80), then all larger indices in order:
+/// length prefixes increase and equal-length integers are big endian.
+/// Each length is determined by the first byte, so no key can be a
+/// proper prefix of another.
+struct ReceiptTrie<'a, R> {
+    receipts: &'a [R],
+    zero_rank: usize,
+    zero_value: &'a [u8],
+}
+
+impl<R: AsRef<[u8]>> ReceiptTrie<'_, R> {
+    fn index(&self, rank: usize) -> usize {
+        match rank.cmp(&self.zero_rank) {
+            core::cmp::Ordering::Less => rank + 1,
+            core::cmp::Ordering::Equal => 0,
+            core::cmp::Ordering::Greater => rank,
+        }
+    }
+
+    fn key<'a>(&self, rank: usize, path: &'a mut [u8; 18]) -> &'a [u8] {
+        index_key(self.index(rank) as u64, path)
+    }
+
+    // Encode a nonempty interval of sorted keys, keeping the partially
+    // encoded ancestors in the same buffer. Reserve the longest possible
+    // RLP list prefix before the payload, then fill just its suffix.
+    fn node(&self, out: &mut Vec<u8>, start: usize, end: usize, depth: usize) -> usize {
+        let payload = out.len() + 9;
+        out.resize(payload, 0);
+        let mut path = [0; 18];
+        let first = &self.key(start, &mut path)[depth..];
+        if start + 1 == end {
+            encode_path(out, first, true);
+            let index = self.index(start);
+            let value = if index == 0 { self.zero_value } else { self.receipts[index].as_ref() };
+            rlp::bytes(out, value);
+        } else {
+            let mut other = [0; 18];
+            let last = &self.key(end - 1, &mut other)[depth..];
+            let shared = first.iter().zip(last).take_while(|(a, b)| a == b).count();
+            if shared > 0 {
+                encode_path(out, &first[..shared], false);
+                self.child(out, start, end, depth + shared);
+            } else {
+                // One group per occupied nibble. A branch has sixteen
+                // child slots and no terminal value for these keys.
+                let mut low = start;
+                for nibble in 0..16 {
+                    let mut high = low;
+                    while high < end && self.key(high, &mut other)[depth] == nibble {
+                        high += 1;
+                    }
+                    if high == low {
+                        out.push(rlp::EMPTY);
+                    } else {
+                        self.child(out, low, high, depth + 1);
+                    }
+                    low = high;
+                }
+                out.push(rlp::EMPTY);
+            }
+        }
+        let len = out.len() - payload;
+        payload - rlp::prefix(&mut out[payload - 9..payload], len, 0xc0)
+    }
+
+    // Replace the child's scratch space with exactly its parent
+    // reference, inline for encodings below 32 bytes or hashed otherwise.
+    fn child(&self, out: &mut Vec<u8>, low: usize, high: usize, depth: usize) {
+        let before = out.len();
+        let start = self.node(out, low, high, depth);
+        let len = out.len() - start;
+        if len < 32 {
+            out.copy_within(start.., before);
+            out.truncate(before + len);
+        } else {
+            let digest = keccak256(&out[start..]);
+            out.truncate(before);
+            rlp::bytes(out, &digest);
+        }
+    }
+}
+
+// An index path is at most 18 nibbles. Its hex-prefix encoding fits in
+// ten bytes. A one-byte path encoding is already its own RLP.
+fn encode_path(out: &mut Vec<u8>, path: &[u8], leaf: bool) {
+    let len = 1 + path.len() / 2;
+    if len > 1 {
+        out.push(0x80 + len as u8);
+    }
+    let flag = if leaf { 0x20 } else { 0 };
+    let rest = if path.len() % 2 == 1 {
+        out.push(flag | 0x10 | path[0]);
+        &path[1..]
+    } else {
+        out.push(flag);
+        path
+    };
+    out.extend(rest.chunks_exact(2).map(|pair| pair[0] << 4 | pair[1]));
+}
+
+#[cfg(test)]
+mod trie_tests;
+
+// The general, materialized trie remains a test oracle for index keys
+// and provides arbitrary-key fixtures for the state proof tests.
+#[cfg(test)]
 fn hex_prefix(path: &[u8], leaf: bool) -> Vec<u8> {
     let flag = if leaf { 2 } else { 0 };
     let mut out = Vec::with_capacity(path.len() / 2 + 1);
@@ -615,6 +760,7 @@ fn hex_prefix(path: &[u8], leaf: bool) -> Vec<u8> {
     out
 }
 
+#[cfg(test)]
 fn trie_root(items: &[(Vec<u8>, &[u8])]) -> [u8; 32] {
     if items.is_empty() {
         return EMPTY_ROOT;
@@ -624,6 +770,7 @@ fn trie_root(items: &[(Vec<u8>, &[u8])]) -> [u8; 32] {
 
 /// How a node is referred to from its parent: inline below 32 bytes,
 /// otherwise by its hash.
+#[cfg(test)]
 fn reference(out: &mut Vec<u8>, encoded: Vec<u8>) {
     if encoded.len() < 32 {
         out.extend_from_slice(&encoded);
@@ -634,6 +781,7 @@ fn reference(out: &mut Vec<u8>, encoded: Vec<u8>) {
 
 /// The RLP of the node holding `items` (sorted, distinct, non-empty) below
 /// `depth` nibbles.
+#[cfg(test)]
 fn node(items: &[(Vec<u8>, &[u8])], depth: usize) -> Vec<u8> {
     let mut payload = Vec::new();
     if let [(key, value)] = items {
@@ -675,15 +823,24 @@ fn node(items: &[(Vec<u8>, &[u8])], depth: usize) -> Vec<u8> {
 pub(crate) mod rlp {
     pub const EMPTY: u8 = 0x80;
 
-    fn length(out: &mut Vec<u8>, len: usize, short: u8) {
+    // Write the header at the right edge of a nine-byte reservation.
+    pub(super) fn prefix(out: &mut [u8], len: usize, short: u8) -> usize {
         if len < 56 {
-            out.push(short + len as u8);
+            out[8] = short + len as u8;
+            1
         } else {
             let be = (len as u64).to_be_bytes();
-            let skip = be.iter().take_while(|&&b| b == 0).count();
-            out.push(short + 55 + (8 - skip) as u8);
-            out.extend_from_slice(&be[skip..]);
+            let skip = (len as u64).leading_zeros() as usize / 8;
+            out[skip] = short + 55 + (8 - skip) as u8;
+            out[skip + 1..].copy_from_slice(&be[skip..]);
+            9 - skip
         }
+    }
+
+    fn length(out: &mut Vec<u8>, len: usize, short: u8) {
+        let mut header = [0; 9];
+        let size = prefix(&mut header, len, short);
+        out.extend_from_slice(&header[9 - size..]);
     }
 
     pub fn bytes(out: &mut Vec<u8>, b: &[u8]) {
@@ -695,12 +852,14 @@ pub(crate) mod rlp {
         }
     }
 
+    #[cfg(test)]
     pub fn uint(out: &mut Vec<u8>, v: u64) {
         let be = v.to_be_bytes();
         let skip = be.iter().take_while(|&&b| b == 0).count();
         bytes(out, &be[skip..]);
     }
 
+    #[cfg(test)]
     pub fn list(out: &mut Vec<u8>, payload: &[u8]) {
         length(out, payload.len(), 0xc0);
         out.extend_from_slice(payload);
