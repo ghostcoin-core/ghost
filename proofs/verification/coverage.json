@@ -476,6 +476,12 @@
       "summary": "Ordered block writes, backend-specific retention and clean reopen observations"
     },
     {
+      "name": "totalwords",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Fixed-width hidden balances, coin, data and policy reveal budgets, counter rollback and persisted escrow histories"
+    },
+    {
       "name": "txgate",
       "level": "L1",
       "ci_job": "protocol-verification",
@@ -542,7 +548,8 @@
         "ffibounds",
         "codeproofs",
         "circuits",
-        "processor"
+        "processor",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.Variants.wholeTrail",
@@ -557,9 +564,11 @@
         "Ghost.Circuits.coinRevealV1_sound",
         "Ghost.Circuits.coinRevealV1_C1_complete",
         "Ghost.Circuits.L7_crossType_disjoint",
-        "Ghost.Processor.dispatchExact"
+        "Ghost.Processor.dispatchExact",
+        "Ghost.TotalWords.acceptedWire",
+        "Ghost.TotalWords.coinGate"
       ],
-      "assumptions": "Amount layout, full-height AIR constraints, AST-extracted Go decode dispatch, v1/v2 disjointness, framing, and FFI bounds checked; STARK soundness and optional v1 retirement remain outside L3."
+      "assumptions": "Amount layout, full-height AIR constraints, AST-extracted Go decode dispatch, v1/v2 disjointness, framing, and FFI bounds checked; STARK soundness and optional v1 retirement remain outside L3. Only the shared amount and hidden balance checks are modeled here."
     },
     {
       "id": "tx-0x50-v2",
@@ -578,7 +587,8 @@
         "starkmath",
         "codeproofs",
         "circuits",
-        "processor"
+        "processor",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -603,7 +613,10 @@
         "Ghost.Circuits.coinRevealV2_C1_complete",
         "Ghost.Circuits.keccakBlock_sound",
         "Ghost.Circuits.all7_geometry_partitions",
-        "Ghost.Processor.dispatchExact"
+        "Ghost.Processor.dispatchExact",
+        "Ghost.TotalWords.goAccepted",
+        "Ghost.TotalWords.acceptedCost",
+        "Ghost.TotalWords.storedCoin"
       ],
       "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness/ZK, and Go/Rust compiler correctness."
     },
@@ -620,7 +633,8 @@
         "security",
         "starkmath",
         "circuits",
-        "processor"
+        "processor",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.Spend.releaseExcludesRevoke",
@@ -636,9 +650,13 @@
         "Ghost.Circuits.dataReveal_C1_complete",
         "Ghost.Circuits.dataHold_sound",
         "Ghost.Circuits.dataHold_dataReveal_shared_marker",
-        "Ghost.Processor.dispatchExact"
+        "Ghost.Processor.dispatchExact",
+        "Ghost.TotalWords.reserveExact",
+        "Ghost.TotalWords.dataGate",
+        "Ghost.TotalWords.storedDataDeposit",
+        "Ghost.TotalWords.storedData"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness, and off-chain plaintext verification against content fingerprint."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness, and off-chain plaintext verification against content fingerprint. Counter effects apply to the data reserve path."
     },
     {
       "id": "tx-0x52",
@@ -682,7 +700,8 @@
         "security",
         "codeproofs",
         "circuits",
-        "processor"
+        "processor",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.Variants.policyEmpty",
@@ -695,9 +714,12 @@
         "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant",
         "Ghost.Circuits.policyReveal_sound",
         "Ghost.Circuits.policyReveal_C1_complete",
-        "Ghost.Processor.dispatchExact"
+        "Ghost.Processor.dispatchExact",
+        "Ghost.TotalWords.policyGate",
+        "Ghost.TotalWords.storedPolicy",
+        "Ghost.TotalWords.routeBalance"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM/StateDB execution outside extracted pure Go transitions."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM/StateDB execution outside extracted pure Go transitions. For positive openings, the stored totals use the caller guards, accepted slot operations and modeled fee posting."
     },
     {
       "id": "tx-0x54",
@@ -711,7 +733,8 @@
         "security",
         "codeproofs",
         "circuits",
-        "processor"
+        "processor",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.Escrow.actionTrace",
@@ -726,9 +749,11 @@
         "Ghost.CodeProofs.Differential.diff_go_escrow_transitions",
         "Ghost.Circuits.knowAction_sound",
         "Ghost.Circuits.knowAction_C1_complete",
-        "Ghost.Processor.dispatchExact"
+        "Ghost.Processor.dispatchExact",
+        "Ghost.TotalWords.fieldsTrace",
+        "Ghost.TotalWords.routeNonce"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, stop-root secrecy, and EVM/StateDB execution outside extracted pure Go transitions."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, stop-root secrecy, and EVM/StateDB execution outside extracted pure Go transitions. The caller supplies the nonce and expected remaining amount."
     },
     {
       "id": "tx-0x55",
@@ -877,7 +902,8 @@
         "guard",
         "meter",
         "writes",
-        "codeproofs"
+        "codeproofs",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.Escrow.accounting",
@@ -889,9 +915,12 @@
         "Ghost.CodeProofs.Go.go_PayEscrowSlot_preserves",
         "Ghost.CodeProofs.Go.go_RecommitEscrowSlot_preserves",
         "Ghost.CodeProofs.Go.go_DebitEscrowSlot_preserves",
-        "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant"
+        "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant",
+        "Ghost.TotalWords.jointResult",
+        "Ghost.TotalWords.acceptedBalance",
+        "Ghost.TotalWords.routeReadback"
       ],
-      "assumptions": "EVM frame isolation, Go StateDB persistence, and Go compiler correctness."
+      "assumptions": "EVM frame isolation, Go StateDB persistence, and Go compiler correctness. The joint result uses accepted non-accounting checks and a valid starting slot."
     },
     {
       "id": "precompile-0x61",
@@ -1086,14 +1115,17 @@
       "packages": [
         "(root)",
         "chain",
-        "stock"
+        "stock",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.Opening.sharedBalance",
         "Ghost.Supply.completeSupply",
-        "Ghost.Stock.coveredParts"
+        "Ghost.Stock.coveredParts",
+        "Ghost.TotalWords.storedDeposit",
+        "Ghost.TotalWords.storageEquation"
       ],
-      "assumptions": "Go transition equivalence and STARK soundness (A2, A5)."
+      "assumptions": "Go transition equivalence and STARK soundness (A2, A5). The helper sequence realizes a retained supply book with distinct holders and starting balances below the model cap."
     },
     {
       "id": "C9",
@@ -1393,12 +1425,15 @@
       "level": "L1",
       "packages": [
         "(root)",
-        "chain"
+        "chain",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
         "Ghost.Opening.sharedBalance",
-        "Ghost.Supply.completeSupply"
+        "Ghost.Supply.completeSupply",
+        "Ghost.TotalWords.retainedHidden",
+        "Ghost.TotalWords.sameHeight"
       ],
       "assumptions": "Go state transition correspondence (A5) and STARK soundness (A2)."
     },
@@ -1446,7 +1481,8 @@
         "amounts",
         "claim",
         "codeproofs",
-        "circuits"
+        "circuits",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.sequenceConservation",
@@ -1461,9 +1497,12 @@
         "Ghost.CodeProofs.Differential.diff_rust_carries",
         "Ghost.Circuits.coinRevealV2_L1_L6",
         "Ghost.Circuits.conservation_nat_sound",
-        "Ghost.Circuits.honestTrace_C1_complete"
+        "Ghost.Circuits.honestTrace_C1_complete",
+        "Ghost.TotalWords.extractedRust",
+        "Ghost.TotalWords.extractedGo",
+        "Ghost.TotalWords.exactBudget"
       ],
-      "assumptions": "Fresh random salt/blinding per remainder (A6), STARK PCS/FRI soundness (A2), and Rust/Go compiler correctness."
+      "assumptions": "Fresh random salt/blinding per remainder (A6), STARK PCS/FRI soundness (A2), and Rust/Go compiler correctness. The counter budget proof concerns consecutive reveals with valid widths and no other postings."
     },
     {
       "id": "C27",
@@ -1472,14 +1511,19 @@
       "packages": [
         "(root)",
         "chain",
-        "stock"
+        "stock",
+        "totalwords"
       ],
       "theorems": [
         "Ghost.Opening.sharedBalance",
         "Ghost.Supply.completeSupply",
-        "Ghost.Stock.coveredParts"
+        "Ghost.Stock.coveredParts",
+        "Ghost.TotalWords.hiddenCovered",
+        "Ghost.TotalWords.retainedBudget",
+        "Ghost.TotalWords.exactRemaining",
+        "Ghost.TotalWords.exhausted"
       ],
-      "assumptions": "Go counter arithmetic correspondence (A5)."
+      "assumptions": "Go counter arithmetic correspondence (A5). The model checks limb arithmetic and the three storage slots. It trusts source projection, compiler and state semantics. The budget applies to counter checks in a reveal-only suffix of a modeled branch."
     },
     {
       "id": "C28",
