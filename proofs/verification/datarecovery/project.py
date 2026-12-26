@@ -10,10 +10,10 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 CLIENT = HERE.parents[2] / "client/src"
-SOURCE = "3c9d9167c8a3c7a40a0db3833f5d45e1ad1c01351dde29528524da32583270e0"
+SOURCE = "5e26e39816f76f69adf3e35abf4cc11d62ea3da9e3618bbcfa73f09c87f9caef"
 TRANSLATION = "521995c9ab99b96065b9fa985774be87f3664057a9ae1ca0e5a9970f174a7214"
 OBSERVED = "0ca7a45a423519c092067ac24ff5dfec55ce46b50c8be3abc2d3ff7c24e3a37d"
-RESIDUAL = "4c074174db2c7ff99c369505bdedd6dc141ad6d7db8dd3fc0a699be9215d78fc"
+RESIDUAL = "feffbf94aff2f6f2ed50c9c82a05893ca90b8b24138d51a85b50076e69be23f5"
 DECISIONS = "2de49092738a8afcebd8edf8c598f8f5aaa7d044ba1679c6f0f0305b8a3336da"
 
 
@@ -115,7 +115,8 @@ def run(work, *args):
 
 
 def compile_driver(work):
-    run(work, "rustc", "--edition=2024", "-Dwarnings", "main.rs", "-o", "observe")
+    # Only the two RLP fixture writers require the test configuration.
+    run(work, "rustc", "--edition=2024", "--cfg", "test", "-Dwarnings", "main.rs", "-o", "observe")
     output = run(work, work / "observe", "decisions")
     (work / "decisions.txt").write_text(output)
     return output
@@ -176,6 +177,8 @@ def load(work, file):
 def project(work):
     parts = source()
     require(source_digest(parts) == SOURCE, "Review changed native recovery or imported proofs")
+    require({name: text.count("cfg(test") for name, text in parts.items() if "cfg(test" in text}
+            == {"logs.rs": 2}, "Review conditional receipt fixtures")
     stage(work, parts)
     translate = extractor(work)
     run(work, translate)

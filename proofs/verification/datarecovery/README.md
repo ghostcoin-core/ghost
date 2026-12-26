@@ -51,6 +51,8 @@ against a reviewed digest after replacing just the translated expressions.
 Each of 12 changed rules must alter both the generated Lean definition
 and a compiled result. Another 16 changes must alter the residual syntax.
 
+The fixture build enables the two test-only RLP encoding helpers.
+The staged receipt decoder and recovery path use the production bodies.
 The driver builds legacy and typed RLP receipts, including multi-log and
 quiet blocks, with synthetic header, note and root observations. It runs
 the native receipt reader and recovery code. Lean checks 54 histories,
