@@ -407,5 +407,11 @@ def lookup (cached read : Option Location) (done : Option Bool) : Lookup :=
     | some item => .found item
     | none => if done = some false then .indexing else .missing
 
+-- On a successful cold lookup the reader adds this location to the cache.
+def cacheFill (cached read : Option Location) : Option Location :=
+  match cached with
+  | some _ => none
+  | none => read
+
 end Ghost.HeadPublication
 `

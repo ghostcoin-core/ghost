@@ -1,4 +1,5 @@
 import HeadRead
+import HeadPhysical
 import HeadSchedule
 import Publication
 import Readback
@@ -8,6 +9,11 @@ namespace Ghost.HeadPublication
 theorem separateStorage (k : Key) (kind : Storage.Kind) :
     ((wire k).headD 0, (wire k).length) ≠ Storage.keyShape kind := by
   cases k <;> cases kind <;> simp [wire, fixedWidth, Storage.keyShape]
+
+theorem rootStorage (kind h : Nat) (k : Storage.Kind) :
+    let key := rootPrefix ++ [kind] ++ fixed 32 h
+    (key.headD 0, key.length) ≠ Storage.keyShape k := by
+  cases k <;> simp [rootPrefix, Storage.keyShape]
 
 def candidate (x : Storage.Input) (txs : List Nat) : Block :=
   ⟨⟨x.block.height, x.block.hash⟩, txs⟩
@@ -83,25 +89,28 @@ theorem publishedReadback (p : Publication.Input) (x : Storage.Input)
     (unique : (x.block.preimages.map Prod.fst).Nodup)
     (before after : Storage.Store) (reads : Storage.visible before after (Storage.writeBlockWithState x))
     (decode : Nat → List Nat) (txs : List Nat) (v : Valid (candidate x txs)) (nonzero : p.hash ≠ 0)
-    (s next : Store) (m : Memory) (c : Calls) (done : accepted (candidate x txs) c)
-    (seen : Visible s next (candidate x txs) c.index) :
+    (s next : Disk) (ops : List Edit) (m : Memory) (c : Calls) (done : accepted (candidate x txs) c)
+    (order : markers ops = pending (candidate x txs) c.index)
+    (observed : VisibleBytes s next ops) :
     let d := decoded after decode
     let cache := applyActions m (writeHeadBlock (candidate x txs) c).actions
-    readHeadHeader next d = some x.block.header ∧
-    readHeadBlock next d = some (x.block.header, x.block.body) ∧
+    readHeadHeader (view next) d = some x.block.header ∧
+    readHeadBlock (view next) d = some (x.block.header, x.block.body) ∧
     currentBlock cache = ⟨x.block.height, p.hash⟩ ∧
-    readBlockHash next = (currentBlock cache).hash := by
+    readBlockHash (view next) = (currentBlock cache).hash := by
+  have seen := physicalVisibility s next ops (candidate x txs) c.index v order observed
   have w := ((Publication.canonicalIff p).mp ok.1).1.1
   obtain ⟨n, hh, body⟩ := retainedContent x before after (stored w) unique reads decode
   have positive : (candidate x txs).head.hash ≠ 0 := by simpa only [hash, candidate] using nonzero
-  obtain ⟨a, h⟩ := headRead s next (candidate x txs) c.index seen v positive
+  obtain ⟨a, h⟩ := headRead (view s) (view next) (candidate x txs) c.index seen v positive
     (decoded after decode) x.block.header x.block.body n hh body
-  have read := (readMarkers s next (candidate x txs) c.index seen v).2.2
+  have read := (readMarkers (view s) (view next) (candidate x txs) c.index seen v).2.2
   dsimp only
   rw [published _ c m done, hash]
   exact ⟨a, h, rfl, read⟩
 
 #print axioms separateStorage
+#print axioms rootStorage
 #print axioms retainedContent
 #print axioms directTrace
 #print axioms noTail

@@ -67,6 +67,8 @@ def controls(scratch, extractor, work):
         ((index, "ReadTransaction"), "tx.Hash() == hash", "tx.Hash() != hash"),
         (("core/blockchain_reader.go", "(bc *BlockChain) GetTransactionLookup"),
          "if !progress.Done()", "if progress.Done()"),
+        (("core/blockchain_reader.go", "(bc *BlockChain) GetTransactionLookup"),
+         "bc.txLookupCache.Add(hash,", "bc.txLookupCache.Add(blockHash,"),
         ((tree, "DeleteGhostRootIndexHead"), "ghostRootIndexHeadKey", "headBlockKey"),
         ((tree, "WriteGhostRootIndexHead"), "copy(data[8:]", "copy(data[7:]"),
         ((schema, "encodeBlockNumber"), "binary.BigEndian", "binary.LittleEndian"),

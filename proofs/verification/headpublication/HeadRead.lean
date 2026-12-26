@@ -52,6 +52,10 @@ theorem cachedFirst (v : Location) (raw : Option Location) (done : Option Bool) 
 theorem coldHit (v : Location) (done : Option Bool) :
     lookup none (some v) done = .found v := rfl
 
+theorem cacheFillIff (cached raw : Option Location) (v : Location) :
+    cacheFill cached raw = some v ↔ cached = none ∧ raw = some v := by
+  cases cached <;> simp [cacheFill]
+
 theorem pendingOnly (cached raw : Option Location) (done : Option Bool) :
     lookup cached raw done = .indexing ↔ cached = none ∧ raw = none ∧ done = some false := by
   cases cached <;> cases raw <;> simp [lookup]
@@ -91,6 +95,7 @@ theorem zeroSentinel (s : Store) (d : Content)
 #print axioms firstMatching
 #print axioms cachedFirst
 #print axioms coldHit
+#print axioms cacheFillIff
 #print axioms pendingOnly
 #print axioms missingOnly
 #print axioms headRead
