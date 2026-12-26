@@ -914,7 +914,12 @@
         "Ghost.VMShared.conserved",
         "Ghost.VMRevisions.compiled",
         "Ghost.VMRevisions.correspondence",
-        "Ghost.VMRevisions.counted"
+        "Ghost.VMRevisions.counted",
+        "Ghost.TxGate.registrationExact",
+        "Ghost.TxGate.selectorExact",
+        "Ghost.TxGate.selectorWarmSet",
+        "Ghost.TxGate.selectorCallsExact",
+        "Ghost.TxGate.observedSelections"
       ],
       "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63. Public entry assumes two distinct existing accounts and the post-purchase, post-nonce journal. Account posting checks assume the supplied execution result and remaining gas. The salted entry comparison uses a successfully signed transaction with the specified destination, body, value and available intrinsic gas. Constructor programs, their parent and deployment inputs are restricted to the checked profile. The child and parent use distinct existing accounts and the checked instruction subset. The capacity bound uses the ordinary empty-data account profile with no access list or additional code execution. The shared-call profile assumes ordinary funded distinct accounts, one child, consistent code and state observations, no cancellation and successful database operations. The ordinary call samples compare live journal entries and IDs under a supplied initial state and authentication, without crash or concurrency claims."
     },
@@ -1114,7 +1119,10 @@
         "Ghost.Processor.storeStepExact",
         "Ghost.Processor.storeStepValid",
         "Ghost.Processor.storeStepRefines",
-        "Ghost.Processor.storeProcessExact"
+        "Ghost.Processor.storeProcessExact",
+        "Ghost.TxGate.selectorOther",
+        "Ghost.TxGate.selectorOptional",
+        "Ghost.TxGate.selectorCallsExact"
       ],
       "assumptions": "Requires matching 0x56 public root and recursive STARK / ML-DSA soundness. The binding profile is limited to plain successful calls without access lists, code or refunds, with a stable registry, consistent observations and reliable storage."
     },
@@ -1163,7 +1171,10 @@
         "Ghost.TxGate.sigVerifyOnlyMLDSA44",
         "Ghost.TxGate.sigVerifyRefusesTxPrefix",
         "Ghost.TxGate.sigVerifyNeverAdmitsTxPrefix",
-        "Ghost.TxGate.sigVerifyRefusesAccountTxContext"
+        "Ghost.TxGate.sigVerifyRefusesAccountTxContext",
+        "Ghost.TxGate.selectorReserved",
+        "Ghost.TxGate.selectorMembership",
+        "Ghost.TxGate.selectorCallsExact"
       ],
       "assumptions": "ML-DSA-44 cryptographic verification and Go precompile runtime correspondence."
     },
@@ -1177,7 +1188,8 @@
         "meter",
         "writes",
         "codeproofs",
-        "totalwords"
+        "totalwords",
+        "txgate"
       ],
       "theorems": [
         "Ghost.Escrow.accounting",
@@ -1192,7 +1204,10 @@
         "Ghost.CodeProofs.Go.go_EscrowSlot_trace_invariant",
         "Ghost.TotalWords.jointResult",
         "Ghost.TotalWords.acceptedBalance",
-        "Ghost.TotalWords.routeReadback"
+        "Ghost.TotalWords.routeReadback",
+        "Ghost.TxGate.selectorReserved",
+        "Ghost.TxGate.selectorMembership",
+        "Ghost.TxGate.selectorCallsExact"
       ],
       "assumptions": "EVM frame isolation, Go StateDB persistence, and Go compiler correctness. The joint result uses accepted non-accounting checks and a valid starting slot."
     },
@@ -1216,7 +1231,10 @@
         "Ghost.Writes.preserved",
         "Ghost.Circuits.knowPreimage_sound",
         "Ghost.Circuits.knowPreimage_C1_complete",
-        "Ghost.Circuits.all7_bindingTags_pairwise_disjoint"
+        "Ghost.Circuits.all7_bindingTags_pairwise_disjoint",
+        "Ghost.TxGate.selectorReserved",
+        "Ghost.TxGate.selectorMembership",
+        "Ghost.TxGate.selectorCallsExact"
       ],
       "assumptions": "STARK PCS/FRI soundness, C ABI pointer validity, and Go/EVM runtime correspondence."
     },
@@ -1236,7 +1254,10 @@
         "Ghost.TxGate.factoryRegistersOnlyOnSuccess",
         "Ghost.Writes.preserved",
         "Ghost.Guard.runtimeExact",
-        "Ghost.Miner.minerImportParity"
+        "Ghost.Miner.minerImportParity",
+        "Ghost.TxGate.selectorReserved",
+        "Ghost.TxGate.selectorMembership",
+        "Ghost.TxGate.selectorCallsExact"
       ],
       "assumptions": "Built-in EVM interpreter execution and Go state-transition correspondence."
     }
@@ -1804,7 +1825,9 @@
         "Ghost.Supply.completeSupply",
         "Ghost.Writes.preserved",
         "Ghost.Guard.runtimeExact",
-        "Ghost.TxGate.checkerBalancesUnchanged"
+        "Ghost.TxGate.checkerBalancesUnchanged",
+        "Ghost.TxGate.registrationMember",
+        "Ghost.TxGate.selectorReserved"
       ],
       "assumptions": "Built-in EVM isolation and Go state transition correspondence."
     },
@@ -2291,7 +2314,9 @@
         "Ghost.Supply.completeSupply",
         "Ghost.Circuits.knowPreimage_sound",
         "Ghost.Circuits.knowPreimage_C1_complete",
-        "Ghost.Circuits.all7_bindingTags_pairwise_disjoint"
+        "Ghost.Circuits.all7_bindingTags_pairwise_disjoint",
+        "Ghost.TxGate.registrationMember",
+        "Ghost.TxGate.selectorReserved"
       ],
       "assumptions": "Built-in EVM isolation, C ABI boundary, and Go runtime correspondence."
     },
