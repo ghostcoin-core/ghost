@@ -66,8 +66,47 @@ theorem lookupIff (indexed canonical header : Bool) (key : Nat)
   · rintro ⟨rfl,rfl,rfl,before,after,rfl,rfl,hit,miss⟩
     simpa [lookup] using firstHit key 0 before after r miss hit
 
+-- With a canonical entry and header, the first matching transaction
+-- determines the returned index and the receipt reconstructed there.
+theorem lookupStored (h : Context) (before after : List Pair) (x : Pair)
+    (earlier : ∀ y ∈ before, y.1.hash ≠ x.1.hash)
+    (valid : ∀ r ∈ (before ++ x :: after).map Prod.snd, normalized r.status) :
+    let xs := before ++ x :: after
+    lookup true true true x.1.hash
+      (readFull h (some (xs.map Prod.fst)) (some ((xs.map Prod.snd).map persist))) =
+        some (before.length, line h (finish initial before) x) := by
+  dsimp only
+  rw [readBack h _ valid, walkAppend, walk]
+  apply (lookupIff _ _ _ _ _ _ _).mpr
+  refine ⟨rfl,rfl,rfl,_,_,rfl,(receipts h initial before).1.symm,rfl,?_⟩
+  intro r mem eq
+  have present : x.1.hash ∈ (walk h initial before).map Receipt.hash :=
+    List.mem_map.mpr ⟨r,mem,eq⟩
+  rw [(receipts h initial before).2.2.1] at present
+  obtain ⟨p,found,hit⟩ := List.mem_map.mp present
+  exact earlier p found hit
+
+theorem lookupLog (h : Context) (before after : List Pair) (tx : Tx) (s : Status) (total : Nat)
+    (lo hi : List Payload) (p : Payload) (earlier : ∀ y ∈ before, y.1.hash ≠ tx.hash)
+    (valid : ∀ r ∈ (before ++ ((tx,⟨s,total,lo ++ p :: hi⟩) : Pair) :: after).map Prod.snd,
+      normalized r.status) :
+    let xs := before ++ ((tx,⟨s,total,lo ++ p :: hi⟩) : Pair) :: after
+    let hit := lookup true true true tx.hash
+      (readFull h (some (xs.map Prod.fst)) (some ((xs.map Prod.snd).map persist)))
+    hit.bind (fun row => row.2.logs[lo.length]?) =
+      some ⟨p,h.number,h.hash,tx.hash,before.length,
+        ((bodies before).length + lo.length) % width,false⟩ := by
+  have found := lookupStored h before after (tx,⟨s,total,lo ++ p :: hi⟩) earlier valid
+  dsimp only at found ⊢
+  rw [found]
+  simp only [Option.bind_some, line, nodeReceipt, stampAt, (positions initial before).1,
+    (positions initial before).2]
+  simp [initial]
+
 end Ghost.ReceiptFields
 
 #print axioms Ghost.ReceiptFields.firstHit
 #print axioms Ghost.ReceiptFields.firstOnly
 #print axioms Ghost.ReceiptFields.lookupIff
+#print axioms Ghost.ReceiptFields.lookupStored
+#print axioms Ghost.ReceiptFields.lookupLog

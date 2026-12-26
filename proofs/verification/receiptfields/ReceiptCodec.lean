@@ -117,6 +117,23 @@ theorem typedIff (n t : Nat) (payload : Option Bytes) :
     by_cases ok : t ∈ nodeTypes <;>
       simp [nodeTyped, short, ok, statusIff, Nat.lt_of_not_ge short]
 
+theorem typedErrors (n t : Nat) (payload : Option Bytes) :
+    (nodeTyped n t payload = .short ↔ n ≤ 1) ∧
+    (nodeTyped n t payload = .unsupported ↔ 1 < n ∧ nodeTypes.contains t = false) ∧
+    (nodeTyped n t payload = .malformed ↔
+      1 < n ∧ nodeTypes.contains t = true ∧ payload = none) ∧
+    (nodeTyped n t payload = .invalidStatus ↔
+      1 < n ∧ nodeTypes.contains t = true ∧ ∃ b, payload = some b ∧ ¬validTag b) := by
+  by_cases short : n ≤ 1
+  · simp [nodeTyped, short, Nat.not_lt.mpr short]
+  have long := Nat.lt_of_not_ge short
+  by_cases ok : t ∈ nodeTypes
+  · cases payload with
+    | none => simp [nodeTyped, long, short, ok]
+    | some b =>
+      cases e : nodeStatus b <;> simp [nodeTyped, long, short, ok, ← statusIff, e]
+  simp [nodeTyped, long, short, ok]
+
 end Ghost.ReceiptFields
 
 #print axioms Ghost.ReceiptFields.statusIff
@@ -133,3 +150,4 @@ end Ghost.ReceiptFields
 #print axioms Ghost.ReceiptFields.indexKinds
 #print axioms Ghost.ReceiptFields.ghostKinds
 #print axioms Ghost.ReceiptFields.typedIff
+#print axioms Ghost.ReceiptFields.typedErrors

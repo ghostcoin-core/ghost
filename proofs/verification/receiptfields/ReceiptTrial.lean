@@ -1,5 +1,6 @@
 import ReceiptLookup
 import ReceiptGas
+import ReceiptFeed
 
 namespace Ghost.ReceiptFields
 
