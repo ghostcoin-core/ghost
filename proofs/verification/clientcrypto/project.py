@@ -20,7 +20,7 @@ PINS = {
     "client/src/wordlist/english.txt": "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda",
     "client/src/note.rs": "e5be4dc7e84399933acaaa6e5a5306f3491e41c03d1a4aec3e9e6605ff24a98f",
     "client/src/note_tag.rs": "575299f0fc4129aa093985c265c24ffaba09bfb73a8d33cfffacc75d16cde658",
-    "client/src/lookup.rs": "a196b56210949b07f8a10afeab9cec50dc6e648fc9890fd087158f0eafb8afa7",
+    "client/src/lookup.rs": "d0453fa2a9f775840b677320c331a2ab21ef2fdbada28b38e183753c14f80cdf",
     "client/src/guard.rs": "94ce299d0d548a68c0dc9c030c370b14ce1ae78326ab196537652b361f2e0b1a",
     "client/src/account.rs": "1a293d78457206a2977cfd20b558971b174dc5fa6c506765fe20adb87b151227",
     "client/src/commit.rs": "c991cec46833ec008739aa9ff03dc1fed3eb96e994723f87ea95a7e12447bb6b",

@@ -43,6 +43,8 @@
 //! common ancestor, and a spend only on a disconnected block is absent from
 //! every new root.
 
+#[cfg(test)]
+mod cache_tests;
 mod data_markers;
 pub(crate) use data_markers::DataSpends;
 
@@ -178,11 +180,28 @@ fn fold(node_tag: &str, leaf: [u8; 32], index: u64, siblings: &[[u8; 32]; TREE_D
 /// in append order in the owning tree. A cold read builds each needed node
 /// once, even after a whole block of insertions. Shared readers can safely
 /// fill slots, but only an exclusive writer can invalidate them.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct MerkleCache {
     tag: &'static str,
     zeros: Box<[[u8; 32]; TREE_DEPTH + 1]>,
     levels: Vec<Vec<OnceLock<[u8; 32]>>>,
+}
+
+impl Clone for MerkleCache {
+    fn clone(&self) -> Self {
+        // A shared reader can populate slots during this copy. Copy parents
+        // first so every copied parent has all of its in-bounds children.
+        let mut levels = Vec::with_capacity(self.levels.len());
+        for row in self.levels.iter().rev() {
+            levels.push(row.clone());
+        }
+        levels.reverse();
+        Self {
+            tag: self.tag,
+            zeros: self.zeros.clone(),
+            levels,
+        }
+    }
 }
 
 impl MerkleCache {
@@ -202,9 +221,16 @@ impl MerkleCache {
         for row in &mut self.levels {
             low /= 2;
             last /= 2;
+            let same_width = row.len() == last + 1;
             row.resize_with(last + 1, OnceLock::new);
-            row[low].take();
-            row[last].take();
+            let previous = row[low].take();
+            let edge = row[last].take();
+            // A populated parent requires every existing child. If both
+            // slots were already empty, their ancestors were empty too.
+            // A resized row must still propagate its new right boundary.
+            if same_width && previous.is_none() && edge.is_none() {
+                break;
+            }
         }
     }
 

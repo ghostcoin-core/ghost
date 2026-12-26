@@ -10,7 +10,7 @@ ROOT = HERE.parents[2]
 PINS = {
     "client/src/tree_state.rs": "328c54b0af7c455cbca3fa31725dd6859894affaaeeb7784b7ed0fae98eebb1a",
     "client/src/restore/paths.rs": "0b4d56df8bae64a6101a985ca6c87d16cda2b9a79be4aaab362dcd926175cb62",
-    "client/src/lookup.rs": "a196b56210949b07f8a10afeab9cec50dc6e648fc9890fd087158f0eafb8afa7",
+    "client/src/lookup.rs": "d0453fa2a9f775840b677320c331a2ab21ef2fdbada28b38e183753c14f80cdf",
     "webapp/wasm/src/coin_history.rs": "039a8d5917180cdcd4655526ab30c6735c61d7b37357476699f5ed876281c618",
     "webapp/wasm/src/lib.rs": "18dcea834d7645140112ee91f603d09afee2eb655824a43b822bdea67e252a39",
     "webapp/src/worker-core.mjs": "b327965856fd83db9fe76680472549af30658f47e3c679b630b62b8579206ada",
