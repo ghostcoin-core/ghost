@@ -15,7 +15,7 @@ PINS = {
     "core/types/state_account.go": "1300c376b6e282fe720f55c4ca54ce27bc832736b9265e48cc11fc32e168b6b3",
     "core/state_transition.go": "6255657bf74863885670a4217d1cd266d642a20076c617f056f6ff77cf707032",
     "core/evm.go": "4b5a6e0f0eeea8b88082c69457706a641f1b63f99faf4a238db7fea632a35334",
-    "core/vm/evm.go": "b7120a2b152501fd557ab7191aaf9a1875dfa5b6cd38e7e920322d9c23081587",
+    "core/vm/evm.go": "dc1c25deba360d05da65c36eb8a6f96144db1a10a4370b95a63b8af08d4775d6",
     "core/vm/interface.go": "bc093b2b68af88a161b7a233451b92dde461a3cf97016e501dfd1d49e11c5685",
     "core/state_processor.go": "afbd94b0219c572922f127ee02950ba4d5a9f0a2c00c53a5939a0a3643806b34",
     "core/ghost_account_tx_test.go": "b50731e38885d0848e823d750fab3badfe5e5810cb2173cea415345f342401e0",
