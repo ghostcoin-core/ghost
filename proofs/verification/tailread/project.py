@@ -13,7 +13,7 @@ PINS = {
     "core/ghosttree/restore.go": "50025e0f6ccdfa6d99e21afa7560ff20a81d5092816041a45a0c44b6d18fcada",
     "core/ghosttree/restore_range_test.go": "b8b9104994729487d280ededa32b6179238ecc6134e87015dbae1e020ec8a423",
     "core/ghosttree/restore_test.go": "7df640804a720a0cd0ec9893ce0f742bf076c538d63225b508545a5c7e0d4450",
-    "core/ghosttree/tree.go": "903c0a85b300991b9d39ae0d478c65583544a057943f5b7ec0262937133cc525",
+    "core/ghosttree/tree.go": "4e08c804607b4a07dff1026d14cbedc292d489ddd7eff8f6e725d5c016fc94f8",
     "core/ghosttree/pages.go": "6547095630617eb764ae6636eaf749ac3e1bf8cb5444ceffd8b33c77f6d48f2d",
     "core/ghosttree/history.go": "a217b0c55b4ea96863a2faa21e6d569ba7f164185f0a9814f56d16c82368702a",
     "core/ghosttree/sync.go": "5b10694b762480a84850afd04d67850103f52c47a7afd21428faea7a1c06cf03",

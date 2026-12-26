@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-const revision = "486853e75d67a939d0c0704170a43d01e356671b"
+const revision = "f5779227baf85f2067b9efe0da9a40f01ea376dd"
 
 // Pin the whole files too. In particular, a change outside the projected
 // statements, including a new success path, requires reviewing the model.
@@ -182,7 +182,7 @@ func main() {
 		panic("review the spend projection for the selected node revision")
 	}
 	dir := os.Args[2]
-	tree := read(dir, "core/ghosttree/tree.go", "903c0a85b300991b9d39ae0d478c65583544a057943f5b7ec0262937133cc525")
+	tree := read(dir, "core/ghosttree/tree.go", "4e08c804607b4a07dff1026d14cbedc292d489ddd7eff8f6e725d5c016fc94f8")
 	markers := read(dir, "core/ghosttree/markerset.go", "7327603487eb91d73ba91b8a0ed6d7d48eb0f1bd2cbecfa6ef3586e49a440aec")
 	reveal := read(dir, "core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
 	accounts := read(dir, "params/ghost/treeaccounts.go", "69466b2b47372e3d985b611ef03939086f36959d596433ca2094650ea5451922")

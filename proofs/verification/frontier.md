@@ -42,6 +42,15 @@ remain separate from these equivalences.
 
 ## What the kernel checks
 
+[The tagged input proof](TaggedInput.lean) relates the streaming Go
+writer to the previous array of input slices. Under the digest library
+contract, writing two adjacent slices equals writing their concatenation
+and an empty write leaves the state unchanged. The proof preserves the
+one-byte tag length, tag bytes and every input in order. It instantiates
+the result at the empty leaf and both parent domains using the projected
+node tags. It assumes the library contract and leaves the digest itself
+opaque.
+
 [The history theorem](FrontHistory.lean) starts at an empty tree or a
 frontier consistent with its earlier leaves. The frontier is the small
 set of intermediate hashes the node uses to extend the tree. Induction

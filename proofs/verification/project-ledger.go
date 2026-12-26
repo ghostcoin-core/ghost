@@ -56,9 +56,12 @@ func checkTotals(p, c *ast.File) {
 }
 
 func checkLeaf(p, c, t, m, l *ast.File) {
-	function(t, "K").exact("data := make([][]byte, 0, len(inputs)+1)",
-		"data = append(data, append([]byte{byte(len(tag))}, tag...))", "data = append(data, inputs...)",
-		"return common.BytesToHash(crypto.Keccak256(data...))")
+	function(t, "K").exact(
+		"d := crypto.NewKeccakState()",
+		"d.Write([]byte{byte(len(tag))})",
+		"d.Write([]byte(tag))",
+		"for _, input := range inputs { d.Write(input) }",
+		"d.Read(h[:])", "return h")
 	function(t, "nodeTag").exact("if kind == Data { return TagDataNode }", "return TagCoinNode")
 	function(t, "node").exact("return K(nodeTag(kind), []byte{byte(level)}, left[:], right[:])")
 	function(c, "commitVersion").exact("if salt != nil { return SaltedCommitVersion }", "return Version")
