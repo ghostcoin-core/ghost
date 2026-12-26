@@ -14,7 +14,7 @@ use super::{
 };
 use crate::header_sample::{CheckedTip, Network};
 use crate::lookup::{CoinMarkerSet, InsertError, global_position};
-use crate::receipts::{CoinRecord, ReceiptError, check_block_receipts};
+use crate::receipts::{CoinRecord, ReceiptError, checked_coin_records};
 use crate::{
     HeaderRoot, NoteKey, OwnedCoin, PhantomKey, ProvenChain, SETTLE_DEPTH, TreeStateChoice,
     choose_tree_state,
@@ -414,13 +414,13 @@ impl<'a> Scan<'a> {
                 let bad = |source| CoinHistoryError::Block { height, source };
                 let roots = crate::seal::recovery_roots(header)
                     .map_err(|e| bad(ReceiptError::Header(e)))?;
-                let checked = check_block_receipts(receipts, root).map_err(bad)?;
+                let checked = checked_coin_records(receipts, root).map_err(bad)?;
                 let block = HeaderRoot {
                     height,
                     root: roots.coin_tree_root,
                 };
-                for record in checked.records() {
-                    self.append(block, record, &note_key, markers)?;
+                for record in checked {
+                    self.append(block, &record, &note_key, markers)?;
                 }
                 self.check_block(block, markers, roots.coin_marker_root)?;
                 if height == settled {

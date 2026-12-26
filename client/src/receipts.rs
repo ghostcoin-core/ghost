@@ -264,6 +264,25 @@ pub fn check_block_receipts<R: AsRef<[u8]>>(
     receipts: &[R],
     receipts_root: &[u8; 32],
 ) -> Result<CheckedBlock, ReceiptError> {
+    let records = collect_coin_logs(receipts, receipts_root, CoinLog::record)?;
+    Ok(CheckedBlock { records })
+}
+
+// Recovery consumes each record once. Keep the note in the input until it
+// is needed, but still check every log before opening the first note.
+pub(crate) fn checked_coin_records<'a, R: AsRef<[u8]>>(
+    receipts: &'a [R],
+    root: &[u8; 32],
+) -> Result<impl Iterator<Item = CoinRecord> + 'a, ReceiptError> {
+    let logs = collect_coin_logs(receipts, root, |log| log)?;
+    Ok(logs.into_iter().map(CoinLog::record))
+}
+
+fn collect_coin_logs<'a, R: AsRef<[u8]>, T>(
+    receipts: &'a [R],
+    receipts_root: &[u8; 32],
+    store: impl Fn(CoinLog<'a>) -> T,
+) -> Result<Vec<T>, ReceiptError> {
     let mut records = Vec::new();
     for (receipt, bytes) in checked_bytes(receipts, receipts_root)?.into_iter().enumerate() {
         read_receipt(receipt, bytes, &COIN_TREE_ACCOUNT, |log, succeeded, topics, data| {
@@ -271,11 +290,11 @@ pub fn check_block_receipts<R: AsRef<[u8]>>(
             if !succeeded {
                 return Err(bad("a failed receipt has a coin tree log"));
             }
-            records.push(coin_record(topics, data).map_err(bad)?);
+            records.push(store(CoinLog::parse(topics, data).map_err(bad)?));
             Ok(())
         })?;
     }
-    Ok(CheckedBlock { records })
+    Ok(records)
 }
 
 // Borrow the exact bytes being checked. Even an adapter with interior
@@ -531,63 +550,71 @@ pub(crate) fn read_receipt<'a>(
 /// Reads a commit or reveal log of the coin tree account, which must be
 /// exactly the layout.
 pub(crate) fn coin_record(topics: &[[u8; 32]], data: &[u8]) -> Result<CoinRecord, &'static str> {
-    let first = topics.first().ok_or("the log has no topic")?;
-    if *first == k(TAG_COMMIT_RECEIPT, &[]) {
-        if topics.len() != 1 {
-            return Err("a commit log does not have exactly one topic");
+    CoinLog::parse(topics, data).map(CoinLog::record)
+}
+
+// The data borrows the receipt. Only the marker needs a copy because the
+// topic array belongs to the log visitor.
+enum CoinLog<'a> {
+    Commit(&'a [u8; SALTED_COMMIT_LOG_BYTES]),
+    ShortReveal(&'a [u8; REVEAL_LOG_BYTES], Marker),
+    Reveal(&'a [u8; REVEAL_V2_LOG_BYTES], Marker),
+    Policy(&'a [u8; POLICY_REVEAL_LOG_BYTES], Marker),
+}
+
+impl<'a> CoinLog<'a> {
+    fn parse(topics: &[[u8; 32]], data: &'a [u8]) -> Result<Self, &'static str> {
+        let first = topics.first().ok_or("the log has no topic")?;
+        if *first == k(TAG_COMMIT_RECEIPT, &[]) {
+            if topics.len() != 1 {
+                return Err("a commit log does not have exactly one topic");
+            }
+            let data = data.try_into().map_err(|_| "a commit log's data is not its length")?;
+            Ok(Self::Commit(data))
+        } else if *first == k(TAG_REVEAL_RECEIPT, &[]) {
+            if topics.len() != 2 {
+                return Err("a reveal log does not have exactly two topics");
+            }
+            let marker = Marker::from_bytes(topics[1]);
+            if let Ok(bytes) = data.try_into() {
+                Ok(Self::Reveal(bytes, marker))
+            } else {
+                let data = data.try_into().map_err(|_| "a reveal log's data is not its length")?;
+                Ok(Self::ShortReveal(data, marker))
+            }
+        } else if *first == k(TAG_POLICY_REVEAL_RECEIPT, &[]) {
+            if topics.len() != 2 {
+                return Err("a policy reveal log does not have exactly two topics");
+            }
+            let data = data.try_into().map_err(|_| "a policy reveal log's data is not its length")?;
+            Ok(Self::Policy(data, Marker::from_bytes(topics[1])))
+        } else {
+            Err("the first topic is neither a commit nor a reveal")
         }
-        if data.len() != SALTED_COMMIT_LOG_BYTES {
-            return Err("a commit log's data is not its length");
-        }
-        let mut data = Fields(data);
-        let appended = data.appended_head();
-        let v = data.take();
-        let note = data.take();
-        let salt = Some(Salt::from_bytes(data.take()));
-        Ok(CoinRecord::Commit { appended: AppendedLeaf { note, salt, ..appended }, v })
-    } else if *first == k(TAG_REVEAL_RECEIPT, &[]) {
-        if topics.len() != 2 {
-            return Err("a reveal log does not have exactly two topics");
-        }
-        let version_2 = match data.len() {
-            REVEAL_V2_LOG_BYTES => true,
-            REVEAL_LOG_BYTES => false,
-            _ => return Err("a reveal log's data is not its length"),
+    }
+
+    fn record(self) -> CoinRecord {
+        let (bytes, marker, version_2): (&[u8], _, _) = match self {
+            Self::Commit(bytes) => {
+                let mut data = Fields(bytes);
+                let appended = data.appended_head();
+                let v = data.take();
+                let note = data.take();
+                let salt = Some(Salt::from_bytes(data.take()));
+                return CoinRecord::Commit { appended: AppendedLeaf { note, salt, ..appended }, v };
+            }
+            Self::ShortReveal(bytes, marker) => (bytes, marker, false),
+            Self::Reveal(bytes, marker) => (bytes, marker, true),
+            // Policy occupies the recipient slot. The trailing 32-byte
+            // instruction is part of the checked width but not CoinRecord.
+            Self::Policy(bytes, marker) => (bytes, marker, true),
         };
-        let mut data = Fields(data);
+        let mut data = Fields(bytes);
         let remainder = data.appended_head();
-        // A version 2 log's 380-byte note as the tree stores it; a version 1
-        // log's 156-byte note zero-padded to 380.
         let note = if version_2 { data.take() } else { pad_reveal_note(&data.take()) };
         let recipient = data.take();
         let out = data.take();
-        Ok(CoinRecord::Reveal {
-            remainder: AppendedLeaf { note, ..remainder },
-            marker: Marker::from_bytes(topics[1]),
-            recipient,
-            out,
-        })
-    } else if *first == k(TAG_POLICY_REVEAL_RECEIPT, &[]) {
-        if topics.len() != 2 {
-            return Err("a policy reveal log does not have exactly two topics");
-        }
-        if data.len() != POLICY_REVEAL_LOG_BYTES {
-            return Err("a policy reveal log's data is not its length");
-        }
-        let mut data = Fields(data);
-        let remainder = data.appended_head();
-        let note = data.take();
-        let policy = data.take();
-        let out = data.take();
-        let _instr: [u8; 32] = data.take();
-        Ok(CoinRecord::Reveal {
-            remainder: AppendedLeaf { note, ..remainder },
-            marker: Marker::from_bytes(topics[1]),
-            recipient: policy,
-            out,
-        })
-    } else {
-        Err("the first topic is neither a commit nor a reveal")
+        CoinRecord::Reveal { remainder: AppendedLeaf { note, ..remainder }, marker, recipient, out }
     }
 }
 
@@ -742,6 +769,8 @@ fn encode_path(out: &mut Vec<u8>, path: &[u8], leaf: bool) {
 
 #[cfg(test)]
 mod trie_tests;
+#[cfg(test)]
+mod coin_tests;
 
 // The general, materialized trie remains a test oracle for index keys
 // and provides arbitrary-key fixtures for the state proof tests.
