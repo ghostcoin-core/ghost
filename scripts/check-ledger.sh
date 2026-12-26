@@ -221,6 +221,13 @@ verify=proofs/verification/writes
 python3 -B "$verify/project.py" "$node" "$writes"
 python3 -B "$verify/check.py" "$writes"
 
+# Compare finalization, copied origins and path history with the same state implementation.
+for pkg in statefinal statecopy pathrecovery; do
+    verify="proofs/verification/$pkg"
+    python3 -B "$verify/project.py" "$node" "$work/$pkg"
+    python3 -B "$verify/check.py" "$work/$pkg"
+done
+
 # Header arithmetic and its saturation boundaries use the same consensus profiles.
 clock="$work/clock"
 verify=proofs/verification/clock

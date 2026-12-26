@@ -20,7 +20,7 @@ PINS = {
     "core/vm/operations_acl.go": "73c8c8012af563845332169536aec08f3375b6be3048d888e754854508a44faa",
     "core/vm/frozen_policy_test.go": "feacd9438ebe26110c77f262a7c8a90382e7db7897513703d707c8a737ebe388",
     "core/vm/escrow_natives_test.go": "abcfc633bd64945e0063c7d82180dd338d850e427c661da8b70817d4a3f32a1c",
-    "core/state/statedb.go": "b47ac31dc6cc43484ada78c052a8e2fe39531b74cc949ec6437de995271fa5a7",
+    "core/state/statedb.go": "9f1abd2db785386899d9cabbbd3d2bd4a51001d1d63ed4c6fff6fb09f04812c8",
     "params/ghost/policy.go": "04c49d7dd0ec2dfd82eb4f0c818ae761353ffa787b7147852a6aeed7a34ca334",
     "consensus/misc/eip1559/eip1559.go": "0537368902405137ce0a08c3b96ed07e03c3a9ac581e775896cd2d548635f908",
     "params/types/internal/vars_configurator.go": "e2377fbd2fcc2288258aafaf52d546d0d0c8db7476e0046236414b2826cdaee9",

@@ -11,7 +11,7 @@ import (
 )
 
 func checkJournal(dir string) {
-	db := read(dir, "core/state/statedb.go", "b47ac31dc6cc43484ada78c052a8e2fe39531b74cc949ec6437de995271fa5a7")
+	db := read(dir, "core/state/statedb.go", "9f1abd2db785386899d9cabbbd3d2bd4a51001d1d63ed4c6fff6fb09f04812c8")
 	obj := read(dir, "core/state/state_object.go", "14dced452c9bbcdea8172acba4381a33b72c2be219d431c7dac51fd2e2b266e5")
 	j := read(dir, "core/state/journal.go", "43efab8be85f1e21f1325a81041a6fa0ee171576a2a7259ec546753fa845822a")
 	method(db, "*StateDB", "Snapshot").exact(

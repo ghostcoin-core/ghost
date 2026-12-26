@@ -10,7 +10,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "core/state/journal.go": "43efab8be85f1e21f1325a81041a6fa0ee171576a2a7259ec546753fa845822a",
-    "core/state/statedb.go": "b47ac31dc6cc43484ada78c052a8e2fe39531b74cc949ec6437de995271fa5a7",
+    "core/state/statedb.go": "9f1abd2db785386899d9cabbbd3d2bd4a51001d1d63ed4c6fff6fb09f04812c8",
     "core/state/state_object.go": "14dced452c9bbcdea8172acba4381a33b72c2be219d431c7dac51fd2e2b266e5",
     "core/state/access_list.go": "0f3e4d9e22d14ab7478812d24725442647dfddfe3fe3e98964262838a9101de1",
     "core/state/transient_storage.go": "3fa64b96916ed5f14b57a157a9ee59f5a0feff59579bf01548769258096d53f9",
