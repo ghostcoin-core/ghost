@@ -25,7 +25,7 @@ MODULES = (
 ).split()
 GENERATED = {"FlowTable", "FlowObserved"}
 REQUIRED = {"Ghost.VMFlow." + name for name in (
-    "inventory linked handler plainCost dynamicCost storageRows jumps stopTag supportExact "
+    "inventory excluded linked handler plainCost dynamicCost storageRows jumps stopTag supportExact "
     "paddedSize encodeSize bigEndian wordRoundTrip writeLength sliceResult expansion "
     "focusCons readCons writeSame writeOther replaceCell appendClean focused storeCost "
     "index resumed taken rejectedJump targetExact skipTarget jumpPayload "
@@ -36,7 +36,11 @@ REQUIRED = {"Ghost.VMFlow." + name for name in (
     "warmExact accountReady accountRun storeView mirrorStore mirrorWarm mirrorTransient "
     "counterEditOnly quoteOnly mirrorPrice mirrorAdvance mirrorPlain mirrorLoad mirrorWrite "
     "mirrorMemory mirrorHandler mirrorStep mirrorRun receiveMirror journalResult accountJournal "
-    "fixtureFee canonical fixtures compiled realFrames"
+    "fixtureFee canonical fixtures compiled realFrames scalarRows sourceRows readBits signedDiv "
+    "signedMod zeroDivisors signedLimit modularExact fullWidth comparisons signExtended fullSign "
+    "signedShift wideShift scalarWidth popOne peekOne replaceArgs argument fixedStep readOperand "
+    "scalarStep sourceStep requestedRange previousWindow previousIndex previousParent windowEdges "
+    "fillExact fillSize fillRead cachedExact cacheSeries entryFields frameReadback scalarObserved sourceObserved"
 ).split()}
 
 
@@ -70,6 +74,11 @@ def changed_sources(work):
         "target": (".plain .stack 1,", ".plain .stack 2,", "decode 91 = .plain .stack 1"),
         "add": (".plain .add 3", ".plain .sub 3", "decode 1 = .plain .add 3"),
         "less": (".plain .lt 3", ".plain .gt 3", "decode 16 = .plain .lt 3"),
+        "signed": ("(.scalar .sdiv) 5", "(.scalar .smod) 5", "decode 5 = .plain (.scalar .sdiv) 5"),
+        "wide": ("(.scalar .addmod) 8", "(.scalar .mulmod) 8", "decode 8 = .plain (.scalar .addmod) 8"),
+        "origin": ("(.source .origin) 2", "(.source .caller) 2", "decode 50 = .plain (.source .origin) 2"),
+        "window": ("(.source .blockHash) 20", "(.source .blockHash) 21",
+                   "decode 64 = .plain (.source .blockHash) 20"),
     }
     examples(work, "Baseline.lean", setup, [c[-1] for c in cases.values()], str(work), True)
     for label, (old, new, claim) in cases.items():
@@ -78,7 +87,12 @@ def changed_sources(work):
         source = "FlowTable.lean"
         baseline = (HERE / source).read_text()
         actual = (root / source).read_text()
-        require(baseline.count(old) == 1 and actual == baseline.replace(old, new),
+        # The same GasMidStep constant determines JUMP, ADDMOD and MULMOD.
+        expected = baseline.replace(old, new)
+        if label == "jump":
+            for op in ("addmod", "mulmod"):
+                expected = expected.replace(f"(.scalar .{op}) 8", f"(.scalar .{op}) 9")
+        require(baseline.count(old) == 1 and actual == expected,
                 f"Check {label} projection")
         log = bridge["run"]([*bridge["LEAN"], "-o", "FlowTable.olean", source], root, LEAN_PATH=search)
         require(not log.strip(), f"Unexpected output compiling changed {label}")
@@ -99,6 +113,8 @@ def path (code : List UInt8) (gas : Nat) :=
 def account : Program := {code:=[0], value:=7, initial:=[(1,9)]}
 def offer : Ghost.GasFees.Offer := ⟨1000,20,4,7,7⟩
 def outcome (why : Reason) : Halt := ⟨why,80,{counter:=300,slots:=[⟨1,⟨9,0⟩⟩]},[42]⟩
+def pricedFrame := publicFrame account offer 11 22 19 817000 []
+def history : Context := {number:=257, history:=[173,172,171]}
 def observedGas (why : Reason) := (receipt offer 17 (outcome why)).gas
 def shown (why : Reason) := receipt offer 17 (outcome why)
 def storage (why : Reason) := finalSlot account (outcome why) 1
@@ -147,6 +163,32 @@ def charged (code : List UInt8) (gas : Nat) :=
         "(shown .reverted).output = []",
         "(shown .invalid).output = [42]",
         "(shown .stop).cumulative = 736",
+        "signed (scalarWord .sdiv (modulus-7) 3 0) = -3",
+        "signed (scalarWord .smod (modulus-7) 3 0) = 2",
+        "scalarWord .smod 7 0 1 = 7",
+        "scalarWord .sdiv (2^255) (modulus-1) 0 = 0",
+        "scalarWord .addmod (modulus-1) 1 3 = 0",
+        "scalarWord .mulmod (2^255) 2 3 = 0",
+        "scalarWord .mulmod 2 3 0 = 6",
+        "scalarWord .signExtend 0 128 0 = 128",
+        "scalarWord .signExtend 0 65407 0 = 65407",
+        "scalarWord .slt (modulus-1) 0 0 = 0",
+        "scalarWord .sgt 0 (modulus-1) 0 = 0",
+        "signed (scalarWord .sar 1 (modulus-7) 0) = -3",
+        "scalarWord .sar 256 (modulus-7) 0 = 0",
+        "sourceWord pricedFrame 0 .origin = 22",
+        "sourceWord pricedFrame 0 .address = 11",
+        "sourceWord pricedFrame 0 .gasPrice = 4",
+        "sourceWord pricedFrame 0 .selfBalance = 19",
+        "sourceWord pricedFrame 0 .gasLimit = 1000",
+        "requested 257 0 = true",
+        "requested 257 1 = false",
+        "requested 257 257 = true",
+        "previous history 255 = 173",
+        "previous history (2^64 + 256) = 173",
+        "(series 257 [256,254,255] ⟨[],[173,172,171]⟩).1 = [173,172,171]",
+        "charged [48,50,51,0] 10 = some 6",
+        "charged [95,64,0] 100 = some 80",
     )
     # Prove each negation in the kernel. Printing failed reductions of entire
     # VM traces uses much more memory than checking the negated statements.

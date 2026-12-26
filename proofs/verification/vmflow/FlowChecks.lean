@@ -2,8 +2,8 @@ import FlowObserved
 
 namespace Ghost.VMFlow
 
-theorem fixtures : observed.length = 48 ∧ (observed.map (fun t => t.events.length)).sum = 262 ∧
-    (observed.map Trial.name).Nodup := by decide
+theorem fixtures : observed.length = 69 ∧ (observed.map (fun t => t.events.length)).sum = 398 ∧
+    (observed.map Trial.name).Nodup := by decide +kernel
 
 set_option maxHeartbeats 2500000 in
 theorem compiled : observed.all check := by decide +kernel
@@ -15,8 +15,17 @@ theorem realFrames {t : Trial} (recorded : t ∈ observed) :
       Settled t.program t.offer t.gas t.intrinsic 17000 800000 4000101 817000 tr qs :=
   canonical (List.all_eq_true.mp compiled _ recorded)
 
+def exercised (op : Nat) := observed.any fun t => t.observed.status &&
+  t.events.any (fun e => e.opcode == op)
+
+theorem scalarObserved (op : Scalar) : exercised op.code := by cases op <;> decide +kernel
+
+theorem sourceObserved (field : Source) : exercised field.code := by cases field <;> decide +kernel
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.fixtures
 #print axioms Ghost.VMFlow.compiled
 #print axioms Ghost.VMFlow.realFrames
+#print axioms Ghost.VMFlow.scalarObserved
+#print axioms Ghost.VMFlow.sourceObserved

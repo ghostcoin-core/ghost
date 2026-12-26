@@ -20,6 +20,18 @@ var flatHandlers = map[string]string{
 	"opPush0": "stack", "opPush1": "stack",
 }
 
+var wordHandlers = map[string]string{
+	"opSdiv": "sdiv", "opSmod": "smod", "opAddmod": "addmod", "opMulmod": "mulmod",
+	"opSignExtend": "signExtend", "opSlt": "slt", "opSgt": "sgt", "opSAR": "sar",
+}
+
+var contextHandlers = map[string]string{
+	"opAddress": "address", "opOrigin": "origin", "opCaller": "caller",
+	"opGasprice": "gasPrice", "opReturnDataSize": "returnSize", "opBlockhash": "blockHash",
+	"opCoinbase": "coinbase", "opTimestamp": "timestamp", "opNumber": "number", "opDifficulty": "difficulty",
+	"opGasLimit": "gasLimit", "opChainID": "chainID", "opSelfBalance": "selfBalance", "opBaseFee": "baseFee",
+}
+
 var memHandlers = map[string]string{
 	"opMload": "load", "opMstore": "store", "opMstore8": "store8", "opMcopy": "move",
 	"opCallDataCopy": "dataCopy", "opCodeCopy": "codeCopy", "opReturn": "ret", "opRevert": "revert",
@@ -65,6 +77,49 @@ func values() {
 	}
 }
 
+func scalarHandlers() {
+	exact("opSdiv", "x,y:=scope.Stack.pop(),scope.Stack.peek()y.SDiv(&x,y)returnnil,nil")
+	exact("opSmod", "x,y:=scope.Stack.pop(),scope.Stack.peek()y.SMod(&x,y)returnnil,nil")
+	exact("opAddmod", "x,y,z:=scope.Stack.pop(),scope.Stack.pop(),scope.Stack.peek()ifz.IsZero(){z.Clear()}else{z.AddMod(&x,&y,z)}returnnil,nil")
+	exact("opMulmod", "x,y,z:=scope.Stack.pop(),scope.Stack.pop(),scope.Stack.peek()z.MulMod(&x,&y,z)returnnil,nil")
+	exact("opSignExtend", "back,num:=scope.Stack.pop(),scope.Stack.peek()num.ExtendSign(num,&back)returnnil,nil")
+	for _, cmp := range []string{"Slt", "Sgt"} {
+		exact("op"+cmp, "x,y:=scope.Stack.pop(),scope.Stack.peek()ifx."+cmp+"(y){y.SetOne()}else{y.Clear()}returnnil,nil")
+	}
+	exact("opSAR", "shift,value:=scope.Stack.pop(),scope.Stack.peek()ifshift.GtUint64(256){"+
+		"ifvalue.Sign()>=0{value.Clear()}else{value.SetAllOne()}returnnil,nil}"+
+		"n:=uint(shift.Uint64())value.SRsh(value,n)returnnil,nil")
+}
+
+func environment() {
+	exact("Contract.Caller", "returnc.CallerAddress")
+	exact("Contract.Address", "returnc.self.Address()")
+	exact("AccountRef.Address", "return(common.Address)(ar)")
+	exact("EVM.Reset", "evm.TxContext=txCtxevm.StateDB=statedbevm.unverifiable=nil")
+	exact("StateDB.GetBalance", "stateObject:=s.getStateObject(addr)ifstateObject!=nil{returnstateObject.Balance()}returncommon.U2560")
+	for op, source := range map[string]string{
+		"Address": "scope.Contract.Address()", "Caller": "scope.Contract.Caller()",
+		"Origin": "interpreter.evm.Origin", "Coinbase": "interpreter.evm.Context.Coinbase",
+	} {
+		exact("op"+op, "scope.Stack.push(new(uint256.Int).SetBytes("+source+".Bytes()))returnnil,nil")
+	}
+	for op, source := range map[string]string{
+		"Number": "interpreter.evm.Context.BlockNumber", "Difficulty": "interpreter.evm.Context.Difficulty",
+		"Gasprice": "interpreter.evm.GasPrice",
+	} {
+		exact("op"+op, "v,_:=uint256.FromBig("+source+")scope.Stack.push(v)returnnil,nil")
+	}
+	exact("opReturnDataSize", "scope.Stack.push(new(uint256.Int).SetUint64(uint64(len(interpreter.returnData))))returnnil,nil")
+	exact("opBlockhash", "num:=scope.Stack.peek()num64,overflow:=num.Uint64WithOverflow()ifoverflow{num.Clear()returnnil,nil}"+
+		"varupper,loweruint64upper=interpreter.evm.Context.BlockNumber.Uint64()ifupper<257{lower=0}else{lower=upper-256}"+
+		"ifnum64>=lower&&num64<upper{num.SetBytes(interpreter.evm.Context.GetHash(num64).Bytes())}else{num.Clear()}returnnil,nil")
+	exact("opTimestamp", "scope.Stack.push(new(uint256.Int).SetUint64(interpreter.evm.Context.Time))returnnil,nil")
+	exact("opGasLimit", "scope.Stack.push(new(uint256.Int).SetUint64(interpreter.evm.Context.GasLimit))returnnil,nil")
+	exact("opChainID", "chainId,_:=uint256.FromBig(interpreter.evm.chainConfig.GetChainID())scope.Stack.push(chainId)returnnil,nil")
+	exact("opSelfBalance", "balance:=interpreter.evm.StateDB.GetBalance(scope.Contract.Address())scope.Stack.push(balance)returnnil,nil")
+	exact("opBaseFee", "baseFee,_:=uint256.FromBig(interpreter.evm.Context.BaseFee)scope.Stack.push(baseFee)returnnil,nil")
+}
+
 func data() {
 	exact("getData", "length:=uint64(len(data))ifstart>length{start=length}end:=start+sizeifend>length{end=length}"+
 		"returncommon.RightPadBytes(data[start:end],int(size))")
@@ -106,6 +161,16 @@ func receiptPath() {
 	clear(declarations)
 	load("core/state_transition.go")
 	load("core/state_processor.go")
+	load("core/evm.go")
+	body("NewEVMBlockContext", "else{beneficiary=*author}", "baseFee=new(big.Int).Set(header.BaseFee)",
+		"GetHash:GetHashFn(header,chain),Coinbase:beneficiary,BlockNumber:new(big.Int).Set(header.Number),"+
+			"Time:header.Time,Difficulty:new(big.Int).Set(header.Difficulty),BaseFee:baseFee,BlobBaseFee:blobBaseFee,GasLimit:header.GasLimit")
+	body("NewEVMTxContext", "Origin:msg.From,GasPrice:new(big.Int).Set(msg.GasPrice)", "returnctx")
+	exact("GetHashFn", "varcache[]common.Hashreturnfunc(nuint64)common.Hash{ifref.Number.Uint64()<=n{returncommon.Hash{}}"+
+		"iflen(cache)==0{cache=append(cache,ref.ParentHash)}ifidx:=ref.Number.Uint64()-n-1;idx<uint64(len(cache)){returncache[idx]}"+
+		"lastKnownHash:=cache[len(cache)-1]lastKnownNumber:=ref.Number.Uint64()-uint64(len(cache))"+
+		"for{header:=chain.GetHeader(lastKnownHash,lastKnownNumber)ifheader==nil{break}cache=append(cache,header.ParentHash)"+
+		"lastKnownHash=header.ParentHashlastKnownNumber=header.Number.Uint64()-1ifn==lastKnownNumber{returnlastKnownHash}}returncommon.Hash{}}")
 	exact("ExecutionResult.Failed", "returnresult.Err!=nil")
 	body("StateTransition.TransitionDb", "st.gasRemaining-=gas",
 		"st.state.Prepare(eip2930f,eip3651f,msg.From,st.evm.Context.Coinbase,msg.To,st.evm.ActivePrecompiles(),msg.AccessList)",
@@ -136,13 +201,20 @@ func emitFlow() {
 		if fixed := row["constantGas"]; fixed != nil && text(fixed) != "0" {
 			cost = amount(text(fixed))
 		}
-		op, ok := flatHandlers[handler]
-		if strings.HasPrefix(handler, "makePush(") || strings.HasPrefix(handler, "makeDup(") || strings.HasPrefix(handler, "makeSwap(") {
-			op, ok = "stack", true
+		var op string
+		switch {
+		case strings.HasPrefix(handler, "makePush("), strings.HasPrefix(handler, "makeDup("), strings.HasPrefix(handler, "makeSwap("):
+			op = ".stack"
+		case flatHandlers[handler] != "":
+			op = "." + flatHandlers[handler]
+		case wordHandlers[handler] != "":
+			op = "(.scalar ." + wordHandlers[handler] + ")"
+		case contextHandlers[handler] != "":
+			op = "(.source ." + contextHandlers[handler] + ")"
 		}
-		if ok {
+		if op != "" {
 			require(row["dynamicGas"] == nil && row["memorySize"] == nil, "flat price "+handler)
-			rows = append(rows, fmt.Sprintf(".plain .%s %d", op, cost))
+			rows = append(rows, fmt.Sprintf(".plain %s %d", op, cost))
 			continue
 		}
 		if kind, ok := memHandlers[handler]; ok {
@@ -178,6 +250,8 @@ func main() {
 	callProjection()
 	control()
 	values()
+	scalarHandlers()
+	environment()
 	data()
 	emitFlow()
 	receiptPath()

@@ -25,6 +25,21 @@ type flowProgram struct {
 	data, slots, warm []byte
 }
 
+// Stable synthetic header values let the production GetHashFn exercise
+// its cache and the full 256-block opcode window without a live chain.
+type flowChain struct{ ChainContext }
+
+func flowHeaderValue(n uint64) common.Hash {
+	return common.BigToHash(new(big.Int).SetUint64(n + 32))
+}
+
+func (flowChain) GetHeader(label common.Hash, n uint64) *types.Header {
+	if n == 0 || n > 256 || flowHeaderValue(n) != label {
+		return nil
+	}
+	return &types.Header{Number: new(big.Int).SetUint64(n), ParentHash: flowHeaderValue(n - 1)}
+}
+
 func flowPrograms() []flowProgram {
 	var cases []flowProgram
 	add := func(label string, gas uint64, code ...byte) {
@@ -55,6 +70,27 @@ func flowPrograms() []flowProgram {
 	add("compare", 100, 0x60, 9, 0x60, 8, 0x10, 0x60, 8, 0x11, 0x5f, 0x14, 0x15, 0)
 	add("bits", 100, 0x60, 5, 0x60, 3, 0x16, 0x60, 0x80, 0x17, 0x60, 1, 0x18, 0x19, 0x60, 31, 0x1a, 0)
 	add("shift", 100, 0x60, 5, 0x60, 8, 0x1b, 0x60, 4, 0x1c, 0x61, 1, 0, 0x1b, 0)
+	add("signedDiv", 100, 0x60, 3, 0x60, 7, 0x5f, 0x03, 0x05, 0)
+	add("signedRem", 100, 0x60, 3, 0x60, 7, 0x5f, 0x03, 0x07, 0)
+	add("negativeDivisor", 100, 0x60, 3, 0x5f, 0x03, 0x60, 7, 0x05, 0)
+	add("signedZero", 100, 0x5f, 0x60, 7, 0x05, 0x60, 7, 0x07, 0)
+	add("signedLimit", 100, 0x5f, 0x19, 0x60, 1, 0x60, 255, 0x1b, 0x05, 0)
+	add("fullAdd", 100, 0x60, 3, 0x60, 1, 0x5f, 0x19, 0x08, 0)
+	add("fullMul", 100, 0x60, 3, 0x60, 2, 0x60, 1, 0x60, 255, 0x1b, 0x09, 0)
+	add("zeroModulus", 100, 0x5f, 0x60, 9, 0x60, 2, 0x08, 0x60, 9, 0x60, 2, 0x09, 0)
+	add("signExtend", 100, 0x60, 128, 0x5f, 0x0b, 0x61, 255, 127, 0x5f, 0x0b, 0x60, 32, 0x0b, 0)
+	add("signedCompare", 100, 0x5f, 0x5f, 0x19, 0x12, 0x5f, 0x19, 0x60, 1, 0x13, 0)
+	add("shiftSigned", 100, 0x60, 7, 0x5f, 0x03, 0x60, 1, 0x1d, 0)
+	add("shiftBoundary", 100, 0x60, 128, 0x5f, 0x0b, 0x61, 1, 0, 0x1d, 0x61, 1, 1, 0x1d, 0)
+	add("shiftPositive", 100, 0x60, 128, 0x61, 1, 1, 0x1d, 0)
+	add("underAddmod", 100, 0x60, 1, 0x60, 2, 0x08, 0)
+	add("shortMulmod", 13, 0x5f, 0x5f, 0x5f, 0x09, 0)
+	add("senderContext", 100, 0x30, 0x32, 0x33, 0x3a, 0x3d, 0x47, 0)
+	add("blockContext", 100, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x48, 0)
+	add("ancestorWindow", 200, 0x5f, 0x40, 0x60, 1, 0x40, 0x61, 1, 0, 0x40, 0x61, 1, 1, 0x40, 0x60, 2, 0x40, 0)
+	add("ancestorOverflow", 100, 0x68, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0x40, 0)
+	add("retainBalance", 30000, 0x47, 0x60, 2, 0x55, 0x47, 0)
+	add("rollbackBalance", 30000, 0x47, 0x60, 2, 0x55, 0x47, 0x5f, 0x5f, 0xfd)
 	add("value", 100, 0x34, 0x50, 0x38, 0x58, 0x5a, 0)
 	add("writeReturn", 100, 0x60, 42, 0x5f, 0x53, 0x60, 1, 0x5f, 0x60, 1, 0x5e, 0x59, 0x60, 2, 0x5f, 0xf3)
 	add("wordReturn", 100, 0x61, 1, 2, 0x5f, 0x52, 0x5f, 0x51, 0x60, 2, 0x60, 30, 0xf3)
@@ -228,8 +264,8 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	st.SetTxContext(tx.Hash(), 0)
 	before := uint64(17000)
 	pool := new(GasPool).AddGas(800000)
-	header := &types.Header{Number: big.NewInt(1), Difficulty: common.Big1, BaseFee: big.NewInt(7), GasLimit: 817000, Time: g.Timestamp + 30}
-	ctx := NewEVMBlockContext(header, nil, &miner)
+	header := &types.Header{Number: big.NewInt(257), ParentHash: flowHeaderValue(256), Difficulty: big.NewInt(37), BaseFee: big.NewInt(7), GasLimit: 817000, Time: g.Timestamp + 30}
+	ctx := NewEVMBlockContext(header, flowChain{}, &miner)
 	tr := &flowTrace{t: t}
 	evm := vm.NewEVM(ctx, NewEVMTxContext(msg), st, g.Config, vm.Config{Tracer: tr})
 	receipt, err := applyTransaction(msg, g.Config, pool, st, header.Number, common.Hash{}, tx, &before, evm)
@@ -240,7 +276,7 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 		receipt.Type != tx.Type() || receipt.CumulativeGasUsed != before || len(receipt.Logs) != 0 {
 		t.Fatalf("unexpected frame or receipt for %s", p.name)
 	}
-	after, err := st.Commit(1, true)
+	after, err := st.Commit(header.Number.Uint64(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

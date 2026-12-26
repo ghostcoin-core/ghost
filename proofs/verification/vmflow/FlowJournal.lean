@@ -148,9 +148,60 @@ theorem accountJournal {sender scheme fee balance pool before limit : Nat}
   · rw [same.refund,← charges.cap]
     exact charges.gasUsed
 
+-- Construct rather than assume all transaction-specific fields. The
+-- rest of the block context is supplied by the caller's header view.
+def publicFrame (p : Program) (o : GasFees.Offer) (sender address balance limit : Nat)
+    (access : List Intrinsic.Access) : Program :=
+  let c := {p.context with sender, address, balance, gasLimit := limit, gasPrice := GasFees.price o, baseFee := o.base}
+  {p with value := o.value, warm := prewarmed address access, context := c}
+
+theorem entryFields (p : Program) (o : GasFees.Offer) (sender address balance limit : Nat)
+    (access : List Intrinsic.Access) (i : Nat) :
+    let q := publicFrame p o sender address balance limit access
+    sourceWord q i .origin = sender ∧ sourceWord q i .caller = sender ∧
+    sourceWord q i .address = address ∧ sourceWord q i .gasPrice = GasFees.price o ∧
+    sourceWord q i .selfBalance = balance + o.value ∧ sourceWord q i .gasLimit = limit ∧
+    sourceWord q i .baseFee = o.base ∧ sourceWord q i .coinbase = p.context.coinbase ∧
+    sourceWord q i .timestamp = p.context.timestamp ∧ sourceWord q i .number = p.context.number ∧
+    sourceWord q i .difficulty = p.context.difficulty ∧ sourceWord q i .chainID = p.context.chainID ∧
+    sourceWord q i .returnSize = 0 ∧ sourceWord q i .blockHash = previous p.context i := by
+  simp [sourceWord,publicFrame,previous]
+
+theorem frameReadback {sender scheme fee balance pool before limit : Nat}
+    {payer : Account} {access : List Intrinsic.Access} {o : GasFees.Offer}
+    (width : p.code.length+32 < 2^63) (profile : supported p)
+    (room : Intrinsic.payload (Intrinsic.measure p.data access) ≤ Intrinsic.accountLimit)
+    (amount : Intrinsic.extra .account scheme = some fee)
+    (admission : GasFees.gate o balance pool = .ok)
+    (ready : initialCost p access fee ≤ o.limit)
+    (block : before + pool = limit) (bounded : limit < 2^63)
+    (valid : Rollback.Valid r) (different : sender ≠ a)
+    (funded : (view r).objects sender = some payer) (purchased : payer.balance = balance - GasFees.prepay o)
+    (space : base.balance + o.value < 2^256)
+    (sync : Mirror p a base {warm := prewarmed a access} (view r)) :
+    let q := publicFrame p o sender a base.balance limit access
+    let gas := (accountEntry q access fee o balance pool).purchase.left
+    ∃ tr qs after obj, run q (gas+1) (start q gas) = some tr ∧
+      VMCalls.execute (project r) (frameWork q a sender base payer gas (gas+1) tr) = some after ∧
+      Readback q a base r tr after ∧ Settled q o gas (initialCost q access fee) before pool balance limit tr qs ∧
+      after.journal.ledger.view.objects a = some obj ∧
+      obj.balance = (if tr.halt.why.success then sourceWord q 0 .selfBalance else base.balance) := by
+  let q := publicFrame p o sender a base.balance limit access
+  have startState : Mirror q a base {warm := prewarmed a access} (view r) :=
+    ⟨sync.storage,sync.warm,sync.transit,sync.counter⟩
+  obtain ⟨_,_,_,tr,qs,after,done,_,applied,visible,_,account,_⟩ :=
+    accountJournal (p := q) width profile room amount admission rfl ready block bounded
+      valid different funded purchased space startState rfl
+  obtain ⟨obj,read,same,_⟩ := visible.recipient
+  refine ⟨tr,qs,after,obj,done,applied,visible,account,read,?_⟩
+  rw [same,transfer]
+  split <;> rfl
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.mirrorRun
 #print axioms Ghost.VMFlow.receiveMirror
 #print axioms Ghost.VMFlow.journalResult
 #print axioms Ghost.VMFlow.accountJournal
+#print axioms Ghost.VMFlow.entryFields
+#print axioms Ghost.VMFlow.frameReadback

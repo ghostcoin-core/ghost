@@ -28,12 +28,19 @@ structure Trial where
   observed : Observation
   deriving Repr
 
-def Trial.access (t : Trial) : List Intrinsic.Access :=
-  if t.warm = [] then [] else [⟨22,t.warm⟩]
+def addressLabel (firstByte : Nat) := firstByte * 2^152
 
-def Trial.program (t : Trial) : Program := ⟨t.code,t.input,101,t.initial,t.warm⟩
+def Trial.access (t : Trial) : List Intrinsic.Access :=
+  if t.warm = [] then [] else [⟨addressLabel 22,t.warm⟩]
 
 def Trial.offer (t : Trial) : GasFees.Offer := ⟨t.intrinsic+t.gas,20,4,7,101⟩
+
+def Trial.program (t : Trial) : Program :=
+  let block : Context :=
+    { coinbase := addressLabel 23, timestamp := 1797256830, number := 257,
+      difficulty := 37, chainID := 6777972, history := (List.range 256).map (288-·) }
+  let frame := {code := t.code, data := t.input, initial := t.initial, context := block : Program}
+  publicFrame frame t.offer (addressLabel 21) (addressLabel 22) 19 817000 t.access
 
 def summary (p : Program) (o : GasFees.Offer) (h : Halt) : Observation :=
   let u := usage h
@@ -48,7 +55,7 @@ def Trial.accepts (t : Trial) : Bool :=
   let entry := accountEntry t.program t.access 62744 t.offer 4000101 800000
   decide (t.program.code.length + 32 < 2^63) && supported t.program &&
   decide (t.gas < 2^63) && decide (t.events.length ≤ t.gas + 1) &&
-  decide (t.warm = prewarmed 22 t.access) &&
+  decide (t.warm = prewarmed (addressLabel 22) t.access) &&
   decide (Intrinsic.payload (Intrinsic.measure t.input t.access) ≤ Intrinsic.accountLimit) &&
   decide (t.intrinsic = initialCost t.program t.access 62744) &&
   decide (GasFees.gate t.offer 4000101 800000 = .ok) &&

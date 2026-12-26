@@ -4,6 +4,31 @@ import Settlement
 
 namespace Ghost.VMFlow
 
+-- Inputs visible to a top-level public CALL. Addresses denote their
+-- numeric values. The history starts at the parent of the current block.
+structure Context where
+  address : Nat := 0
+  sender : Nat := 0
+  balance : Nat := 0
+  gasPrice : Nat := 0
+  coinbase : Nat := 0
+  timestamp : Nat := 0
+  number : Nat := 0
+  difficulty : Nat := 0
+  gasLimit : Nat := 0
+  chainID : Nat := 0
+  baseFee : Nat := 0
+  history : List Nat := []
+
+inductive Scalar where
+  | sdiv | smod | addmod | mulmod | signExtend | slt | sgt | sar
+  deriving DecidableEq, Repr
+
+inductive Source where
+  | address | origin | caller | gasPrice | returnSize | blockHash | coinbase | timestamp
+  | number | difficulty | gasLimit | chainID | selfBalance | baseFee
+  deriving DecidableEq, Repr
+
 -- Frame-local bytecode, immutable input and committed storage. A missing
 -- initial slot has value zero. Slots are represented by equality labels.
 structure Program where
@@ -12,11 +37,14 @@ structure Program where
   value : Nat := 0
   initial : List (Nat × Nat) := []
   warm : List Nat := []
+  context : Context := {}
 
 inductive Flat where
   | stack | jump | jumpi | pc | gas | msize | codeSize | callValue | inputSize | inputWord
   | add | mul | sub | div | mod | lt | gt | eq | iszero | and | or | xor | not | byte | shl | shr
   | tload | tstore
+  | scalar (op : Scalar)
+  | source (op : Source)
   deriving DecidableEq, Repr
 
 inductive Mem where

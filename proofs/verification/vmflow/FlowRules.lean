@@ -18,6 +18,48 @@ def padded (xs : List UInt8) (offset size : Nat) :=
 
 def truth (b : Bool) : Nat := if b then 1 else 0
 
+-- All scalar inputs arrive in stack order. Signed operations use fixed
+-- 256-bit two's complement. ADDMOD and MULMOD keep the full intermediate.
+def bits (x : Nat) := BitVec.ofNat 256 x
+
+def signWidth (byte : Nat) := 8 * (min byte 31 + 1)
+
+def scalarWord (op : Scalar) (x y z : Nat) : Nat :=
+  match op with
+  | .sdiv => ((bits x).sdiv (bits y)).toNat
+  | .smod => if y = 0 then 0 else ((bits x).srem (bits y)).toNat
+  | .addmod => if z = 0 then 0 else (x+y)%z
+  | .mulmod => if z = 0 then 0 else (x*y)%z
+  | .signExtend => (((bits y).setWidth (signWidth x)).signExtend 256).toNat
+  | .slt => truth (decide ((bits x).toInt < (bits y).toInt))
+  | .sgt => truth (decide ((bits x).toInt > (bits y).toInt))
+  | .sar => ((bits y).sshiftRight (min x 256)).toNat
+
+def requested (height index : Nat) : Bool :=
+  let lower := if height < 257 then 0 else height-256
+  decide (index < 2^64 ∧ lower ≤ index ∧ index < height)
+
+def previous (c : Context) (index : Nat) :=
+  let height := low c.number
+  if requested height index then c.history[height-index-1]?.getD 0 else 0
+
+-- This public entry is a top-level CALL. No instruction in this profile
+-- installs child return data while execution continues.
+def sourceWord (p : Program) (index : Nat) : Source → Nat
+  | .address => p.context.address
+  | .origin | .caller => p.context.sender
+  | .gasPrice => p.context.gasPrice
+  | .returnSize => 0
+  | .blockHash => previous p.context index
+  | .coinbase => p.context.coinbase
+  | .timestamp => p.context.timestamp
+  | .number => p.context.number
+  | .difficulty => p.context.difficulty
+  | .gasLimit => p.context.gasLimit
+  | .chainID => p.context.chainID
+  | .selfBalance => p.context.balance + p.value
+  | .baseFee => p.context.baseFee
+
 -- PUSH, DUP, SWAP and PC use the results already calculated by VMStack.
 -- The remaining supplied word is computed from the actual operands.
 def flatWord (p : Program) (s : Machine) (left : Nat) (op : Flat) : Nat :=
@@ -25,6 +67,8 @@ def flatWord (p : Program) (s : Machine) (left : Nat) (op : Flat) : Nat :=
   let y := back s.vm.stack 1
   match op with
   | .stack | .jump | .jumpi | .pc | .tstore => 0
+  | .scalar action => scalarWord action x y (back s.vm.stack 2)
+  | .source field => sourceWord p x field
   | .gas => left
   | .msize => s.mem.bytes
   | .codeSize => p.code.length

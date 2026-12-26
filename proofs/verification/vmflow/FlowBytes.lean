@@ -100,6 +100,103 @@ theorem expansion {op : Mem} {s : Machine}
   · unfold VMMemory.surcharge at cost
     omega
 
+-- The signed interpretation is in [-2^255, 2^255). SDIV truncates
+-- toward zero and wraps the exceptional minimum divided by -1. SMOD
+-- uses the sign of the dividend and explicitly clears on zero divisor.
+def signed (n : Nat) := (bits n).toInt
+
+theorem readBits (b : BitVec 256) : bits b.toNat = b := by
+  simp [bits]
+
+theorem signedDiv (x y z : Nat) :
+    signed (scalarWord .sdiv x y z) = ((signed x).tdiv (signed y)).bmod (2^256) := by
+  rw [scalarWord,signed,readBits,BitVec.toInt_sdiv]
+  rfl
+
+theorem signedMod (x y z : Nat) :
+    signed (scalarWord .smod x y z) =
+      (if y = 0 then 0 else (signed x).tmod (signed y)) := by
+  rw [scalarWord]
+  split
+  · rfl
+  rw [signed,readBits,BitVec.toInt_srem]
+  rfl
+
+theorem zeroDivisors (x y z : Nat) :
+    scalarWord .sdiv x 0 z = 0 ∧ scalarWord .smod x 0 z = 0 ∧
+    scalarWord .addmod x y 0 = 0 ∧ scalarWord .mulmod x y 0 = 0 := by
+  refine ⟨?_,rfl,rfl,rfl⟩
+  change ((bits x).sdiv 0#256).toNat = 0
+  rw [BitVec.sdiv_zero]
+  rfl
+
+theorem signedLimit :
+    scalarWord .sdiv (2^255) (modulus-1) 0 = 2^255 ∧
+    scalarWord .smod (2^255) (modulus-1) 0 = 0 := by decide +kernel
+
+theorem modularExact (x y : Nat) {z : Nat} (positive : 0 < z) :
+    scalarWord .addmod x y z < z ∧ scalarWord .mulmod x y z < z ∧
+    scalarWord .addmod x y z + z*((x+y)/z) = x+y ∧
+    scalarWord .mulmod x y z + z*((x*y)/z) = x*y := by
+  simp only [scalarWord,if_neg (Nat.ne_of_gt positive)]
+  exact ⟨Nat.mod_lt _ positive,Nat.mod_lt _ positive,Nat.mod_add_div _ _,Nat.mod_add_div _ _⟩
+
+theorem fullWidth :
+    scalarWord .addmod (modulus-1) 1 3 = 1 ∧ ((modulus-1+1)%modulus)%3 = 0 ∧
+    scalarWord .mulmod (2^255) 2 3 = 1 ∧ ((2^255*2)%modulus)%3 = 0 := by decide +kernel
+
+theorem comparisons (x y z : Nat) :
+    (scalarWord .slt x y z = 1 ↔ signed x < signed y) ∧
+    (scalarWord .sgt x y z = 1 ↔ signed y < signed x) ∧
+    (scalarWord .slt x y z = 0 ↔ signed y ≤ signed x) ∧
+    (scalarWord .sgt x y z = 0 ↔ signed x ≤ signed y) := by
+  simp [scalarWord,signed,truth]
+
+theorem signExtended (x y z : Nat) :
+    signed (scalarWord .signExtend x y z) =
+      (Int.ofNat ((bits y).toNat)).bmod (2^(8*(min x 31+1))) := by
+  have width : signWidth x ≤ 256 := by unfold signWidth; omega
+  rw [scalarWord,signed,readBits,BitVec.toInt_signExtend_of_le width,BitVec.toInt_setWidth]
+  rfl
+
+theorem fullSign {x y : Nat} (full : 31 ≤ x) (word : y < modulus) (z : Nat) :
+    scalarWord .signExtend x y z = y := by
+  have width : signWidth x = 256 := by unfold signWidth; omega
+  rw [scalarWord,width,BitVec.setWidth_eq,BitVec.signExtend_eq]
+  exact Nat.mod_eq_of_lt word
+
+theorem signedShift (x y z : Nat) :
+    signed (scalarWord .sar x y z) = signed y >>> min x 256 := by
+  rw [scalarWord,signed,readBits,BitVec.toInt_sshiftRight]
+  rfl
+
+theorem wideShift {x : Nat} (wide : 256 ≤ x) (y z : Nat) :
+    scalarWord .sar x y z = if (bits y).msb then modulus - 1 else 0 := by
+  rw [scalarWord,Nat.min_eq_right wide]
+  cases sign : (bits y).msb with
+  | false =>
+    rw [BitVec.sshiftRight_eq_of_msb_false sign,BitVec.ushiftRight_eq_zero (by decide)]
+    rfl
+  | true =>
+    rw [BitVec.sshiftRight_eq_of_msb_true sign,BitVec.ushiftRight_eq_zero (by decide)]
+    rfl
+
+theorem scalarWidth (op : Scalar) (x y : Nat) {z : Nat} (word : z < modulus) :
+    scalarWord op x y z < modulus := by
+  cases op with
+  | addmod | mulmod =>
+    rw [scalarWord]
+    split
+    · decide
+    next nz => exact Nat.lt_trans (Nat.mod_lt _ (Nat.pos_of_ne_zero nz)) word
+  | smod =>
+    rw [scalarWord]
+    split
+    · decide
+    exact BitVec.isLt _
+  | slt | sgt => rw [scalarWord]; unfold truth; split <;> decide
+  | _ => exact BitVec.isLt _
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.paddedSize
@@ -109,3 +206,16 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.writeLength
 #print axioms Ghost.VMFlow.sliceResult
 #print axioms Ghost.VMFlow.expansion
+#print axioms Ghost.VMFlow.readBits
+#print axioms Ghost.VMFlow.signedDiv
+#print axioms Ghost.VMFlow.signedMod
+#print axioms Ghost.VMFlow.zeroDivisors
+#print axioms Ghost.VMFlow.signedLimit
+#print axioms Ghost.VMFlow.modularExact
+#print axioms Ghost.VMFlow.fullWidth
+#print axioms Ghost.VMFlow.comparisons
+#print axioms Ghost.VMFlow.signExtended
+#print axioms Ghost.VMFlow.fullSign
+#print axioms Ghost.VMFlow.signedShift
+#print axioms Ghost.VMFlow.wideShift
+#print axioms Ghost.VMFlow.scalarWidth

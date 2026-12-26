@@ -24,9 +24,9 @@ def compliant (op : Nat) : Bool :=
       h = (if action = .ret then .halt else if action = .revert then .revert else .next))
 
 theorem inventory : instructions.length = 256 ∧
-    (instructions.filter (· == .outside)).length = 41 ∧
+    (instructions.filter (· == .outside)).length = 19 ∧
     (instructions.filter (· == .invalid)).length = 110 ∧
-    (instructions.filter fun op => op != .invalid && op != .outside).length = 105 := by decide +kernel
+    (instructions.filter fun op => op != .invalid && op != .outside).length = 127 := by decide +kernel
 
 theorem linked : (List.range 256).all compliant = true := by decide +kernel
 
@@ -80,6 +80,53 @@ theorem supportExact (p : Program) : supported p ↔ Covered p := by
     · simp [yes i inside ((VMStack.boundaryExact inside).mp pos)]
     · simp [pos]
 
+def Scalar.code : Scalar → Nat
+  | .sdiv => 5 | .smod => 7 | .addmod => 8 | .mulmod => 9
+  | .signExtend => 11 | .slt => 18 | .sgt => 19 | .sar => 29
+
+def Scalar.arity : Scalar → Nat
+  | .addmod | .mulmod => 3
+  | _ => 2
+
+def Scalar.gas : Scalar → Nat
+  | .sdiv | .smod | .signExtend => 5
+  | .addmod | .mulmod => 8
+  | _ => 3
+
+def Source.code : Source → Nat
+  | .address => 48 | .origin => 50 | .caller => 51 | .gasPrice => 58
+  | .returnSize => 61 | .blockHash => 64 | .coinbase => 65 | .timestamp => 66
+  | .number => 67 | .difficulty => 68 | .gasLimit => 69 | .chainID => 70
+  | .selfBalance => 71 | .baseFee => 72
+
+def Source.arity : Source → Nat
+  | .blockHash => 1
+  | _ => 0
+
+def Source.gas : Source → Nat
+  | .blockHash => 20
+  | .selfBalance => 5
+  | _ => 2
+
+-- The handler, tariff, declared arity and actual accesses are recovered
+-- independently by the VM and stack projections.
+def fixedRow (n count cost : Nat) (op : Flat) : Prop :=
+  let r := row n
+  decode n = .plain op cost ∧ n < 256 ∧ r.code = n ∧ n ≠ 88 ∧ r.handler = .next ∧
+    r.declared = ⟨count,1⟩ ∧
+    r.accesses = (if count = 0 then [.push] else List.replicate (count-1) .pop ++ [.peek])
+
+theorem scalarRows (op : Scalar) : fixedRow op.code op.arity op.gas (.scalar op) := by
+  cases op <;> unfold fixedRow <;> decide +kernel
+
+theorem sourceRows (field : Source) : fixedRow field.code field.arity field.gas (.source field) := by
+  cases field <;> unfold fixedRow <;> decide +kernel
+
+-- Keep the unmodeled instructions explicit when the node table evolves.
+theorem excluded :
+    (List.range 256).filter (fun op => decode op == .outside) =
+    [10,32,49,59,60,62,63,160,161,162,163,164,240,241,242,244,245,250,255] := by decide +kernel
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.inventory
@@ -91,3 +138,6 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.jumps
 #print axioms Ghost.VMFlow.stopTag
 #print axioms Ghost.VMFlow.supportExact
+#print axioms Ghost.VMFlow.scalarRows
+#print axioms Ghost.VMFlow.sourceRows
+#print axioms Ghost.VMFlow.excluded

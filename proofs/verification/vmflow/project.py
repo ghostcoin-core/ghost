@@ -64,6 +64,7 @@ def controls(node, work, tool):
     eips = "core/vm/eips.go"
     acl = "core/vm/operations_acl.go"
     db = "core/state/statedb.go"
+    env = "core/evm.go"
     tx = "core/state_transition.go"
     receipt = "core/state_processor.go"
     # Changes that should survive the Go projector and invalidate claims.
@@ -73,6 +74,10 @@ def controls(node, work, tool):
         (params, "JumpdestGas   uint64 = 1", "JumpdestGas   uint64 = 2", "target"),
         (table, "execute:     opAdd,", "execute:     opSub,", "add"),
         (table, "execute:     opLt,", "execute:     opGt,", "less"),
+        (table, "execute:     opSdiv,", "execute:     opSmod,", "signed"),
+        (table, "execute:     opAddmod,", "execute:     opMulmod,", "wide"),
+        (table, "execute:     opOrigin,", "execute:     opCaller,", "origin"),
+        (rates, "GasExtStep     uint64 = 20", "GasExtStep     uint64 = 21", "window"),
     )
     guards = (
         (vm, "pc++", "pc--", "EVMInterpreter.Run"),
@@ -85,6 +90,30 @@ def controls(node, work, tool):
         (op, "scope.Contract.Gas))", "scope.Contract.Gas + 1))", "opGas"),
         (op, "y.Add(&x, y)", "y.Sub(&x, y)", "opAdd"),
         (op, "if x.Lt(y)", "if x.Gt(y)", "opLt"),
+        (op, "y.SDiv(&x, y)", "y.Div(&x, y)", "opSdiv"),
+        (op, "y.SMod(&x, y)", "y.Mod(&x, y)", "opSmod"),
+        (op, "z.IsZero()", "!z.IsZero()", "opAddmod"),
+        (op, "z.MulMod(&x, &y, z)", "z.MulMod(&x, z, &y)", "opMulmod"),
+        (op, "num.ExtendSign(num, &back)", "num.ExtendSign(&back, num)", "opSignExtend"),
+        (op, "if x.Slt(y)", "if x.Lt(y)", "opSlt"),
+        (op, "if x.Sgt(y)", "if x.Gt(y)", "opSgt"),
+        (op, "shift.GtUint64(256)", "shift.GtUint64(255)", "opSAR"),
+        (op, "value.SRsh(value, n)", "value.Rsh(value, n)", "opSAR"),
+        (op, "scope.Contract.Caller().Bytes()", "scope.Contract.Address().Bytes()", "opCaller"),
+        (op, "interpreter.evm.Origin.Bytes()", "interpreter.evm.Context.Coinbase.Bytes()", "opOrigin"),
+        (op, "len(interpreter.returnData)", "len(scope.Contract.Input)", "opReturnDataSize"),
+        (op, "upper - 256", "upper - 255", "opBlockhash"),
+        (op, "num64 >= lower", "num64 > lower", "opBlockhash"),
+        (op, "num64 < upper", "num64 <= upper", "opBlockhash"),
+        (op, "interpreter.evm.Context.Difficulty", "interpreter.evm.Context.BlockNumber", "opDifficulty"),
+        (op, "interpreter.evm.GasPrice", "interpreter.evm.Context.BaseFee", "opGasprice"),
+        (eips, "GetBalance(scope.Contract.Address())", "GetBalance(scope.Contract.Caller())", "opSelfBalance"),
+        (eips, "interpreter.evm.chainConfig.GetChainID()", "interpreter.evm.Context.BlockNumber", "opChainID"),
+        (eips, "interpreter.evm.Context.BaseFee", "interpreter.evm.GasPrice", "opBaseFee"),
+        (env, "beneficiary = *author", "beneficiary = header.Coinbase", "NewEVMBlockContext"),
+        (env, "new(big.Int).Set(msg.GasPrice)", "new(big.Int).Set(msg.GasTipCap)", "NewEVMTxContext"),
+        (env, "ref.Number.Uint64() - n - 1", "ref.Number.Uint64() - n", "GetHashFn"),
+        (env, "cache = append(cache, header.ParentHash)", "cache = append(cache, lastKnownHash)", "GetHashFn"),
         (op, "shift.LtUint64(256)", "shift.LtUint64(255)", "opSHL"),
         (op, "getData(scope.Contract.Input, offset, 32)", "getData(scope.Contract.Input, offset, 31)",
          "opCallDataLoad"),
