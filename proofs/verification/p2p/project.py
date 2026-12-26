@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-REVISION = "b46923660006c86a917598556c7c9f375875b323"
+REVISION = "1771252e8b530cbb9b5547d5ecdb3ed998767731"
 PINS = {
     "p2p/qsconn/handshake.go": "cb5ec6a3a948a447f72fc318d3814da2dd2455735f43fe32628766993aa1f556",
     "p2p/qsconn/conn.go": "75452c9acae6976ba3b1f5a355d2129c107cd7f26c56ddadc1a9156218b257ee",
