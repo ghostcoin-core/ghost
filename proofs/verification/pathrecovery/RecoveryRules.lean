@@ -46,4 +46,28 @@ def nodeRecover (op : Operations) (order : Order) (target : Root)
   if recoverable target known d.id xs then walk op order target d xs.reverse
   else .error .unrecoverable
 
+abbrev StateIDs := Root → Option Nat
+
+def eraseIDs (ids : StateIDs) : List Archive → Option StateIDs
+  | [] => some ids
+  | x :: xs =>
+    match getMeta x.header with
+    | none => none
+    | some m => eraseIDs (put ids m.root none) xs
+
+-- The selected rows are the returned suffix strictly above the new head.
+-- Successful metadata writes and freezer truncation are external operations.
+def nodeTrim (tail head target : Nat) (ids : StateIDs) (xs : List Archive) :=
+  if head < target ∨ target < tail then none
+  else if head = target then some ids
+  else eraseIDs ids xs
+
+def retained (op : Operations) (order : Order) (target : Root) (d : Disk)
+    (ids : StateIDs) (tail : Nat) (xs : List Archive) : Option (Disk × StateIDs) :=
+  match nodeRecover op order target (ids target) d xs with
+  | .error _ => none
+  | .ok next =>
+    let suffixRows := xs.drop (xs.length - (d.id - next.id))
+    (nodeTrim tail d.id next.id ids suffixRows).map (fun index => (next,index))
+
 end Ghost.PathRecovery

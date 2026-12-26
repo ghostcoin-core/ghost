@@ -1,4 +1,4 @@
-import RecoveryGuards
+import HistoryTrim
 
 namespace Ghost.PathRecovery
 
@@ -61,15 +61,20 @@ theorem reversePermutes : Permutes reverseOrder := by
   intro entries
   exact ⟨entries.reverse,fun e => e.slots.reverse,List.reverse_perm _,fun e _ => List.reverse_perm _,rfl⟩
 
+def storedIDs (t : Trial) : StateIDs := fun r =>
+  ((t.layers.zip t.before).find? (fun y => y.1.root == r)).bind (fun y => y.2.1)
+
 def recoveredOK (t : Trial) (order : Order) : Bool :=
   match t.layers.head?, t.layers.getLast? with
   | some first,some last =>
     let d := Disk.mk last.id last.root (storedImage t last)
     let rows := t.records.map Encoded.data
-    match nodeRecover (observedOps t) order first.root (some first.id) d rows with
-    | .error _ => false
-    | .ok result => decide (result.id = first.id ∧ result.root = first.root ∧ t.recovered = first) &&
-      matchesFrame t result.state t.recovered
+    match retained (observedOps t) order first.root d (storedIDs t) 0 rows with
+    | none => false
+    | some (result,ids) =>
+      decide (result.id = first.id ∧ result.root = first.root ∧ t.recovered = first) &&
+      matchesFrame t result.state t.recovered &&
+      decide (t.layers.map (fun f => ids f.root) = t.after.map Prod.fst)
   | _,_ => false
 
 def oneFrame (t : Trial) (prev post : Frame) (record : Encoded) : Bool :=
