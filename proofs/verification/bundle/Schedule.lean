@@ -29,7 +29,7 @@ namespace Ownership
 
 inductive Route where
   | coinCheck | coinApply | dataCheck | dataApply
-  | bundleCheck | bundleApply | bundleVerify
+  | policyCheck | policyApply | bundleCheck | bundleApply | bundleVerify
   deriving DecidableEq
 
 def proofBytes : Nat := 1638400
@@ -38,6 +38,8 @@ def transfers : Route → Bool
   | .coinApply => true
   | .dataCheck => false
   | .dataApply => true
+  | .policyCheck => false
+  | .policyApply => true
   | .bundleCheck => false
   | .bundleApply => true
   | .bundleVerify => false

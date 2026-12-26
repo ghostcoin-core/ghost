@@ -38,7 +38,7 @@ NODE_PINS = {
     "core/ghostpriv/verifier_release_guard.go": "3d9173db1c17e18fc844821d85379046978f7951d49a512ff2fc3e4e33fd1ed1",
     "core/ghostpriv/preimage.go": "8046ea6af2fbdd04b81fa0868efed5b037a6f8eada882affa1c8a6cdc10db704",
     "core/ghostpriv/reveal.go": "737b7ad9d7050d0bfdb645d8c7396c31205bb69efa0813c855f1cc49e2aefc50",
-    "core/ghostpriv/policy_reveal.go": "e7bc761bc3d3a621b56c4f30cacf008324e902e9027dbad98a686deb890ae1e3",
+    "core/ghostpriv/policy_reveal.go": "9c9dd346e22f5da7a858fc6a6bd31dfdbaaa955046e0f61237f72192ffae6f4f",
     "core/ghostpriv/policy_action.go": "b9de05c1c581a762cf1b9b30740d3cbd635357b85b2816d8e0e3abc838cd934c",
     "core/ghostpriv/bundle.go": "27c4c9f95b1d769ed1bc8d4bd56f879dd073744abf413c0eb11b800eaee35a20",
     "core/ghostpriv/publicroot.go": "5ce59723bcddfb381835c0a60bc42cc18343d89c57fa5a0547c50f7170f1a467",

@@ -34,11 +34,11 @@ def node (r : Route) := offer r (transfers r)
 def prior (r : Route) := offer r false
 
 def applies : Route → Bool
-  | .coinApply | .dataApply | .bundleApply => true
+  | .coinApply | .dataApply | .policyApply | .bundleApply => true
   | _ => false
 
 def exposes : Route → Bool
-  | .coinCheck | .dataCheck | .bundleCheck => true
+  | .coinCheck | .dataCheck | .policyCheck | .bundleCheck => true
   | _ => false
 
 theorem ownershipSelection (r : Route) : transfers r = applies r := by

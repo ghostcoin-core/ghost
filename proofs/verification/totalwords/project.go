@@ -28,7 +28,7 @@ func main() {
 		"TotalEscrow Totals Hidden addTotal subTotal readAmount " +
 		"OpenEscrowSlot RecommitEscrowSlot PayEscrowSlot DebitEscrowSlot CloseEscrowSlot " +
 		"appendCommit ApplyDataCommit checkRevealFields applyCheckedReveal checkDataReveal " +
-		"ApplyDataReveal CheckPolicyReveal ApplyPolicyReveal")
+		"ApplyDataReveal CheckPolicyReveal checkPolicyReveal ApplyPolicyReveal")
 	picked := make(map[string][]string)
 	for _, name := range names {
 		picked[name] = nil

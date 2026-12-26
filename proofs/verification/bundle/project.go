@@ -97,10 +97,12 @@ func slots(name string) int {
 // Project the ownership argument at every entry point. A check returns a
 // proof to its caller. Application consumes only the decoded state fields.
 func proofSchedule(reveal, bundle source) string {
+	policy := read("core/ghostpriv/policy_reveal.go", "9c9dd346e22f5da7a858fc6a6bd31dfdbaaa955046e0f61237f72192ffae6f4f")
 	common := read("common/bytes.go", "c537238baf74dc4a2953d8f5c8a5b3e9add255cddc6da1cc660aac309e1f7f7e")
 	common["CopyBytes"].exact(
 		`if b == nil { return nil }`, `copiedBytes = make([]byte, len(b))`, `copy(copiedBytes, b)`, `return`)
 	reveal["offNote"].expect(0, "offProof + ProofSize")
+	policy["offPolicyNote"].expect(0, "offPolicyProof + ProofSize")
 	bundle["offBundleBodies"].expect(0, "offBundleProof + ProofSize")
 	for _, d := range []struct {
 		code  body
@@ -108,6 +110,7 @@ func proofSchedule(reveal, bundle source) string {
 	}{
 		{reveal["DecodeReveal"], "p[offProof:offNote]"},
 		{reveal["DecodeDataReveal"], "p[offProof:offNote]"},
+		{policy["DecodePolicyReveal"], "p[offPolicyProof:offPolicyNote]"},
 		{bundle["DecodeBundle"], "p[offBundleProof:offBundleBodies]"},
 	} {
 		if strings.Count(strings.Join(d.code, " "), "Proof: common.CopyBytes("+d.field+")") != 1 {
@@ -123,6 +126,14 @@ func proofSchedule(reveal, bundle source) string {
 	reveal["checkDataReveal"].expect(0, `r, err := DecodeDataReveal(envelope)`)
 	reveal["checkDataReveal"].expect(20, `if err := verifier.VerifyReveal(in, verifierProof(&r.Proof, transfer)); err != nil { return nil, 0, Fee{}, fmt.Errorf("%w: %w", ErrDataRevealProof, err) }`)
 	reveal["checkDataReveal"].expect(21, `return r, purpose, fee, nil`)
+	policy["checkPolicyReveal"].expect(0, `r, err := DecodePolicyReveal(envelope)`)
+	policy["checkPolicyReveal"].expect(15, `if err := policyAllowed(st, r.Policy, r.CodeHash, height); err != nil { return nil, Fee{}, err }`)
+	policy["checkPolicyReveal"].expect(16, `if err := treeRoom(st, height, r.Remainder); err != nil { return nil, Fee{}, err }`)
+	policy["checkPolicyReveal"].expect(17, `if verifier == nil { verifier = DefaultVerifier() }`)
+	policy["checkPolicyReveal"].expect(18, `if err := verifier.VerifyReveal(in, verifierProof(&r.Proof, transfer)); err != nil { return nil, Fee{}, fmt.Errorf("%w: %w", ErrPolicyRevealProof, err) }`)
+	policy["checkPolicyReveal"].expect(19, `return r, fee, nil`)
+	policy["ApplyPolicyReveal"].expect(1, `if err != nil { return err }`)
+	policy["ApplyPolicyReveal"].expect(3, `snap := st.Snapshot()`)
 	bundle["checkBundle"].expect(0, `b, err := DecodeBundle(envelope)`)
 	bundle["checkBundle"].expect(7, `if err := verifyBundleRoot(verifier, b.Inputs(chainID, env.Genesis), &b.Proof, transfer); err != nil { return nil, err }`)
 	bundle["checkBundle"].expect(8, `return b, nil`)
@@ -132,7 +143,7 @@ func proofSchedule(reveal, bundle source) string {
 		`if !ok { return fmt.Errorf("%w: %T", ErrBundleUnsupported, verifier) }`,
 		`if err := bv.VerifyBundle(in, verifierProof(proof, transfer)); err != nil { return fmt.Errorf("%w: %w", ErrBundleProof, err) }`,
 		`return nil`)
-	for _, code := range []body{reveal["ApplyReveal"], reveal["applyCheckedReveal"], reveal["ApplyDataReveal"], bundle["applyBundle"]} {
+	for _, code := range []body{reveal["ApplyReveal"], reveal["applyCheckedReveal"], reveal["ApplyDataReveal"], policy["ApplyPolicyReveal"], bundle["applyBundle"]} {
 		if strings.Contains(strings.Join(code, " "), ".Proof") {
 			panic("settlement reads the proof")
 		}
@@ -150,6 +161,8 @@ func proofSchedule(reveal, bundle source) string {
 		{"coinApply", reveal["ApplyReveal"], "r, fee, err := checkReveal(st, env, verifier, envelope"},
 		{"dataCheck", reveal["CheckDataReveal"], "r, purpose, _, err := checkDataReveal(st, env, verifier, envelope"},
 		{"dataApply", reveal["ApplyDataReveal"], "r, purpose, fee, err := checkDataReveal(st, env, verifier, envelope"},
+		{"policyCheck", policy["CheckPolicyReveal"], "return checkPolicyReveal(st, env, verifier, envelope"},
+		{"policyApply", policy["ApplyPolicyReveal"], "r, fee, err := checkPolicyReveal(st, env, verifier, envelope"},
 		{"bundleCheck", bundle["CheckBundle"], "return checkBundle(env, verifier, envelope"},
 		{"bundleApply", bundle["applyBundle"], "b, err := checkBundle(env, verifier, envelope"},
 		{"bundleVerify", bundle["VerifyBundleRoot"], "return verifyBundleRoot(verifier, in, &proof"},
@@ -332,7 +345,7 @@ namespace Ownership
 
 inductive Route where
   | coinCheck | coinApply | dataCheck | dataApply
-  | bundleCheck | bundleApply | bundleVerify
+  | policyCheck | policyApply | bundleCheck | bundleApply | bundleVerify
   deriving DecidableEq
 
 def proofBytes : Nat := %d

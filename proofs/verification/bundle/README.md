@@ -34,9 +34,9 @@ and the checks below on the same archived node. It changes no chain rules.
   receipt accounts for all reserved gas exactly once. No skip reduces
   its bill. The lookup, fee, width and counter bounds are explicit in
   `Window`, `Fees`, `Match`, `Reserve`, `Candidate` and `Limits`.
-* `ProofOwnership` follows the decoder copy through ordinary coin, data and
-  bundle checks, standalone bundle verification and both bundle application
-  paths. Application hands the verifier the decoder's private buffer and
+* `ProofOwnership` follows the decoder copy through coin, data and policy
+  reveals, bundle checks, standalone bundle verification and both bundle
+  application paths. Application gives the verifier the private buffer and
   clears the field. This avoids one 1,638,400-byte copy for each complete
   proof that reaches verification. Public checks keep their copy. The
   verifier sees the same bytes and capacity, and may keep and modify its
@@ -64,11 +64,12 @@ with identical other inputs, including callbacks that refuse a proof. It
 assumes the same verifier behavior for the same bytes and capacity, with no
 dependence on memory addresses. The node's `TestAppliedProofOwnership`
 checks the actual slices, retained callback arguments, repeated state
-updates and refusal paths.
+updates and refusal paths. `TestPolicyRevealProofOwnership` also checks
+both zero and funded policy outputs and the resulting escrow slots.
 
 The gate compares observations from the node with the kernel model,
 including both sides of the cover limit, overflows, and the exact inverse
 at every wire count. The latter exhaustive check runs in Go. The local
 packing test uses the real state database with a test verifier. Lean must
 reject counting a skipped body as paid, fitting 32 bodies under the block
-maximum, and four false claims about proof ownership and capacity.
+maximum, and six false claims about proof ownership and capacity.

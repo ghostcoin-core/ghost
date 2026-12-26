@@ -59,6 +59,9 @@ def main(work):
     bridge["must_reject"](bad, "Over.lean", "a 32nd body under the block limit")
     bridge["reject_examples"](bad, "import ProofOwnership\nopen Ghost.Bundle.Ownership\n", (
         ("ReturnAliased", "transfers .bundleCheck = true", "transferring a public bundle result"),
+        ("PolicyCheckMove", "transfers .policyCheck = true", "transferring a public policy result"),
+        ("PolicyProofCopy", "(node .policyApply (fun _ => some [1]) 0 1).next = 3",
+         "allocating a second policy proof in application"),
         ("ReadAfterMove", "(node .coinApply (fun _ => some [1]) 0 1).owner = some 1",
          "retaining the decoded proof after transfer"),
         ("ExcessCapacity", "(node .bundleVerify (fun _ => some [1,2]) 0 1).capacity = 3",
