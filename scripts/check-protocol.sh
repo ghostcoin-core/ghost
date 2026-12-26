@@ -14,6 +14,7 @@ case ${1:-} in
   --network) suite=network; shift ;;
   --vm) suite=vm; shift ;;
   --clients) suite=clients; shift ;;
+  --records) suite=records; shift ;;
   --imports) suite=imports; shift ;;
   --execution) suite=execution; shift ;;
   --archives) suite=archives; shift ;;
@@ -26,7 +27,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 if (( $# > 1 )); then
-  echo "usage: $0 [--protocol | --network | --vm | --clients | --imports | --execution | --archives] [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --network | --vm | --clients | --records | --imports | --execution | --archives] [local-node-repository]" >&2
   exit 2
 fi
 
@@ -73,8 +74,13 @@ if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
     python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
     python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"
   done
-  check_package commitbody
   echo "Checked the native client verification packages."
+fi
+
+# These checks replay data across the Rust client and the pinned Go node.
+if [[ $suite == all || $suite == protocol || $suite == records ]]; then
+  check_package commitbody
+  echo "Checked cross-language records against $pin."
 fi
 
 if [[ $suite == all || $suite == imports || $suite == execution ]]; then
