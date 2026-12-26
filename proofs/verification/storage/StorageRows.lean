@@ -1,5 +1,5 @@
 -- Generated from the compiled node by record_test.go.
-import Storage
+import BlockStorage
 
 namespace Ghost.Storage
 

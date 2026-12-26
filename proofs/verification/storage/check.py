@@ -22,7 +22,7 @@ REQUIRED = {"Ghost.Storage." + name for name in (
 
 def main(work):
     seen = set()
-    for name in ("StorageTypes", "StorageLayout", "Batch", "Retention", "Storage",
+    for name in ("StorageTypes", "StorageLayout", "Batch", "Retention", "BlockStorage",
                  "Readback", "StorageRows", "StorageCases"):
         path = work / f"{name}.lean"
         source = HERE / path.name

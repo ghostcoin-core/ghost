@@ -29,7 +29,7 @@ def dependencies(work):
             shutil.copyfile(work.parent / "importer" / obj, work / obj)
     for directory, names in (
         ("importer", "ImportSpec ImportLayout ImportGate ImportPublish"),
-        ("storage", "StorageTypes StorageLayout Batch Retention Storage Readback"),
+        ("storage", "StorageTypes StorageLayout Batch Retention BlockStorage Readback"),
     ):
         built = work.parent / directory
         for name in names.split():

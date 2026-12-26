@@ -1,4 +1,4 @@
-import Storage
+import BlockStorage
 
 namespace Ghost.Storage
 
