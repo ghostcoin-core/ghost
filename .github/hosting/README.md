@@ -70,3 +70,18 @@ To repeat that last check for a current release, with its exact checkpoint,
 run `node .github/hosting/check-live.mjs "$site" "$out/$site"` for each
 site. Treat a mismatch as a failed check. A successful observation at
 one origin and time cannot guarantee what another browser receives.
+
+## Automated reproduction
+
+On each protected main push, Reproduce hosted releases uses a fresh runner
+with read-only permissions. It authenticates the two signed push artifacts
+for that commit and attempt, checks the web checkpoint from a trusted
+starting point, rebuilds both clients, and compares every file and route.
+The summary identifies the source, runs and digests. To retry, dispatch
+the workflow on main while the corresponding push artifacts are available.
+Scheduled checkpoint rotations are outside this comparison.
+
+This job shares repository administration with the publishers. It has no
+production environment and cannot grant approval or enroll a policy.
+The separate reviewer must still check the source and reproduce both
+policies under independent control before enrollment.
