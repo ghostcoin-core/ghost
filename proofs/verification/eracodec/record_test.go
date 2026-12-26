@@ -3,9 +3,12 @@
 package era
 
 import (
+	"bytes"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -37,7 +40,7 @@ func TestEraRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	fmt.Fprintln(&out, "-- Generated from typed and raw readers over two archive records.")
+	fmt.Fprintln(&out, "-- Generated from typed and raw readers over local archive fixtures.")
 	fmt.Fprintln(&out, "import CodecWork\n\nnamespace Ghost.EraCodec")
 	fmt.Fprintln(&out, "\nstructure Sample where\n  index : Int\n  first : Int\n  sizes : List Nat")
 	fmt.Fprintln(&out, "\nstructure Mark where\n  more : Bool\n  next : Nat\n  current : Nat\n  failed : Bool\n  present : Bool\n  reused : Nat\n  calls : List Int\n  deriving DecidableEq")
@@ -119,8 +122,88 @@ func TestEraRecord(t *testing.T) {
 			trials = append(trials, fmt.Sprintf("  ⟨%t,%d,[%s]⟩", typed, stop, strings.Join(marks, ",\n    ")))
 		}
 	}
-	fmt.Fprintf(&out, "\ndef trials : List Trial := [\n%s]\n\nend Ghost.EraCodec\n", strings.Join(trials, ",\n"))
+	fmt.Fprintf(&out, "\ndef trials : List Trial := [\n%s]\n", strings.Join(trials, ",\n"))
+	recordIntervals(t, &out)
+	fmt.Fprintln(&out, "\nend Ghost.EraCodec")
 	if err := os.WriteFile(os.Getenv("GHOST_ERA_ROWS"), []byte(out.String()), 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// Each probe performs the single-block lookup and steps both iterators at
+// the same position. Save the first index word read, including absent reads
+// on repeated exhaustion.
+func recordIntervals(t *testing.T, out *strings.Builder) {
+	t.Helper()
+	fmt.Fprintln(out, "\nstructure Probe where\n  block : Option Nat\n  raw : Bool\n  typed : Bool\n  next : Nat\n  current : Nat\n  slot : Option Int\n  deriving DecidableEq")
+	fmt.Fprintln(out, "\nstructure Edge where\n  bytes : Int\n  start : Nat\n  count : Nat\n  metadataReads : List Int\n  steps : List Probe")
+	var edges []string
+	for _, tt := range []struct {
+		start uint64
+		count int
+	}{{0, 1}, {21, 2}, {math.MaxUint64 - 1, 1}, {math.MaxUint64 - 2, 3}, {math.MaxUint64, 1}} {
+		data := positionArchive(t, tt.start, tt.count)
+		f := &reads{iteratorFile: &iteratorFile{Reader: bytes.NewReader(data), failAt: -1}}
+		e, err := From(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		meta := ints(f.calls)
+		raw, err := NewRawIterator(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		typed, err := NewIterator(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []string
+		for range tt.count + 2 {
+			f.calls = nil
+			b, err := e.GetBlockByNumber(raw.next)
+			value := "none"
+			if err == nil {
+				value = fmt.Sprintf("some %d", b.NumberU64())
+			} else if err.Error() != "out-of-bounds" || b != nil || len(f.calls) != 0 {
+				t.Fatalf("lookup outside range: %v", err)
+			}
+			f.calls = nil
+			more := raw.Next()
+			calls := f.calls
+			f.calls = nil
+			decoded := typed.Next()
+			if raw.Error() != nil || typed.Error() != nil || !slices.Equal(calls, f.calls) ||
+				typed.Number() != raw.Number() || typed.inner.next != raw.next {
+				t.Fatal("iterator observations differ")
+			}
+			slot := "none"
+			if len(calls) > 0 {
+				slot = fmt.Sprintf("some %d", calls[0])
+			}
+			rows = append(rows, fmt.Sprintf("⟨%s,%t,%t,%d,%d,%s⟩", value, more, decoded, raw.next, raw.Number(), slot))
+		}
+		edges = append(edges, fmt.Sprintf("  ⟨%d,%d,%d,%s,[%s]⟩", len(data), e.Start(), e.Count(), meta, strings.Join(rows, ",\n    ")))
+	}
+	fmt.Fprintf(out, "\ndef edges : List Edge := [\n%s]\n", strings.Join(edges, ",\n"))
+
+	var owners []string
+	for _, owned := range []bool{false, true} {
+		open := From
+		if owned {
+			open = openOwned
+		}
+		for _, data := range [][]byte{{1}, positionArchive(t, math.MaxUint64, 1)} {
+			f := &positionFile{Reader: bytes.NewReader(data)}
+			e, err := open(f)
+			owners = append(owners, fmt.Sprintf("(%t,%t,%d)", owned, err == nil, f.closes))
+			if err == nil {
+				if err := e.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err != io.ErrUnexpectedEOF {
+				t.Fatal(err)
+			}
+		}
+	}
+	fmt.Fprintf(out, "\ndef owners : List (Bool × Bool × Nat) := [%s]\n", strings.Join(owners, ","))
 }

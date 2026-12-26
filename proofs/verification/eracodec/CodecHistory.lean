@@ -17,7 +17,7 @@ def run (typed : Bool) (old : Option (Streams Decoder)) (n : Nat) : List Call â†
 def reference (n : Nat) : List Call â†’ List Output
   | [] => []
   | c::cs =>
-    let expected := original n (oldArrival c.page n)
+    let expected := original n (referenceArrival c.page n)
     expected :: reference expected.next cs
 
 theorem sameTrace (typed : Bool) (old : Option (Streams Decoder)) (n : Nat) (cs : List Call) :

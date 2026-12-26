@@ -1,4 +1,5 @@
 import CodecSections
+import CodecInterval
 
 namespace Ghost.EraCodec
 
@@ -37,17 +38,28 @@ def arrive (p : Page) (n : Nat) : Event :=
     | .error e => .indexError e
     | .ok off => classify (scan p.read off fields) (fun ok => (exactRecord _ _ ok).2)
 
-def oldArrival (p : Page) (n : Nat) : Event :=
-  if (p.start + p.count) % 2^64 ≤ n then .ending
-  else
-    match p.index n with
-    | .error e => .indexError e
-    | .ok off => classify (direct p.read off) (by
-      rw [←sameSections]
-      exact fun ok => (exactRecord _ _ ok).2)
+def directArrival (p : Page) (n : Nat) : Event :=
+  match p.index n with
+  | .error e => .indexError e
+  | .ok off => classify (direct p.read off) (by
+    rw [←sameSections]
+    exact fun ok => (exactRecord _ _ ok).2)
 
-theorem sameArrival (p : Page) (n : Nat) : arrive p n = oldArrival p n := by
-  simp [arrive,oldArrival,exhausted,modulus,sameSections]
+-- The corrected reference compares the mathematical interval. Only the
+-- historical reader reduced the exclusive end to uint64 before comparing.
+def referenceArrival (p : Page) (n : Nat) : Event :=
+  if n < p.start ∨ p.start + p.count ≤ n then .ending else directArrival p n
+
+def wrappedArrival (p : Page) (n : Nat) : Event :=
+  if wrappedEnd p.start p.count n then .ending else directArrival p n
+
+theorem sameArrival (p : Page) (n : Nat) : arrive p n = referenceArrival p n := by
+  simp [arrive, referenceArrival, directArrival, exactStop, sameSections]
+
+theorem ordinaryArrival (p : Page) (n : Nat) (initial : p.start ≤ n)
+    (ordinary : p.start + p.count < modulus) : arrive p n = wrappedArrival p n := by
+  rw [sameArrival]
+  simp [referenceArrival, wrappedArrival, ordinaryAgreement _ _ _ initial ordinary, exactStop]
 
 structure Step where
   more : Bool
@@ -115,11 +127,12 @@ theorem sameStep (typed : Bool) (old : Option (Streams Decoder)) (n : Nat) (even
     rfl
 
 theorem sameCall (typed : Bool) (old : Option (Streams Decoder)) (n : Nat) (p : Page) :
-    observe (step typed old n (arrive p n)) = original n (oldArrival p n) := by
+    observe (step typed old n (arrive p n)) = original n (referenceArrival p n) := by
   rw [sameArrival,sameStep]
 
 #print axioms allParts
 #print axioms sameArrival
+#print axioms ordinaryArrival
 #print axioms endClear
 #print axioms indexClear
 #print axioms fieldClear

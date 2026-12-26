@@ -44,7 +44,36 @@ theorem exercised : trials.map Trial.failAt = List.range 6 ++ List.range 6 ∧
 set_option maxHeartbeats 1200000 in
 theorem compiledReads : trials.all matchesTrial = true := by decide
 
+-- Include two consecutive end calls. Neither should attempt an index
+-- read, even when the post-success position is zero.
+def probes (e : Edge) (n : Nat) : Nat → List Probe
+  | 0 => []
+  | k+1 =>
+    let active := contains e.start e.count n
+    let j := if active then advance n else n
+    let block := if active then some n else none
+    let slot := if active then some (indexWord e.bytes e.start e.count n) else none
+    ⟨block,active,active,j,number j,slot⟩ :: probes e j k
+
+def matchesEdge (e : Edge) :=
+  admitted e.bytes e.start e.count &&
+  decide (e.metadataReads = [e.bytes-8,startWord e.bytes e.count]) &&
+  decide (e.steps = probes e e.start (e.count+2))
+
+theorem compiledIntervals :
+    edges.map (fun e => (e.start,e.count)) =
+      [(0,1),(21,2),(modulus-2,1),(modulus-3,3),(modulus-1,1)] ∧
+    (edges.map (fun e => e.steps.length)).sum = 18 ∧ edges.all matchesEdge = true := by decide
+
+theorem compiledCloses :
+    owners.map (fun (owned,ok,_) => (owned,ok)) =
+      [(false,false),(false,true),(true,false),(true,true)] ∧
+    owners.all (fun (owned,ok,n) => decide (n = if closeOn owned ok then 1 else 0)) = true := by
+  decide
+
 #print axioms exercised
 #print axioms compiledReads
+#print axioms compiledIntervals
+#print axioms compiledCloses
 
 end Ghost.EraCodec

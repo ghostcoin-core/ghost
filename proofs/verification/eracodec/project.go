@@ -92,7 +92,7 @@ func (p program) all(name string, want ...string) {
 	}
 }
 
-func (p program) take(s ast.Stmt, key, a, b, av, bv string) {
+func (p program) take(s ast.Node, key, a, b, av, bv string) {
 	var v string
 	switch text(s) {
 	case a:
@@ -104,6 +104,71 @@ func (p program) take(s ast.Stmt, key, a, b, av, bv string) {
 	}
 	check(p.terms[key] == "" || p.terms[key] == v, "mixed "+key)
 	p.terms[key] = v
+}
+
+func (p program) interval() {
+	p.terms["limit"] = p.value("era.MaxEra1Size")
+	r, ok := p.body("era.metadata.contains", 1)[0].(*ast.ReturnStmt)
+	check(ok && len(r.Results) == 1, "contains")
+	both, ok := r.Results[0].(*ast.BinaryExpr)
+	check(ok && both.Op == token.LAND, "membership guards")
+	p.take(both.X, "lower", "n >= m.start", "n > m.start", "≥", ">")
+	p.take(both.Y, "end", "n-m.start < m.count", "n-m.start <= m.count", "<", "≤")
+
+	b := p.body("era.readMetadata", 11)
+	exact(b[0], "if m.length, err = f.Seek(0, io.SeekEnd); err != nil { return }")
+	exact(b[1], "if m.length < 24 { return m, io.ErrUnexpectedEOF }")
+	exact(b[2], "b := make([]byte, 16)")
+	exact(b[3], "if _, err = f.ReadAt(b[:8], m.length-8); err != nil { return }")
+	exact(b[4], "m.count = binary.LittleEndian.Uint64(b)")
+	p.take(b[5], "empty",
+		"if m.count == 0 || m.count > uint64(MaxEra1Size) { return m, fmt.Errorf(\"invalid archive count %d\", m.count) }",
+		"if m.count == 1 || m.count > uint64(MaxEra1Size) { return m, fmt.Errorf(\"invalid archive count %d\", m.count) }", "0", "1")
+	p.take(b[6], "missing",
+		"if m.count > uint64((m.length-24)/8) { return m, io.ErrUnexpectedEOF }",
+		"if m.count >= uint64((m.length-24)/8) { return m, io.ErrUnexpectedEOF }", ">", "≥")
+	exact(b[7], "if _, err = f.ReadAt(b[8:], m.length-16-int64(m.count*8)); err != nil { return }")
+	exact(b[8], "m.start = binary.LittleEndian.Uint64(b[8:])")
+	p.take(b[9], "height",
+		"if m.count-1 > math.MaxUint64-m.start { return m, errors.New(\"archive block range exceeds uint64\") }",
+		"if m.count-1 >= math.MaxUint64-m.start { return m, errors.New(\"archive block range exceeds uint64\") }", ">", "≥")
+	exact(b[10], "return")
+}
+
+func (p program) archive() {
+	p.all("era.Open", "f, err := os.Open(filename)", "if err != nil { return nil, err }", "return openOwned(f)")
+	p.all("era.From", "m, err := readMetadata(f)", "if err != nil { return nil, err }",
+		"return &Era{f: f, s: e2store.NewReader(f), m: m, mu: new(sync.Mutex)}, nil")
+	p.all("era.*Era.Close", "return e.f.Close()")
+	owned := p.body("era.openOwned", 3)
+	exact(owned[0], "e, err := From(f)")
+	p.take(owned[1], "close", "if err != nil { f.Close() }", "if err == nil { f.Close() }", "!ok", "ok")
+	exact(owned[2], "return e, err")
+
+	b := p.body("era.*Era.readOffset", 9)
+	exact(b[0], "if !e.m.contains(n) { return 0, errors.New(\"out-of-bounds\") }")
+	exact(b[1], "var ( blockIndexRecordOffset = e.m.length - 24 - int64(e.m.count)*8 firstIndex = blockIndexRecordOffset + 16 indexOffset = int64(n-e.m.start) * 8 offOffset = firstIndex + indexOffset )")
+	exact(b[2], "e.mu.Lock()")
+	exact(b[3], "defer e.mu.Unlock()")
+	exact(b[4], "clearBuffer(e.buf[:])")
+	exact(b[5], "if _, err := e.f.ReadAt(e.buf[:], offOffset); err != nil { return 0, err }")
+	exact(b[6], "relative := int64(binary.LittleEndian.Uint64(e.buf[:]))")
+	guard, ok := b[7].(*ast.IfStmt)
+	check(ok && guard.Init == nil && guard.Else == nil && len(guard.Body.List) == 1, "offset guard")
+	either, ok := guard.Cond.(*ast.BinaryExpr)
+	check(ok && either.Op == token.LOR, "offset guards")
+	p.take(either.X, "before", "relative < -blockIndexRecordOffset", "relative <= -blockIndexRecordOffset", "<", "≤")
+	p.take(either.Y, "after", "relative > -8", "relative >= -8", ">", "≥")
+	exact(guard.Body.List[0], "return 0, errors.New(\"block offset outside archive data\")")
+	exact(b[8], "return blockIndexRecordOffset + relative, nil")
+	p.all("era.*Era.GetBlockByNumber",
+		"off, err := e.readOffset(num)", "if err != nil { return nil, err }",
+		"r, n, err := newSnappyReader(e.s, TypeCompressedHeader, off)", "if err != nil { return nil, err }",
+		"var header types.Header", "if err := rlp.Decode(r, &header); err != nil { return nil, err }",
+		"off += n", "r, _, err = newSnappyReader(e.s, TypeCompressedBody, off)",
+		"if err != nil { return nil, err }", "var body types.Body",
+		"if err := rlp.Decode(r, &body); err != nil { return nil, err }",
+		"return types.NewBlockWithHeader(&header).WithBody(body.Transactions, body.Uncles), nil")
 }
 
 func (p program) decoder() {
@@ -154,7 +219,7 @@ func (p program) routes() {
 func (p program) advance() {
 	b := p.body(raw+"advance", 14)
 	exact(b[0], "it.err = nil")
-	p.take(b[1], "end", "if it.e.m.start+it.e.m.count <= it.next { it.clear() return false }", "if it.e.m.start+it.e.m.count < it.next { it.clear() return false }", "≤", "<")
+	exact(b[1], "if !it.e.m.contains(it.next) { it.clear() return false }")
 	exact(b[2], "off, err := it.e.readOffset(it.next)")
 	p.take(b[3], "index", "if err != nil { it.clear() it.err = err return false }", "if err != nil { it.clear() it.err = err return true }", "false", "true")
 	exact(b[4], "var n int64")
@@ -205,6 +270,8 @@ func (p program) consume() {
 
 func main() {
 	p := parse(os.Args[1:])
+	p.interval()
+	p.archive()
 	p.decoder()
 	p.routes()
 	p.advance()
@@ -217,7 +284,7 @@ func main() {
 	fmt.Print(out)
 }
 
-const layout = `-- Projected from the iterator, section reader and Snappy decoder.
+const layout = `-- Projected from the archive, iterator, section reader and Snappy decoder.
 import Std
 
 namespace Ghost.EraCodec
@@ -255,7 +322,20 @@ def fields : List Nat := [@tags@]
 def successor (off : Int) (size : Nat) := off @offset@ (sectionHeader + size : Nat)
 
 def modulus : Nat := 2^64
-def exhausted (start count next : Nat) := decide ((start + count) % modulus @end@ next)
+def archiveLimit : Nat := @limit@
+def shortFile (bytes : Int) := decide (bytes < 24)
+def badCount (count : Nat) := decide (count = @empty@) || decide (count > archiveLimit)
+def shortIndex (bytes : Int) (count : Nat) := decide ((count : Int) @missing@ (bytes - 24) / 8)
+def tooHigh (start count : Nat) := decide (count - 1 @height@ modulus - 1 - start)
+def startWord (bytes : Int) (count : Nat) := bytes - 16 - (count : Int) * 8
+def indexBase (bytes : Int) (count : Nat) := bytes - 24 - (count : Int) * 8
+def indexWord (bytes : Int) (start count n : Nat) :=
+  indexBase bytes count + 16 + ((n - start : Nat) : Int) * 8
+def invalidRelative (base delta : Int) := decide (delta @before@ -base) || decide (delta @after@ -8)
+def closeOn (owned ok : Bool) := owned && @close@
+
+def contains (start count next : Nat) := decide (next @lower@ start) && decide (next - start @end@ count)
+def exhausted (start count next : Nat) := !contains start count next
 def advance (next : Nat) := (next + @increment@) % modulus
 def number (next : Nat) := (next + modulus - @number@) % modulus
 

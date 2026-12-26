@@ -13,10 +13,15 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "CodecLayout CodecReset CodecSections CodecCursor CodecHistory CodecValues "
+    "CodecLayout CodecInterval CodecAccess CodecReset CodecSections CodecCursor CodecHistory "
+    "CodecValues CodecRange "
     "CodecWork CodecRows CodecCases"
 ).split()
 REQUIRED = {"Ghost.EraCodec." + name for name in (
+    "exactMetadata exactMembership exactStop indexBounds exactRelative closesOwned ordinaryAgreement "
+    "lastDifference stopAtEnd metadataSuccess openFailed openSuccess outsideRejected offsetSuccess "
+    "metadataIO offsetIO ordinaryLookup lastLookup compiledIntervals compiledCloses "
+    "ordinaryArrival readyAt terminalMax rowsFrom exactRows exactHeights archiveHeights ordinaryRun "
     "newState resetState retained discard opened sameDecode rawFresh typedPrivate eachStream "
     "rawIndependent typedBuffers complete stopped sameSections exactRecord haltAtError allParts "
     "sameArrival endClear indexClear fieldClear position nextReady errorValue sameStep sameCall "
@@ -61,8 +66,24 @@ def reject_changes(work):
         ("tags", "[3, 4, 5, 6]", "[3, 5, 5, 6]", "CodecSections", "sameSections", "fields = [3,4,5,6]"),
         ("offset", "off + (sectionHeader", "off - (sectionHeader",
          "CodecSections", "sameSections", "successor 10 2 = 20"),
-        ("end", "modulus ≤ next", "modulus < next",
-         "CodecCursor", "sameArrival", "exhausted 100 2 102 = true"),
+        ("limit", "archiveLimit : Nat := 8192", "archiveLimit : Nat := 8191",
+         "CodecInterval", "exactMetadata", "badCount 8192 = false"),
+        ("empty", "count = 0", "count = 1",
+         "CodecInterval", "exactMetadata", "badCount 1 = false"),
+        ("missing", "(count : Int) > (bytes", "(count : Int) ≥ (bytes",
+         "CodecInterval", "exactMetadata", "shortIndex 32 1 = false"),
+        ("height", "count - 1 > modulus", "count - 1 ≥ modulus",
+         "CodecInterval", "exactMetadata", "tooHigh (modulus-1) 1 = false"),
+        ("lower", "next ≥ start", "next > start",
+         "CodecInterval", "exactMembership", "contains 7 1 7 = true"),
+        ("end", "next - start < count", "next - start ≤ count",
+         "CodecInterval", "exactMembership", "exhausted 100 2 102 = true"),
+        ("before", "delta < -base", "delta ≤ -base",
+         "CodecInterval", "exactRelative", "invalidRelative 10 (-10) = false"),
+        ("after", "delta > -8", "delta ≥ -8",
+         "CodecInterval", "exactRelative", "invalidRelative 10 (-8) = false"),
+        ("close", "owned && !ok", "owned && ok",
+         "CodecInterval", "closesOwned", "closeOn true false = true"),
         ("index", "moreIndex : Bool := false", "moreIndex : Bool := true",
          "CodecCursor", "indexClear", "moreIndex = false"),
         ("field", "moreField : Bool := true", "moreField : Bool := false",
@@ -70,7 +91,8 @@ def reject_changes(work):
         ("increment", "next + 1", "next + 2", "CodecCursor", "position", "advance 100 = 101"),
         ("success", "moreSuccess : Bool := true", "moreSuccess : Bool := false",
          "CodecCursor", "nextReady", "moreSuccess = true"),
-        ("number", "modulus - 1", "modulus - 2", "CodecCursor", "position", "number 101 = 100"),
+        ("number", "next + modulus - 1", "next + modulus - 2",
+         "CodecCursor", "position", "number 101 = 100"),
         ("eof", "failure = some", "failure ≠ some",
          "CodecCursor", "errorValue", "reported (some .eof) = none"),
     )
@@ -111,14 +133,35 @@ def reject_changes(work):
 
 def reject_statements(work):
     prefix = """import CodecCases
-import CodecValues
+import CodecRange
 open Ghost.EraCodec
+def failed : Failures := ⟨.other 1,.other 2,.other 3,.other 4,.other 5⟩
+def lastMeta : Metadata := ⟨64,modulus-1,1⟩
+def lastWords : Archive := ⟨.ok 64,fun p => .ok (if p = 56 then 1 else modulus-1),fun _ => .ok (-8)⟩
 def stopRow : Output := ⟨false,101,100,none,none⟩
 def testData : Streams Nat := ⟨3,4,5,6⟩
 def liveRow : Output := original 100 (.ready testData)
 def indexOf (n : Nat) (_ : Streams Start) := some n
 """
     wrong = (
+        "(readMetadata lastWords failed).toOption = none",
+        "(readOffset lastWords failed lastMeta (modulus-1)).toOption = none",
+        "(wrappedLookup lastWords failed lastMeta (modulus-1)).toOption = some 24",
+        "(openResult lastWords failed true).2 = true",
+        "edges.length = 4",
+        "owners.length = 3",
+        "admitted 8192 (modulus-1) 2 = true",
+        "admitted 31 0 1 = true",
+        "admitted 32 0 0 = true",
+        "admitted 90000 0 8193 = true",
+        "invalidRelative 9 (-10) = false",
+        "invalidRelative 9 (-7) = false",
+        "closeOn false false = true",
+        "closeOn true true = true",
+        "wrappedEnd (modulus-1) 1 (modulus-1) = false",
+        "exhausted (modulus-1) 1 (modulus-1) = true",
+        "exhausted (modulus-1) 1 0 = false",
+        "number (advance (modulus-1)) = 0",
         "reported (some (.other 7)) = none",
         "(step true none 8 (.indexError .eof)).more = true",
         "(step true none 8 (.fieldError .eof)).more = false",

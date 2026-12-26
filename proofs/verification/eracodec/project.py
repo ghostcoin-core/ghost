@@ -11,8 +11,9 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ERA = Path("internal/era")
 PINS = {
-    "iterator.go": "20baf8e3ec1ae397115359cd561d1716aebda27c0f7bf405aace9691a6350e5d",
-    "era.go": "3ad339c0ab3b933ce802dc832d6ce46c8b6ffb7b5acc37e6c77a419548e8a1ba",
+    "interval_test.go": "2b62ba839ab9fb5ab178afbcbab5bf82c16e6f8e4908ca1bf67a79d92b120223",
+    "iterator.go": "0baa107612eaaab13f0d809eb554e28538147d208c823d8f680f1a5367656b80",
+    "era.go": "b19a6d5dae43dffea65417ae134d3729dd160d86e4d0d8a65507d75fdf290777",
     "e2store/e2store.go": "404001ef9224d6c6b6527607ce347ad63876eb54c5d93a1808d52ce3598312b0",
     "builder.go": "292134903e1edb73666553af5a0a60c9ac8b4014b64c37631144c399f230145e",
     "iterator_reuse_test.go": "0a14501a2065d47a14ea59ff9e5e9d45b7a352634d9ecc1bb089714e248ba906",
@@ -38,6 +39,20 @@ def controls(files, work, projector, scratch):
     # Direct Go edits in temporary copies. The module cache, the selected
     # node, and the primary projection remain untouched.
     unsupported = (
+        ("iterator.go", "!it.e.m.contains(it.next)", "it.e.m.start+it.e.m.count <= it.next"),
+        ("era.go", "!e.m.contains(n)", "e.m.contains(n)"),
+        ("era.go", "m.length < 24", "m.length < 16"),
+        ("era.go", "b[:8], m.length-8", "b[:8], m.length-16"),
+        ("era.go", "m.length-16-int64(m.count*8)", "m.length-24-int64(m.count*8)"),
+        ("era.go", "m.start = binary.LittleEndian", "m.start = binary.BigEndian"),
+        ("era.go", "return openOwned(f)", "return From(f)"),
+        ("era.go", "m, err := readMetadata(f)", "defer f.Close()\n\tm, err := readMetadata(f)"),
+        ("era.go", "\t\tf.Close()\n", ""),
+        ("era.go", "e.readOffset(num)", "e.readOffset(num + 1)"),
+        ("era.go", "int64(n-e.m.start) * 8", "int64(n-e.m.start) * 4"),
+        ("era.go", "blockIndexRecordOffset + 16", "blockIndexRecordOffset + 8"),
+        ("era.go", "e.buf[:], offOffset", "e.buf[:], offOffset + 1"),
+        ("era.go", "return blockIndexRecordOffset + relative", "return blockIndexRecordOffset - relative"),
         ("iterator.go", "r.advance(r.Header, r.Body, r.Receipts)", "r.advance(r.Body, r.Header, r.Receipts)"),
         ("iterator.go", "next: e.m.start", "next: 0"),
         ("iterator.go", "it.err = nil", "it.err = io.EOF"),
@@ -69,7 +84,15 @@ def controls(files, work, projector, scratch):
         ("size", "e2store.go", "headerSize     = 8", "headerSize     = 7"),
         ("tags", "iterator.go", "TypeCompressedBody, off, body", "TypeCompressedReceipts, off, body"),
         ("offset", "iterator.go", "off += n", "off -= n", 3),
-        ("end", "iterator.go", "it.e.m.count <= it.next", "it.e.m.count < it.next"),
+        ("limit", "era.go", "MaxEra1Size = 8192", "MaxEra1Size = 8191"),
+        ("empty", "era.go", "m.count == 0", "m.count == 1"),
+        ("missing", "era.go", "m.count > uint64((m.length", "m.count >= uint64((m.length"),
+        ("height", "era.go", "m.count-1 > math.MaxUint64", "m.count-1 >= math.MaxUint64"),
+        ("lower", "era.go", "n >= m.start", "n > m.start"),
+        ("end", "era.go", "n-m.start < m.count", "n-m.start <= m.count"),
+        ("before", "era.go", "relative < -blockIndexRecordOffset", "relative <= -blockIndexRecordOffset"),
+        ("after", "era.go", "relative > -8", "relative >= -8"),
+        ("close", "era.go", "if err != nil {\n\t\tf.Close()", "if err == nil {\n\t\tf.Close()"),
         ("index", "iterator.go", "it.err = err\n\t\treturn false", "it.err = err\n\t\treturn true"),
         ("field", "iterator.go", "it.clear()\n\t\treturn true", "it.clear()\n\t\treturn false", 4),
         ("increment", "iterator.go", "it.next += 1", "it.next += 2"),
@@ -132,7 +155,8 @@ def project(node, work):
     overlay.write_text(json.dumps({"Replace": {str(test): str(HERE / "record_test.go")}}))
     rows = work / "CodecRows.lean"
     tests = ("TestEraRecord", "TestIteratorDecodedEntries", "TestIteratorResetsPrivateStreams",
-             "TestRawIteratorRetainedStreams", "TestIteratorReadRetry")
+             "TestRawIteratorRetainedStreams", "TestIteratorReadRetry", "TestEraLastHeight",
+             "TestEraIndexCapacity", "TestEraMetadataBounds", "TestEraRelativeOffsets", "TestEraFileOwnership")
     result = subprocess.run([
         "go", "test", "-mod=readonly", "-count=1", "-timeout=2m", "-overlay", overlay,
         "-v", "-run", "^(" + "|".join(tests) + ")$", "./internal/era",
