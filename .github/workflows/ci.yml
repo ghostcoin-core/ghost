@@ -198,7 +198,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [network, clients]
+        suite: [network, vm, clients]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -225,7 +225,7 @@ jobs:
           echo "$LEAN_SHA256  $LEAN_ARCHIVE" | sha256sum --check
           tar --zstd --no-same-owner -xf "$LEAN_ARCHIVE"
           echo "$RUNNER_TEMP/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
-      - if: matrix.suite == 'network'
+      - if: matrix.suite != 'clients'
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: 1.26.9
