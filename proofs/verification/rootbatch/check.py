@@ -11,7 +11,7 @@ require = bridge["require"]
 run = bridge["run"]
 MODULES = (
     "PhysicalKeys BatchPlan FiniteEdits Publication CommitHistory BatchPacking BatchRows "
-    "BatchExamples "
+    "BatchExamples RootWalk WalkDecision WalkParents WalkRows WalkFixtures "
 ).split()
 REQUIRED = {"Ghost.RootBatch." + name for name in (
     "matches_iff changeAt otherKey otherKind runAppend endValue disjoint overwrite ignored "
@@ -22,6 +22,10 @@ REQUIRED = {"Ghost.RootBatch." + name for name in (
     "committedOrAbandoned rebuildSame packedLast unpackLast reversed injective digitEqual "
     "digitsSmall fourLevels entriesFit sample0 sample1 sample2 sample3 sample4 sample5 sample6 "
     "sample7 sample8 sample9 sample10 sample11 sample12 sample13 sample14 "
+    "sameCut locateCut observedHashes "
+    "sameAnswer sameFallback admissionReads requiresMatch rereadFork rereadHead rereadIndex sideObservation acceptedExactly "
+    "sameDifferent sameTouch sameMeeting sameEdits commonReference pairedCost "
+    "recordedWalk oldWalk walksRecorded sharedParent distinctCopies "
 ).split()}
 
 
@@ -69,6 +73,16 @@ def main(work):
         "import BatchExamples\nopen Ghost.RootBatch\n"
         "example : pack 8 [0,1,2] = pack 8 [1,0,2] := by decide\n")
     bridge["must_reject"](bad, "Shift.lean", "swapping two packed keys")
+    bridge["reject_examples"](bad, "import WalkFixtures\nopen Ghost.RootBatch Ghost.Root\n", [
+        ("ExtraHash", "walkHashes 0 = 2", "hashing a canonical header twice"),
+        ("SecondFork", "atBoundary 2 3 = true", "stopping on a different canonical header"),
+        ("StaleFork", "saveFork 2 = 3", "retaining a different observation at the fork"),
+        ("SamePointer", "needsHashes 2 2 = true", "charging two hashes for a shared parent"),
+        ("SameHash", "different (fun _ => 8) true (3,5) = true", "disconnecting equal copies"),
+        ("WrongAncestor", "different id true (3,5) = false", "stopping at two distinct parents"),
+        ("SideApproval", "verdict true walkRows[1] = .accept", "accepting after the head changed"),
+        ("ReadFailure", "verdict true walkRows[4] = .unavailable", "treating a read error as fallback"),
+    ])
     print(f"Checked {len(seen)} root publication results.")
 
 

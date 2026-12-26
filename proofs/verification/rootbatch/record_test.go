@@ -175,3 +175,114 @@ func TestPublicationHistory(t *testing.T) {
 	t.Logf("checked %d ordered moves, %d interrupted writer positions", len(heads)*len(heads), interruptions)
 	must(os.WriteFile(os.Getenv("GHOST_ROOT_BATCH_RECORD"), []byte(log.String()), 0600))
 }
+
+// Capture the actual canonical observations. Calls after the second
+// index read must check the head, then the saved fork.
+type walkSample struct {
+	*rootWalkChain
+	heads      int
+	after      []common.Hash
+	changed    int
+	readFail   bool
+	indexLater string
+}
+
+func (s *walkSample) RootIndexHead() (uint64, common.Hash, error) {
+	s.heads++
+	height, hash, err := s.rootWalkChain.RootIndexHead()
+	if s.heads == 2 {
+		if s.changed == 3 {
+			hash[31] ^= 1
+		}
+		s.indexLater = fmt.Sprintf("some (%d,%s)", height, hash.Big())
+	}
+	return height, hash, err
+}
+
+func (s *walkSample) GetCanonicalHash(n uint64) common.Hash {
+	h := s.rootWalkChain.GetCanonicalHash(n)
+	if s.heads == 2 {
+		if s.changed == len(s.after)+1 {
+			h[31] ^= 1
+		}
+		s.after = append(s.after, h)
+	}
+	return h
+}
+
+func (s *walkSample) RootFirstHeight(k Kind, root common.Hash) (uint64, bool, error) {
+	if s.readFail {
+		return 0, false, errStorageStop
+	}
+	return s.rootWalkChain.RootFirstHeight(k, root)
+}
+
+func TestObservedRootComparisons(t *testing.T) {
+	c := newStubChain()
+	defer c.db.Close()
+	main := c.extend(nil, 0, 7)
+	c.setHead(t, main[6])
+	side := c.extend(main[3], 100, 2)
+	n, h, err := c.RootIndexHead()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []string
+	for _, parent := range []*types.Header{main[2], side[1]} {
+		for _, key := range []int{1, 4, 100, 200} {
+			root := testRoot(Coin, key)
+			var visits []string
+			for v := parent; ; v = c.headers[v.ParentHash] {
+				at := v.Number.Uint64()
+				match := *HeaderRoot(v, Coin) == root
+				visits = append(visits, fmt.Sprintf("⟨%s,%d,%s,%t⟩", v.Hash().Big(), at, c.canon[at].Big(), match))
+				if v.Hash() == c.canon[at] {
+					break
+				}
+			}
+			first := "none"
+			height, found, err := c.RootFirstHeight(Coin, root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if found {
+				first = fmt.Sprintf("some %d", height)
+			}
+			for change := 0; change < 5; change++ {
+				s := &walkSample{rootWalkChain: &rootWalkChain{stubChain: c, copies: change%2 == 1},
+					changed: change, readFail: change == 4, indexLater: "none"}
+				ok, err := EligibleRoot(s, parent, Coin, root)
+				answer := ".absent"
+				switch {
+				case errors.Is(err, ErrIndexNotReady):
+					answer = ".unavailable"
+				case errors.Is(err, ErrRootLookup):
+					answer = ".fault"
+				case err != nil:
+					t.Fatal(err)
+				case ok:
+					answer = ".accept"
+				}
+				if err != nil && ok {
+					t.Fatal("failed read accepted")
+				}
+				after := func(i int) string {
+					if i >= len(s.after) {
+						return "none"
+					}
+					return "some " + s.after[i].Big().String()
+				}
+				row := fmt.Sprintf("  ⟨[%s],\n    ⟨(%d,%s),%s,%s,%t,true,%s,%s,%s⟩, %s⟩",
+					strings.Join(visits, ",\n    "), n, h.Big(), c.canon[n].Big(), first, !s.readFail, s.indexLater, after(0), after(1), answer)
+				rows = append(rows, row)
+			}
+		}
+	}
+	text := "import WalkDecision\n\nnamespace Ghost.RootBatch\n\n" +
+		"structure WalkRow where\n  visits : List Visit\n  reply : Reply\n  expected : Root.Answer\n\n" +
+		"def walkRows : List WalkRow := [\n" + strings.Join(rows, ",\n") + "]\n\nend Ghost.RootBatch\n"
+	if err := os.WriteFile(os.Getenv("GHOST_ROOT_WALKS"), []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("observed %d lookups", len(rows))
+}
