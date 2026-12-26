@@ -28,6 +28,12 @@ statement checker (`0x61`), and policy factory (`0x62`).
   (`ghost/binding-tx/v1`), and proves envelope, gas, and binding-tag
   disjointness between `0x50` v1 (156-byte note) and v2 (380-byte note
   plus 16-byte lookup tag).
+- [PrecompileSelector](PrecompileSelector.lean) proves that selecting one
+  address gives the same result as building the full table, even for an
+  arbitrary sequence of overwrites. It checks the activation order, both
+  optional entries, uniqueness and membership of the warm address set
+  and its inclusion in the reserved range. Configuration answers may
+  change between calls.
 - [Precompiles](Precompiles.lean) proves:
   - Signature verify (`0x51`) accepts only scheme `0x0001` and refuses
     every context starting with `ghost/tx/`, preventing collision with
@@ -63,17 +69,25 @@ source files, runs [project.go](project.go) to parse the Go AST into
 [record_test.go](record_test.go) as a `go test -mod=readonly` overlay to
 exercise live decoding, scheme dispatch, rescue sunset, precompile
 `0x51`, statement checker `0x61`, and policy factory `0x62`, comparing
-[TxGateRows](TxGateRows.lean) byte for byte. [check.py](check.py)
+[TxGateRows](TxGateRows.lean) byte for byte. The same command projects
+[SelectorLayout](SelectorLayout.lean), checks nine changes to scratch
+sources and records [eight activation combinations](SelectorRows.lean)
+with [selector_test.go](selector_test.go). The comparison sorts warm
+addresses because Go map iteration has no defined order.
+[check.py](check.py)
 compiles all Lean modules with `-DwarningAsError=true`, checks that only
 standard Lean axioms (`propext`, `Classical.choice`, `Quot.sound`) are
-used, and verifies that 10 negative control claims are rejected.
+used, and verifies that 14 negative control claims are rejected.
 
 ## What remains assumed
 
 The Lean modules model the control flow and arithmetic of the pinned Go
 files rather than a full compiler semantics of Go or the EVM. The AST
 extractor checks selected declarations, switch arms, opcode tables, and
-the `callStatementChecker` panic branch as a drift detector. Full
+the `callStatementChecker` panic branch as a drift detector. Selection
+assumes the base table is read-only, a cloned map initially contains the
+same entries and each feature check returns normally. The model keeps
+contract implementations opaque. Full
 cryptographic soundness of Keccak-256, ML-DSA-44, SLH-DSA, and the
 underlying zero-knowledge proof verifier, as well as network transport,
 mempool policies, and database persistence, remain outside this claim.

@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-const revision = "c7aaa9732eb535d1e57ae0bbe276c77b6f178645"
+const revision = "fc4f3ebeea6189febe76162ff64391ece3374fa8"
 
 // Pin the whole files too. In particular, a change outside the projected
 // statements, including a new success path, requires reviewing the model.

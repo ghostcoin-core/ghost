@@ -10,12 +10,12 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "core/state_transition.go": "6255657bf74863885670a4217d1cd266d642a20076c617f056f6ff77cf707032",
-    "core/state_processor.go": "425192e57710ac245158745079d365891af36e5e8e47bbf7789a40cc6ea7845e",
+    "core/state_processor.go": "afbd94b0219c572922f127ee02950ba4d5a9f0a2c00c53a5939a0a3643806b34",
     "core/ghost_account_tx_test.go": "b50731e38885d0848e823d750fab3badfe5e5810cb2173cea415345f342401e0",
     "core/types/tx_ghost_account.go": "4a708a70db2062081d11f96f961d9cca670131ebfd5d953b7cb950ccaae3e099",
     "core/gaspool.go": "85e39bf8101ab523d9c65845ffd11e2c74cab7ccddf03c70472243f0191e38d6",
     "core/evm.go": "4b5a6e0f0eeea8b88082c69457706a641f1b63f99faf4a238db7fea632a35334",
-    "core/vm/evm.go": "b7120a2b152501fd557ab7191aaf9a1875dfa5b6cd38e7e920322d9c23081587",
+    "core/vm/evm.go": "dc1c25deba360d05da65c36eb8a6f96144db1a10a4370b95a63b8af08d4775d6",
     "core/state/statedb.go": "9f1abd2db785386899d9cabbbd3d2bd4a51001d1d63ed4c6fff6fb09f04812c8",
     "core/state/state_object.go": "14dced452c9bbcdea8172acba4381a33b72c2be219d431c7dac51fd2e2b266e5",
     "params/vars/protocol_params.go": "508450c5dc472d2485699a045ded55a259695db9c3176cd3129a2abcca0dd292",

@@ -13,7 +13,7 @@ PINS = {
     "miner/account_helper_test.go": "8f740faa840748728d21b3888b2ec4fdcd4b93b49d133db7a28c81e85fe32b08",
     "core/block_validator.go": "02a79fff9ba16fbc953495095c4b4c251aa250f9b27fd5a3961023f57c823c9f",
     "core/blockchain.go": "a99e28bd28875cb409aa82f10bf403275f99d29ef80cbeeafb655e10a1ec81be",
-    "core/state_processor.go": "425192e57710ac245158745079d365891af36e5e8e47bbf7789a40cc6ea7845e",
+    "core/state_processor.go": "afbd94b0219c572922f127ee02950ba4d5a9f0a2c00c53a5939a0a3643806b34",
     "core/frozen_policy_test.go": "7290b7feef0331865cccf7153ab6073577221e9f9a446b745c96873af3979bc4",
     "eth/ethconfig/checkpoint.go": "412b7769f0b0d6a5221cb9a00ce75e4b0d8435ab360dfc880712e2fd17de57ef",
     "eth/ethconfig/checkpoint_release.go": "48460acf0650bad8f97b37838f9079ea80ee0c967caeec0c92ba97fb8fc04c84",

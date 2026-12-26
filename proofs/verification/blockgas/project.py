@@ -10,7 +10,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "gaspool": "85e39bf8101ab523d9c65845ffd11e2c74cab7ccddf03c70472243f0191e38d6",
-    "state_processor": "425192e57710ac245158745079d365891af36e5e8e47bbf7789a40cc6ea7845e",
+    "state_processor": "afbd94b0219c572922f127ee02950ba4d5a9f0a2c00c53a5939a0a3643806b34",
     "state_transition": "6255657bf74863885670a4217d1cd266d642a20076c617f056f6ff77cf707032",
     "policy_action": "87d95adc01702ff17a541ec43287cf3a0fd976aaa2ec2665911306375e4dc154",
 }

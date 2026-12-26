@@ -10,7 +10,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "core/ghostpriv/bundle.go": "5c0a1ba2284a072cf2ab959d7c1ac59c65381edddfc518a5b8ac4e7728009300",
-    "core/ghostpriv/publicroot.go": "e233f337664ea6bb977d5b5af6058d1bd43fd9dfca57424baca11aa2d85b8286",
+    "core/ghostpriv/publicroot.go": "5ce59723bcddfb381835c0a60bc42cc18343d89c57fa5a0547c50f7170f1a467",
     "core/types/tx_ghost_public_root.go": "d725896c2eb9a00b9cbef0cbc297438d6e90d23054ffba95036801bbf378a451",
     "core/ghostpriv/ghostpriv.go": "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf",
 }

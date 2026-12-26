@@ -231,7 +231,134 @@ func opcodeList(name string, vals values) []uint64 {
 	return out
 }
 
+// projectSelector checks the exact full-table and point update forms,
+// then reads the registration keys and feature checks from the common
+// visitor. The base implementations are opaque values indexed by address.
+func projectSelector(root string) {
+	vals, funcs := collectDecls([]*ast.File{parse(root, "core/vm/contracts.go"), parse(root, "core/vm/evm.go")})
+	require := func(ok bool, what string) {
+		if !ok {
+			panic("unexpected selector AST: " + what)
+		}
+	}
+	body := func(name string) *ast.BlockStmt {
+		fn := funcs[declKey{"vm", name}]
+		require(fn != nil && fn.Body != nil, name)
+		return fn.Body
+	}
+	expect := func(n ast.Node, want string) {
+		got := strings.Join(strings.Fields(text(n)), " ")
+		require(got == strings.Join(strings.Fields(want), " "), got)
+	}
+	expect(body("PrecompiledContractsForConfig"), `{
+		precompileds := maps.Clone(basePrecompiledContracts)
+		forEachOptionalPrecompile(config, bn, bt, func(a common.Address, p PrecompiledContract) {
+			precompileds[a] = p
+		})
+		return precompileds
+	}`)
+	expect(body("*EVM.ChainConfig"), "{ return evm.chainConfig }")
+	expect(body("*EVM.precompile"), `{
+		p, ok := basePrecompiledContracts[addr]
+		forEachOptionalPrecompile(evm.ChainConfig(), evm.Context.BlockNumber, &evm.Context.Time, func(a common.Address, c PrecompiledContract) {
+			if a == addr { p, ok = c, true }
+		})
+		return p, ok
+	}`)
+	expect(body("*EVM.ActivePrecompiles"), `{
+		p := PrecompiledContractsForConfig(evm.chainConfig, evm.Context.BlockNumber, &evm.Context.Time)
+		addresses := []common.Address{}
+		for k := range p { addresses = append(addresses, k) }
+		return addresses
+	}`)
+	key := func(expr ast.Expr) string {
+		value := text(expr)
+		m := regexp.MustCompile(`^common\.BytesToAddress\(\[\]byte\{(0x[0-9a-fA-F]{2}|[0-9]+)\}\)$`).FindStringSubmatch(value)
+		require(m != nil, value)
+		n, err := strconv.ParseUint(m[1], 0, 8)
+		require(err == nil, value)
+		return strconv.FormatUint(n, 10)
+	}
+	lit, ok := vals[declKey{"vm", "basePrecompiledContracts"}].(*ast.CompositeLit)
+	require(ok, "base literal")
+	expect(lit.Type, "map[common.Address]PrecompiledContract")
+	var base []string
+	for _, elt := range lit.Elts {
+		pair, ok := elt.(*ast.KeyValueExpr)
+		require(ok, "base entry")
+		if text(pair.Key) == "SignatureVerifyAddress" {
+			base = append(base, "nodeSignatureVerifyAddress")
+		} else {
+			base = append(base, key(pair.Key))
+		}
+	}
+	visitor := body("forEachOptionalPrecompile").List
+	require(len(visitor) == 2, "visitor length")
+	rule := func(n ast.Expr) string {
+		m := regexp.MustCompile(`^config\.IsEnabled\(config\.GetEIP([1-9][0-9]*)Transition, bn\)$`).FindStringSubmatch(text(n))
+		require(m != nil, text(n))
+		return m[1]
+	}
+	branch := func(st ast.Stmt) (string, string, ast.Expr) {
+		g, ok := st.(*ast.IfStmt)
+		require(ok && g.Init == nil && g.Else == nil && len(g.Body.List) == 1, "guard")
+		stmt, ok := g.Body.List[0].(*ast.ExprStmt)
+		require(ok, "visitor statement")
+		call, ok := stmt.X.(*ast.CallExpr)
+		require(ok && len(call.Args) == 2 && !call.Ellipsis.IsValid(), "registration")
+		expect(call.Fun, "add")
+		return rule(g.Cond), key(call.Args[0]), call.Args[1]
+	}
+	enable, modAddr, mod := branch(visitor[0])
+	activate, blakeAddr, blake := branch(visitor[1])
+	expect(blake, "&blake2F{}")
+	address, ok := mod.(*ast.UnaryExpr)
+	require(ok && address.Op == token.AND, "modular contract")
+	m, ok := address.X.(*ast.CompositeLit)
+	require(ok && len(m.Elts) == 1, "modular registration")
+	expect(m.Type, "bigModExp")
+	field, ok := m.Elts[0].(*ast.KeyValueExpr)
+	require(ok, "modular field")
+	expect(field.Key, "eip2565")
+	price := rule(field.Value)
+
+	fmt.Printf(`-- Generated from the selected VM registration and lookup AST.
+import TxGateLayout
+
+namespace Ghost.TxGate
+
+inductive SelectedContract where
+  | base (address : Nat)
+  | modExp (repriced : Bool)
+  | blake
+deriving DecidableEq, Repr
+
+def nodeBaseAddresses : List Nat := [%s]
+
+def nodeSelectorCalls (answer : Nat → Bool) : List Nat :=
+  [%s] ++ (if answer %s then [%s] else []) ++ [%s]
+
+def nodeOptionalEntries (answer : Nat → Bool) : List (Nat × SelectedContract) :=
+  (if answer %s then [(%s, .modExp (answer %s))] else []) ++
+  (if answer %s then [(%s, .blake)] else [])
+
+def nodeFullRegistration {α : Type} (base : Nat → Option α) (entries : List (Nat × α)) :
+    Nat → Option α :=
+  entries.foldl (fun table entry q => if q = entry.1 then some entry.2 else table q) base
+
+def nodePointRegistration {α : Type} (base : Nat → Option α) (entries : List (Nat × α))
+    (q : Nat) : Option α :=
+  entries.foldl (fun hit entry => if entry.1 = q then some entry.2 else hit) (base q)
+
+end Ghost.TxGate
+`, strings.Join(base, ", "), enable, enable, price, activate, enable, modAddr, price, activate, blakeAddr)
+}
+
 func main() {
+	if len(os.Args) == 3 && os.Args[2] == "--selector" {
+		projectSelector(os.Args[1])
+		return
+	}
 	if len(os.Args) != 2 {
 		panic("expected selected node directory")
 	}

@@ -299,6 +299,90 @@ func failed(s ast.Stmt, init, cond string) {
 	}
 }
 
+// The proof bytes are opaque. Check the handoff sites and the concrete
+// cursor representation separately from the binding sequence.
+func declaration(root, path, name string) ast.Spec {
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(root, path), nil, 0)
+	require(err == nil, "parsing %s: %v", path, err)
+	for _, d := range f.Decls {
+		if g, ok := d.(*ast.GenDecl); ok {
+			for _, spec := range g.Specs {
+				switch s := spec.(type) {
+				case *ast.TypeSpec:
+					if s.Name.Name == name {
+						return s
+					}
+				case *ast.ValueSpec:
+					if len(s.Names) == 1 && s.Names[0].Name == name {
+						return s
+					}
+				}
+			}
+		}
+	}
+	require(false, "missing declaration %s", name)
+	return nil
+}
+
+func rootOwnership(root, public string) {
+	decl, ok := declaration(root, processor, "ghostPublicRoots").(*ast.TypeSpec)
+	require(ok, "root cursor type")
+	t, ok := decl.Type.(*ast.StructType)
+	require(ok && len(t.Fields.List) == 2, "root cursor fields")
+	for i, field := range t.Fields.List {
+		require(len(field.Names) == 1 && field.Tag == nil, "root cursor field")
+		expect(field.Names[0], []string{"bindings", "next"}[i])
+		expect(field.Type, []string{"[]types.GhostBinding", "int"}[i])
+	}
+	expect(declaration(root, public, "copyRootProof"), "copyRootProof = false")
+	expect(declaration(root, public, "transferRootProof"), "transferRootProof = true")
+
+	copyBytes := body(root, "common/bytes.go", "", "CopyBytes")
+	require(len(copyBytes) == 4, "proof copy")
+	expect(guard(copyBytes[0], "", "b == nil").Body.List[0], "return nil")
+	expect(copyBytes[1], "copiedBytes = make([]byte, len(b))")
+	expect(copyBytes[2], "copy(copiedBytes, b)")
+	expect(copyBytes[3], "return")
+	envelope := body(root, "core/types/tx_ghost_public_root.go", "*Transaction", "GhostPublicRootEnvelope")
+	require(len(envelope) == 3, "transaction envelope")
+	expect(envelope[0], "inner, ok := tx.inner.(*GhostPublicRootTx)")
+	expect(guard(envelope[1], "", "!ok").Body.List[0], "return nil")
+	expect(envelope[2], "return append([]byte{GhostPublicRootTxType}, inner.Payload...)")
+
+	decode := body(root, public, "", "DecodePublicRoot")
+	require(len(decode) == 3, "detached decoder")
+	expect(decode[0], "r, err := decodePublicRoot(envelope)")
+	expect(guard(decode[1], "", "err == nil").Body.List[0], "r.Proof = common.CopyBytes(r.Proof)")
+	expect(decode[2], "return r, err")
+	wrapper := body(root, public, "", "CheckPublicRoot")
+	require(len(wrapper) == 4, "public root wrapper")
+	expect(wrapper[0], "r, err := DecodePublicRoot(envelope)")
+	failed(wrapper[1], "", "err != nil")
+	failed(wrapper[2], "err := checkPublicRoot(env, verifier, r, bindings, copyRootProof)", "err != nil")
+	expect(wrapper[3], "return r, nil")
+
+	applied := body(root, public, "", "CheckPublicRootForBlock")
+	require(len(applied) == 6, "verified block bindings")
+	expect(applied[0], "var envelope []byte")
+	expect(guard(applied[1], "", "tx != nil").Body.List[0], "envelope = tx.GhostPublicRootEnvelope()")
+	expect(applied[2], "r, err := decodePublicRoot(envelope)")
+	failed(applied[3], "", "err != nil")
+	failed(applied[4], "err := checkPublicRoot(env, verifier, r, bindings, transferRootProof)", "err != nil")
+	expect(applied[5], "return r.Bindings, nil")
+
+	direct := body(root, public, "", "VerifyPublicRoot")
+	require(len(direct) == 1, "public proof check")
+	expect(direct[0], "return verifyPublicRoot(verifier, in, proof, copyRootProof)")
+	proof := body(root, public, "", "verifyPublicRoot")
+	require(len(proof) == 6, "verifier handoff")
+	expect(guard(proof[0], "", "verifier == nil").Body.List[0], "verifier = DefaultVerifier()")
+	expect(proof[1], "rv, ok := verifier.(PublicRootVerifier)")
+	expect(guard(proof[2], "", "!ok").Body.List[0], `return fmt.Errorf("%w: %T", ErrPublicRootUnsupported, verifier)`)
+	expect(guard(proof[3], "", "!transfer").Body.List[0], "proof = common.CopyBytes(proof)")
+	expect(guard(proof[4], "err := rv.VerifyPublicRoot(in, proof)", "err != nil").Body.List[0], `return fmt.Errorf("%w: %w", ErrPublicRootProof, err)`)
+	expect(proof[5], "return nil")
+}
+
 func bindings(root string) {
 	s := body(root, processor, "", "ghostBlockBindings")
 	require(len(s) == 3, "binding collector")
@@ -337,10 +421,15 @@ func bindings(root string) {
 	// Projection of the list part of the public-root acceptance check.
 	// Other checks, including verifier and chain ID, are handler inputs.
 	const public = "core/ghostpriv/publicroot.go"
-	decode := body(root, public, "", "DecodePublicRoot")
+	rootOwnership(root, public)
+	decode := body(root, public, "", "decodePublicRoot")
 	require(len(decode) == 9, "public root decoder")
+	failed(decode[0], "", "len(envelope) < 1+types.GhostPublicRootFixedSize || envelope[0] != types.GhostPublicRootTxType")
+	expect(decode[1], "p := envelope[1:]")
 	expect(decode[2], "n := int(binary.BigEndian.Uint16(p[offRootCount:]))")
 	failed(decode[3], "", "n < 1")
+	failed(decode[4], "want := types.GhostPublicRootPayloadSize(n)", "len(p) != want")
+	failed(decode[6], "", "r.Version != PublicRootVersion")
 	init, ok := decode[5].(*ast.AssignStmt)
 	require(ok && len(init.Lhs) == 1 && len(init.Rhs) == 1 && init.Tok == token.DEFINE, "decoded root")
 	expect(init.Lhs[0], "r")
@@ -349,6 +438,7 @@ func bindings(root string) {
 	lit, ok := addr.X.(*ast.CompositeLit)
 	require(ok && len(lit.Elts) == 4, "public root fields")
 	expect(lit.Type, "PublicRoot")
+	expect(lit.Elts[2], "Proof: p[offRootProof:offRootBindings:offRootBindings]")
 	expect(lit.Elts[3], "Bindings: make([]types.GhostBinding, n)")
 	fill, ok := decode[7].(*ast.RangeStmt)
 	require(ok && fill.Tok == token.DEFINE && fill.Value == nil && len(fill.Body.List) == 1, "root binding order")
@@ -356,26 +446,27 @@ func bindings(root string) {
 	expect(fill.X, "n")
 	expect(fill.Body.List[0], "copy(r.Bindings[i][:], p[offRootBindings+i*PublicBindingSize:])")
 	expect(decode[8], "return r, nil")
-	check := body(root, public, "", "CheckPublicRoot")
-	require(len(check) == 9, "public root validation")
-	expect(check[0], "r, err := DecodePublicRoot(envelope)")
-	failed(check[1], "", "err != nil")
-	failed(check[5], "", "len(r.Bindings) != len(bindings)")
-	verify, ok := check[6].(*ast.RangeStmt)
+	check := body(root, public, "", "checkPublicRoot")
+	require(len(check) == 6, "public root validation")
+	expect(guard(check[0], "", "env == nil || env.ChainID == nil || !env.ChainID.IsUint64()").Body.List[0], `return fmt.Errorf("%w: no chain id", ErrPublicRootChainID)`)
+	expect(check[1], "chainID := env.ChainID.Uint64()")
+	expect(guard(check[2], "", "r.ChainID != chainID").Body.List[0], `return fmt.Errorf("%w: have %d, chain %d", ErrPublicRootChainID, r.ChainID, chainID)`)
+	expect(guard(check[3], "", "len(r.Bindings) != len(bindings)").Body.List[0], `return fmt.Errorf("%w: root of %d, block of %d", ErrPublicRootCount, len(r.Bindings), len(bindings))`)
+	verify, ok := check[4].(*ast.RangeStmt)
 	require(ok && verify.Tok == token.DEFINE && verify.Value == nil && len(verify.Body.List) == 1, "root comparison")
 	expect(verify.Key, "i")
 	expect(verify.X, "bindings")
-	failed(verify.Body.List[0], "", "r.Bindings[i] != bindings[i]")
-	failed(check[7], "err := VerifyPublicRoot(verifier, NewPublicRootInputs(chainID, env.Genesis, bindings), r.Proof)", "err != nil")
-	expect(check[8], "return r, nil")
+	mismatch := guard(verify.Body.List[0], "", "r.Bindings[i] != bindings[i]")
+	expect(mismatch.Body.List[0], `return fmt.Errorf("%w: binding %d of the root is not the block's", ErrPublicRootBinding, i)`)
+	expect(check[5], "return verifyPublicRoot(verifier, NewPublicRootInputs(chainID, env.Genesis, bindings), r.Proof, transfer)")
 
 	install := body(root, processor, "", "applyGhostPublicRoot")
 	require(len(install) == 7, "public root installation")
 	failed(install[0], "", "tx.Type() != types.GhostPublicRootTxType")
-	failed(install[1], "", "roots.root != nil")
-	expect(install[3], "root, err := ghostpriv.CheckPublicRoot(env, ghostpriv.ActiveVerifier(), tx.GhostPublicRootEnvelope(), bindings)")
+	failed(install[1], "", "roots.bindings != nil")
+	expect(install[3], "verified, err := ghostpriv.CheckPublicRootForBlock(env, ghostpriv.ActiveVerifier(), tx, bindings)")
 	failed(install[4], "", "err != nil")
-	expect(install[5], "roots.root = root")
+	expect(install[5], "roots.bindings = verified")
 	expect(install[6], "return ghostNativeReceipt(config, statedb, header, blockHash, tx, 0, usedGas), nil")
 	fmt.Println("\ndef nodeInstall (c : Cursor) (xs : List Tx) (listed : List Nat) : Option Cursor :=")
 	fmt.Println("  if c == .empty && !listed.isEmpty && nodeScan xs == some listed then")
@@ -386,14 +477,14 @@ func bindings(root string) {
 	require(len(consume) == 15, "binding consumption")
 	expect(consume[0], "scheme, carried, ok := tx.GhostBinding()")
 	failed(consume[1], "", "!ok")
-	failed(consume[2], "", "roots.root == nil")
-	failed(consume[3], "", "roots.next >= len(roots.root.Bindings)")
+	failed(consume[2], "", "roots.bindings == nil")
+	failed(consume[3], "", "roots.next >= len(roots.bindings)")
 	failed(consume[4], "err := tx.CheckGhostBindingShape()", "err != nil")
 	failed(consume[5], "chainID := config.GetChainID()", "chainID == nil || tx.ChainId().Cmp(chainID) != 0")
 	expect(consume[6], "hash, _ := tx.GhostBindingTxHash(genesis)")
 	expect(consume[7], "node, verifiedScheme, err := ghostpriv.CheckBindingForBlock(statedb, scheme, carried, hash, header.Number.Uint64())")
 	failed(consume[8], "", "err != nil")
-	failed(consume[9], "", "node != roots.root.Bindings[roots.next]")
+	failed(consume[9], "", "node != roots.bindings[roots.next]")
 	expect(consume[10], "roots.next++")
 	expect(consume[11], "recordedIdentity := types.GhostRecordedKeyIdentity(statedb, carried.Account())")
 	expect(consume[12], "msg, err := ghostBindingMessage(tx, verifiedScheme, carried, recordedIdentity, header.BaseFee)")
@@ -408,10 +499,36 @@ func bindings(root string) {
 
 	finish := body(root, processor, "*ghostPublicRoots", "finish")
 	require(len(finish) == 2, "finish check")
-	end := guard(finish[0], "", "r.root != nil && r.next != len(r.root.Bindings)")
-	expect(end.Body.List[0], `return fmt.Errorf("%w: root of %d, block of %d", ghostpriv.ErrPublicRootCount, len(r.root.Bindings), r.next)`)
+	end := guard(finish[0], "", "r.bindings != nil && r.next != len(r.bindings)")
+	expect(end.Body.List[0], `return fmt.Errorf("%w: root of %d, block of %d", ghostpriv.ErrPublicRootCount, len(r.bindings), r.next)`)
 	expect(finish[1], "return nil")
 	fmt.Println("\ndef nodeReady : Cursor → Bool")
 	fmt.Println("  | .empty => true")
 	fmt.Println("  | .loaded bs n => n == bs.length")
+	// Keep nil and a non-nil empty slice distinct. The installation
+	// assignment carries over next and only changes the bindings field.
+	fmt.Println(`
+structure BindingStore where
+  bindings : Option (List Nat)
+  next : Nat
+deriving DecidableEq, Repr
+
+def nodeStoreInstall (s : BindingStore) (xs : List Tx) (listed : List Nat) :
+    Option BindingStore :=
+  if s.bindings.isSome then none
+  else if listed.length < 1 then none
+  else if nodeScan xs == some listed then some {s with bindings := some listed}
+  else none
+
+def nodeStoreConsume (s : BindingStore) (current : Nat) : Option BindingStore :=
+  match s.bindings with
+  | none => none
+  | some bs =>
+    if s.next ≥ bs.length then none
+    else if bs[s.next]? == some current then some {s with next := s.next + 1} else none
+
+def nodeStoreReady (s : BindingStore) : Bool :=
+  match s.bindings with
+  | none => true
+  | some bs => s.next == bs.length`)
 }

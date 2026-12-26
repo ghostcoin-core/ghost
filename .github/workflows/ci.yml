@@ -205,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [network, vm, nested, clients, records, coins]
+        suite: [network, vm, nested, journals, clients, records, coins]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:

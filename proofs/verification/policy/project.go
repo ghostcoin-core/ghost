@@ -203,7 +203,7 @@ func main() {
 	a := read("core/ghostpriv/policy_action.go", "b9de05c1c581a762cf1b9b30740d3cbd635357b85b2816d8e0e3abc838cd934c")
 	b := read("core/policy_action.go", "87d95adc01702ff17a541ec43287cf3a0fd976aaa2ec2665911306375e4dc154")
 	g := read("core/ghostpriv/ghostpriv.go", "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf")
-	v := read("core/vm/evm.go", "b7120a2b152501fd557ab7191aaf9a1875dfa5b6cd38e7e920322d9c23081587")
+	v := read("core/vm/evm.go", "dc1c25deba360d05da65c36eb8a6f96144db1a10a4370b95a63b8af08d4775d6")
 	c := read("core/ghostpriv/commit.go", "d6a45b6d4fa2ba4176662ea9104af08f0ba0e608eb45271d08d681a7021ea958")
 	e["putAmount"].expect(0, `w := amountOrZero(v).Bytes32()`)
 	e["putAmount"].expect(1, `copy(b[:escrowAmountBytes], w[32-escrowAmountBytes:])`)

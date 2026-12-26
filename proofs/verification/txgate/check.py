@@ -10,7 +10,8 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "TxGateLayout TypeGate Schemes Precompiles TxGateRows TxGateCases"
+    "TxGateLayout TypeGate Schemes Precompiles TxGateRows TxGateCases "
+    "SelectorLayout SelectorRows PrecompileSelector"
 ).split()
 REQUIRED = {"Ghost.TxGate." + name for name in (
     "typeGateLayout admittedIff admittedRange admitIffCheckOk secp256k1Refused "
@@ -25,6 +26,8 @@ REQUIRED = {"Ghost.TxGate." + name for name in (
     "revealV2RequiresNonZeroTag revealGasDisjoint revealBindingTagsSeparated "
     "hasPrefixAppend sigVerifyOnlyMLDSA44 sigVerifyMatchesAst sigVerifyRefusesTxPrefix "
     "sigVerifyNeverAdmitsTxPrefix sigVerifyRefusesAccountTxContext "
+    "registrationExact registrationMember selectorExact selectorOptional selectorOther "
+    "selectorMembership selectorWarmSet selectorReserved selectorCallsExact observedSelections "
     "checkerAstVerified checkerChargesGasFirst checkerAlwaysChargesCost "
     "checkerRequiresFrozen checkerRequiresZeroValue checkerRequiresCallOrStatic "
     "checkerSoleStatementCode checkerBalancesUnchanged checkerPanicFailsClosed "
@@ -46,6 +49,8 @@ def main(work):
     for name in MODULES:
         path = work / f"{name}.lean"
         source = HERE / path.name
+        if name in {"SelectorLayout", "SelectorRows"}:
+            require(path.is_file(), f"Run project.py to regenerate {name} from the selected node")
         if not path.exists():
             shutil.copyfile(source, path)
         require(path.read_bytes() == source.read_bytes(), f"{name} differs from the node")
@@ -57,7 +62,16 @@ def main(work):
     bad.mkdir(exist_ok=True)
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
-    bridge["reject_examples"](bad, "import TxGateCases\nopen Ghost.TxGate\n", (
+    bridge["reject_examples"](bad, "import TxGateCases\nimport PrecompileSelector\nopen Ghost.TxGate\n", (
+        ("EarlierRegistration",
+         "nodePointRegistration (fun _ => (none : Option Nat)) [(5, 2), (5, 3)] 5 = some 2",
+         "keeping an overwritten registration"),
+        ("MissingBase", "(selectedAt (fun _ => false) 0x51).isSome = false",
+         "removing a base address when optional entries are disabled"),
+        ("RepriceWithoutActivation", "(selectedAt (fun n => n == 2565) 5).isSome = true",
+         "enabling an entry from its repricing rule alone"),
+        ("SkippedRule", "nodeSelectorCalls (fun _ => true) = [198, 2565]",
+         "skipping the last configuration check"),
         ("LegacyType", "admittedTxType 0x02 = true", "admitting legacy EIP-1559 type 0x02"),
         ("DirectReveal", "admittedTxType 0x58 = true", "admitting direct reveal type 0x58"),
         ("RescueSunset", "schemeAdmittedAt (some 100) 100 nodeGhostSchemeMLDSA44Rescue = true",

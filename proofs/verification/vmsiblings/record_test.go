@@ -1,0 +1,157 @@
+// Test overlay. Reuse the same public transaction and stateful child
+// observers. Only the number of calls and the output grouping change.
+package core
+
+import (
+	"fmt"
+	"math/big"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/vm"
+)
+
+type siblingTrace struct {
+	*statefulTrace
+	cuts, rows        []string
+	after, dispatches int
+	entry, exit, end  string
+}
+
+func (x *siblingTrace) revision() string {
+	return x.state.SiblingSnapshot(common.Address{0x15}, statefulParent, statefulChild)
+}
+
+func (x *siblingTrace) CaptureEnter(op vm.OpCode, from, to common.Address, input []byte, gas uint64, value *big.Int) {
+	if value != nil && value.Sign() != 0 {
+		x.t.Fatal("unexpected transfer")
+	}
+	x.statefulTrace.CaptureEnter(op, from, to, input, gas, value)
+	x.entry = x.revision()
+}
+
+func (x *siblingTrace) CaptureExit(out []byte, used uint64, err error) {
+	x.statefulTrace.CaptureExit(out, used, err)
+	x.exit = x.revision()
+	x.cuts = append(x.cuts, fmt.Sprintf("(%d,%d)", x.cut-x.after, x.children-1))
+	x.after = x.cut + 1
+	x.dispatches += x.children
+}
+
+func (x *siblingTrace) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, scope *vm.ScopeContext, rData []byte, depth int, err error) {
+	resumed := depth == 1 && x.exited != ""
+	x.statefulTrace.CaptureState(pc, op, gas, cost, scope, rData, depth, err)
+	if resumed {
+		if len(x.contacts) != len(x.rows)+1 || x.entry == "" || x.exit == "" || x.memory == "" {
+			x.t.Fatal("unexpected child order")
+		}
+		x.rows = append(x.rows, fmt.Sprintf("⟨%s,%s,%s,%s,%s,%s,%s,%s⟩", x.contacts[len(x.rows)], x.inner, x.memory, x.returned, x.entered, x.exited, x.entry, x.exit))
+		x.entry, x.exit, x.entered, x.exited, x.memory, x.returned = "", "", "", "", "", ""
+	}
+}
+
+func (x *siblingTrace) CaptureEnd(out []byte, used uint64, err error) {
+	x.statefulTrace.CaptureEnd(out, used, err)
+	x.end = x.revision()
+}
+
+type siblingInput struct {
+	mode, word byte
+	static     bool
+	grant      uint16
+}
+
+// Input byte 0 selects a read, write, write followed by REVERT, or
+// write followed by INVALID. Byte 1 is the new value. Every response
+// returns the old persistent and transient bytes of the same key.
+func siblingCode() []byte {
+	code := []byte{
+		0x5f, 0x54, 0x5f, 0x53,
+		0x5f, 0x5c, 0x60, 1, 0x53,
+		0x5f, 0x35, 0x5f, 0x1a, 0x80, 0x15,
+	}
+	jump := func() int {
+		code = append(code, 0x60, 0, 0x57)
+		return len(code) - 2
+	}
+	label := func(i int) {
+		code[i] = byte(len(code))
+		code = append(code, 0x5b)
+	}
+	read := jump()
+	code = append(code,
+		0x60, 1, 0x35, 0x5f, 0x1a, 0x80, 0x5f, 0x55, 0x5f, 0x5d,
+		0x60, 2, 0x5f, 0xa0, 0x80, 0x60, 2, 0x14)
+	revert := jump()
+	code = append(code, 0x60, 3, 0x14)
+	invalid := jump()
+	label(read)
+	code = append(code, 0x60, 2, 0x5f, 0xf3)
+	label(revert)
+	code = append(code, 0x60, 2, 0x5f, 0xfd)
+	label(invalid)
+	return append(code, 0xfe)
+}
+
+func siblingCases() []statefulCase {
+	var cases []statefulCase
+	add := func(name string, warm bool, end byte, inputs ...siblingInput) {
+		// Clear the parent's key zero and leave a transient value before
+		// entering the child. Restore the key after the first invocation.
+		code := []byte{0x5f, 0x5f, 0x55, 0x60, 32, 0x5f, 0x5d}
+		for i, x := range inputs {
+			code = append(code, 0x60, x.mode, 0x5f, 0x53, 0x60, x.word, 0x60, 1, 0x53, 0x60, 2, 0x60, 2, 0x60, 2, 0x5f)
+			op := byte(vm.STATICCALL)
+			if !x.static {
+				op = byte(vm.CALL)
+				code = append(code, 0x5f)
+			}
+			code = append(code, 0x61, 0x10, 0x31, 0x61, byte(x.grant>>8), byte(x.grant), op, 0x50)
+			if i == 0 {
+				code = append(code, 0x60, 9, 0x5f, 0x55, 0x60, 4, 0x5f, 0xa0)
+			}
+		}
+		code = append(code, 0x5f, 0x54, 0x5f, 0x5c, 0x60, 4, 0x5f, end)
+		cases = append(cases, statefulCase{name, code, siblingCode(), 98000, warm})
+	}
+	read := siblingInput{0, 0, true, 8000}
+	get := siblingInput{0, 0, false, 8000}
+	clear := siblingInput{1, 0, false, 12000}
+	write := siblingInput{1, 71, false, 12000}
+	restore := siblingInput{1, 11, false, 12000}
+	revert := siblingInput{2, 93, false, 12000}
+	invalid := siblingInput{3, 88, false, 12000}
+	denied := siblingInput{1, 0, true, 12000}
+	short := siblingInput{1, 13, false, 2300}
+	add("retain", false, 0xf3, write, revert, read)
+	add("discard", false, 0xfd, write, revert, read)
+	add("coldRetry", false, 0xf3, revert, read, write, get)
+	add("refund", true, 0xf3, clear, invalid, restore, read)
+	add("staticRetry", false, 0xf3, write, denied, read)
+	add("restore", false, 0xf3, clear, write, write, restore, get)
+	add("short", true, 0xf3, read, short, write, read)
+	add("exception", true, 0xfe, clear, revert, restore, invalid)
+	return cases
+}
+
+func TestSiblingProjection(t *testing.T) {
+	var rows []string
+	var parent, child int
+	for _, p := range siblingCases() {
+		line, a, b := observeStateful(t, p)
+		parent += a
+		child += b
+		rows = append(rows, line)
+	}
+	src := "-- Generated by the compiled public transaction and VM tracer.\nimport SiblingTrials\n\nnamespace Ghost.VMSiblings\n\n"
+	for i, name := range []string{"outcomes", "refunds", "protection", "failures"} {
+		src += "def " + name + " : List Trial := [\n" + strings.Join(rows[2*i:2*i+2], ",\n") + "\n]\n\n"
+	}
+	src += "def observed := outcomes ++ refunds ++ protection ++ failures\n\nend Ghost.VMSiblings\n"
+	if err := os.WriteFile(os.Getenv("GHOST_VM_SIBLINGS"), []byte(src), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%d sibling transactions, %d parent and %d child dispatches", len(rows), parent, child)
+}

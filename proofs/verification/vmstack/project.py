@@ -22,7 +22,7 @@ PINS = {
     "core/vm/memory_table.go": "e2ae3040b26ef1446c1148693ab0b4cb2394dfda2faccd60631a36c784065234",
     "core/vm/operations_acl.go": "73c8c8012af563845332169536aec08f3375b6be3048d888e754854508a44faa",
     "core/vm/analysis.go": "9000c4a30db3e59ac921147034a860f07d7412628c805fed04bcd2a2ae6cadf9",
-    "core/vm/evm.go": "b7120a2b152501fd557ab7191aaf9a1875dfa5b6cd38e7e920322d9c23081587",
+    "core/vm/evm.go": "dc1c25deba360d05da65c36eb8a6f96144db1a10a4370b95a63b8af08d4775d6",
     "core/vm/errors.go": "2330d6c1fca7d3cab06621d317cf1574d0937c6a43a1dd5dfa9c1547dfef0ac1",
     "common/bytes.go": "c537238baf74dc4a2953d8f5c8a5b3e9add255cddc6da1cc660aac309e1f7f7e",
     "params/vars/protocol_params.go": "508450c5dc472d2485699a045ded55a259695db9c3176cd3129a2abcca0dd292",

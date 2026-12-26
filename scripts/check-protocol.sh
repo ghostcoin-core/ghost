@@ -14,6 +14,7 @@ case ${1:-} in
   --network) suite=network; shift ;;
   --vm) suite=vm; shift ;;
   --nested) suite=nested; shift ;;
+  --journals) suite=journals; shift ;;
   --clients) suite=clients; shift ;;
   --records) suite=records; shift ;;
   --coins) suite=coins; shift ;;
@@ -30,7 +31,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 if (( $# > 1 )); then
-  echo "usage: $0 [--protocol | --network | --vm | --nested | --clients | --records | --coins | --imports | --execution | --archives | --settlement] [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --network | --vm | --nested | --journals | --clients | --records | --coins | --imports | --execution | --archives | --settlement] [local-node-repository]" >&2
   exit 2
 fi
 
@@ -75,8 +76,14 @@ fi
 if [[ $suite == all || $suite == protocol || $suite == nested ]]; then
   check_package vmstateful
   check_package vmshared
-  check_package vmrevisions
   echo "Checked nested VM calls against $pin."
+fi
+
+# On separate runners, rebuild the frame proofs required by the journal.
+if [[ $suite == all || $suite == protocol || $suite == journals ]]; then
+  check_package vmrevisions
+  check_package vmsiblings
+  echo "Checked VM journal and sibling call history against $pin."
 fi
 
 check_client() {

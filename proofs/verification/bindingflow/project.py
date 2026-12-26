@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 parent = runpy.run_path(str(HERE.parent / "blocksettlement/project.py"))
 require, number, decimal = parent["require"], parent["number"], parent["decimal"]
 PINS = {
-    "core/state_processor.go": "425192e57710ac245158745079d365891af36e5e8e47bbf7789a40cc6ea7845e",
+    "core/state_processor.go": "afbd94b0219c572922f127ee02950ba4d5a9f0a2c00c53a5939a0a3643806b34",
     "core/state_transition.go": "6255657bf74863885670a4217d1cd266d642a20076c617f056f6ff77cf707032",
     "core/state/statedb.go": "9f1abd2db785386899d9cabbbd3d2bd4a51001d1d63ed4c6fff6fb09f04812c8",
     "core/chain_makers.go": "67c960bcacd274d6a705b92af779a50800dfad3359237950a6702c6bce3ed226",
@@ -22,7 +22,7 @@ PINS = {
     "core/types/tx_ghost_account.go": "4a708a70db2062081d11f96f961d9cca670131ebfd5d953b7cb950ccaae3e099",
     "core/types/tx_ghost_public_root.go": "d725896c2eb9a00b9cbef0cbc297438d6e90d23054ffba95036801bbf378a451",
     "core/types/receipt.go": "62e98f2ac5bef9a2a53413b404585d75bc5a9a1e9fa9b7a1877c36efdf0dcda1",
-    "core/ghostpriv/publicroot.go": "e233f337664ea6bb977d5b5af6058d1bd43fd9dfca57424baca11aa2d85b8286",
+    "core/ghostpriv/publicroot.go": "5ce59723bcddfb381835c0a60bc42cc18343d89c57fa5a0547c50f7170f1a467",
     "core/ghostpriv/ghostprivtest/publicroot.go": "66b855a7a0c3f9bce0e4fdc63d43035dd9576192adb37c5148428fe61edab86d",
     "core/ghostpriv/helpers_test.go": "7d07ed83f6d6836f07793b79b89d71deced8ba1fd6b267dd8e7cdddf038cd856",
     "core/ghostpriv/publicroot_block_test.go": "505802449562246cb185c62db8c88f789f47214ee9cec74f22f59efdac5d5c25",

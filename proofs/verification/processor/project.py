@@ -15,10 +15,12 @@ GATE = HERE.parent / "txgate"
 PROCESSOR = "core/state_processor.go"
 PUBLIC = "core/ghostpriv/publicroot.go"
 BINDING = "core/types/tx_ghost_public_root.go"
+COPY = "common/bytes.go"
 
 # Reuse txgate's projection and pins, including StateProcessor.Process,
 # CheckTxType, IsGhostReveal, the typed transactions and public-root logic.
 PINS = {
+    COPY: "c537238baf74dc4a2953d8f5c8a5b3e9add255cddc6da1cc660aac309e1f7f7e",
     **runpy.run_path(str(GATE / "project.py"))["PINS"],
     "core/ghost_account_tx_test.go": "b50731e38885d0848e823d750fab3badfe5e5810cb2173cea415345f342401e0",
     "core/ghostpriv/verifier.go": "8001dd0d0715bbcad20b95824795f8dce8668a1debb178ad7a9624492a202c97",
@@ -43,8 +45,22 @@ def source_controls(node, work, extractor):
         (PROCESSOR, "return nil, nil, 0,", "return receipts, allLogs, *usedGas,"),
         (PROCESSOR, "append(receipts, receipt)", "append(receipts, receipts...)"),
         (PROCESSOR, "roots.next++", "roots.next--"),
-        (PROCESSOR, "node != roots.root.Bindings[roots.next]", "node != roots.root.Bindings[0]"),
-        (PROCESSOR, "r.next != len(r.root.Bindings)", "r.next > len(r.root.Bindings)"),
+        (PROCESSOR, "roots.bindings = verified", "roots.bindings = bindings"),
+        (PROCESSOR, "roots.bindings == nil", "len(roots.bindings) == 0"),
+        (PROCESSOR, "roots.bindings != nil", "roots.bindings == nil"),
+        (PUBLIC, "return r.Bindings, nil", "return bindings, nil"),
+        (PUBLIC, "p[offRootProof:offRootBindings:offRootBindings]", "p[offRootProof:offRootBindings]"),
+        (PUBLIC, "if n < 1 {", "if n < 0 {"),
+        (PUBLIC, "proof = common.CopyBytes(proof)", "proof = proof"),
+        (PUBLIC, "r.Proof = common.CopyBytes(r.Proof)", "r.Proof = r.Proof"),
+        (PUBLIC, "bindings, transferRootProof)", "bindings, copyRootProof)"),
+        (PUBLIC, "bindings, copyRootProof)", "bindings, transferRootProof)"),
+        (PUBLIC, "transferRootProof = true", "transferRootProof = false"),
+        (BINDING, "return append([]byte{GhostPublicRootTxType}, inner.Payload...)",
+         "return inner.Payload"),
+        (COPY, "copy(copiedBytes, b)", "copy(copiedBytes, b[1:])"),
+        (PROCESSOR, "node != roots.bindings[roots.next]", "node != roots.bindings[0]"),
+        (PROCESSOR, "r.next != len(r.bindings)", "r.next > len(r.bindings)"),
         (PROCESSOR, "p.engine.Finalize(", "p.engine.SkipFinalize("),
         (PUBLIC, "r.Bindings[i] != bindings[i]", "r.Bindings[i] != bindings[0]"),
     )
@@ -58,7 +74,7 @@ def source_controls(node, work, extractor):
     )
     with tempfile.TemporaryDirectory(dir=work) as temp:
         scratch = Path(temp)
-        for rel in (PROCESSOR, PUBLIC, BINDING):
+        for rel in (PROCESSOR, PUBLIC, BINDING, COPY):
             (scratch / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(node / rel, scratch / rel)
 
@@ -89,7 +105,7 @@ def source_controls(node, work, extractor):
 
 
 def project(node, work):
-    if not {PROCESSOR, PUBLIC, BINDING} <= PINS.keys():
+    if not {PROCESSOR, PUBLIC, BINDING, COPY} <= PINS.keys():
         raise SystemExit("Missing source pin for the processor AST")
     for name, digest in PINS.items():
         if sha256((node / name).read_bytes()).hexdigest() != digest:
