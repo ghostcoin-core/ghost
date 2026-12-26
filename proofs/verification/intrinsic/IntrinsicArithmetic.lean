@@ -94,6 +94,13 @@ theorem listPrice (d : Destination) (data : List UInt8) (access : List Access)
   rw [← this]
   omega
 
+-- This is the actual division test before each multiplication in the
+-- data path. Acceptance bounds both the product and its addition.
+theorem checkedProduct {gas unit n : Nat} (room : gas ≤ top) (positive : 0 < unit) :
+    ¬ ((top - gas) / unit < n) ↔ n * unit ≤ top ∧ gas + n * unit ≤ top := by
+  rw [Nat.not_lt, Nat.le_div_iff_mul_le positive]
+  omega
+
 end Ghost.Intrinsic
 
 #print axioms Ghost.Intrinsic.wordExact
@@ -105,3 +112,4 @@ end Ghost.Intrinsic
 #print axioms Ghost.Intrinsic.machine
 #print axioms Ghost.Intrinsic.exact
 #print axioms Ghost.Intrinsic.listPrice
+#print axioms Ghost.Intrinsic.checkedProduct

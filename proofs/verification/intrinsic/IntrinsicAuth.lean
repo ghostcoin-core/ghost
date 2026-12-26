@@ -69,6 +69,14 @@ theorem accountDifference {s pk sig : Nat} (sizes : schemeSizes s = some (pk, si
   have nz := (verifyGasAligned s).mpr (by simp [sizes])
   simp [extra, sizes, Nat.ne_of_gt nz, (shapeWords sizes).2.2.2]
 
+def keyPrice (k : Kind) (s pk sig : Nat) : Nat :=
+  16 * (2 + pk) + if k = .account then sig * 16 + accountTxVerifyGas s else 0
+
+theorem byScheme (k : Kind) {s pk sig : Nat} (valid : schemeSizes s = some (pk, sig)) :
+    extra k s = some (keyPrice k s pk sig) := by
+  have nz := (verifyGasAligned s).mpr (by simp [valid])
+  cases k <;> simp [extra, keyPrice, valid, Nat.ne_of_gt nz, accountCharge, bindingCharge] <;> omega
+
 end Ghost.Intrinsic
 
 #print axioms Ghost.Intrinsic.schemesAgree
@@ -77,3 +85,4 @@ end Ghost.Intrinsic
 #print axioms Ghost.Intrinsic.extraBounds
 #print axioms Ghost.Intrinsic.shapeWords
 #print axioms Ghost.Intrinsic.accountDifference
+#print axioms Ghost.Intrinsic.byScheme

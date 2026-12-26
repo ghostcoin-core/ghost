@@ -25,7 +25,11 @@ func read(name string) {
 	for _, d := range f.Decls {
 		switch n := d.(type) {
 		case *ast.FuncDecl:
-			functions[n.Name.Name] = n.Body
+			name := n.Name.Name
+			if name == "checkShape" {
+				name = spell(n.Recv.List[0].Type) + "." + name
+			}
+			functions[name] = n.Body
 		case *ast.GenDecl:
 			if n.Tok != token.CONST && n.Tok != token.VAR {
 				continue
@@ -126,7 +130,9 @@ func checkPath() {
 	ordered("profileChainConfig", "EIP2FBlock: zero()", "EIP2028FBlock: zero()", "EIP2930FBlock: zero()", "EIP3860FBlock: zero()")
 	ordered("GhostAccountAuth", "tx.inner.(*GhostAccountTx)", "if !ok", "return 0, nil, nil, false",
 		"return inner.SchemeID(), common.CopyBytes(inner.PublicKey), common.CopyBytes(inner.Signature), true")
-	ordered("checkShape", "ghostSchemeSizes(id)", "ErrGhostAccountScheme",
+	ordered("*GhostBindingTx.checkShape", "ghostSchemeSizes(tx.SchemeID())", "ErrGhostAccountScheme")
+	ordered("GhostSchemeSizes", "return ghostSchemeSizes(scheme)")
+	ordered("*GhostAccountTx.checkShape", "ghostSchemeSizes(id)", "ErrGhostAccountScheme",
 		"len(tx.PublicKey) != pubKeySize || len(tx.Signature) != sigSize", "ErrGhostAccountLength")
 	ordered("GhostAccountExtraIntrinsicGas", "tx.GhostAccountAuth()", "if !ok", "return 0, nil",
 		"verify := ghost.AccountTxVerifyGas(scheme)", "if verify == 0", "ErrGhostAccountVerifyGas")
@@ -145,7 +151,7 @@ func checkPath() {
 	ordered("TransitionDb", "st.preCheck()", "contractCreation = msg.To == nil", "GetEIP2Transition",
 		"GetEIP2028Transition", "GetEIP3860Transition", "gas, err := msg.intrinsicGas(contractCreation, eip2f, eip2028f, eip3860f)",
 		"if err != nil", "if st.gasRemaining < gas", "ErrIntrinsicGas", "st.gasRemaining -= gas",
-		"eip3860f && contractCreation && uint64(len(msg.Data)) > vars.MaxInitCodeSize", "ErrMaxInitCodeSizeExceeded")
+		"eip3860f && contractCreation && uint64(len(msg.Data)) > vars.MaxInitCodeSize", "ErrMaxInitCodeSizeExceeded", "st.state.Prepare(")
 	ordered("StorageKeys", "sum := 0", "for _, tuple := range al", "return sum")
 	ordered("IntrinsicGas", "if isContractCreation && isEIP2", "dataLen := uint64(len(data))",
 		"if dataLen > 0", "var nz uint64", "for _, byt := range data", "nz++", "if isEIP2028",
@@ -168,6 +174,9 @@ func main() {
 	raw := functions["IntrinsicGas"].List
 	data := arm(raw[3])
 	loop := data[1].(*ast.RangeStmt).Body.List
+	if len(loop) != 1 || len(arm(loop[0])) != 1 || spell(arm(loop[0])[0]) != "nz++" {
+		panic("unexpected nonzero byte count")
+	}
 	init := arm(data[9])
 	access := arm(raw[4])
 	keys := functions["StorageKeys"].List[1].(*ast.RangeStmt).Body.List

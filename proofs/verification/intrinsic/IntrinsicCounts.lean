@@ -52,9 +52,20 @@ theorem scanWords (data : List UInt8) (access : List Access)
   have keys := keySum access 0
   omega
 
+-- Every increment fits, including the int accumulator in StorageKeys on
+-- the 64-bit profile. The bound on the entire input also covers each cut.
+theorem prefixWords (head tail : List UInt8) (early later : List Access)
+    (size : (head ++ tail).length ≤ top)
+    (stored : ((early ++ later).map fun a => a.keys.length).sum < 2^63) :
+    head.foldl byteStep 0 ≤ top ∧ early.foldl keyStep 0 < 2^63 := by
+  simp only [List.length_append] at size
+  simp only [List.map_append, List.sum_append_nat] at stored
+  exact scanWords head early (by omega) (by omega)
+
 end Ghost.Intrinsic
 
 #print axioms Ghost.Intrinsic.scan
 #print axioms Ghost.Intrinsic.keySum
 #print axioms Ghost.Intrinsic.counts
 #print axioms Ghost.Intrinsic.scanWords
+#print axioms Ghost.Intrinsic.prefixWords

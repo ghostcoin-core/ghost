@@ -113,6 +113,21 @@ theorem receipt (ok : Sized x) (price : extra k s = some fee)
   rw [poolSame]
   exact ⟨rawBound, postBound, receiptBudget funded (by omega) allocation word⟩
 
+-- Start with a valid decoded shape, actual bytes and actual access tuples.
+-- There is no supplied intrinsic amount, byte count or gas premium.
+theorem fromLists (k : Kind) (d : Destination) (data : List UInt8) (access : List Access)
+    {s pk sig : Nat} (shape : Ghost.TxGate.schemeSizes s = some (pk, sig))
+    (fits : payload (measure data access) ≤ proofLimit) :
+    let bill := fixed d + (data.map byteCost).sum + code d data.length +
+      (access.map tupleCost).sum + keyPrice k s pk sig + surcharge d
+    (extra k s).bind (projected d (measure data access)) = some bill ∧ bill ≤ top := by
+  have ok := envelope (counts data access).1 fits (Nat.le_refl _)
+  have fee := byScheme k shape
+  have ⟨_, _, _, _, _, _, _, _, full⟩ := allWords d ok fee
+  dsimp only
+  rw [← listPrice d data access (keyPrice k s pk sig), fee, Option.bind_some]
+  exact ⟨totalExact d ok fee, full⟩
+
 end Ghost.Intrinsic
 
 #print axioms Ghost.Intrinsic.overflowAt
@@ -122,3 +137,4 @@ end Ghost.Intrinsic
 #print axioms Ghost.Intrinsic.entryExact
 #print axioms Ghost.Intrinsic.pricedLists
 #print axioms Ghost.Intrinsic.receipt
+#print axioms Ghost.Intrinsic.fromLists
