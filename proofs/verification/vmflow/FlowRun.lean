@@ -317,6 +317,137 @@ theorem terminalBranch {k : Nat} (done : timedRun p fuel k s = some tr) :
         exact noJumpAfter (p := {p with cancelAt := some s.gas}) move (by simp [flagged])
       | succ i => exact ih (k := i) (tr := tail) result
 
+def contactsOf : Step → List Contact
+  | .next t => t.world.contacts
+  | .halt h => h.world.contacts
+
+theorem advancedContacts (p : Program) (s : Machine) (v : Nat) :
+    contactsOf (advance p s v) = s.world.contacts := by
+  unfold advance
+  split <;> rfl
+
+-- This observation log belongs to the tracer. It includes children
+-- whose parent later rolled back its persistent effects.
+theorem handlerContacts (p : Program) (s : Machine) (i : Instruction) :
+    ∃ extra, contactsOf (execute p s i) = s.world.contacts ++ extra := by
+  cases i with
+  | stop | outside | invalid => exact ⟨[],by rw [List.append_nil]; rfl⟩
+  | plain op cost =>
+    refine ⟨[],?_⟩
+    rw [List.append_nil]
+    simp only [execute,ordinary]
+    split
+    · rfl
+    split
+    · rfl
+    rw [advancedContacts]
+    simp only [flatWorld]
+    split <;> rfl
+  | inspect q =>
+    refine ⟨[],?_⟩
+    rw [List.append_nil]
+    simp only [execute,inspectAccount]
+    split <;> first | rfl | rw [advancedContacts]; rfl
+  | load =>
+    refine ⟨[],?_⟩
+    rw [List.append_nil]
+    simp only [execute,loadSlot]
+    split <;> first | rfl | rw [advancedContacts]; rfl
+  | store =>
+    refine ⟨[],?_⟩
+    rw [List.append_nil]
+    simp only [execute,storeSlot]
+    split
+    · rfl
+    split
+    · rfl
+    split <;> first | rfl | rw [advancedContacts]; rfl
+  | release =>
+    refine ⟨[],?_⟩
+    rw [List.append_nil]
+    simp only [execute,releaseFunds]
+    split
+    · rfl
+    split
+    · rfl
+    split <;> rfl
+  | exponent =>
+    refine ⟨[],?_⟩
+    rw [List.append_nil]
+    simp only [execute,exponentiate]
+    split <;> first | rfl | rw [advancedContacts]
+  | sized op =>
+    refine ⟨[],?_⟩
+    rw [List.append_nil]
+    simp only [execute,memory]
+    split
+    · rfl
+    · rfl
+    split
+    · rfl
+    split
+    · rfl
+    rw [advancedContacts]
+    rfl
+  | invoke k =>
+    simp only [execute,invoke]
+    split
+    · exact ⟨[],by rw [List.append_nil]; rfl⟩
+    · exact ⟨[],by rw [List.append_nil]; rfl⟩
+    rw [advancedContacts]
+    simp only [resumedFrame,returnedWorld]
+    split
+    · exact ⟨_,rfl⟩
+    · exact ⟨[],by rw [List.append_nil]⟩
+
+theorem contactStep (p : Program) (s : Machine) :
+    ∃ extra, contactsOf (step p s) = s.world.contacts ++ extra := by
+  simp only [step]
+  split
+  · exact ⟨[],by rw [List.append_nil]; rfl⟩
+  · exact ⟨[],by rw [List.append_nil]; rfl⟩
+  · exact ⟨[],by rw [List.append_nil]; rfl⟩
+  · exact handlerContacts _ _ _
+
+theorem contactTrace (path : Executes p s tr) :
+    ∃ extra, tr.halt.world.contacts = s.world.contacts ++ extra := by
+  induction path with
+  | @halt s h last =>
+    have seen := contactStep p s
+    rw [last] at seen
+    exact seen
+  | @next s t trace move tail ih =>
+    obtain ⟨older,past⟩ := contactStep p s
+    obtain ⟨newer,recent⟩ := ih
+    rw [move,contactsOf] at past
+    exact ⟨older ++ newer,by simp only [recent,past,List.append_assoc]⟩
+
+def MatchesChildren (p : Program) (tr : Trace) :=
+  p.children = tr.halt.world.contacts.map Contact.child ∧
+  tr.halt.world.contacts.all Contact.allowed
+
+-- A matched run uses the supplied endpoint and result at every entered
+-- child. Neither the default observation nor clamping can change it.
+theorem matchedContact {site : VMCalls.Site} {q : VMCalls.Parent} {next : VMStack.State}
+    (entered : route p site = .entered q)
+    (rest : Executes p {resumedFrame p s site with vm := next} tr)
+    (matched : MatchesChildren p tr) :
+    let x := contact p s site
+    p.children[s.world.contacts.length]? = some x.child ∧
+      x.allowed ∧ childAt p s site = x.child ∧
+      (reply p s site).returnData = x.child.data ∧
+      ((reply p s site).flag = 1 ↔ x.child.result = .success) := by
+  obtain ⟨extra,endpoints⟩ := contactTrace rest
+  simp only [resumedFrame,returnedWorld,entered,VMCalls.snapshots,↓reduceIte,
+    List.append_assoc,List.singleton_append] at endpoints
+  have input : p.children[s.world.contacts.length]? = some (contact p s site).child := by
+    rw [matched.1,endpoints,List.getElem?_map,List.getElem?_append_right (Nat.le_refl _)]
+    simp
+  have allowed := List.all_eq_true.mp matched.2 (contact p s site) (by rw [endpoints]; simp)
+  obtain ⟨bound,_,fault⟩ := of_decide_eq_true allowed
+  obtain ⟨same,_,bytes,flag⟩ := childExact (s := s) entered input bound fault
+  exact ⟨input,allowed,same,bytes,flag⟩
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.sound
@@ -339,3 +470,8 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.nonPolling
 #print axioms Ghost.VMFlow.unchangedSuffix
 #print axioms Ghost.VMFlow.terminalBranch
+#print axioms Ghost.VMFlow.advancedContacts
+#print axioms Ghost.VMFlow.handlerContacts
+#print axioms Ghost.VMFlow.contactStep
+#print axioms Ghost.VMFlow.contactTrace
+#print axioms Ghost.VMFlow.matchedContact

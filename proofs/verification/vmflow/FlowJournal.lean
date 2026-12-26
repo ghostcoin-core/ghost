@@ -265,6 +265,7 @@ theorem deliveredColumns (c : Context) (a amount : Nat) (why : Reason) (v : Roll
 def passive : Work → Bool
   | .skip => true
   | .pair one two => passive one && passive two
+  | .scope _ body => passive body
   | .edit (.storage ..) | .edit (.transient ..) | .edit (.address ..)
   | .edit (.slot ..) | .edit (.log ..) | .edit (.refund ..) => true
   | _ => false
@@ -302,12 +303,23 @@ theorem passiveRun (c : Context) (r : Reference) (body : Work) (ok : passive bod
   | pair one two a b =>
     obtain ⟨l,t⟩ := Bool.and_eq_true_iff.mp ok
     exact (b _ t).trans (a r l)
-  | scope => contradiction
+  | scope failed body ih =>
+    cases failed
+    · exact ih (save r) ok
+    · rfl
+
+theorem passiveInvoke (p : Program) (s : Machine) (k : VMCalls.Kind) :
+    passive (invokeEdits p s k) := by
+  simp only [invokeEdits]
+  split
+  · cases route p (callSite p s k) <;> rfl
+  · split <;> rfl
 
 theorem passiveActions (p : Program) (a : Nat) (s : Machine) : passive (actions p a s) := by
   unfold actions
   split
   · cases decode (opcode p s) with
+    | invoke k => exact passiveInvoke p s k
     | release | inspect => simp only [edits]; split <;> rfl
     | sized => simp only [edits]; split <;> split <;> rfl
     | plain op _ => cases op <;> try rfl
@@ -513,6 +525,7 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.deliveredColumns
 #print axioms Ghost.VMFlow.passiveEdit
 #print axioms Ghost.VMFlow.passiveRun
+#print axioms Ghost.VMFlow.passiveInvoke
 #print axioms Ghost.VMFlow.passiveActions
 #print axioms Ghost.VMFlow.journalColumns
 #print axioms Ghost.VMFlow.enteredColumns

@@ -50,12 +50,15 @@ def Backed (op : Mem) (a : Args) (data : List UInt8) :=
   ∀ i n, (i,n) ∈ VMMemory.spans a (memoryOp op).shape → Within data i n
 
 theorem writeLength {op : Mem} {data : List UInt8} {a : Args} (p : Program)
-    (ok : Backed op a data) : (writeMem p op a data).length = data.length := by
+    (ok : Backed op a data) (response : List UInt8) : (writeMem p op a data response).length = data.length := by
   cases op with
   | load | digest | ret | revert | log0 | log1 | log2 | log3 | log4 => rfl
   | returnCopy =>
+    have fit := ok (a 0) (a 2) (by simp [memoryOp,VMMemory.spans])
     simp only [writeMem,copyReturn]
-    split <;> simp [VMCalls.emptyOutput]
+    split
+    · exact (writeRegion fit ((response.drop (a 1)).take (a 2))).1
+    · rfl
   | store =>
     have fit := ok (a 0) 32 (by simp [memoryOp,VMMemory.spans])
     exact (writeRegion fit (encode 32 (a 1))).1

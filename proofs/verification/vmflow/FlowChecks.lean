@@ -1,53 +1,43 @@
-import FlowObserved
+import FlowHostChecks
 
 namespace Ghost.VMFlow
 
-theorem fixtures : observed.length = 160 ∧ (observed.map (fun t => t.events.length)).sum = 895 ∧
+theorem fixtures : observed.length = 201 ∧ (observed.map (fun t => t.events.length)).sum = 1666 ∧
     (observed.map Trial.name).Nodup := by decide +kernel
 
--- Separate reductions keep the checker memory bounded per group.
-def stateRows := observed.drop 40
-def logRows := stateRows.drop 29
-def accountRows := logRows.drop 20
-def dynamicRows := accountRows.drop 20
-def cancelTail := dynamicRows.drop 19
-def cancelRows := cancelTail.take 12
-def releaseRows := cancelTail.drop 12
+-- Each group is elaborated and reduced independently.
+set_option maxHeartbeats 2500000 in
+theorem compiledWords : observedWords.all check := by decide +kernel
 
 set_option maxHeartbeats 2500000 in
-theorem compiledWords : (observed.take 40).all check := by decide +kernel
+theorem compiledState : observedState.all check := by decide +kernel
 
 set_option maxHeartbeats 2500000 in
-theorem compiledState : (stateRows.take 29).all check := by decide +kernel
+theorem compiledLogs : observedLogs.all check := by decide +kernel
 
 set_option maxHeartbeats 2500000 in
-theorem compiledLogs : (logRows.take 20).all check := by decide +kernel
+theorem compiledAccounts : observedAccounts.all check := by decide +kernel
 
 set_option maxHeartbeats 2500000 in
-theorem compiledAccounts : (accountRows.take 20).all check := by decide +kernel
+theorem compiledDynamic : observedDynamic.all check := by decide +kernel
 
 set_option maxHeartbeats 2500000 in
-theorem compiledDynamic : (dynamicRows.take 19).all check := by decide +kernel
+theorem compiledCancellation : observedCancellation.all check := by decide +kernel
 
 set_option maxHeartbeats 2500000 in
-theorem compiledCancellation : cancelRows.all check := by decide +kernel
+theorem compiledReleases : observedReleases.all check := by decide +kernel
 
-set_option maxHeartbeats 2500000 in
-theorem compiledReleases : releaseRows.all check := by decide +kernel
-
-theorem joinChecked (rows : List Trial) (n : Nat)
-    (left : (rows.take n).all check) (right : (rows.drop n).all check) :
-    rows.all check := by
-  rw [← List.take_append_drop n rows,List.all_append,left,right]
+theorem joinChecked {left right : List Trial}
+    (prior : left.all check) (later : right.all check) : (left ++ right).all check := by
+  rw [List.all_append,prior,later]
   rfl
 
-theorem compiled : observed.all check :=
-  joinChecked observed 40 compiledWords
-    (joinChecked stateRows 29 compiledState
-      (joinChecked logRows 20 compiledLogs
-        (joinChecked accountRows 20 compiledAccounts
-          (joinChecked dynamicRows 19 compiledDynamic
-            (joinChecked cancelTail 12 compiledCancellation compiledReleases)))))
+theorem compiled : observed.all check := by
+  have base := joinChecked (joinChecked compiledWords compiledState) compiledLogs
+  have words := joinChecked (joinChecked base compiledAccounts) compiledDynamic
+  have terminals := joinChecked (joinChecked words compiledCancellation) compiledReleases
+  have calls := joinChecked (joinChecked terminals compiledValueCalls) compiledContextCalls
+  exact joinChecked (joinChecked (joinChecked calls compiledPayments) compiledReturnData) compiledCallerExits
 
 theorem realFrames {t : Trial} (recorded : t ∈ observed) :
     ∃ tr qs, run t.program (t.gas+1) (start t.program t.gas) = some tr ∧
@@ -65,7 +55,7 @@ theorem sourceObserved (field : Source) : exercised field.code := by cases field
 
 theorem logObserved :
     exercised 160 ∧ exercised 161 ∧ exercised 162 ∧ exercised 163 ∧ exercised 164 ∧
-    (observed.map fun t => t.observed.logs.length).sum = 11 := by decide +kernel
+    (observed.map fun t => t.observed.logs.length).sum = 12 := by decide +kernel
 
 theorem copyObserved :
     exercised 62 ∧ observedCopies.length = 12 ∧ observedCopies.all copyAgrees ∧
@@ -73,8 +63,8 @@ theorem copyObserved :
     (observedCopies.filter (fun t => !t.reverted && t.after.isSome)).length = 4 := by decide +kernel
 
 theorem accountsObserved : exercised 49 ∧ exercised 59 ∧ exercised 60 ∧ exercised 63 ∧
-    (observed.filter (fun t => t.peers.isSome)).length = 40 ∧
-    (observed.filter (fun t => (t.peers.getD {}).prewarm && t.observed.status)).length = 3 := by
+    (observed.filter (fun t => t.peers.isSome)).length = 81 ∧
+    (observed.filter (fun t => (t.peers.getD {}).prewarm && t.observed.status)).length = 7 := by
   decide +kernel
 
 theorem dynamicObserved : exercised 10 ∧ exercised 32 ∧
@@ -83,11 +73,11 @@ theorem dynamicObserved : exercised 10 ∧ exercised 32 ∧
   decide +kernel
 
 theorem cancelObserved :
-    (observed.filter (fun t => t.trigger.isSome)).length = 12 ∧
-    cancelRows.all (fun t => t.trigger.isSome) ∧
-    (cancelRows.filter (fun t => t.observed.status)).length = 8 ∧
-    (cancelRows.filter (fun t => t.observed.why == .reverted)).length = 2 ∧
-    (cancelRows.filter (fun t => t.observed.why.exceptional)).length = 2 := by decide +kernel
+    (observed.filter (fun t => t.trigger.isSome)).length = 13 ∧
+    observedCancellation.all (fun t => t.trigger.isSome) ∧
+    (observedCancellation.filter (fun t => t.observed.status)).length = 8 ∧
+    (observedCancellation.filter (fun t => t.observed.why == .reverted)).length = 2 ∧
+    (observedCancellation.filter (fun t => t.observed.why.exceptional)).length = 2 := by decide +kernel
 
 theorem realSchedules {t : Trial} {index : Nat} (recorded : t ∈ observed)
     (selected : t.trigger = some index) :
@@ -97,14 +87,35 @@ theorem realSchedules {t : Trial} {index : Nat} (recorded : t ∈ observed)
   trialSchedule (List.all_eq_true.mp compiled _ recorded) selected
 
 theorem releaseObserved :
-    exercised 255 ∧ releaseRows.length = 20 ∧
-    (releaseRows.all fun t => t.events.any (fun e => e.opcode == 255)) ∧
-    (releaseRows.filter fun t => t.observed.status).length = 13 ∧
-    (releaseRows.filter fun t => t.observed.why == .noGas).length = 5 ∧
-    (releaseRows.filter fun t => t.observed.why == .policy).length = 1 ∧
-    (releaseRows.filter fun t => t.observed.why == .underflow).length = 1 ∧
-    (releaseRows.filter fun t => t.observed.counter == 4800 && t.observed.status).length = 1 ∧
-    (releaseRows.filter fun t => t.observed.status && (t.peers.getD {}).policy).length = 1 := by decide +kernel
+    exercised 255 ∧ observedReleases.length = 20 ∧
+    (observedReleases.all fun t => t.events.any (fun e => e.opcode == 255)) ∧
+    (observedReleases.filter fun t => t.observed.status).length = 13 ∧
+    (observedReleases.filter fun t => t.observed.why == .noGas).length = 5 ∧
+    (observedReleases.filter fun t => t.observed.why == .policy).length = 1 ∧
+    (observedReleases.filter fun t => t.observed.why == .underflow).length = 1 ∧
+    (observedReleases.filter fun t => t.observed.counter == 4800 && t.observed.status).length = 1 ∧
+    (observedReleases.filter fun t => t.observed.status && (t.peers.getD {}).policy).length = 1 := by decide +kernel
+
+def nested := observed.flatMap Trial.nested
+
+theorem childCoverage :
+    nested.length = 35 ∧ (nested.map (fun t => t.events.length)).sum = 190 ∧
+    (nested.filter fun t => t.events.isEmpty).length = 2 ∧
+    (nested.filter fun t => t.exchange.child.result == .success).length = 21 ∧
+    (nested.filter fun t => t.exchange.child.result == .revert).length = 8 ∧
+    (nested.filter fun t => t.exchange.child.result == .exception).length = 6 := by decide +kernel
+
+theorem allRoutes (kind : VMCalls.Kind) (result : VMCalls.Exit) :
+    exercised (VMCalls.opcode kind) ∧
+    nested.any (fun t => t.exchange.kind == kind && t.exchange.child.result == result) := by
+  cases kind <;> cases result <;> decide +kernel
+
+theorem realChildren {t : Trial} (recorded : t ∈ observed) {tr : Trace}
+    (done : run t.program (t.gas+1) (start t.program t.gas) = some tr) :
+    MatchesChildren t.program tr ∧ tr.halt.world.contacts = t.nested.map ChildTrial.exchange ∧
+    ∀ child ∈ t.nested, childCheck t.program child := by
+  obtain ⟨full,same⟩ := trialContacts (List.all_eq_true.mp compiled _ recorded) done
+  exact ⟨matchedTrial (List.all_eq_true.mp compiled _ recorded) done,full,List.all_eq_true.mp same⟩
 
 end Ghost.VMFlow
 
@@ -128,3 +139,6 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.cancelObserved
 #print axioms Ghost.VMFlow.realSchedules
 #print axioms Ghost.VMFlow.releaseObserved
+#print axioms Ghost.VMFlow.childCoverage
+#print axioms Ghost.VMFlow.allRoutes
+#print axioms Ghost.VMFlow.realChildren

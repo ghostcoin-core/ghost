@@ -43,8 +43,7 @@ def previous (c : Context) (index : Nat) :=
   let height := low c.number
   if requested height index then c.history[height-index-1]?.getD 0 else 0
 
--- This public entry is a top-level CALL. No instruction in this profile
--- installs child return data while execution continues.
+-- The top-level return buffer starts empty.
 def sourceWord (p : Program) (index : Nat) : Source → Nat
   | .address => p.context.address
   | .origin | .caller => p.context.sender
@@ -60,6 +59,9 @@ def sourceWord (p : Program) (index : Nat) : Source → Nat
   | .selfBalance => p.context.balance + p.value
   | .baseFee => p.context.baseFee
 
+def sourceAt (p : Program) (s : Machine) (index : Nat) (field : Source) :=
+  if field = .returnSize then s.response.length else sourceWord p index field
+
 -- PUSH, DUP, SWAP and PC use the results already calculated by VMStack.
 -- The remaining supplied word is computed from the actual operands.
 def flatWord (p : Program) (s : Machine) (left : Nat) (op : Flat) : Nat :=
@@ -68,7 +70,7 @@ def flatWord (p : Program) (s : Machine) (left : Nat) (op : Flat) : Nat :=
   match op with
   | .stack | .jump | .jumpi | .pc | .tstore => 0
   | .scalar action => scalarWord action x y (back s.vm.stack 2)
-  | .source field => sourceWord p x field
+  | .source field => sourceAt p s x field
   | .gas => left
   | .msize => s.mem.bytes
   | .codeSize => p.code.length
@@ -275,10 +277,11 @@ def afterMemory (op : Mem) (a : VMMemory.Args) (data : List UInt8) (w : World) :
 def externalBytes (p : Program) (a : VMMemory.Args) :=
   padded (visible p (lowAddress (a 0))).code (sourceOffset (a 2)) (low (a 3))
 
-def writeMem (p : Program) (op : Mem) (a : VMMemory.Args) (m : List UInt8) : List UInt8 :=
+def writeMem (p : Program) (op : Mem) (a : VMMemory.Args) (m : List UInt8)
+    (response : List UInt8 := []) : List UInt8 :=
   match op with
   | .extCopy => copyOut m (externalBytes p a) (low (a 1)) (low (a 3))
-  | .returnCopy => (copyReturn [] m (a 0) (a 1) (a 2)).getD m
+  | .returnCopy => (copyReturn response m (a 0) (a 1) (a 2)).getD m
   | .store => copyOut m (encode 32 (a 1)) (low (a 0)) 32
   | .store8 => m.set (low (a 0)) (UInt8.ofNat (low (a 1)))
   | .move => copyOut m (readIn m (low (a 1)) (low (a 2))) (low (a 0)) (low (a 2))
@@ -300,16 +303,86 @@ def memory (p : Program) (s : Machine) (op : Mem) : Step :=
     let ready := {s with bytes, gas := charged.gas, mem := charged.mem}
     if terminal op then
       endFrame ready (if op = .ret then .returned else .reverted) (readIn bytes (low (a 0)) (low (a 1)))
-    else if op = .returnCopy ∧ ¬returnFits 0 (a 1) (a 2) then
+    else if op = .returnCopy ∧ ¬returnFits s.response.length (a 1) (a 2) then
       endFrame ready .returnBounds
     else
       let result := if op = .load then VMStack.numeric (readIn bytes (low (a 0)) 32)
         else if op = .digest then digestWord p (digestInput a bytes) else 0
-      advance p {ready with bytes := writeMem p op a bytes, world := afterMemory op a bytes s.world} result
+      advance p {ready with bytes := writeMem p op a bytes s.response, world := afterMemory op a bytes s.world} result
+
+section Calls
+open Ghost.VMCalls (Site Kind Parent Target Child Returned Resume grant debit
+  address amount callee dispatch inputs finish settleChild snapshots)
+
+def callSite (p : Program) (s : Machine) (k : Kind) : Site :=
+  let a := back s.vm.stack
+  let b := address a
+  ⟨k,a,⟨decide (b ∈ s.world.addresses),(visible p b).empty p.context.emptyCode⟩,s.mem,s.gas⟩
+
+def caller (p : Program) : Parent :=
+  ⟨1,p.context.address,p.context.sender,p.value,false,false⟩
+
+def target (p : Program) (site : Site) : Target :=
+  let b := address site.args
+  {policy := decide (b ∈ p.policies)
+   canPay := decide (amount site.kind site.args ≤ p.context.balance+p.value)
+   present := (p.peers.lookup b).isSome || b == p.context.sender || b == p.context.address
+   code := !(visible p b).code.isEmpty}
+
+def route (p : Program) (site : Site) :=
+  dispatch site.kind (caller p) (target p site) site.args
+
+-- A real child cannot return more than its grant. Bound arbitrary
+-- supplied observations for totality. Exactness for a well-formed
+-- observation is proved separately and checked on replay.
+def childAt (p : Program) (s : Machine) (site : Site) : Child :=
+  let x := p.children[s.world.contacts.length]?.getD ⟨.exception,0,[]⟩
+  {x with left := min x.left (grant site)}
+
+def returned (p : Program) (s : Machine) (site : Site) : Returned :=
+  (settleChild (grant site) (childAt p s site) (route p site)).getD ⟨none,0,[]⟩
+
+def expanded (s : Machine) (site : Site) :=
+  VMMemory.resizeData s.bytes (debit site).mem.bytes
+
+def contact (p : Program) (s : Machine) (site : Site) : Contact :=
+  let c := callee site.kind (caller p) (target p site) site.args
+  let r := returned p s site
+  ⟨site.kind,p.context.address,address site.args,grant site,c.value,
+    inputs site.kind site.args (expanded s site),
+    ⟨r.result.getD .exception,r.credit,r.data⟩⟩
+
+def returnedWorld (p : Program) (s : Machine) (site : Site) : World :=
+  {mark s.world (address site.args) with
+    contacts := if snapshots (route p site) then s.world.contacts ++ [contact p s site]
+      else s.world.contacts}
+
+def reply (p : Program) (s : Machine) (site : Site) : Resume :=
+  finish site.kind site.args (debit site) (expanded s site) (returned p s site)
+
+def resumedFrame (p : Program) (s : Machine) (site : Site) :=
+  let out := reply p s site
+  {s with
+    gas := out.gas, bytes := out.memory, mem := (debit site).mem,
+    response := out.returnData, world := returnedWorld p s site}
+
+def invoke (p : Program) (s : Machine) (k : Kind) : Step :=
+  let site := callSite p s k
+  match (debit site).status with
+  | .outOfGas => endFrame s .noGas
+  | .overflow => endFrame s .gasOverflow
+  | .enter => advance p (resumedFrame p s site) (reply p s site).flag
+
+def callPrice (p : Program) (s : Machine) (k : Kind) : Nat :=
+  let site := callSite p s k
+  grant site - (returned p s site).credit + VMCalls.net site
+
+end Calls
 
 def execute (p : Program) (s : Machine) : Instruction → Step
   | .plain op cost => ordinary p s op cost
   | .inspect q => inspectAccount p s q
+  | .invoke k => invoke p s k
   | .exponent => exponentiate p s
   | .release => releaseFunds p s
   | .load => loadSlot p s

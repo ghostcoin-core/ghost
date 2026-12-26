@@ -8,6 +8,7 @@ open Ghost.VMMemory (back required useGas)
 -- instructions do not forward gas to a child in this profile.
 def tariff (p : Program) (s : Machine) : Instruction → Nat
   | .plain _ cost => cost
+  | .invoke k => callPrice p s k
   | .release => releasePrice p s
   | .exponent => expPrice (back s.vm.stack 1)
   | .inspect _ => addressPrice s.world (owner s)
@@ -89,6 +90,14 @@ theorem paidHandler (ok : Valid p budget s) (i : Instruction) :
     split
     · exact fun h => by contradiction
     next left used => exact paidAdvance p _ (payment used) _
+  | invoke k =>
+    simp only [execute,invoke,tariff]
+    split
+    · exact fun h => by contradiction
+    · exact fun h => by contradiction
+    next paid =>
+      have spent := (callReady (p := p) (k := k) ok.aligned ok.gasBound.2 ok.backing paid).2.2.1
+      exact paidAdvance p (resumedFrame p s (callSite p s k)) spent _
   | release =>
     simp only [execute,releaseFunds,tariff]
     split

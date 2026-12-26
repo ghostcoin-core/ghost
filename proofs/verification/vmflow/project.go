@@ -318,6 +318,19 @@ func emitFlow() {
 		case contextHandlers[handler] != "":
 			op = "(.source ." + contextHandlers[handler] + ")"
 		}
+		// The call projector has already checked these exact rows, prices,
+		// sizes and host implementations. Reuse its recovered opcodes.
+		for _, m := range methods {
+			if handler == "op"+m.method {
+				require(n == code(strings.ToUpper(m.method)) && cost == amount("vars.WarmStorageReadCostEIP2929"),
+					"invoke row "+m.method)
+				op = ".invoke ." + m.kind
+			}
+		}
+		if strings.HasPrefix(op, ".invoke ") {
+			rows = append(rows, op)
+			continue
+		}
 		if op != "" {
 			require(row["dynamicGas"] == nil && row["memorySize"] == nil, "flat price "+handler)
 			rows = append(rows, fmt.Sprintf(".plain %s %d", op, cost))

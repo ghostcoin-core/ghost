@@ -86,6 +86,14 @@ def controls(node, work, tool):
         (rates, "GasExtStep     uint64 = 20", "GasExtStep     uint64 = 21", "window"),
     )
     guards = (
+        (op, "scope.Contract.Gas += returnGas", "scope.Contract.Gas += 0", "opCall"),
+        (op, "scope.Contract.Gas += returnGas", "scope.Contract.Gas += 0", "opCallCode"),
+        (op, "interpreter.returnData = ret", "interpreter.returnData = nil", "opDelegateCall"),
+        (op, "interpreter.returnData = ret", "interpreter.returnData = nil", "opStaticCall"),
+        (op, "temp.SetOne()", "temp.Clear()", "opCall"),
+        (op, "temp.Clear()", "temp.SetOne()", "opDelegateCall"),
+        (acl, "if !contract.UseGas(coldCost)", "if contract.UseGas(coldCost)",
+         "makeCallVariantGasCallEIP2929"),
         (acl, "makeSelfdestructGasFn(false)", "makeSelfdestructGasFn(true)", "SELFDESTRUCT refund"),
         (acl, "evm.StateDB.Empty(address) &&", "!evm.StateDB.Empty(address) &&", "makeSelfdestructGasFn"),
         (acl, "gas += vars.CreateBySelfdestructGas", "gas += 0", "makeSelfdestructGasFn"),

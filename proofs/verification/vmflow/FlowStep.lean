@@ -75,7 +75,7 @@ theorem memoryStep (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (g
       · exact ⟨less,⟨by simp,by simp,by simp [Reason.success]⟩,by simp⟩
       · have frame : Admitted p budget s := ⟨ok,inside,gate,normal noReturn⟩
         exact advanceWith frame _ rfl (show out.gas < s.gas by omega)
-          aligned ((writeLength p fit).trans backing) counter
+          aligned ((writeLength p fit s.response).trans backing) counter
 
 theorem releaseProgress (ok : Valid p budget s) :
     Proper p budget s (releaseFunds p s) := by
@@ -91,6 +91,19 @@ theorem releaseProgress (ok : Valid p budget s) :
     · exact ⟨less,⟨by simp,by simp,by simp [Reason.success]⟩,by simp⟩
     · exact ⟨less,⟨by simp,by simp,fun _ => VMCalls.afterDebit ok.funded less⟩,by simp⟩
 
+theorem invokeProgress (frame : Admitted p budget s) (k : VMCalls.Kind) :
+    Proper p budget s (invoke p s k) := by
+  simp only [invoke]
+  split
+  · exact noGas p budget s
+  · exact failed p budget s s.world (by simp)
+  next paid =>
+    obtain ⟨ready,size,_,bound,_⟩ := callReady (p := p) (k := k) frame.aligned frame.gasBound.2 frame.backing paid
+    let site := callSite p s k
+    have less : (reply p s site).gas < s.gas := Nat.lt_of_lt_of_le (Nat.lt_add_of_pos_right (by decide : 0 < 100)) bound
+    exact advanceWith (t := resumedFrame p s site) frame _ rfl less ready size
+      (VMCalls.afterDebit frame.funded (Nat.le_of_lt less))
+
 theorem enter (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (gate : admitted p s)
     (supportedOp : decode (opcode p s) ≠ .outside) :
     Proper p budget s (execute p s (decode (opcode p s))) := by
@@ -100,6 +113,9 @@ theorem enter (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (gate :
   | invalid => exact failed p budget s s.world (by simp)
   | stop => exact stop ok
   | release => exact releaseProgress ok
+  | invoke k =>
+    simp only [compliant,kind,decide_eq_true_eq] at link
+    exact invokeProgress ⟨ok,inside,gate,by rw [link.2]; decide⟩ k
   | plain op cost =>
     obtain ⟨fee,flow,_⟩ := plainCost (index p s) kind
     exact flatStep ⟨ok,inside,gate,flow⟩ op fee
@@ -143,5 +159,6 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.storeStep
 #print axioms Ghost.VMFlow.memoryStep
 #print axioms Ghost.VMFlow.releaseProgress
+#print axioms Ghost.VMFlow.invokeProgress
 #print axioms Ghost.VMFlow.enter
 #print axioms Ghost.VMFlow.stepExact

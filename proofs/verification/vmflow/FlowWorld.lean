@@ -126,6 +126,77 @@ theorem senderQuery (p : Program) (distinct : p.context.sender ≠ p.context.add
       (lookupPeer p p.context.sender).balance-p.value := by
   simp [queryValue,visible,distinct]
 
+section Calls
+open Ghost.VMCalls (Site Kind Parent Child grant debit settleChild dispatch guardCall
+  inputs inputAt outputAt snapshots rollback effect member parentGas regions finish)
+
+theorem routeSafe (p : Program) (site : Site) (why : VMCalls.Fatal) :
+    route p site ≠ .stop why := by
+  have pass : guardCall site.kind (caller p) (target p site) site.args = none := by
+    simp [guardCall,caller]
+  simp only [route,dispatch,pass]
+  repeat' first | split | simp
+
+theorem callReturn (p : Program) (s : Machine) (site : Site) :
+    settleChild (grant site) (childAt p s site) (route p site) =
+      some (returned p s site) := by
+  unfold returned
+  cases path : route p site with
+  | stop why => exact absurd path (routeSafe p site why)
+  | _ => rfl
+
+theorem callBound (p : Program) (s : Machine) (site : Site) :
+    VMCalls.Bounded site (route p site) (childAt p s site) :=
+  fun _ _ => Nat.min_le_right _ _
+
+theorem childExact {p : Program} {s : Machine} {site : Site} {x : Child} {frame : Parent}
+    (path : route p site = .entered frame)
+    (supply : p.children[s.world.contacts.length]? = some x)
+    (fit : x.left ≤ grant site) (failed : x.result = .exception → x.left = 0) :
+    childAt p s site = x ∧ (contact p s site).child = x ∧
+    (reply p s site).returnData = x.data ∧
+    ((reply p s site).flag = 1 ↔ x.result = .success) := by
+  have same : childAt p s site = x := by simp [childAt,supply,Nat.min_eq_left fit]
+  refine ⟨same,?_⟩
+  rcases x with ⟨result,left,data⟩
+  cases result <;> simp [contact,reply,returned,settleChild,path,same,VMCalls.childResult,
+    VMCalls.keepRevertGas,finish] at failed ⊢
+  exact failed.symm
+
+theorem callReady {p : Program} {s : Machine} {k : Kind} (ready : VMMemory.Ready s.mem)
+    (small : s.gas < VMMemory.modulus) (backed : s.bytes.length = s.mem.bytes)
+    (paid : (debit (callSite p s k)).status = .enter) :
+    let site := callSite p s k
+    let out := reply p s site
+    VMMemory.Ready (debit site).mem ∧ out.memory.length = (debit site).mem.bytes ∧
+    out.gas + callPrice p s k = s.gas ∧ out.gas + 100 ≤ s.gas ∧
+    (contact p s site).input.length = site.args (inputAt k+1) := by
+  let site := callSite p s k
+  have funded : VMCalls.Funded site := ⟨ready,small,paid⟩
+  obtain ⟨valid,larger,_⟩ := VMMemory.stepReady (member site.kind) funded.ready funded.width funded.charged
+  have length : (expanded s site).length = (debit site).mem.bytes :=
+    (VMMemory.resizedData s.bytes (debit site).mem.bytes).2.trans (Nat.max_eq_right (by rw [backed]; exact larger))
+  have size := VMCalls.outputLength funded length (returned p s site)
+  obtain ⟨_,net,less,_⟩ := parentGas funded (callBound p s site) (callReturn p s site) (expanded s site)
+  refine ⟨valid,size.trans length,?_,less,VMCalls.inputLength funded length⟩
+  rw [callPrice,← Nat.add_assoc]
+  exact net
+
+theorem callReply (p : Program) (s : Machine) (k : Kind) :
+    let site := callSite p s k
+    let out := reply p s site
+    let ret := returned p s site
+    out.returnData = ret.data ∧ (out.flag = 1 ↔ ret.result = some .success) ∧
+      ((ret.result = none ∨ ret.result = some .exception) → out.memory = expanded s site) ∧
+      ((ret.result = some .success ∨ ret.result = some .revert) →
+        out.memory = VMCalls.copyOut (expanded s site) ret.data (VMMemory.low (site.args (outputAt k)))
+          (VMMemory.low (site.args (outputAt k + 1)))) := by
+  let site := callSite p s k
+  obtain ⟨flag,_,buf,unchanged,copy⟩ := VMCalls.response site (expanded s site) (returned p s site)
+  exact ⟨buf,flag,unchanged,copy⟩
+
+end Calls
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.focusCons
@@ -142,3 +213,9 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.emptyCodeAccount
 #print axioms Ghost.VMFlow.selfQuery
 #print axioms Ghost.VMFlow.senderQuery
+#print axioms Ghost.VMFlow.routeSafe
+#print axioms Ghost.VMFlow.callReturn
+#print axioms Ghost.VMFlow.callBound
+#print axioms Ghost.VMFlow.childExact
+#print axioms Ghost.VMFlow.callReady
+#print axioms Ghost.VMFlow.callReply

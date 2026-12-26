@@ -216,6 +216,13 @@ theorem logPrice (ok : Valid p budget s) (i : Instruction) :
     · exact fun h => by contradiction
     · apply logAdvance
       exact Nat.le_add_right _ _
+  | invoke k =>
+    simp only [execute,invoke]
+    split
+    · exact fun h => by contradiction
+    · exact fun h => by contradiction
+    · apply logAdvance
+      exact Nat.le_add_right _ _
   | release =>
     simp only [execute,releaseFunds]
     split
