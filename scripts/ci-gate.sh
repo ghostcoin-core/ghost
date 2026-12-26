@@ -45,6 +45,7 @@ step_benchmark_models() (
 step_required_files() {
   local status=0
   scripts/check-required-files.sh || status=1
+  scripts/test-release-source.sh || status=1
   need_tool python3 required-files
   python3 -B tests/genesis/test_derive_genesis.py -v || status=1
   python3 -B scripts/run_spec_checks.py || status=1

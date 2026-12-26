@@ -18,6 +18,13 @@ automatic Go toolchain downloads. Run
 scripts/verify-release.sh
 ```
 
+On a clean Git checkout the script exports the starting commit into a
+temporary directory before reading either pin. The summary identifies
+that snapshot even if the original checkout changes during verification.
+An uncommitted or unpacked source tree is checked in place and labeled
+separately. The offline run copies the supplied library inputs once for
+both the opening and root-key checks.
+
 Online mode fetches the pinned `ghost-node` revision
 ([NODE_COMMIT](../../webapp/test/e2e/NODE_COMMIT)) and pinned proof-library
 revision (`python3 -B proofs/verification/stage-opening.py --revision`) once
