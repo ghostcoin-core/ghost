@@ -335,7 +335,7 @@ func projectWire(dir string, r, tree, markers *ast.File, path string) {
 	priv := read(dir, "core/ghostpriv/ghostpriv.go", "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf")
 	v := read(dir, "core/ghostpriv/verifier_cgo.go", "70c59db3140da3632bf59efa3630ad3bd6630a48762afe2950bc35acbe9d5573")
 	pages := read(dir, "core/ghosttree/pages.go", "6547095630617eb764ae6636eaf749ac3e1bf8cb5444ceffd8b33c77f6d48f2d")
-	commit := read(dir, "core/ghostpriv/commit.go", "2765ca84f495fe5bfcc966f8521be4b9d896eed063f62bb38217eb7587f62947")
+	commit := read(dir, "core/ghostpriv/commit.go", "d6a45b6d4fa2ba4176662ea9104af08f0ba0e608eb45271d08d681a7021ea958")
 	lookup := read(dir, "core/ghosttree/lookup.go", "aabeee3101f4a43bd398147395cc05bc9d8fca862e240340ebac99dbbff64fcd")
 	types := read(dir, "core/types/tx_ghost_private.go", "5c244e7613c101c2dc45fde9af6b2deb922ad06241ddd88972ef4f9d1f5a7974")
 	escrow := read(dir, "core/ghostpriv/escrow.go", "38de2a909db3cf77d6a3b7b6c01b2328d7d8d48d0460935ecfb7658c13b37c14")

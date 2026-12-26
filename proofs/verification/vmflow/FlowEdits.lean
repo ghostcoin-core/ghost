@@ -18,9 +18,22 @@ def copyProbe (s : Machine) : Bool :=
     VMMemory.dynamicBase a {} quote.fee (.perWord 3 3 false)
   decide (warmPrice ≤ s.gas) && inner.isSome
 
+-- The caller warms the address after checking the base fee and
+-- rounding both memory regions. A successful quote then enters the
+-- host path, which snapshots only after the early refusals.
+def invokeEdits (p : Program) (s : Machine) (k : VMCalls.Kind) :=
+  let site := callSite p s k
+  let op := VMCalls.effect k
+  if (VMCalls.debit site).status = .enter then
+    VMCalls.effects site.args (route p site) (childAt p s site) .skip .skip
+  else if op.constant ≤ s.gas ∧ (VMMemory.rounded site.args op.shape).isSome then
+    Work.edit (.address (VMCalls.address site.args))
+  else .skip
+
 -- Project to StateDB calls of the supplied interpreter. The dynamic gas
 -- hook precedes the second gas check, including on an unfunded SSTORE.
 def edits (p : Program) (a : Nat) (s : Machine) : Instruction → Work
+  | .invoke k => invokeEdits p s k
   | .load => .edit (.slot a (back s.vm.stack 0))
   | .store =>
     let key := back s.vm.stack 0
@@ -203,6 +216,51 @@ theorem mirrorInspect (sync : Mirror p a base s.world (view r)) (q : Query) :
     apply mirrorAdvance
     exact mirrorAddress sync _
 
+-- Observe no retained child writes. A failed callee can have made
+-- arbitrary tentative edits, proved separately below.
+theorem contactView (r : Reference) (a : VMMemory.Args) (path : VMCalls.Path) (x : VMCalls.Child) :
+    view (copyRun r (VMCalls.effects a path x .skip .skip)) =
+      view (copyRun r (.edit (.address (VMCalls.address a)))) := by
+  cases path with
+  | entered q =>
+    simp only [VMCalls.effects,VMCalls.snapshots,↓reduceIte,copyRun]
+    split <;> rfl
+  | _ => rfl
+
+theorem mirrorInvoke (sync : Mirror p a base s.world (view r)) (k : VMCalls.Kind) :
+    Mirrored p a base (copyRun r (invokeEdits p s k)) (invoke p s k) := by
+  simp only [invoke]
+  split
+  · exact fun h => by contradiction
+  · exact fun h => by contradiction
+  next paid =>
+    apply mirrorAdvance
+    simp only [invokeEdits,if_pos paid,contactView]
+    have seen := mirrorAddress sync (VMCalls.address (callSite p s k).args)
+    exact ⟨seen.storage,seen.warm,seen.transit,seen.counter,seen.logs,seen.size,seen.addresses⟩
+
+theorem failedContact (valid : Rollback.Valid r) (sync : Mirror p a base s.world (view r))
+    (kind : VMCalls.Kind) {q : VMCalls.Parent}
+    (paid : (VMCalls.debit (callSite p s kind)).status = .enter)
+    (entered : route p (callSite p s kind) = .entered q)
+    (failed : (childAt p s (callSite p s kind)).result ≠ .success) (setup body : Work) :
+    let site := callSite p s kind
+    ∃ after, VMCalls.execute (Rollback.project r)
+        (VMCalls.effects site.args (route p site) (childAt p s site) setup body) = some after ∧
+      after.validRevisions = (Rollback.project r).validRevisions ∧ r.next < after.nextRevisionId ∧
+      Mirror p a base (resumedFrame p s site).world after.journal.ledger.view ∧
+      (reply p s site).flag = 0 ∧ (reply p s site).returnData = (childAt p s site).data ∧
+      invokeEdits p s kind = VMCalls.effects site.args (.entered q) (childAt p s site) .skip .skip := by
+  let site := callSite p s kind
+  obtain ⟨after,done,restored,live,ids⟩ := VMCalls.failed valid failed q site.args setup body
+  have seen := mirrorAddress sync (VMCalls.address site.args)
+  simp only [invokeEdits,if_pos paid,entered]
+  refine ⟨after,done,live,ids,?_,?_,?_,trivial⟩
+  · rw [restored]
+    exact ⟨seen.storage,seen.warm,seen.transit,seen.counter,seen.logs,seen.size,seen.addresses⟩
+  · simp [reply,returned,entered,VMCalls.settleChild,VMCalls.childResult,VMCalls.finish,failed]
+  · simp only [reply,returned,entered,VMCalls.settleChild,VMCalls.childResult,VMCalls.finish,Option.getD_some]
+
 theorem mirrorHandler (sync : Mirror p a base s.world (view r)) (ok : Valid p budget s)
     (i : Instruction) :
     Mirrored p a base (copyRun r (edits p a s i)) (execute p s i) := by
@@ -223,6 +281,7 @@ theorem mirrorHandler (sync : Mirror p a base s.world (view r)) (ok : Valid p bu
     split
     · exact fun h => by contradiction
     · exact fun _ => mirrorAddress sync _
+  | invoke k => exact mirrorInvoke sync k
   | inspect q => exact mirrorInspect sync q
   | sized op => exact mirrorMemory sync op
   | load => exact mirrorLoad sync
@@ -248,5 +307,8 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.traceOnly
 #print axioms Ghost.VMFlow.mirrorMemory
 #print axioms Ghost.VMFlow.mirrorInspect
+#print axioms Ghost.VMFlow.contactView
+#print axioms Ghost.VMFlow.mirrorInvoke
+#print axioms Ghost.VMFlow.failedContact
 #print axioms Ghost.VMFlow.mirrorHandler
 #print axioms Ghost.VMFlow.mirrorStep

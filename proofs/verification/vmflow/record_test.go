@@ -26,6 +26,7 @@ type flowProgram struct {
 	data, slots, warm  []byte
 	accounts, warmPeer bool
 	zero, policy       bool
+	peerCode           []byte
 	cancelEvent        int // One-based event number. Zero leaves the frame uninterrupted.
 }
 
@@ -272,7 +273,91 @@ func flowPrograms() []flowProgram {
 				0x5f, 0x60, 1, 0x55, 0x5f, 0x5f, 0xa0, 0x61, 0x10, 0x31, 0xff,
 			}})
 	}
-	return cases
+	return append(cases, flowCalls()...)
+}
+
+// Calls are ordinary bytecode, with a code address that differs from
+// the caller. No child retains writes. The caller stores the success
+// flag and return buffer length at offsets zero and one before exit.
+func flowCalls() []flowProgram {
+	var rows []flowProgram
+	echo := []byte{0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0xf3}
+	revert := []byte{0x36, 0x5f, 0x5f, 0x37, 0x36, 0x5f, 0xfd}
+	value := []byte{0x34, 0x5f, 0x53, 0x60, 1, 0x5f, 0xf3}
+	header := []byte{0x63, 0xaa, 0xbb, 0xcc, 0xdd, 0x5f, 0x52}
+	stop := []byte{0x3d, 0x60, 1, 0x53, 0x5f, 0x53, 0x60, 32, 0x5f, 0xf3}
+	copyAll := []byte{0x3d, 0x80, 0x60, 1, 0x53, 0x5f, 0x60, 16, 0x3e, 0x5f, 0x53, 0x60, 32, 0x5f, 0xf3}
+	copyPast := []byte{0x60, 4, 0x5f, 0x60, 16, 0x3e, 0}
+	args := func(op, to, val, offset, size byte, ask uint16) []byte {
+		code := []byte{0x60, size, 0x60, offset, 0x60, 3, 0x60, 28}
+		if op == 0xf1 || op == 0xf2 {
+			code = append(code, 0x60, val)
+		}
+		return append(code, 0x61, 0x10, to, 0x61, byte(ask>>8), byte(ask), op)
+	}
+	add := func(name string, gas uint64, child []byte, parts ...[]byte) *flowProgram {
+		test := flowProgram{name: name, gas: gas, accounts: true, peerCode: child}
+		for _, part := range parts {
+			test.code = append(test.code, part...)
+		}
+		rows = append(rows, test)
+		return &rows[len(rows)-1]
+	}
+	for _, item := range []struct {
+		name string
+		op   byte
+	}{
+		{"call", 0xf1}, {"callCode", 0xf2}, {"delegate", 0xf4}, {"static", 0xfa},
+	} {
+		first := args(item.op, 0x31, 0, 4, 2, 2000)
+		add(item.name+"Return", 18000, echo, header, first, copyAll)
+		add(item.name+"Revert", 18000, revert, header, first, copyAll)
+		add(item.name+"Exception", 18000, []byte{0xfe}, header, first, stop)
+		add(item.name+"Value", 18000, value, header, first, stop).warmPeer = true
+	}
+	call := args(0xf1, 0x31, 0, 4, 2, 2000)
+	transferring := args(0xf1, 0x31, 7, 4, 2, 2000)
+	refused := args(0xf1, 0x31, 121, 4, 2, 2000)
+	add("stipendRevert", 30000, revert, header, transferring, copyAll)
+	add("stipendFailure", 30000, []byte{0xfe}, header, transferring, stop)
+	add("callCodeStipend", 30000, value, header, args(0xf2, 0x31, 9, 4, 2, 0), copyAll)
+	add("rejectTransfer", 30000, echo, header, refused, stop)
+	add("rejectCallCode", 30000, echo, header, args(0xf2, 0x31, 121, 4, 2, 2000), stop)
+	add("rejectPolicy", 30000, echo, header, transferring, stop).policy = true
+	add("noAccount", 18000, echo, header, args(0xf1, 0x33, 0, 4, 2, 2000), stop)
+	add("noCode", 18000, echo, header, args(0xf1, 0x32, 0, 4, 2, 2000), stop)
+	add("noChildGas", 18000, echo, header, args(0xf1, 0x31, 0, 4, 2, 0), stop)
+	add("clippedGrant", 18000, echo, header, args(0xfa, 0x31, 0, 4, 2, 65535), stop)
+	add("sameAddressTwice", 18000, echo, header, call, []byte{0x50}, call, copyAll)
+	add("discardReturn", 40000, echo, header, call, []byte{0x50}, refused, stop)
+	add("directOutput", 18000, echo, header, args(0xfa, 0x31, 0, 28, 4, 2000), stop)
+	add("zeroOutput", 18000, echo, header, args(0xfa, 0x31, 0, 4, 0, 2000), copyAll)
+	add("extendedOutput", 18000, echo, header, args(0xf1, 0x31, 0, 65, 3, 2000), []byte{0x60, 3, 0x60, 65, 0xf3})
+	add("parentBounds", 18000, echo, header, call, copyPast)
+	add("parentRevert", 18000, echo, header, call, []byte{0x60, 2, 0x60, 4, 0xfd})
+	add("parentFault", 18000, revert, header, call, []byte{0xfe})
+	add("callAfterSignal", 18000, echo, header, call, stop).cancelEvent = 1
+	add("callUnderflow", 18000, echo, []byte{0x5f, 0xf1})
+	add("coldUnpaid", 1200, echo, header, call)
+	add("constantUnpaid", 99, echo, header, call)
+	add("callRegionOverflow", 18000, echo, []byte{0x60, 1, 0x5f, 0x19, 0x5f, 0x5f, 0x61, 0x10, 0x31, 0x61, 7, 208, 0xfa})
+	for _, suffix := range []struct {
+		name string
+		end  byte
+	}{
+		{"callerRetained", 0x00}, {"callerDiscarded", 0xfd},
+	} {
+		x := add(suffix.name, 25000, revert, []byte{0x5f, 0x60, 1, 0x55, 0x5f, 0x5f, 0xa0}, header,
+			call, []byte{0x5f, 0x5f, suffix.end})
+		x.slots = []byte{1}
+	}
+	return rows
+}
+
+type flowContact struct {
+	request string
+	gas     uint64
+	events  []string
 }
 
 func flowList(items []string) string { return "[" + strings.Join(items, ",") + "]" }
@@ -295,6 +380,8 @@ type flowTrace struct {
 	requests                        []string
 	digestPending                   bool
 	digestStart, digestSize         uint64
+	contacts                        []string
+	active                          *flowContact
 	release                         *common.Address
 	releaseOpen                     bool
 	targetBalance                   uint64
@@ -313,6 +400,21 @@ func (x *flowTrace) CaptureStart(env *vm.EVM, from, to common.Address, create bo
 	x.gas = gas
 }
 func (x *flowTrace) CaptureEnter(op vm.OpCode, from, to common.Address, input []byte, gas uint64, value *big.Int) {
+	if op != vm.SELFDESTRUCT {
+		kind, ok := map[vm.OpCode]string{
+			vm.CALL: "call", vm.CALLCODE: "callCode", vm.DELEGATECALL: "delegate", vm.STATICCALL: "static",
+		}[op]
+		if !ok || x.last != op || x.active != nil || (value == nil) != (op == vm.STATICCALL) || !x.env.StateDB.AddressInAccessList(to) {
+			x.t.Fatal("unexpected call entry")
+		}
+		if value == nil {
+			value = new(big.Int)
+		}
+		// Capture now. The caller may overwrite the input memory on return.
+		request := fmt.Sprintf(".%s,%s,%s,%d,%s,%s", kind, from.Big(), to.Big(), gas, value, flowBytes(input))
+		x.active = &flowContact{request: request, gas: gas}
+		return
+	}
 	if op != vm.SELFDESTRUCT || x.last != op || x.release != nil || len(input) != 0 || gas != 0 ||
 		from != (common.Address{0x16}) || value == nil || !value.IsUint64() || value.Uint64() != x.targetBalance {
 		x.t.Fatal("unexpected release callback")
@@ -320,6 +422,20 @@ func (x *flowTrace) CaptureEnter(op vm.OpCode, from, to common.Address, input []
 	x.release, x.releaseOpen = &to, true
 }
 func (x *flowTrace) CaptureExit(out []byte, used uint64, err error) {
+	if call := x.active; call != nil {
+		if used > call.gas {
+			x.t.Fatal("child overcharged")
+		}
+		status := "success"
+		if errors.Is(err, vm.ErrExecutionReverted) {
+			status = "revert"
+		} else if err != nil {
+			status = "exception"
+		}
+		x.contacts = append(x.contacts, fmt.Sprintf("⟨⟨%s,⟨.%s,%d,%s⟩⟩,%s⟩", call.request, status, call.gas-used, flowBytes(out), flowList(call.events)))
+		x.active = nil
+		return
+	}
 	if !x.releaseOpen || len(out) != 0 || used != 0 || err != nil {
 		x.t.Fatal("unexpected release exit")
 	}
@@ -327,7 +443,17 @@ func (x *flowTrace) CaptureExit(out []byte, used uint64, err error) {
 }
 func (x *flowTrace) CaptureFault(uint64, vm.OpCode, uint64, uint64, *vm.ScopeContext, int, error) {}
 func (x *flowTrace) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, scope *vm.ScopeContext, rData []byte, depth int, err error) {
-	if depth != 1 {
+	stack := scope.Stack.Data()
+	top := new(big.Int)
+	if len(stack) > 0 {
+		top = stack[len(stack)-1].ToBig()
+	}
+	row := fmt.Sprintf("⟨%d,%d,%d,%d,%s⟩", pc, byte(op), gas, len(stack), top)
+	if depth == 2 && x.active != nil {
+		x.active.events = append(x.active.events, row)
+		return
+	}
+	if depth != 1 || x.active != nil {
 		x.t.Fatal("wrong depth")
 	}
 	event := len(x.events) + 1
@@ -342,11 +468,6 @@ func (x *flowTrace) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, scop
 		if !x.env.Cancelled() {
 			x.t.Fatal("cancellation was not visible")
 		}
-	}
-	stack := scope.Stack.Data()
-	top := new(big.Int)
-	if len(stack) > 0 {
-		top = stack[len(stack)-1].ToBig()
 	}
 	// CaptureState precedes memory expansion. The next event sees the
 	// resized bytes read by the operation and the word it just returned.
@@ -370,11 +491,11 @@ func (x *flowTrace) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, scop
 		x.digestSize = stack[len(stack)-2].Uint64()
 		x.digestPending = true
 	}
-	x.events = append(x.events, fmt.Sprintf("⟨%d,%d,%d,%d,%s⟩", pc, byte(op), gas, len(stack), top))
+	x.events = append(x.events, row)
 	x.last = op
 }
 func (x *flowTrace) CaptureEnd(output []byte, gasUsed uint64, err error) {
-	if x.releaseOpen || x.digestPending || x.gas < gasUsed || x.env == nil || x.why != "" {
+	if x.active != nil || x.releaseOpen || x.digestPending || x.gas < gasUsed || x.env == nil || x.why != "" {
 		x.t.Fatal("bad frame accounting")
 	}
 	x.left = x.gas - gasUsed
@@ -467,9 +588,13 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	st.SetBalance(target, uint256.NewInt(initialBalance))
 	st.SetBalance(miner, uint256.NewInt(29))
 	st.SetCode(target, p.code)
+	peerCode := p.peerCode
+	if peerCode == nil {
+		peerCode = []byte{0x60, 0xab, 0x00}
+	}
 	if p.accounts {
 		st.SetBalance(peer, uint256.NewInt(77))
-		st.SetCode(peer, []byte{0x60, 0xab, 0x00})
+		st.SetCode(peer, peerCode)
 		st.SetBalance(empty, uint256.NewInt(7))
 		st.SetNonce(nonce, 1)
 		if p.policy {
@@ -490,7 +615,7 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	if p.accounts {
 		// All identifiers are supplied directly by the ordinary state
 		// reader. No code identity is derived inside the Lean model.
-		if ghost.IsRegisteredPolicy(st, peer) != p.policy {
+		if ghost.IsRegisteredPolicy(st, peer) != p.policy || !bytes.Equal(st.GetCode(peer), peerCode) {
 			t.Fatal("policy fixture")
 		}
 		labels = fmt.Sprintf("some ⟨%t,%t,%t,%s,%s,%s⟩", p.warmPeer, p.zero, p.policy, st.GetCodeHash(target).Big(),
@@ -581,6 +706,11 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	result := fmt.Sprintf("⟨.%s,%d,%d,%s,%t,%d,%d,%d,%d,%s,%s,%s,%s,%s⟩", tr.why, tr.left, tr.counter,
 		flowBytes(tr.out), receipt.Status == types.ReceiptStatusSuccessful, receipt.GasUsed,
 		receipt.CumulativeGasUsed, tr.rest, pool.Gas(), flowList(balances), flowList(slots), flowList(logs), flowList(warm), flowList(tr.requests))
+	if p.accounts {
+		labels = strings.TrimSuffix(labels, "⟩") + "," + flowBytes(peerCode) + "," + flowList(tr.contacts) + "⟩"
+	} else if len(tr.contacts) != 0 {
+		t.Fatal("contact without a fixture account")
+	}
 	trigger := "none"
 	if p.cancelEvent > 0 {
 		trigger = fmt.Sprintf("some %d", p.cancelEvent-1)
@@ -590,7 +720,7 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 }
 
 // These additional samples isolate return copying when a child supplied
-// bytes. They are separate from the child-free transaction observations.
+// bytes. They are separate from the full transaction observations.
 func flowCopies(t *testing.T) []string {
 	t.Helper()
 	g := ghost.TestNetGenesis()
@@ -655,10 +785,44 @@ func TestVMFlowProjection(t *testing.T) {
 		n += events
 	}
 	copies := flowCopies(t)
-	src := "-- Generated by the pinned core processor and VM.\nimport FlowTrials\n\nnamespace Ghost.VMFlow\n\ndef observed : List Trial := [\n" + strings.Join(rows, ",\n") + "\n]\n\n"
+	src := "-- Generated by the pinned core processor and VM.\nimport FlowTrials\n\nnamespace Ghost.VMFlow\n\n"
+	// Keep per-declaration elaboration and reductions bounded. Every
+	// group contributes to the same checked list in encounter order.
+	groups := []struct {
+		name string
+		size int
+	}{
+		{"Words", 40},
+		{"State", 29},
+		{"Logs", 20},
+		{"Accounts", 20},
+		{"Dynamic", 19},
+		{"Cancellation", 12},
+		{"Releases", 20},
+		{"ValueCalls", 8},
+		{"ContextCalls", 8},
+		{"Payments", 8},
+		{"ReturnData", 8},
+		{"CallerExits", 9},
+	}
+	var names []string
+	pos := 0
+	for _, g := range groups {
+		if pos+g.size > len(rows) {
+			t.Fatal("missing observations")
+		}
+		name := "observed" + g.name
+		names = append(names, name)
+		src += "def " + name + " : List Trial := [\n" + strings.Join(rows[pos:pos+g.size], ",\n") + "\n]\n\n"
+		pos += g.size
+	}
+	if pos != len(rows) {
+		t.Fatal("ungrouped observations")
+	}
+	src += "def observed : List Trial :=\n  " + strings.Join(names, " ++\n  ") + "\n\n"
 	src += "def observedCopies : List CopySample := [\n" + strings.Join(copies, ",\n") + "\n]\n\nend Ghost.VMFlow\n"
 	if err := os.WriteFile(os.Getenv("GHOST_VM_FLOW"), []byte(src), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("%d real frames, %d VM dispatches, %d committed slot reads, %d nested copy outcomes", len(rows), n, len(rows)*7, len(copies))
+	t.Logf("%d real frames, %d parent VM dispatches, %d committed slot reads, %d nested copy outcomes", len(rows), n, len(rows)*7, len(copies))
 }

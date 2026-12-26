@@ -21,7 +21,7 @@ PREREQUISITES = {
 MODULES = (
     "FlowTypes FlowTable FlowRules FlowProfile FlowBytes FlowWorld FlowBranch FlowValid FlowStep "
     "FlowRun FlowMeter FlowReceipt FlowAccount FlowMirror FlowEdits FlowJournal FlowTrials "
-    "FlowObserved FlowChecks"
+    "FlowObserved FlowHostChecks FlowChecks"
 ).split()
 GENERATED = {"FlowTable", "FlowObserved"}
 REQUIRED = {"Ghost.VMFlow." + name for name in (
@@ -56,7 +56,11 @@ REQUIRED = {"Ghost.VMFlow." + name for name in (
     "unchangedSuffix terminalBranch releaseRow releaseQuote releaseDebit releaseDispatch releaseExact "
     "zeroRelease releaseProgress policyDenial creditView debitView distribution balanceKept "
     "balanceMoved mirrorDelivery deliveredColumns routedAmount enteredAmount addressSettlement "
-    "compiledReleases releaseObserved"
+    "compiledReleases releaseObserved invokeRow routeSafe callReturn callBound childExact "
+    "callReady callReply invokeDispatch invokeProgress advancedContacts handlerContacts "
+    "contactStep contactTrace matchedContact contactView failedContact mirrorInvoke passiveInvoke "
+    "verifiedChild trialContacts matchedTrial childCoverage allRoutes realChildren compiledCallerExits "
+    "compiledContextCalls compiledPayments compiledReturnData compiledValueCalls"
 ).split()}
 
 
@@ -148,6 +152,17 @@ def book : Program :=
   {code := [0], value := 3, context := {address:=12, sender:=13, balance:=7, emptyCode:=37},
    peers := [(11,{balance:=2,label:=37}), (13,{balance:=42,nonce:=1,label:=37}),
      (14,{nonce:=1,label:=37}), (15,{code:=[97,72,33],label:=77})]}
+def callerBook := {book with children := [⟨.success,800,[11,12]⟩]}
+def sameFrame (kind : Ghost.VMCalls.Kind) (dest value : Nat) : Machine :=
+  let pre := [1,0,2,0] ++ (if Ghost.VMCalls.takesValue kind then [value] else [])
+  {gas:=40000, vm:={stack:=pre ++ [dest,1000]}, response:=[33]}
+def site (kind : Ghost.VMCalls.Kind) (dest value : Nat) :=
+  callSite callerBook (sameFrame kind dest value) kind
+def call := sameFrame .call 15 0
+def atCall := site .call 15 0
+def response (x : Ghost.VMCalls.Child) :=
+  reply {book with children := [x]} call atCall
+def request := contact callerBook call atCall
 def releaseAt (b : Nat) (warm : List Nat := []) : Machine :=
   {gas:=40000, vm:={stack:=[b]}, world:={addresses:=warm}}
 def emptyBook := {book with value:=0, context:={book.context with balance:=0}, policies:=[11]}
@@ -162,7 +177,32 @@ def charged (code : List UInt8) (gas : Nat) :=
   (result code gas 32).map (fun tr => (usage tr.halt).left)
 """
     claims = (
-        "supported (program [0xf1]) = true",
+        "supported (program [0xf1]) = false",
+        "supported (program [0xf0]) = true",
+        "exitWhy [0xf1] 3000 = some .stop",
+        "callPrice callerBook call .call = 2800",
+        "callPrice callerBook {call with world:={addresses:=[15]}} .call = 2803",
+        "request.input = []",
+        "request.child.data = [11]",
+        "request.allowed = false",
+        "({request with value:=1}).allowed = true",
+        "({request with child:=⟨.exception,1,[]⟩}).allowed = true",
+        "({request with child:=⟨.success,1001,[]⟩}).allowed = true",
+        "(response ⟨.success,800,[11,12]⟩).gas = 37000",
+        "(response ⟨.success,800,[11,12]⟩).memory.take 2 = [11,12]",
+        "(response ⟨.revert,800,[11,12]⟩).flag = 1",
+        "(response ⟨.revert,800,[11,12]⟩).memory.take 2 = [0,0]",
+        "(response ⟨.exception,0,[]⟩).gas = 37197",
+        "sourceAt book (resumedFrame callerBook call atCall) 0 .returnSize = 1",
+        "route book (site .call 16 0) = .noCode",
+        "route book (site .call 11 0) = .missing",
+        "route book (site .call 15 11) = .missing",
+        "route {book with policies:=[15]} (site .call 15 1) = .refused .funds",
+        "Ghost.VMCalls.grant (site .callCode 15 1) = 1000",
+        "(contact book call (site .delegate 15 0)).value = 0",
+        "(contact book call (site .static 15 0)).value = 3",
+        "isolated (program [96,85,0]) = false",
+        "isolated (program [95,95,85,0]) = true",
         "supported (program [96,0xf1]) = false",
         "supported (program [0xfe]) = false",
         "exitWhy [0] 0 = none",

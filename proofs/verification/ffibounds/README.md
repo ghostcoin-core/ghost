@@ -1,7 +1,7 @@
 # FFI input bounds, fail-closed status handling, and release gates
 
 This package checks the boundary between the Go node (`ghost-node`, pinned at
-commit `68ae1d330882c3d9deb72bb85d3657c4da9d6143`) and the Rust proof verifier
+commit `ca68b76381e88251df230236e6e3b3668dd8df92`) and the Rust proof verifier
 library (`proofs/src/ffi.rs`, `proofs/src/bounded.rs`, `proofs/src/stark.rs`,
 and `ghostverifier/src/lib.rs`).
 

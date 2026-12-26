@@ -62,17 +62,22 @@ fi
 
 if [[ $suite == all || $suite == protocol || $suite == vm ]]; then
   # The memory proof imports the checked opcode table and access bounds.
-  for pkg in activation rollback vmstack vmmemory vmcalls vmflow; do
+  for pkg in activation rollback vmstack vmmemory vmcalls vmflow vmcreate; do
     check_package "$pkg"
   done
   echo "Checked fork activation, rollback and VM execution against $pin."
 fi
 
+check_client() {
+  local pkg=$1
+  echo "== Checking proofs/verification/$pkg =="
+  python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
+  python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"
+}
+
 if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
   for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut funding restoreplan headerparse headerstep datarecovery canonicaltrees; do
-    echo "== Checking proofs/verification/$pkg =="
-    python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
-    python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"
+    check_client "$pkg"
   done
   echo "Checked the native client verification packages."
 fi
@@ -82,6 +87,12 @@ if [[ $suite == all || $suite == protocol || $suite == records ]]; then
   # Resolve the pinned test dependencies before the offline Go comparisons.
   (cd "$node" && go list -mod=readonly -deps -test ./core ./core/txpool >/dev/null)
   check_package commitbody
+  check_package receiptread
+  # Standalone record checks need the same fresh recovery objects as a full run.
+  if [[ $suite == records ]]; then
+    check_client datarecovery
+  fi
+  check_client datavisitor
   echo "Checked cross-language records against $pin."
 fi
 
@@ -95,7 +106,7 @@ fi
 
 if [[ $suite == all || $suite == imports || $suite == archives ]]; then
   # Archive replay consumes the freshly checked receipt importer.
-  for pkg in receiptimport eracodec eraarchive sortedwitness; do
+  for pkg in receiptimport eracodec eraarchive sortedwitness historyrecords; do
     check_package "$pkg"
   done
   echo "Checked receipt import and historical archives against $pin."

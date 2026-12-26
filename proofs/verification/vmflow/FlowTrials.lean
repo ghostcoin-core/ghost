@@ -20,7 +20,7 @@ structure Observation where
   deriving Repr, DecidableEq
 
 -- Isolate the return-copy operation when a nested call supplied bytes.
--- The outer execution in these extra observations is outside Covered.
+-- The extra cases compare the copy itself independently of the caller.
 structure CopySample where
   reverted : Bool
   buf : List UInt8
@@ -34,6 +34,63 @@ structure CopySample where
 def copyAgrees (t : CopySample) : Bool :=
   decide (copyReturn t.buf t.mem t.dst t.src t.count = t.after)
 
+-- A separate sequence of depth-two observations, captured before the
+-- parent overwrites any input bytes. The compiled child programs are
+-- restricted to bytecode that neither reads nor writes persistent state.
+structure ChildTrial where
+  exchange : Contact
+  events : List Event
+  deriving Repr
+
+def isolated (p : Program) : Bool :=
+  (List.range p.code.length).all fun i =>
+    !(VMStack.isInstruction p.code i) ||
+      [0,52,54,55,83,95,96,243,253,254].contains (VMStack.getOp p.code i)
+
+def ChildTrial.program (parent : Program) (t : ChildTrial) : Program :=
+  let x := t.exchange
+  {code := (lookupPeer parent x.address).code, data := x.input, value := x.value}
+
+def childResult (h : Halt) : VMCalls.Child :=
+  let result := if h.why.success then VMCalls.Exit.success
+    else if h.why = .reverted then .revert else .exception
+  ⟨result,(usage h).left,if h.why.exceptional then [] else h.output⟩
+
+def childCheck (parent : Program) (t : ChildTrial) :=
+  let p := t.program parent
+  let x := t.exchange
+  let gas := x.gas
+  x.allowed && isolated p && supported p &&
+  decide (p.code.length + 32 < 2^63) && decide (gas < 2^63) &&
+  decide (t.events.length ≤ gas+1) &&
+  if p.code.isEmpty then t.events.isEmpty && decide (x.child = ⟨.success,gas,[]⟩)
+  else match run p t.events.length (start p gas) with
+    | none => false
+    | some tr => decide (tr.events = t.events) && decide (childResult tr.halt = x.child)
+
+theorem verifiedChild {parent : Program} {t : ChildTrial} (checked : childCheck parent t) :
+    let p := t.program parent
+    let x := t.exchange
+    x.allowed ∧ isolated p ∧
+      ((p.code = [] ∧ t.events = [] ∧ x.child = ⟨.success,x.gas,[]⟩) ∨
+       ∃ tr, run p (x.gas+1) (start p x.gas) = some tr ∧ Result p x.gas (start p x.gas) tr ∧
+        tr.events = t.events ∧ childResult tr.halt = x.child) := by
+  simp only [childCheck,Bool.and_eq_true,decide_eq_true_eq,List.isEmpty_iff] at checked
+  obtain ⟨⟨⟨⟨⟨⟨allowed,pure⟩,profile⟩,wide⟩,small⟩,enough⟩,test⟩ := checked
+  refine ⟨allowed,pure,?_⟩
+  split at test
+  next noCode =>
+    simp only [Bool.and_eq_true,List.isEmpty_iff,decide_eq_true_eq] at test
+    exact .inl ⟨noCode,test⟩
+  next _ =>
+    split at test
+    · contradiction
+    next tr done =>
+      simp only [Bool.and_eq_true,decide_eq_true_eq] at test
+      have path := sound done
+      have valid := executed wide ((supportExact _).mp profile) (beginFrame _ _ small) path.1
+      exact .inr ⟨tr,complete path.1 (Nat.le_trans path.2 enough),valid,test⟩
+
 structure FixturePeers where
   prewarm : Bool := false
   zero : Bool := false
@@ -41,6 +98,8 @@ structure FixturePeers where
   targetLabel : Nat := 0
   peerLabel : Nat := 0
   emptyLabel : Nat := 0
+  code : List UInt8 := []
+  nested : List ChildTrial := []
   deriving Repr
 
 structure Trial where
@@ -68,6 +127,8 @@ def Trial.offer (t : Trial) : GasFees.Offer :=
 
 def Trial.balance (t : Trial) := if (t.peers.getD {}).zero then 0 else 19
 
+def Trial.nested (t : Trial) := (t.peers.getD {}).nested
+
 def Trial.accounts (t : Trial) : List (Nat × Peer) :=
   match t.peers with
   | none => []
@@ -75,7 +136,7 @@ def Trial.accounts (t : Trial) : List (Nat × Peer) :=
     [(addressLabel 21,{balance := 4000101 - GasFees.prepay t.offer, nonce := 1, label := f.emptyLabel}),
      (addressLabel 22,{balance := t.balance, code := t.code, label := f.targetLabel}),
      (addressLabel 23,{balance := 29, label := f.emptyLabel}),
-     (0x1031,{balance := 77, code := [0x60,0xab,0x00], label := f.peerLabel}),
+     (0x1031,{balance := 77, code := f.code, label := f.peerLabel}),
      (0x1032,{balance := 7, label := f.emptyLabel}),
      (0x1034,{nonce := 1, label := f.emptyLabel})]
 
@@ -87,6 +148,7 @@ def Trial.frame (t : Trial) : Program :=
   let oracle := fun xs => (t.observed.requests.lookup xs).getD 0
   let frame : Program :=
     {code := t.code, data := t.input, initial := t.initial, context := block,
+     children := t.nested.map (fun child => child.exchange.child)
      peers := t.accounts, digest := oracle, policies := if (t.peers.getD {}).policy then [0x1031] else []}
   publicFrame frame t.offer (addressLabel 21) (addressLabel 22) t.balance 817000 t.access
 
@@ -122,7 +184,8 @@ def Trial.accepts (t : Trial) : Bool :=
   decide (entry.verdict = .ready) && decide (entry.purchase.left = t.gas)
 
 def matchesTrace (t : Trial) (tr : Trace) :=
-  decide (tr.events = t.events) && decide (summary t.program t.offer tr.halt = t.observed)
+  (decide (tr.events = t.events) && decide (summary t.program t.offer tr.halt = t.observed)) &&
+  (decide (tr.halt.world.contacts = t.nested.map ChildTrial.exchange) && t.nested.all (childCheck t.program))
 
 def check (t : Trial) :=
   t.accepts && match run t.program t.events.length (start t.program t.gas) with
@@ -146,7 +209,7 @@ theorem canonical {t : Trial} (checked : check t) :
     have outcome := executed wide ((supportExact t.program).mp profile) (beginFrame t.program t.gas small) path
     obtain ⟨qs,budget⟩ := settle (intrinsic := t.intrinsic) (before := 17000) (limit := 817000)
       wide profile small (GasFees.accepted.mp gate) rfl rfl rfl (by decide) path
-    exact ⟨tr,qs,complete path (Nat.le_trans len enough),outcome,test.1,test.2,budget⟩
+    exact ⟨tr,qs,complete path (Nat.le_trans len enough),outcome,test.1.1,test.1.2,budget⟩
 
 -- No fixture can silently use the default observation. This includes
 -- repeated reads and successful requests made before a later frame fault.
@@ -184,10 +247,38 @@ theorem trialSchedule {t : Trial} {index : Nat} (checked : check t)
   rw [← scheduledRun (p := t.frame) wide ((supportExact _).mp profile) (beginFrame _ _ small)]
   exact done
 
+theorem trialContacts {t : Trial} (checked : check t) {tr : Trace}
+    (done : run t.program (t.gas+1) (start t.program t.gas) = some tr) :
+    tr.halt.world.contacts = t.nested.map ChildTrial.exchange ∧
+    t.nested.all (childCheck t.program) := by
+  simp only [check,Bool.and_eq_true] at checked
+  obtain ⟨_,test⟩ := checked
+  split at test
+  · contradiction
+  next other short =>
+    have same := unique (sound done).1 (sound short).1
+    subst other
+    simp only [matchesTrace,Bool.and_eq_true,decide_eq_true_eq] at test
+    exact test.2
+
+theorem matchedTrial {t : Trial} (checked : check t) {tr : Trace}
+    (done : run t.program (t.gas+1) (start t.program t.gas) = some tr) :
+    MatchesChildren t.program tr := by
+  obtain ⟨contacts,samples⟩ := trialContacts checked done
+  unfold MatchesChildren
+  rw [contacts,List.map_map]
+  refine ⟨rfl,List.all_eq_true.mpr ?_⟩
+  intro x present
+  obtain ⟨child,seen,rfl⟩ := List.mem_map.mp present
+  exact (verifiedChild (List.all_eq_true.mp samples _ seen)).1
+
 end Ghost.VMFlow
 
+#print axioms Ghost.VMFlow.verifiedChild
 #print axioms Ghost.VMFlow.fixtureFee
 #print axioms Ghost.VMFlow.canonical
 #print axioms Ghost.VMFlow.coveredQuery
 #print axioms Ghost.VMFlow.observedDigest
 #print axioms Ghost.VMFlow.trialSchedule
+#print axioms Ghost.VMFlow.trialContacts
+#print axioms Ghost.VMFlow.matchedTrial

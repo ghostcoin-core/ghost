@@ -68,6 +68,9 @@ structure Program where
   cancelAt : Option Nat := none
   -- Supplied membership of the policy registry during this frame.
   policies : List Nat := []
+  -- Ordered observations of ordinary child returns. The caller
+  -- independently computes the request, route, gas grant and replay.
+  children : List VMCalls.Child := []
 
 inductive Flat where
   | stack | jump | jumpi | pc | gas | msize | codeSize | callValue | inputSize | inputWord
@@ -86,6 +89,7 @@ inductive Instruction where
   | plain (action : Flat) (cost : Nat)
   | sized (action : Mem)
   | inspect (action : Query)
+  | invoke (kind : VMCalls.Kind)
   | exponent | release
   | load | store | stop | invalid | outside
   deriving DecidableEq, Repr
@@ -116,6 +120,26 @@ structure Log where
   index : Nat
   deriving DecidableEq, Repr
 
+-- CaptureEnter / CaptureExit use the code address, even for a child
+-- executing in its caller's storage. The value is inherited on DELEGATECALL.
+structure Contact where
+  kind : VMCalls.Kind
+  parent : Nat
+  address : Nat
+  gas : Nat
+  value : Nat
+  input : List UInt8
+  child : VMCalls.Child
+  deriving DecidableEq, Repr
+
+-- This frame projection supports ordinary external executions with
+-- no retained child writes or value transfers. Successful CALLCODE
+-- and DELEGATECALL do not transfer their apparent value.
+def Contact.allowed (x : Contact) : Bool :=
+  decide (x.child.left ≤ x.gas ∧
+    (x.kind = .call → x.child.result = .success → x.value = 0) ∧
+    (x.child.result = .exception → x.child.left = 0))
+
 structure World where
   slots : List Slot := []
   warm : List Nat := []
@@ -125,12 +149,14 @@ structure World where
   addresses : List Nat := []
   -- Passive tracing of the inputs supplied to the digest callback.
   requests : List (List UInt8) := []
+  contacts : List Contact := []
 
 structure Machine where
   vm : VMStack.State := {}
   gas : Nat
   mem : VMMemory.Memory := {}
   bytes : List UInt8 := []
+  response : List UInt8 := []
   world : World := {}
 
 inductive Reason where

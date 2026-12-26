@@ -34,8 +34,8 @@ def instructions : List Instruction := [
   .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
   .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
   .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
-  .outside, .outside, .outside, .sized .ret, .outside, .outside, .invalid, .invalid,
-  .invalid, .invalid, .outside, .invalid, .invalid, .sized .revert, .invalid, .release
+  .outside, .invoke .call, .invoke .callCode, .sized .ret, .invoke .delegate, .outside, .invalid, .invalid,
+  .invalid, .invalid, .invoke .static, .invalid, .invalid, .sized .revert, .invalid, .release
 ]
 
 def decode (op : Nat) : Instruction := instructions[op]?.getD .outside

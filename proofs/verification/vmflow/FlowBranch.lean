@@ -204,7 +204,7 @@ theorem scalarStep (op : Scalar) (inside : s.vm.pc < p.code.length) (width : s.v
 theorem sourceStep (field : Source) (inside : s.vm.pc < p.code.length) (width : s.vm.pc+1 < 2^64)
     (found : opcode p s = field.code) (args tail : List Nat) (arity : args.length = field.arity)
     (shape : s.vm.stack = tail ++ args.reverse) (room : tail.length < 1024) :
-    step p s = fixedEnd s field.gas tail (sourceWord p (args[0]?.getD 0) field) := by
+    step p s = fixedEnd s field.gas tail (sourceAt p s (args[0]?.getD 0) field) := by
   rw [fixedStep (sourceRows field) (by simp) inside width found args tail arity shape room]
   by_cases first : 0 < args.length
   · simp only [flatWord,readOperand args tail shape first]
@@ -452,6 +452,25 @@ theorem zeroRelease (p : Program) (s : Machine) (zero : p.context.balance+p.valu
   simp [blockedRelease,zero,(releaseQuote p s).1]
   split <;> decide
 
+theorem invokeDispatch (k : VMCalls.Kind) (inside : s.vm.pc < p.code.length)
+    (width : s.vm.pc + 1 < 2^64) (found : opcode p s = VMCalls.opcode k)
+    (gate : admitted p s) (charged : (VMCalls.debit (callSite p s k)).status = .enter) :
+    let site := callSite p s k
+    let flag := (reply p s site).flag
+    step p s = .next {resumedFrame p s site with
+      vm := ⟨s.vm.pc+1,s.vm.stack.take (s.vm.stack.length-VMCalls.arity k) ++ [flag]⟩} := by
+  have selected : step p s = invoke p s k := by
+    unfold admitted at gate
+    simp only [step,← show opcode p s = VMStack.getOp p.code s.vm.pc from rfl,gate]
+    rw [found,(invokeRow k).1]
+    rfl
+  have checked : VMStack.nodeGate (VMCalls.stackRow k) {} s.vm.stack.length = .execute := by
+    rw [← (invokeRow k).2.1,← found]
+    exact gate
+  have next := VMCalls.nextStep inside found checked (reply p s (callSite p s k)).flag
+  rw [Nat.mod_eq_of_lt width] at next
+  simp only [selected,invoke,charged,advance,resumedFrame,next]
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.index
@@ -487,3 +506,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.releaseDispatch
 #print axioms Ghost.VMFlow.releaseExact
 #print axioms Ghost.VMFlow.zeroRelease
+#print axioms Ghost.VMFlow.invokeDispatch
