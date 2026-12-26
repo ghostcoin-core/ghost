@@ -1,5 +1,5 @@
 {
-  "node_commit": "5865a7259d9e6f7690afcf28d0275d2c78d66db6",
+  "node_commit": "0f6d4b8ed1185862c95f4212327c1343ea497012",
   "packages": [
     {
       "name": "(root)",
@@ -312,6 +312,12 @@
       "level": "L1",
       "ci_job": "reveal-conservation",
       "summary": "Four-layer public-root signature grouping up to 7,424 active payments"
+    },
+    {
+      "name": "snapshotpages",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Exact page coverage, packed record and hint order, and shared witness suffixes during snapshot construction."
     },
     {
       "name": "starkmath",
@@ -1585,7 +1591,8 @@
         "quota",
         "display",
         "datareturn",
-        "pir"
+        "pir",
+        "snapshotpages"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -1594,9 +1601,15 @@
         "Ghost.Display.amountCountOnce",
         "Ghost.Recovery.acceptIffRange",
         "Ghost.PIRProtocol.distinctTargetSameObservation",
-        "Ghost.PIRProtocol.bulkBlocksBounds"
+        "Ghost.PIRProtocol.bulkBlocksBounds",
+        "Ghost.SnapshotPages.readsOnce",
+        "Ghost.SnapshotPages.batchAccepted",
+        "Ghost.SnapshotPages.storedRoundTrip",
+        "Ghost.SnapshotPages.sameTables",
+        "Ghost.SnapshotPages.sameWitnesses",
+        "Ghost.SnapshotPages.snapshotEquivalent"
       ],
-      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability."
+      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host."
     },
     {
       "id": "C42",
