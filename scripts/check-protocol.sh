@@ -51,10 +51,12 @@ if [[ $suite == all || $suite == protocol ]]; then
   for pkg in txgate txpool randomx p2p miner pir activation rollback ffibounds snapshotpages; do
     check_package "$pkg"
   done
-  echo "== Checking proofs/verification/clientcrypto =="
-  python3 -B proofs/verification/clientcrypto/project.py "$work/clientcrypto"
-  python3 -B proofs/verification/clientcrypto/check.py "$work/clientcrypto"
-  echo "Checked all 11 protocol verification packages against $pin."
+  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut; do
+    echo "== Checking proofs/verification/$pkg =="
+    python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
+    python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"
+  done
+  echo "Checked the protocol and client verification packages against $pin."
 fi
 
 if [[ $suite == all || $suite == imports || $suite == execution ]]; then
