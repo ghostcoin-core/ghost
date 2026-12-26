@@ -77,9 +77,15 @@ func checkInputs(r *ast.File) {
 		"if r.Fee != nil { fee.Set(r.Fee) }",
 		"return &VerifyInputs{Kind: ghosttree.Data, Purpose: purpose, Binding: r.BindingDigest(chainID, genesis), ChainID: chainID, Domain: genesis, Root: r.Root, Marker: r.Marker, Recipient: r.Verifier, Out: new(uint256.Int), Fee: fee, Cf: r.Cf}",
 	)
-	function(r, "CheckReveal").contains(
+	function(r, "verifierProof").exact(
+		"if !transfer { return common.CopyBytes(*proof) }",
+		"owned := *proof",
+		"*proof = nil",
+		"return owned",
+	)
+	function(r, "checkReveal").contains(
 		"in := r.VerifyInputs(env.ChainID.Uint64(), env.Genesis)",
-		`if err := verifier.VerifyReveal(in, common.CopyBytes(r.Proof)); err != nil { return nil, Fee{}, fmt.Errorf("%w: %w", ErrRevealProof, err) }`,
+		`if err := verifier.VerifyReveal(in, verifierProof(&r.Proof, transfer)); err != nil { return nil, Fee{}, fmt.Errorf("%w: %w", ErrRevealProof, err) }`,
 		"return r, fee, nil",
 	)
 	function(r, "checkRevealFields").contains(
@@ -92,7 +98,7 @@ func checkInputs(r *ast.File) {
 		"purpose, err := r.purpose()",
 		"in := r.VerifyInputs(purpose, chainID, env.Genesis)",
 		`if !env.rootEligible(ghosttree.Data, r.Root) { return nil, 0, Fee{}, fmt.Errorf("%w: %x", ErrDataRevealRoot, r.Root) }`,
-		`if err := verifier.VerifyReveal(in, common.CopyBytes(r.Proof)); err != nil { return nil, 0, Fee{}, fmt.Errorf("%w: %w", ErrDataRevealProof, err) }`,
+		`if err := verifier.VerifyReveal(in, verifierProof(&r.Proof, transfer)); err != nil { return nil, 0, Fee{}, fmt.Errorf("%w: %w", ErrDataRevealProof, err) }`,
 		"return r, purpose, fee, nil",
 	)
 }

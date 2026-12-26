@@ -94,10 +94,86 @@ func slots(name string) int {
 	return decimal(string(found[0][1]))
 }
 
+// Project the ownership argument at every entry point. A check returns a
+// proof to its caller. Application consumes only the decoded state fields.
+func proofSchedule(reveal, bundle source) string {
+	common := read("common/bytes.go", "c537238baf74dc4a2953d8f5c8a5b3e9add255cddc6da1cc660aac309e1f7f7e")
+	common["CopyBytes"].exact(
+		`if b == nil { return nil }`, `copiedBytes = make([]byte, len(b))`, `copy(copiedBytes, b)`, `return`)
+	reveal["offNote"].expect(0, "offProof + ProofSize")
+	bundle["offBundleBodies"].expect(0, "offBundleProof + ProofSize")
+	for _, d := range []struct {
+		code  body
+		field string
+	}{
+		{reveal["DecodeReveal"], "p[offProof:offNote]"},
+		{reveal["DecodeDataReveal"], "p[offProof:offNote]"},
+		{bundle["DecodeBundle"], "p[offBundleProof:offBundleBodies]"},
+	} {
+		if strings.Count(strings.Join(d.code, " "), "Proof: common.CopyBytes("+d.field+")") != 1 {
+			panic("expected private decoded proof for " + d.field)
+		}
+	}
+	reveal["verifierProof"].exact(
+		`if !transfer { return common.CopyBytes(*proof) }`, `owned := *proof`, `*proof = nil`, `return owned`)
+	reveal["CheckRevealWithoutProof"].expect(0, `r, err := DecodeReveal(envelope)`)
+	reveal["checkReveal"].expect(0, `r, fee, _, err := CheckRevealWithoutProof(st, env, envelope)`)
+	reveal["checkReveal"].expect(4, `if err := verifier.VerifyReveal(in, verifierProof(&r.Proof, transfer)); err != nil { return nil, Fee{}, fmt.Errorf("%w: %w", ErrRevealProof, err) }`)
+	reveal["checkReveal"].expect(5, `return r, fee, nil`)
+	reveal["checkDataReveal"].expect(0, `r, err := DecodeDataReveal(envelope)`)
+	reveal["checkDataReveal"].expect(20, `if err := verifier.VerifyReveal(in, verifierProof(&r.Proof, transfer)); err != nil { return nil, 0, Fee{}, fmt.Errorf("%w: %w", ErrDataRevealProof, err) }`)
+	reveal["checkDataReveal"].expect(21, `return r, purpose, fee, nil`)
+	bundle["checkBundle"].expect(0, `b, err := DecodeBundle(envelope)`)
+	bundle["checkBundle"].expect(7, `if err := verifyBundleRoot(verifier, b.Inputs(chainID, env.Genesis), &b.Proof, transfer); err != nil { return nil, err }`)
+	bundle["checkBundle"].expect(8, `return b, nil`)
+	bundle["verifyBundleRoot"].exact(
+		`if verifier == nil { verifier = DefaultVerifier() }`,
+		`bv, ok := verifier.(BundleVerifier)`,
+		`if !ok { return fmt.Errorf("%w: %T", ErrBundleUnsupported, verifier) }`,
+		`if err := bv.VerifyBundle(in, verifierProof(proof, transfer)); err != nil { return fmt.Errorf("%w: %w", ErrBundleProof, err) }`,
+		`return nil`)
+	for _, code := range []body{reveal["ApplyReveal"], reveal["applyCheckedReveal"], reveal["ApplyDataReveal"], bundle["applyBundle"]} {
+		if strings.Contains(strings.Join(code, " "), ".Proof") {
+			panic("settlement reads the proof")
+		}
+	}
+
+	// Both packing and import call applyBundle. The coverage flag is
+	// projected separately below and does not choose the proof owner.
+	var rows strings.Builder
+	for _, r := range []struct {
+		route string
+		code  body
+		call  string
+	}{
+		{"coinCheck", reveal["CheckReveal"], "return checkReveal(st, env, verifier, envelope"},
+		{"coinApply", reveal["ApplyReveal"], "r, fee, err := checkReveal(st, env, verifier, envelope"},
+		{"dataCheck", reveal["CheckDataReveal"], "r, purpose, _, err := checkDataReveal(st, env, verifier, envelope"},
+		{"dataApply", reveal["ApplyDataReveal"], "r, purpose, fee, err := checkDataReveal(st, env, verifier, envelope"},
+		{"bundleCheck", bundle["CheckBundle"], "return checkBundle(env, verifier, envelope"},
+		{"bundleApply", bundle["applyBundle"], "b, err := checkBundle(env, verifier, envelope"},
+		{"bundleVerify", bundle["VerifyBundleRoot"], "return verifyBundleRoot(verifier, in, &proof"},
+	} {
+		mode := multi(r.code[0], regexp.QuoteMeta(r.call)+`, (keepDecodedProof|transferDecodedProof)\)`)[0]
+		flag := multi(reveal[mode][0], `(true|false)`)[0]
+		fmt.Fprintf(&rows, "  | .%s => %s\n", r.route, flag)
+	}
+	return rows.String()
+}
+
+func (b body) exact(lines ...string) {
+	if len(b) != len(lines) {
+		panic("changed proof buffer implementation")
+	}
+	for i, s := range lines {
+		b.expect(i, s)
+	}
+}
+
 func main() {
 	fees := read("core/ghostpriv/ghostpriv.go", "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf")
-	reveal := read("core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
-	bundle := read("core/ghostpriv/bundle.go", "5c0a1ba2284a072cf2ab959d7c1ac59c65381edddfc518a5b8ac4e7728009300")
+	reveal := read("core/ghostpriv/reveal.go", "737b7ad9d7050d0bfdb645d8c7396c31205bb69efa0813c855f1cc49e2aefc50")
+	bundle := read("core/ghostpriv/bundle.go", "27c4c9f95b1d769ed1bc8d4bd56f879dd073744abf413c0eb11b800eaee35a20")
 	wire := read("core/types/tx_ghost_bundle.go", "05a356655df43c25d63a1e5e9b3a5a7b40bdc12f398bf8ddedaead0234377646")
 	privateTx := read("core/types/tx_ghost_private.go", "5c244e7613c101c2dc45fde9af6b2deb922ad06241ddd88972ef4f9d1f5a7974")
 	block := read("params/ghost/gaslimit.go", "f30f16e47b083b8de477922e5837839b28651c104fe08a17154b654fbf43de41")
@@ -192,7 +268,7 @@ func main() {
 	bundle["DecodeBundle"].expect(8, `return b, nil`)
 	bundle["ApplyBundle"].expect(0, `return applyBundle(st, env, verifier, envelope, false)`)
 	bundle["ApplyBundleForPacking"].expect(0, `return applyBundle(st, env, verifier, envelope, true)`)
-	bundle["applyBundle"].expect(0, `b, err := CheckBundle(env, verifier, envelope)`)
+	bundle["applyBundle"].expect(0, `b, err := checkBundle(env, verifier, envelope, transferDecodedProof)`)
 	bundle["applyBundle"].expect(1, `if err != nil { return nil, err }`)
 	bundle["applyBundle"].expect(2, `start := st.Snapshot()`)
 	bundle["applyBundle"].expect(3, `var skipped []BundleSkip`)
@@ -252,6 +328,18 @@ def charge (u gas : Nat) : Nat := basePart u gas + nominal (basePart u gas)
 def burn (u gas beta : Nat) : Nat := gas * max beta (price u)
 def tip (u gas beta : Nat) : Nat := charge u gas - burn u gas beta
 
+namespace Ownership
+
+inductive Route where
+  | coinCheck | coinApply | dataCheck | dataApply
+  | bundleCheck | bundleApply | bundleVerify
+  deriving DecidableEq
+
+def proofBytes : Nat := %d
+def transfers : Route → Bool
+%s
+end Ownership
+
 end Ghost.Bundle
-`, decimal(privateTx["GhostRevealGas"][0]), decimal(wire["GhostBundleBodySize"][0]), decimal(size[0]), decimal(size[1]), decimal(wire["GhostBundleProofSize"][0]), slots("REVEALS_PER_BATCH"), slots("BATCHES_PER_ROOT"), decimal(block["MaxBlockGasLimit"][0]), decimal(gas[0]), decimal(gas[1]))
+`, decimal(privateTx["GhostRevealGas"][0]), decimal(wire["GhostBundleBodySize"][0]), decimal(size[0]), decimal(size[1]), decimal(wire["GhostBundleProofSize"][0]), slots("REVEALS_PER_BATCH"), slots("BATCHES_PER_ROOT"), decimal(block["MaxBlockGasLimit"][0]), decimal(gas[0]), decimal(gas[1]), decimal(reveal["ProofSize"][0]), proofSchedule(reveal, bundle))
 }

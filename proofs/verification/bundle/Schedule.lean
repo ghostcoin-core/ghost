@@ -25,4 +25,23 @@ def charge (u gas : Nat) : Nat := basePart u gas + nominal (basePart u gas)
 def burn (u gas beta : Nat) : Nat := gas * max beta (price u)
 def tip (u gas beta : Nat) : Nat := charge u gas - burn u gas beta
 
+namespace Ownership
+
+inductive Route where
+  | coinCheck | coinApply | dataCheck | dataApply
+  | bundleCheck | bundleApply | bundleVerify
+  deriving DecidableEq
+
+def proofBytes : Nat := 1638400
+def transfers : Route → Bool
+  | .coinCheck => false
+  | .coinApply => true
+  | .dataCheck => false
+  | .dataApply => true
+  | .bundleCheck => false
+  | .bundleApply => true
+  | .bundleVerify => false
+
+end Ownership
+
 end Ghost.Bundle

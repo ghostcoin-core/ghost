@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 PINS = {
     "core/ghostpriv/commit.go": "d6a45b6d4fa2ba4176662ea9104af08f0ba0e608eb45271d08d681a7021ea958",
     "core/ghostpriv/ghostpriv.go": "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf",
-    "core/ghostpriv/reveal.go": "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7",
+    "core/ghostpriv/reveal.go": "737b7ad9d7050d0bfdb645d8c7396c31205bb69efa0813c855f1cc49e2aefc50",
     "core/ghostpriv/policy_reveal.go": "e7bc761bc3d3a621b56c4f30cacf008324e902e9027dbad98a686deb890ae1e3",
     "core/ghostpriv/history_records_test.go": "35d7fe1adbdd131e213577f4bc036c1a6292033e078d526c707fc39e7450ec31",
     "core/ghostpriv/history_old_note_test.go": "2e9d52e60147bfa43312aef0ab7cf16021e75b7a99573166f0d91100b8257d00",
