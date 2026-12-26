@@ -73,6 +73,7 @@ fi
 # Nested calls rebuild the frame prerequisites on a standalone runner.
 if [[ $suite == all || $suite == protocol || $suite == nested ]]; then
   check_package vmstateful
+  check_package vmshared
   echo "Checked nested VM calls against $pin."
 fi
 
@@ -84,7 +85,7 @@ check_client() {
 }
 
 if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
-  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut funding restoreplan headerparse headerstep datarecovery canonicaltrees; do
+  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding coinadmission cachecut funding restoreplan headerparse headerstep datarecovery canonicaltrees; do
     check_client "$pkg"
   done
   echo "Checked the native client verification packages."
@@ -124,6 +125,7 @@ if [[ $suite == all || $suite == imports || $suite == archives ]]; then
     check_package receiptfields
   fi
   check_package historycallback
+  check_package freezerrange
   echo "Checked receipt import and historical archives against $pin."
 fi
 

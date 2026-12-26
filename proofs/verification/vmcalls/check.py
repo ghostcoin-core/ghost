@@ -45,11 +45,13 @@ def compile_module(work, name):
     return bridge["check_axioms"](log, name)
 
 
-def prerequisites(work):
+def prerequisites(work, checked=None):
     # Reuse only the sibling stages of a trusted fresh run. Standalone
     # invocations can rebuild all dependencies directly from their sources.
     for package, modules in PREREQUISITES.items():
         root = work.parent / package
+        if checked is not None and not root.is_dir():
+            root = checked
         reuse = all((root / f"{name}.olean").is_file() for name in modules)
         print(f"{'Reusing' if reuse else 'Rebuilding'} {len(modules)} {package} prerequisites.")
         for name in modules:
