@@ -16,7 +16,7 @@ PINS = {
     "webapp/src/worker-core.mjs": "b327965856fd83db9fe76680472549af30658f47e3c679b630b62b8579206ada",
     "webapp/src/wasm.mjs": "6cc12ef4bcd2cf55f1babf2bffa5ed317d6a8f20a068c83dc69deb0a7f24f989",
     "client/src/restore/edge.rs": "cf6e275f9fded9dad59399d447fade0e7236d0284236d6d3a1c181f9ec0a4b55",
-    "client/src/restore.rs": "3dc5b8ec82fd377e1fa22dc33d3fa9de789f7953bc47f925f1fec5b11706c0ef",
+    "client/src/restore.rs": "e6665b97c3d48606b905a1b91a6632b1da6f4139c1c5ce54711b65b803c72a7f",
     "webapp/src/rpc.mjs": "1e816166bc44eff672f7744bbf09313cbb53a581fc94944558b271fa30a07273",
     "webapp/src/flow.mjs": "2143d348d67795158193ffca43273a5505e22e6bd2c9867a7222f1c98aada18f",
     "webapp/src/chain.mjs": "0883e79e3e99020c510a07f83cbc58ae1d0afa266e8cba1cba24843c32663399",

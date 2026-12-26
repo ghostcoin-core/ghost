@@ -12,22 +12,23 @@ require = bridge["require"]
 
 MODULES = (
     "TreeShared ExtractedTree TreeFrontier TreePrefix TreeWrite TreeJournal TreeFork "
-    "TreeFollow TreeRetention TreeKeep TreeRoute TreeFixtures ObservedTree"
+    "TreeFollow TreeRetention TreeKeep TreeRoute TreeReuse TreeFixtures ObservedTree"
 ).split()
 
 REQUIRED = {"Ghost.CanonicalTrees." + name for name in (
-    "acceptedState advanceAll advanceEdge allDigests allValid applySuccess attachIff blockIff "
-    "candidateIff carryBound checkGrows checkedHeight checkedWork checkpointAvailable coinCount "
-    "combinedValid commonIff cutJournal depthAgrees eachBlock earliestIff emptyValid extendsStale "
-    "filtered foldCount genesisSound greatest growsSelf growsTrans idle indexedHash inspectNotSnapshot "
-    "journalGrows keepGateIff keptIff lastMatchReverse laterExactly laterListsFirst latestPrefix "
-    "losingBranch maintained nextUnused noAncestor noPrefixMatch noRollover orderedIff partialCoins "
-    "partialRun partialSpends partialWrite prefixCorrect priorSplit publishedHash publishedWindow "
-    "publishesTip pushValid rangePrefix refusedUnchanged rejectedCursor rejectedQuery rejectedSplit "
-    "replaceIff replayAccepts replayOld restoreBoth retainedDepth retainedIsDrop reuseCorrect "
-    "rewindPrefix rewindToAncestor rollback rolled room rootAgreement rootIff runAccepted snapshotWins "
-    "spendGate splice splitJournal statusForIff stopped successReport tipHeight tipIndexed twoPass "
-    "unspentExactly unspentIff"
+    "acceptedState advanceAll advanceEdge allDigests allValid appendEdge applySuccess attachIff blockIff "
+    "candidateIff carryBound checkGrows checkedHeight checkedRootValid checkedWork checkpointAvailable "
+    "coinCount combinedValid commonIff comparedExactly cutJournal depthAgrees eachBlock earliestIff "
+    "emptyValid extendsStale filtered foldCount followWithFrontier freshCost genesisSound greatest "
+    "growsSelf growsTrans identicalFollow idle indexedHash inspectNotSnapshot journalGrows keepGateIff "
+    "keptIff lastMatchReverse laterExactly laterListsFirst latestPrefix losingBranch maintained neverMore "
+    "nextUnused noAncestor noPrefixMatch noRollover orderedIff partialCoins partialRun partialSpends "
+    "partialWrite prefixCorrect priorSplit publishedHash publishedWindow publishesTip pushValid "
+    "rangePrefix refusedUnchanged rejectedCursor rejectedQuery rejectedSplit replaceIff replayAccepts "
+    "replayOld restoreBoth retainedDepth retainedIsDrop reuseCorrect rewindPrefix rewindToAncestor "
+    "rollback rolled room rootAgreement rootIff runAccepted sameCheck sameCommitments sameRun "
+    "snapshotWins spendGate splice splitJournal statusForIff stopped successReport tipHeight tipIndexed "
+    "twoPass unspentExactly unspentIff warmCost"
 ).split()}
 REQUIRED.update(f"Ghost.CanonicalTrees.native{i}" for i in range(16))
 
@@ -45,12 +46,16 @@ ORIGINAL = {
     "Count": "sameCount 3 3 = true",
     "Start": "afterSnapshot 3 = 4",
     "Later": "missingList 4 5 = true",
+    "Reuse": "reusable 1 = false",
     "Coin": "coinDiff 4 5 = true",
     "Index": "indexDiff 4 5 = true",
     "Marker": "markerDiff 4 5 = true",
 }
 
 FALSE_CLAIMS = (
+    ("FirstRead", "evaluations false [make 6 1 0 0] = 0", "reusing a root across calls"),
+    ("SpendOnly", "evaluations false [make 6 1 0 0,make 6 2 0 14] = 2", "refolding after only a spend"),
+    ("Append", "evaluations false [make 6 1 0 0,make 6 2 0 1] = 1", "reusing a root after an append"),
     ("OldPrefix", "locate 5 (fun n => n == 3 || n == 4) = some 3", "returning the first matching prefix"),
     ("LateReset", "global (prepare ⟨2,capacity,Ghost.Opening.Frontier.blank,true⟩) = 0",
      "resetting the global position on rollover"),

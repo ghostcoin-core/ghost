@@ -62,6 +62,7 @@ impl Projection {
             ("sameCount", "(actual expected : Nat)", 1),
             ("afterSnapshot", "(snapshot : Nat)", 2),
             ("missingList", "(got want : Nat)", 1),
+            ("reusable", "(leaves : Nat)", 1),
             ("coinDiff", "(coin header : Nat)", 1),
             ("indexDiff", "(index header : Nat)", 1),
             ("markerDiff", "(marker header : Nat)", 1),
@@ -133,14 +134,7 @@ impl VisitMut for Projection {
                 "got",
                 "want",
             ),
-            (
-                "coinDiff",
-                "self.coins.root()",
-                "!=",
-                "roots.coin_tree_root",
-                "coin",
-                "header",
-            ),
+            ("coinDiff", "coin_root", "!=", "roots.coin_tree_root", "coin", "header"),
             (
                 "indexDiff",
                 "self.index.root()",
@@ -184,6 +178,18 @@ impl VisitMut for Projection {
 
     fn visit_expr_method_call_mut(&mut self, e: &mut ExprMethodCall) {
         if self.index {
+            return;
+        }
+        if e.method == "filter" && *e.receiver == expression("previous_coin_root") && e.args.len() == 1 {
+            let condition = expression("|_| block.coin_leaves.is_empty()");
+            let relation = if e.args[0] == condition {
+                "="
+            } else {
+                assert_eq!(e.args[0], expression("|_| !block.coin_leaves.is_empty()"));
+                "≠"
+            };
+            self.bind("reusable", format!("decide (leaves {relation} 0)"));
+            e.args[0] = condition;
             return;
         }
         if e.args.len() == 1 && e.turbofish.is_none() && (e.method == "min" || e.method == "max") {

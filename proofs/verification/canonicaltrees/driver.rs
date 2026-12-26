@@ -542,6 +542,36 @@ fn prefixes() {
     assert_eq!(edge.next_position(), TREE_POSITIONS + 1);
 }
 
+// Count the native coin-node calls during a full 64-block extension,
+// independently charging for the carries of each single-leaf append.
+fn root_work() {
+    let initial = path(6, &[]);
+    let mut start = CanonicalTrees::genesis(word(60));
+    start.follow(&proof(&initial, 6, 1, 0), &initial).unwrap();
+    for stride in [65, 16, 4, 1] {
+        let codes: Vec<_> = (1..=64)
+            .map(|i| match i {
+                _ if i % stride == 0 => 1,
+                2 => 14,
+                3 => 40,
+                _ => 0,
+            })
+            .collect();
+        let all = path(6, &codes);
+        let checked = proof(&all, 6, 1, 6);
+        let mut t = start.clone();
+        let incoming = &all[6..];
+        let before = CALLS.get();
+        t.follow(&checked, incoming).unwrap();
+        let work = CALLS.get() - before;
+        let reads = 1 + incoming[1..].iter().filter(|b| !b.coin_leaves.is_empty()).count() as u64;
+        let carries: u64 = (start.next_coin_position()..t.next_coin_position())
+            .map(|n| u64::from(n.trailing_ones()))
+            .sum();
+        assert_eq!(work, reads * TREE_DEPTH as u64 + carries);
+    }
+}
+
 fn decisions() {
     println!("{TREE_DEPTH} {REORG_WINDOW} {} {}", TREE_POSITIONS, lookup::NO_POSITION);
     let mut t = CanonicalTrees::genesis(word(60));
@@ -564,6 +594,7 @@ fn main() {
         return decisions();
     }
     prefixes();
+    root_work();
     let mut rows = Vec::new();
     let mut case = |w, a, s, l, e, b: &[u8]| {
         let v = follow_case(w, a, s, l, e, b);

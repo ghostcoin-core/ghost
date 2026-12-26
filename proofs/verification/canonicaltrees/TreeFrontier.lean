@@ -102,7 +102,7 @@ theorem allValid (valid : Valid K tag s a) (vs : List Digest) :
 -- A previously checked coin root is reusable inside a batch only on
 -- steps with no further coin leaves. The claimed root still has to match.
 def checkedRoot (K tag) (s : Edge) (vs : List Digest) (prior : Option Digest) :=
-  if vs.isEmpty then prior.getD (readRootAt K tag s)
+  if reusable vs.length then prior.getD (readRootAt K tag s)
   else readRootAt K tag (pushAll K tag s vs)
 
 theorem reuseCorrect (K tag s vs prior)

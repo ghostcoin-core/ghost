@@ -34,6 +34,15 @@ checked headers, including a checkpoint moved beyond the old tip.
   snapshots only for changed blocks. Successful attachment publishes
   the proof's tip when its last hash observation agrees with that tip.
   Refusal preserves the state. All decisions preserve the journal invariant.
+- [TreeReuse](TreeReuse.lean) checks local reuse of the immediately
+  preceding verified coin root. A call begins with an empty cache after
+  any rewind. Each successful block establishes the premise for the next.
+  A coin append forces a fresh read. A marker-only block may reuse the
+  prior coin root and still compares every root. With coin roots obtained
+  by frontier replay, both runners agree on the first error, partial
+  writes, journal, rollback, published state and report. A successful
+  nonempty batch evaluates the coin root once plus once for every later
+  block that appends coins.
 - [TreeKeep](TreeKeep.lean) requires the snapshot and checks the complete
   ordered later lists against their headers before consulting a witness.
   Membership records the snapshot position and optional append.
@@ -45,7 +54,7 @@ checked headers, including a checkpoint moved beyond the old tip.
 
 [project.py](project.py) stages sections of `client/src/restore.rs`,
 `lookup.rs` and `header_sample.rs`, the tree constants, and shared Lean
-definitions and proofs. [extract.rs](extract.rs) translates 17 constants
+definitions and proofs. [extract.rs](extract.rs) translates 18 constants
 and expressions from Rust syntax. It checks repeated uses and pins the
 remaining syntax independently. The enclosing control flow, arithmetic
 model, library operations and mapping from native states to logical
@@ -59,10 +68,11 @@ synthetic public headers. It uses deterministic labels for digest calls
 and supplies already decoded root fields. It checks retained hashes,
 witnesses and roots against replay from genesis, retries corrected
 updates, and exercises old and recent prefix matches and a compressed
-last-position fixture. The kernel compares 42 follow and 22 keep-up
-outcomes with [TreeFixtures](TreeFixtures.lean), including retained
-journal summaries, selected marker positions and stale reads. The driver
-does not build header proofs or contact a node.
+last-position fixture. It counts coin-node calls during 64-block
+extensions with different append frequencies. The kernel compares 42
+follow and 22 keep-up outcomes with [TreeFixtures](TreeFixtures.lean),
+including retained journal summaries, selected marker positions and
+stale reads. The driver does not build header proofs or contact a node.
 
 Proofs assume coherent checked-tail observations, deterministic digest and
 witness results, valid predecessor and cache behavior, and representable
@@ -82,8 +92,8 @@ python3 -B project.py "$work/trees"
 python3 -B check.py "$work/trees"
 ```
 
-The checker expects 88 local theorems and 16 generated comparisons,
+The checker expects 99 local theorems and 16 generated comparisons,
 rechecks 23 shared results, and restricts axiom reports to the existing
-kernel allowlist. Fifteen source changes must change both the translated
-rule and compiled output. Another 21 edits must change the residual
-syntax. Lean must reject the altered rules and 21 false semantic claims.
+kernel allowlist. Sixteen source changes must change both the translated
+rule and compiled output. Another 23 edits must change the residual
+syntax. Lean must reject the altered rules and 24 false semantic claims.

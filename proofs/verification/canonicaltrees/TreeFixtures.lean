@@ -1,4 +1,4 @@
-import TreeRoute
+import TreeReuse
 
 namespace Ghost.CanonicalTrees
 
@@ -71,7 +71,7 @@ def exampleProof (bs : List Block) (a score lo edit : Nat) : Proof :=
 
 def saved (size : Nat) :=
   let bs := fixtureBlocks 6 1 0 original
-  (follow (genesis 60 size) (exampleProof bs 6 1 0 0) bs).2
+  (cachedFollow (genesis 60 size) (exampleProof bs 6 1 0 0) bs).2
 
 def reason : Problem → Nat
   | .blockHash => 1 | .roots => 2 | .digest => 3 | .counts => 4 | .start => 5
@@ -103,7 +103,7 @@ def summaryOf (s : Local) : List Nat :=
 def followCase (size a score lo edit : Nat) (codes : List Nat) : List Nat :=
   let s := saved size
   let bs := fixtureBlocks a 1 0 (original.take a ++ codes)
-  let result := follow s (exampleProof bs a score lo edit) (request bs a edit)
+  let result := cachedFollow s (exampleProof bs a score lo edit) (request bs a edit)
   describe s.checkpoint result.1 ++ summaryOf result.2
 
 def observedWitness (h m edit : Nat) : Witness :=
