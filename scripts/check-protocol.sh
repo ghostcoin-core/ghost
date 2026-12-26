@@ -90,9 +90,11 @@ if [[ $suite == all || $suite == protocol || $suite == records ]]; then
   check_package receiptread
   # Standalone record checks need the same fresh recovery objects as a full run.
   if [[ $suite == records ]]; then
+    check_client revealencoding
     check_client datarecovery
   fi
   check_client datavisitor
+  check_client dataadmission
   echo "Checked cross-language records against $pin."
 fi
 
