@@ -13,6 +13,7 @@ case ${1:-} in
   --protocol) suite=protocol; shift ;;
   --network) suite=network; shift ;;
   --vm) suite=vm; shift ;;
+  --nested) suite=nested; shift ;;
   --clients) suite=clients; shift ;;
   --records) suite=records; shift ;;
   --imports) suite=imports; shift ;;
@@ -27,7 +28,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 if (( $# > 1 )); then
-  echo "usage: $0 [--protocol | --network | --vm | --clients | --records | --imports | --execution | --archives] [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --network | --vm | --nested | --clients | --records | --imports | --execution | --archives] [local-node-repository]" >&2
   exit 2
 fi
 
@@ -62,10 +63,16 @@ fi
 
 if [[ $suite == all || $suite == protocol || $suite == vm ]]; then
   # The memory proof imports the checked opcode table and access bounds.
-  for pkg in activation rollback vmstack vmmemory vmcalls vmflow vmcreate vmstateful; do
+  for pkg in activation rollback vmstack vmmemory vmcalls vmflow vmcreate; do
     check_package "$pkg"
   done
   echo "Checked fork activation, rollback and VM execution against $pin."
+fi
+
+# Nested calls rebuild the frame prerequisites on a standalone runner.
+if [[ $suite == all || $suite == protocol || $suite == nested ]]; then
+  check_package vmstateful
+  echo "Checked nested VM calls against $pin."
 fi
 
 check_client() {
