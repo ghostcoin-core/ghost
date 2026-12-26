@@ -205,9 +205,17 @@ theorem logPrice (ok : Valid p budget s) (i : Instruction) :
     simp only [execute,ordinary]
     split
     · exact fun h => by contradiction
+    · split
+      · exact fun _ => Nat.le_add_right _ _
+      · apply logAdvance
+        simp only [flatWorld]
+        split <;> exact Nat.le_add_right _ _
+  | exponent =>
+    simp only [execute,exponentiate]
+    split
+    · exact fun h => by contradiction
     · apply logAdvance
-      simp only [flatWorld]
-      split <;> exact Nat.le_add_right _ _
+      exact Nat.le_add_right _ _
   | inspect q =>
     simp only [execute,inspectAccount]
     split
@@ -278,6 +286,21 @@ theorem receiptBudget (width : p.code.length+32 < 2^63) (profile : supported p)
   have charged := budgeted.frame
   exact ⟨base,spent,by omega⟩
 
+-- The stop token is successful. Cancellation arriving at an admitted,
+-- funded jump retains the preceding effects and pays the jump tariff.
+theorem interruptedEffects {s : Machine} (gate : admitted p s) (branch : isJump (opcode p s))
+    (signal : flagged p.cancelAt s.gas) (funded : jumpPrice (opcode p s) ≤ s.gas)
+    (o : Offer) (before : Nat) :
+    let h := Halt.mk .stop (s.gas-jumpPrice (opcode p s)) s.world []
+    step p s = .halt h ∧ (receipt o before h).status ∧
+    (receipt o before h).output = [] ∧ usage h = ⟨s.gas-jumpPrice (opcode p s),s.world.counter⟩ ∧
+    transfer p h = p.value ∧ (∀ k, finalSlot p h k = readSlot p s.world.slots k) ∧
+    (receiptLogs p h).map Log.payload = s.world.logs := by
+  let h := Halt.mk .stop (s.gas-jumpPrice (opcode p s)) s.world []
+  obtain ⟨success,bytes,gas,value,slots⟩ := successResult (h := h) rfl p o before
+  rw [interruptedJump gate branch signal,if_neg (Nat.not_lt.mpr funded)]
+  exact ⟨rfl,success,bytes,gas,value,slots,(publishedPayloads p h).1⟩
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.revertResult
@@ -298,3 +321,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.logStep
 #print axioms Ghost.VMFlow.logCharges
 #print axioms Ghost.VMFlow.receiptBudget
+#print axioms Ghost.VMFlow.interruptedEffects

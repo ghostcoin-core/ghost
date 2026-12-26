@@ -137,6 +137,186 @@ theorem total (width : p.code.length+32 < 2^63) (profile : supported p) (gas : N
   obtain ⟨tr,done⟩ := terminates width admittedCode ok (Nat.lt_succ_self gas)
   exact ⟨tr,done,executed width admittedCode ok (sound done).1⟩
 
+-- A signal becomes visible at the chosen zero-based dispatch and remains
+-- visible. The countdown uses no gas value or output from a recorded run.
+def timedRun (p : Program) : Nat → Nat → Machine → Option Trace
+  | 0,_,_ => none
+  | fuel+1,index,s =>
+    let current := {p with cancelAt := if index = 0 then some s.gas else none}
+    match step current s with
+    | .halt h => some ⟨[event p s],h⟩
+    | .next t => (timedRun p fuel (index-1) t).map fun x => {x with events := event p s :: x.events}
+
+-- Determine the cutoff from the uninterrupted prefix. The flag cannot
+-- become visible if execution already ended before the selected event.
+def cutoff (p : Program) : Nat → Machine → Option Nat
+  | 0,s => some s.gas
+  | index+1,s =>
+    match step {p with cancelAt := none} s with
+    | .halt _ => none
+    | .next t => cutoff p index t
+
+def scheduled (p : Program) (index : Nat) (s : Machine) := {p with cancelAt := cutoff p index s}
+
+theorem noLaterJump (path : Executes p s tr) :
+    tr.events.Pairwise (fun e _ => flagged p.cancelAt e.gas → ¬isJump e.opcode) := by
+  induction path with
+  | halt _ => simp
+  | next move _ ih => exact List.pairwise_cons.mpr ⟨fun _ _ => noJumpAfter move,ih⟩
+
+theorem Valid.sameCode {q : Program} (ok : Valid p budget s) (code : q.code = p.code) :
+    Valid q budget s :=
+  ⟨by rw [code]; exact ok.path,ok.aligned,ok.backing,ok.funded⟩
+
+theorem cutoffBound (width : p.code.length+32 < 2^63) (profile : Covered p)
+    (ok : Valid p budget s) {index m : Nat} (found : cutoff p index s = some m) :
+    m ≤ s.gas ∧ (0 < index → m < s.gas) := by
+  induction index generalizing s with
+  | zero =>
+    simp only [cutoff,Option.some.injEq] at found
+    exact ⟨Nat.le_of_eq found.symm,by omega⟩
+  | succ n ih =>
+    simp only [cutoff] at found
+    split at found
+    · contradiction
+    next t move =>
+      have progress := stepExact (p := {p with cancelAt := none}) width profile (ok.sameCode rfl)
+      rw [move] at progress
+      have less := Nat.lt_of_le_of_lt (ih (progress.1.sameCode rfl) found).1 progress.2.1
+      exact ⟨Nat.le_of_lt less,fun _ => less⟩
+
+theorem activeSignal (width : p.code.length+32 < 2^63) (profile : Covered p)
+    (ok : Valid p budget s) (fuel : Nat) {m : Nat} (active : s.gas ≤ m) :
+    run {p with cancelAt := some m} fuel s = timedRun p fuel 0 s := by
+  induction fuel generalizing s with
+  | zero => rfl
+  | succ n ih =>
+    have same := sameFlag p s (a := some m) (b := some s.gas) (by simp [flagged,active])
+    simp only [run,timedRun,↓reduceIte,Nat.zero_sub,← same]
+    cases move : step {p with cancelAt := some m} s with
+    | halt h => rfl
+    | next t =>
+      have progress := stepExact (p := {p with cancelAt := some m}) width profile (ok.sameCode rfl)
+      rw [move] at progress
+      have next := Nat.le_trans (Nat.le_of_lt progress.2.1) active
+      simp only [ih (progress.1.sameCode rfl) next]
+      rfl
+
+theorem scheduledRun (width : p.code.length+32 < 2^63) (profile : Covered p)
+    (ok : Valid p budget s) (fuel index : Nat) :
+    run (scheduled p index s) fuel s = timedRun p fuel index s := by
+  unfold scheduled
+  induction index generalizing s fuel with
+  | zero => exact activeSignal width profile ok fuel (Nat.le_refl _)
+  | succ i ih =>
+    cases fuel with
+    | zero => rfl
+    | succ n =>
+      have same : step {p with cancelAt := cutoff p (i+1) s} s = step {p with cancelAt := none} s := by
+        apply sameFlag
+        cases found : cutoff p (i+1) s with
+        | none => rfl
+        | some m =>
+          have less := (cutoffBound width profile ok found).2 (by omega)
+          simp [flagged,Nat.not_le_of_gt less]
+      simp only [run,timedRun,Nat.succ_ne_zero,↓reduceIte,Nat.succ_sub_one,same]
+      cases move : step {p with cancelAt := none} s with
+      | halt h => rfl
+      | next t =>
+        have progress := stepExact (p := {p with cancelAt := none}) width profile (ok.sameCode rfl)
+        rw [move] at progress
+        simp only [cutoff,move,ih (progress.1.sameCode rfl) n]
+        rfl
+
+theorem timedTotal (width : p.code.length+32 < 2^63) (profile : supported p)
+    (gas index : Nat) (small : gas < 2^63) :
+    let q := scheduled p index (start p gas)
+    ∃ tr, timedRun p (gas+1) index (start p gas) = some tr ∧
+      run q (gas+1) (start q gas) = some tr ∧ Result q gas (start q gas) tr ∧
+      tr.events.Pairwise (fun e _ => flagged q.cancelAt e.gas → ¬isJump e.opcode) := by
+  let q := scheduled p index (start p gas)
+  obtain ⟨tr,done,result⟩ := total (p := q) width profile gas small
+  rw [← scheduledRun width ((supportExact p).mp profile) (beginFrame p gas small)]
+  exact ⟨tr,done,done,result,noLaterJump (sound done).1⟩
+
+def polling : Instruction → Bool
+  | .plain action _ => action == .jump || action == .jumpi
+  | _ => false
+
+theorem pollBytes : (List.range 256).all (fun n =>
+    polling (decode n) == decide (n = 86 ∨ n = 87)) := by decide +kernel
+
+theorem nonPolling (p : Program) (s : Machine) (other : ¬isJump (opcode p s)) (a b : Option Nat) :
+    step {p with cancelAt := a} s = step {p with cancelAt := b} s := by
+  have no := List.all_eq_true.mp pollBytes _ (List.mem_range.mpr (index p s))
+  unfold isJump at other
+  simp only [beq_iff_eq,decide_eq_false other] at no
+  have same : execute {p with cancelAt := a} s (decode (opcode p s)) =
+      execute {p with cancelAt := b} s (decode (opcode p s)) := by
+    cases kind : decode (opcode p s) with
+    | plain op fee =>
+      simp only [kind,polling] at no
+      simp only [execute,ordinary,interrupted,no,Bool.and_false]
+      rfl
+    | _ => rfl
+  simp only [step,← show opcode p s = VMStack.getOp p.code s.vm.pc from rfl,same]
+
+-- The countdown does not need a gas or code bound. A visible signal
+-- leaves a branch-free suffix unchanged, including its final effects.
+theorem unchangedSuffix {k : Nat} (done : run {p with cancelAt := none} fuel s = some tr)
+    (other : ∀ e ∈ tr.events.drop k, ¬isJump e.opcode) :
+    timedRun p fuel k s = some tr := by
+  induction fuel generalizing s tr k with
+  | zero => contradiction
+  | succ n ih =>
+    have head : k = 0 → ¬isJump (opcode p s) := by
+      intro active
+      subst k
+      apply other (event p s)
+      simp only [List.drop_zero]
+      cases (sound done).1 <;> exact List.mem_cons_self
+    have agree : step {p with cancelAt := if k = 0 then some s.gas else none} s =
+        step {p with cancelAt := none} s := by
+      by_cases h : k = 0
+      · exact nonPolling p s (head h) _ _
+      · simp only [h,↓reduceIte]
+    cases move : step {p with cancelAt := none} s with
+    | halt h =>
+      simp only [run,move,Option.some.injEq] at done
+      simp only [timedRun,agree,move,← done]
+      rfl
+    | next t =>
+      simp only [run,move] at done
+      obtain ⟨tail,result,rfl⟩ := Option.map_eq_some_iff.mp done
+      have rest : ∀ e ∈ tail.events.drop (k-1), ¬isJump e.opcode := by
+        intro e member
+        apply other
+        cases k with
+        | zero => exact List.mem_cons_of_mem _ member
+        | succ i => simpa only [List.drop_succ_cons] using member
+      simp only [timedRun,agree,move,ih result rest,Option.map_some]
+      rfl
+
+-- After the selected event becomes visible, only the final dispatch
+-- can be a JUMP or JUMPI, even if the signal predated a failed gate.
+theorem terminalBranch {k : Nat} (done : timedRun p fuel k s = some tr) :
+    (tr.events.drop k).Pairwise (fun e _ => ¬isJump e.opcode) := by
+  induction fuel generalizing s tr k with
+  | zero => contradiction
+  | succ n ih =>
+    simp only [timedRun] at done
+    split at done
+    · simp only [Option.some.injEq] at done
+      subst tr
+      cases k <;> simp
+    next t move =>
+      obtain ⟨tail,result,rfl⟩ := Option.map_eq_some_iff.mp done
+      cases k with
+      | zero =>
+        refine List.pairwise_cons.mpr ⟨fun _ _ => ?_,ih result⟩
+        exact noJumpAfter (p := {p with cancelAt := some s.gas}) move (by simp [flagged])
+      | succ i => exact ih (k := i) (tr := tail) result
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.sound
@@ -149,3 +329,13 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.executed
 #print axioms Ghost.VMFlow.noData
 #print axioms Ghost.VMFlow.total
+#print axioms Ghost.VMFlow.noLaterJump
+#print axioms Ghost.VMFlow.Valid.sameCode
+#print axioms Ghost.VMFlow.cutoffBound
+#print axioms Ghost.VMFlow.activeSignal
+#print axioms Ghost.VMFlow.scheduledRun
+#print axioms Ghost.VMFlow.timedTotal
+#print axioms Ghost.VMFlow.pollBytes
+#print axioms Ghost.VMFlow.nonPolling
+#print axioms Ghost.VMFlow.unchangedSuffix
+#print axioms Ghost.VMFlow.terminalBranch

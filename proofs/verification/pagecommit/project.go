@@ -325,12 +325,13 @@ func main() {
 	prefix := history("readPagePrefix")
 	lookup, branch := validate(prefix, history("applyBlock"))
 	ordered(history("ApplyBlock"), "h.lock.Lock()", "defer h.lock.Unlock()", "rawdb.ReadGhostTreeBlock(",
-		"batch := h.db.NewBatch()", "if err := h.applyBlock(batch, blockHash, number, records); err != nil { return err }",
+		"batch := h.db.NewBatch()", "if err := h.applyBlock(batch, blockHash, number, records, new(markerHints)); err != nil { return err }",
 		"if err := batch.Write(); err != nil { return err }", "h.clearCache()")
 	ordered(history("Sync"), "h.lock.Lock()", "defer h.lock.Unlock()", "h.sync(head, records, false)")
 	ordered(history("sync"), "return h.applyRange(first, tip, records)")
-	ordered(history("applyRange"), "if err := flush(); err != nil { return err }", "batch := h.db.NewBatch()",
-		"if err := h.applyBlock(batch, b.hash, b.number, recs); err != nil", "errStaleHistory", "return commitHead(batch, b)")
+	ordered(history("applyRange"), "var hints markerHints", "if err := flush(); err != nil { return err }", "batch := h.db.NewBatch()",
+		"next := hints", "if err := h.applyBlock(batch, b.hash, b.number, recs, &next); err != nil", "errStaleHistory",
+		"if err := commitHead(batch, b); err != nil { return err }", "hints = next", "return nil")
 	ordered(history("read"), "enc, err := h.encoded(s)", "if err != nil || enc == nil { return nil, err }", "return decodeStored(enc)")
 	ordered(history("revertBlock"), "if s.kind.valid() && (uint64(s.position)+1)%PageLeaves == 0",
 		"rawdb.DeleteGhostTreePageRoot(batch, uint8(s.kind), s.treeIndex, s.position/PageLeaves)")

@@ -14,6 +14,7 @@ case ${1:-} in
   --network) suite=network; shift ;;
   --vm) suite=vm; shift ;;
   --clients) suite=clients; shift ;;
+  --records) suite=records; shift ;;
   --imports) suite=imports; shift ;;
   --execution) suite=execution; shift ;;
   --archives) suite=archives; shift ;;
@@ -26,7 +27,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 if (( $# > 1 )); then
-  echo "usage: $0 [--protocol | --network | --vm | --clients | --imports | --execution | --archives] [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --network | --vm | --clients | --records | --imports | --execution | --archives] [local-node-repository]" >&2
   exit 2
 fi
 
@@ -76,9 +77,17 @@ if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
   echo "Checked the native client verification packages."
 fi
 
+# These checks replay data across the Rust client and the pinned Go node.
+if [[ $suite == all || $suite == protocol || $suite == records ]]; then
+  # Resolve the pinned test dependencies before the offline Go comparisons.
+  (cd "$node" && go list -mod=readonly -deps -test ./core ./core/txpool >/dev/null)
+  check_package commitbody
+  echo "Checked cross-language records against $pin."
+fi
+
 if [[ $suite == all || $suite == imports || $suite == execution ]]; then
   # The composed import proof uses the objects freshly checked above it.
-  for pkg in processor validation iteration publication importer history storage routing blockgas receiptfields ancestors forkchoice headpublication reorganization; do
+  for pkg in processor validation iteration publication importer history markersearch storage routing blockgas receiptfields ancestors forkchoice headpublication reorganization; do
     check_package "$pkg"
   done
   echo "Checked block execution and canonical publication against $pin."

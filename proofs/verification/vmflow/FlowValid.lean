@@ -83,10 +83,13 @@ theorem flatStep (frame : Admitted p budget s) (op : Flat) (positive : 0 < fee) 
   | none => exact noGas p budget s
   | some g =>
     obtain ⟨paid,rfl⟩ := VMMemory.paid.mp used
-    refine advanceWith frame _ rfl (show s.gas-fee < s.gas by omega) frame.aligned frame.backing ?_
     have bound := afterDebit frame.funded (Nat.sub_le s.gas fee)
-    unfold flatWorld
-    split <;> exact bound
+    simp only
+    split
+    · exact ⟨Nat.sub_le _ _,⟨by simp,by simp,fun _ => bound⟩,by simp⟩
+    · refine advanceWith frame _ rfl (show s.gas-fee < s.gas by omega) frame.aligned frame.backing ?_
+      unfold flatWorld
+      split <;> exact bound
 
 theorem loadStep (frame : Admitted p budget s) :
     Proper p budget s (loadSlot p s) := by
@@ -116,6 +119,19 @@ theorem inspectStep (frame : Admitted p budget s) (q : Query) :
     exact advanceWith frame _ rfl (show s.gas-cost < s.gas by omega)
       frame.aligned frame.backing (afterDebit frame.funded (Nat.sub_le s.gas cost))
 
+theorem powerProgress (frame : Admitted p budget s) :
+    Proper p budget s (exponentiate p s) := by
+  let ex := VMMemory.back s.vm.stack 1
+  have minimum := (expTariff ex).2.2.2.2.1
+  simp only [exponentiate]
+  split
+  · exact noGas p budget s
+  next g used =>
+    have pay : VMMemory.useGas s.gas (expPrice ex) = some g := used
+    obtain ⟨paid,rfl⟩ := VMMemory.paid.mp pay
+    exact advanceWith frame _ rfl (show s.gas-expPrice ex < s.gas by omega)
+      frame.aligned frame.backing (afterDebit frame.funded (Nat.sub_le s.gas _))
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.beginFrame
@@ -128,3 +144,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.flatStep
 #print axioms Ghost.VMFlow.loadStep
 #print axioms Ghost.VMFlow.inspectStep
+#print axioms Ghost.VMFlow.powerProgress

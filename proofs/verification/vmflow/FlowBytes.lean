@@ -52,7 +52,7 @@ def Backed (op : Mem) (a : Args) (data : List UInt8) :=
 theorem writeLength {op : Mem} {data : List UInt8} {a : Args} (p : Program)
     (ok : Backed op a data) : (writeMem p op a data).length = data.length := by
   cases op with
-  | load | ret | revert | log0 | log1 | log2 | log3 | log4 => rfl
+  | load | digest | ret | revert | log0 | log1 | log2 | log3 | log4 => rfl
   | returnCopy =>
     simp only [writeMem,copyReturn]
     split <;> simp [VMCalls.emptyOutput]
@@ -294,6 +294,78 @@ theorem copyPrice (s : Machine) :
     simp [memoryOp,VMMemory.required,VMMemory.surcharge,VMMemory.upfront,VMMemory.isCall,VMMemory.additional,
       VMMemory.coldCost,accessContext,addressPrice,hit,warmPrice,coldPrice,Nat.mul_comm] <;> omega
 
+-- The highest nonzero byte selects the tariff bracket, including the
+-- zero-exponent case. This equivalence characterizes every bracket.
+theorem byteLimit (word bytes : Nat) :
+    byteLength word ≤ bytes ↔ word < 2^(8*bytes) := by
+  by_cases zero : word = 0
+  · subst word
+    simp [byteLength,Nat.two_pow_pos]
+  rw [byteLength,if_neg zero,← Nat.log2_lt zero]
+  omega
+
+theorem expTariff (word : Nat) :
+    let ex := word % modulus
+    let n := byteLength ex
+    n ≤ 32 ∧ ex < 2^(8*n) ∧ (∀ k, k < n → 2^(8*k) ≤ ex) ∧
+    expPrice word = 10 + 50*n ∧ 10 ≤ expPrice word ∧
+    expPrice word ≤ 1610 ∧ expPrice word < 2^64 := by
+  have limit : byteLength (word%modulus) ≤ 32 :=
+    (byteLimit _ 32).mpr (Nat.mod_lt word (by decide : 0 < modulus))
+  refine ⟨limit,(byteLimit _ _).mp (Nat.le_refl _),?_,rfl,?_,?_,?_⟩
+  · intro k smaller
+    exact Nat.le_of_not_lt (fun h => Nat.not_le_of_gt smaller ((byteLimit _ _).mpr h))
+  all_goals unfold expPrice expBase expByte; omega
+
+theorem powerLoopExact {fuel ex acc : Nat} (fits : ex < 2^fuel) (small : acc < modulus)
+    (base : Nat) : powerLoop fuel base ex acc = (acc * base^ex)%modulus := by
+  induction fuel generalizing base ex acc with
+  | zero =>
+    have z : ex = 0 := by simp at fits; omega
+    simp [powerLoop,z,Nat.mod_eq_of_lt small]
+  | succ fuel ih =>
+    rw [powerLoop]
+    split
+    next z => simp [z,Nat.mod_eq_of_lt small]
+    have shorter : ex/2 < 2^fuel := by
+      rw [Nat.div_lt_iff_lt_mul (by decide : 0 < 2)]
+      rwa [Nat.pow_succ] at fits
+    have join (v : Nat) :
+        (v * ((base*base)%modulus)^(ex/2))%modulus =
+        (v * base^(ex/2+ex/2))%modulus := by
+      rw [← Nat.mul_mod_mod v _ modulus,← Nat.pow_mod,Nat.mul_mod_mod,Nat.mul_pow,Nat.pow_add]
+    split
+    next even =>
+      rw [ih shorter small,join,show ex/2+ex/2=ex by omega]
+    next odd =>
+      rw [ih shorter (Nat.mod_lt _ (by decide : 0 < modulus)),join,Nat.mod_mul_mod,
+        Nat.mul_assoc,Nat.mul_comm base _,← Nat.pow_succ,show (ex/2+ex/2).succ=ex by omega]
+
+theorem exponentWord (base ex : Nat) :
+    powerWord base ex = base^(ex%modulus)%modulus ∧ powerWord base ex < 2^256 := by
+  have bound : ex%modulus < 2^256 := Nat.mod_lt _ (by decide)
+  rw [powerWord,powerLoopExact bound (by decide),Nat.one_mul,← Nat.pow_mod]
+  exact ⟨rfl,Nat.mod_lt _ (by decide)⟩
+
+theorem digestPrice (s : Machine) :
+    let a := VMMemory.back s.vm.stack
+    VMMemory.required (memoryOp .digest) a (accessContext s) s.mem =
+      30 + 6*VMMemory.words (a 1) + VMMemory.delta s.mem (VMMemory.need a (.region 0 1)) := by
+  simp [memoryOp,VMMemory.required,VMMemory.surcharge,VMMemory.upfront,VMMemory.isCall,
+    VMMemory.additional,Nat.mul_comm]
+
+theorem digestExact {p : Program} {a : Args} {data : List UInt8}
+    (backed : Backed .digest a data) (w : World) :
+    let bytes := (data.drop (a 0)).take (a 1)
+    digestInput a data = bytes ∧ bytes.length = a 1 ∧
+    digestWord p (digestInput a data) = p.digest bytes % modulus ∧
+    writeMem p .digest a data = data ∧
+    afterMemory .digest a data w = {w with requests := w.requests ++ [bytes]} := by
+  have fit := backed (a 0) (a 1) (by simp [memoryOp,VMMemory.spans])
+  obtain ⟨slice,width⟩ := readRegion fit
+  have read : digestInput a data = (data.drop (a 0)).take (a 1) := slice
+  exact ⟨read,width,by rw [read]; rfl,rfl,by rw [← read]; rfl⟩
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.paddedSize
@@ -325,3 +397,9 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.codeSegments
 #print axioms Ghost.VMFlow.codePadding
 #print axioms Ghost.VMFlow.copyPrice
+#print axioms Ghost.VMFlow.byteLimit
+#print axioms Ghost.VMFlow.expTariff
+#print axioms Ghost.VMFlow.powerLoopExact
+#print axioms Ghost.VMFlow.exponentWord
+#print axioms Ghost.VMFlow.digestPrice
+#print axioms Ghost.VMFlow.digestExact

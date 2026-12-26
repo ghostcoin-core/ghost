@@ -78,3 +78,23 @@ The earlier branch and opening assumptions still apply. Successful
 indexed lookup has the [same read bounds](../branches.md#work-on-an-indexed-lookup).
 Recovery and a walk while the index is unavailable can read history.
 These proofs run outside transaction processing.
+
+## Header comparison
+
+[RootWalk](RootWalk.lean) proves that saving the canonical value at the
+first matching header gives exactly the same height, side-branch flag and
+digest as computing the hash again. The successful walk now hashes one
+header per side block plus the fork itself. [WalkDecision](WalkDecision.lean)
+relates the result to the earlier eligibility theorem. It still requires
+the second index read and both final canonical observations for acceptance.
+An unavailable index keeps its separate fallback decision.
+
+[WalkParents](WalkParents.lean) proves that testing reference identity
+before comparing hashes keeps the same meeting point, edit sequence and
+fallible fold of edits. A shared reference saves two hash computations.
+Separate copies still require both hashes. Both proofs assume that a
+reference has a stable header value and that hashing is deterministic.
+
+[WalkFixtures](WalkFixtures.lean) checks 40 compiled observations with
+stable and changed canonical and index reads, both earlier and side roots,
+absent keys and failed reads. These are finite comparisons.

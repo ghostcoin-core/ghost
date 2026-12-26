@@ -72,6 +72,7 @@ def controls(node, work, tool):
     variants = (
         (rates, "GasMidStep     uint64 = 8", "GasMidStep     uint64 = 9", "jump"),
         (rates, "GasSlowStep    uint64 = 10", "GasSlowStep    uint64 = 11", "branch"),
+        (params, "ExpByteEIP158   uint64 = 50", "ExpByteEIP158   uint64 = 51", "exp"),
         (params, "JumpdestGas   uint64 = 1", "JumpdestGas   uint64 = 2", "target"),
         (table, "execute:     opAdd,", "execute:     opSub,", "add"),
         (table, "execute:     opLt,", "execute:     opGt,", "less"),
@@ -82,6 +83,14 @@ def controls(node, work, tool):
         (rates, "GasExtStep     uint64 = 20", "GasExtStep     uint64 = 21", "window"),
     )
     guards = (
+        (op, "exponent.Exp(&base, exponent)", "exponent.Exp(exponent, &base)", "opExp"),
+        ("core/vm/gas_table.go", "stack.len()-2", "stack.len()-1", "gasExpEIP158"),
+        ("core/vm/gas_table.go", "BitLen() + 7", "BitLen() + 6", "gasExpEIP158"),
+        ("core/vm/gas_table.go", "math.SafeAdd(gas, vars.ExpGas)", "math.SafeAdd(gas, 0)", "gasExpEIP158"),
+        (op, "int64(offset.Uint64()), int64(size.Uint64())",
+         "int64(size.Uint64()), int64(offset.Uint64())", "opKeccak256"),
+        (op, "size.SetBytes(interpreter.hasherBuf[:])", "size.Clear()", "opKeccak256"),
+        ("core/vm/memory.go", "return m.store[offset : offset+size]", "return m.store[:size]", "Memory.GetPtr"),
         (op, "slot.Bytes20()", "slot.Bytes32()", "opBalance"),
         (op, "GetCodeSize(slot.Bytes20())", "GetCodeSize(scope.Contract.Address())", "opExtCodeSize"),
         (op, "if interpreter.evm.StateDB.Empty(address)", "if !interpreter.evm.StateDB.Empty(address)",
@@ -119,6 +128,10 @@ def controls(node, work, tool):
         (vm, "err == errStopToken", "err != errStopToken", "EVMInterpreter.Run"),
         (vm, "!contract.UseGas(dynamicCost)", "!contract.UseGas(cost)", "EVMInterpreter.Run"),
         (op, "return nil, errStopToken", "return nil, nil", "opStop"),
+        ("core/vm/evm.go", "evm.abort.Store(true)", "evm.abort.Store(false)", "EVM.Cancel"),
+        ("core/vm/evm.go", "return evm.abort.Load()", "return false", "EVM.Cancelled"),
+        (op, "if interpreter.evm.abort.Load()", "if !interpreter.evm.abort.Load()", "opJump"),
+        (op, "if interpreter.evm.abort.Load()", "if !interpreter.evm.abort.Load()", "opJumpi"),
         (op, "pos.Uint64() - 1", "pos.Uint64()", "opJump"),
         (op, "pos.Uint64() - 1", "pos.Uint64()", "opJumpi"),
         (op, "!cond.IsZero()", "cond.IsZero()", "opJumpi"),

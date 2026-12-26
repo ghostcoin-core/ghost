@@ -88,6 +88,9 @@ theorem enter (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (gate :
   | plain op cost =>
     obtain ⟨fee,flow,_⟩ := plainCost (index p s) kind
     exact flatStep ⟨ok,inside,gate,flow⟩ op fee
+  | exponent =>
+    simp only [compliant,kind,decide_eq_true_eq] at link
+    exact powerProgress ⟨ok,inside,gate,by rw [link]; decide⟩
   | inspect q =>
     simp only [compliant,kind,decide_eq_true_eq] at link
     exact inspectStep ⟨ok,inside,gate,by rw [link]; decide⟩ q

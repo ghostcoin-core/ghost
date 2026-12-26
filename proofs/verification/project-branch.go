@@ -28,6 +28,8 @@ func comparison(s ast.Stmt, a, b string, op token.Token) string {
 		return "≤"
 	case token.EQL:
 		return "="
+	case token.NEQ:
+		return "≠"
 	default:
 		panic("unsupported comparison")
 	}
@@ -36,7 +38,7 @@ func comparison(s ast.Stmt, a, b string, op token.Token) string {
 // A successful read traverses the loop down to its break, then consults
 // at most one canonical header. Guards for missing and moving views are
 // checked separately. Count both calls in the final short-circuit guard.
-type lookupCost [4]int
+type lookupCost [5]int
 
 func calls(list body) lookupCost {
 	var cost lookupCost
@@ -51,6 +53,8 @@ func calls(list body) lookupCost {
 				cost[2]++
 			case "index.RootFirstHeight":
 				cost[3]++
+			case "cur.Hash":
+				cost[4]++
 			}
 		}
 		return true
@@ -65,7 +69,7 @@ func expressions(elig body) []string {
 	walk := calls(loop)
 	hit := calls(probe.Body.List)
 	fixed := calls(append(append(append(body{}, elig[:8]...), elig[9:13]...), elig[14:]...))
-	result := make([]string, 4)
+	result := make([]string, len(walk))
 	for i := range result {
 		var terms []string
 		if walk[i] != 0 {
@@ -86,7 +90,7 @@ func expressions(elig body) []string {
 }
 
 func projectBranch(dir string, reveal, tree *ast.File, dest string) {
-	r := read(dir, "core/ghosttree/roots.go", "222a5dd6f95761089516649d4286b931dd41115013da77b87589876070281530")
+	r := read(dir, "core/ghosttree/roots.go", "4f2d41d84c0d87d0fcde1e96cb1a194171df964d0a2fa8ab7fc330d4d74e16f5")
 	chain := read(dir, "core/blockchain.go", "4bc72e1ca822e66aaa32751521d91be3426e6808adc24c0d7f0b81e763e8ebd1")
 	db := read(dir, "core/rawdb/accessors_ghosttree.go", "f9e2f9e1251564819fc74aec067e4918dd4c69588ca8b0489646ba7e7c8dd963")
 	schema := read(dir, "core/rawdb/schema.go", "a078919b75e8b0679e5b329650d2e9a9c4fdd3f137df204aba33053a8deca193")
@@ -101,9 +105,9 @@ func projectBranch(dir string, reveal, tree *ast.File, dest string) {
 		`headNumber, headHash, err := index.RootIndexHead()`,
 		`if err != nil { return false, err }`,
 		`if chain.GetCanonicalHash(headNumber) != headHash { return false, fmt.Errorf("%w: indexed block %d is not canonical", ErrIndexNotReady, headNumber) }`,
-		`var ( cur = parent eligible = false )`,
-		`for { n := cur.Number.Uint64() if chain.GetCanonicalHash(n) == cur.Hash() { break } if r := HeaderRoot(cur, kind); r != nil && *r == root { eligible = true } if n == 0 { return false, fmt.Errorf("%w: branch of block %x reaches another genesis", ErrRootLookup, parent.Hash()) } next := chain.GetHeader(cur.ParentHash, n-1) if next == nil { return false, fmt.Errorf("%w: header %d %x missing", ErrRootLookup, n-1, cur.ParentHash) } cur = next }`,
-		`fork, forkHash := cur.Number.Uint64(), cur.Hash()`,
+		`var ( cur = parent eligible = false forkHash common.Hash )`,
+		`for { n := cur.Number.Uint64() if canonical := chain.GetCanonicalHash(n); canonical == cur.Hash() { forkHash = canonical break } if r := HeaderRoot(cur, kind); r != nil && *r == root { eligible = true } if n == 0 { return false, fmt.Errorf("%w: branch of block %x reaches another genesis", ErrRootLookup, parent.Hash()) } next := chain.GetHeader(cur.ParentHash, n-1) if next == nil { return false, fmt.Errorf("%w: header %d %x missing", ErrRootLookup, n-1, cur.ParentHash) } cur = next }`,
+		`fork := cur.Number.Uint64()`,
 		`if fork > headNumber { return false, fmt.Errorf("%w: indexed up to block %d, needed up to %d", ErrIndexNotReady, headNumber, fork) }`,
 		`height, found, err := index.RootFirstHeight(kind, root)`,
 		`if err != nil { return false, fmt.Errorf("%w: %v", ErrRootLookup, err) }`,
@@ -142,7 +146,7 @@ func projectBranch(dir string, reveal, tree *ast.File, dest string) {
 		`cur := head`,
 		`for old.Number.Uint64() > cur.Number.Uint64() { if err := disconnect(old); err != nil { return nil, err } if old, err = parentOf(chain, old); err != nil { return nil, err } }`,
 		`for cur.Number.Uint64() > old.Number.Uint64() { connect(cur) if cur, err = parentOf(chain, cur); err != nil { return nil, err } }`,
-		`for old.Hash() != cur.Hash() { if err := disconnect(old); err != nil { return nil, err } connect(cur) if old, err = parentOf(chain, old); err != nil { return nil, err } if cur, err = parentOf(chain, cur); err != nil { return nil, err } }`,
+		`for old != cur && old.Hash() != cur.Hash() { if err := disconnect(old); err != nil { return nil, err } connect(cur) if old, err = parentOf(chain, old); err != nil { return nil, err } if cur, err = parentOf(chain, cur); err != nil { return nil, err } }`,
 		`fork := cur.Number.Uint64()`,
 		`for k, n := range added { if !move.deletes[k] { stored, found, err := rawdb.ReadGhostRootHeight(db, uint8(k.kind), k.root) if err != nil { return nil, err } if found && stored <= fork { continue } if found { return nil, fmt.Errorf("%w: entry of a %v root at %d above the fork point %d", errStaleIndex, k.kind, stored, fork) } } delete(move.deletes, k) move.writes[k] = n }`,
 		`return move, nil`,
@@ -218,10 +222,21 @@ func projectBranch(dir string, reveal, tree *ast.File, dest string) {
 		`if err := ghosttree.MoveRootIndex(bc.db, bc, batch, head); err != nil { log.Error("Tree-root index not updated", "number", head.Number, "hash", head.Hash(), "err", err) if err := rawdb.DeleteGhostRootIndexHead(batch); err != nil { log.Crit("Failed to mark the tree-root index not ready", "err", err) } }`,
 	)
 	cost := expressions(elig)
+	boundary := elig[8].(*ast.ForStmt).Body.List[1].(*ast.IfStmt)
+	saved := boundary.Body.List[0].(*ast.AssignStmt)
+	expect(text(saved.Lhs[0]), "forkHash")
+	guard := move[12].(*ast.ForStmt).Cond.(*ast.BinaryExpr)
+	if guard.Op != token.LAND {
+		panic("expected short-circuit fork comparison")
+	}
 	result := strings.NewReplacer(
 		"@LE@", comparison(elig[13], "height", "fork", token.LEQ),
 		"@EQ@", comparison(move[7], "stored", "n", token.EQL),
 		"@KEEP@", comparison(move[14], "stored", "fork", token.LEQ),
+		"@BOUNDARY@", comparison(boundary, "canonical", "cur.Hash()", token.EQL),
+		"@OBSERVATION@", text(saved.Rhs[0]), "@DIGESTS@", cost[4],
+		"@REF@", comparison(move[12], "old", "cur", token.NEQ),
+		"@DIFFERENT@", comparison(move[12], "old.Hash()", "cur.Hash()", token.NEQ),
 		"@HEADERS@", cost[0], "@CANONICAL@", cost[1], "@HEADS@", cost[2], "@HEIGHTS@", cost[3],
 	).Replace(`-- Projected decision points and lookup costs of the pinned node.
 namespace Ghost.Root
@@ -280,6 +295,17 @@ structure Reads where
 def reads (depth : Nat) (fetch : Bool) : Reads :=
   let extra := if fetch then 1 else 0
   ⟨@HEADERS@, @CANONICAL@, @HEADS@, @HEIGHTS@⟩
+
+-- These labels stand for header references and digest observations.
+-- The walk stops at the first match and keeps its canonical value.
+def atBoundary (canonical observed : Nat) : Bool := decide (canonical @BOUNDARY@ observed)
+def saveFork (canonical : Nat) := @OBSERVATION@
+def walkHashes (depth : Nat) : Nat := @DIGESTS@
+
+-- The right side is only evaluated for distinct references.
+def needsHashes (old cur : Nat) : Bool := decide (old @REF@ cur)
+def separateParents (old cur left right : Nat) : Bool :=
+  needsHashes old cur && decide (left @DIFFERENT@ right)
 
 end Ghost.Root
 `)

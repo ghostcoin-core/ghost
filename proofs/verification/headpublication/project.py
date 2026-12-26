@@ -18,7 +18,7 @@ PINS = {
     "core/rawdb/accessors_ghosttree.go": "f9e2f9e1251564819fc74aec067e4918dd4c69588ca8b0489646ba7e7c8dd963",
     "core/rawdb/accessors_indexes.go": "f9406af7f00f9e92fc01f8d30e4442a48d9215f609d646715c7756134f18ade2",
     "core/rawdb/schema.go": "a078919b75e8b0679e5b329650d2e9a9c4fdd3f137df204aba33053a8deca193",
-    "core/ghosttree/roots.go": "222a5dd6f95761089516649d4286b931dd41115013da77b87589876070281530",
+    "core/ghosttree/roots.go": "4f2d41d84c0d87d0fcde1e96cb1a194171df964d0a2fa8ab7fc330d4d74e16f5",
     "common/types.go": "3668b91bd6ba0fff1e099a9a7af0437f36d37d003744507e2fab0dacafe8de22",
     "log/root.go": "51e03569e364700856a3904ae4d1076f3d6aa9a660f9be9f263bcb5fe2101f05",
     "core/types/block.go": "c0c0326354344fa22d6b691b1f29b4d8ca2513c48ddd51f896f57cdcdaa2189e",

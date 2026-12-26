@@ -1,5 +1,5 @@
 {
-  "node_commit": "1ac94a78ae381375f3a4de465c3212c00364fb06",
+  "node_commit": "0c86dcedfb848c12486ae49c65cc5f4a944e8b3d",
   "packages": [
     {
       "name": "(root)",
@@ -114,6 +114,12 @@
       "level": "L1",
       "ci_job": "protocol-verification",
       "summary": "Selected receipt scans, saved boundaries, rollback and marker refresh"
+    },
+    {
+      "name": "commitbody",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Compare Rust commit preparation, the two Go admission gates, stored operands and receipt reconstruction."
     },
     {
       "name": "confirmation",
@@ -282,6 +288,12 @@
       "level": "L1",
       "ci_job": "reveal-conservation",
       "summary": "Authenticated lookup index completeness, ordering, and bounded witness cost"
+    },
+    {
+      "name": "markersearch",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Check committed marker search reuse, slot selection and cumulative reads across history batches."
     },
     {
       "name": "meter",
@@ -745,7 +757,8 @@
         "processor",
         "vmcalls",
         "vmflow",
-        "valueflow"
+        "valueflow",
+        "commitbody"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
@@ -768,9 +781,13 @@
         "Ghost.ValueFlow.gasPurchase",
         "Ghost.ValueFlow.gasRefund",
         "Ghost.ValueFlow.publicBlock",
-        "Ghost.ValueFlow.accountFrame"
+        "Ghost.ValueFlow.accountFrame",
+        "Ghost.CommitBody.preparedBytes",
+        "Ghost.CommitBody.poolRoute",
+        "Ghost.CommitBody.stateRoute",
+        "Ghost.CommitBody.recorded"
       ],
-      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63. Public entry assumes two distinct existing accounts and the post-purchase, post-nonce journal. Account posting checks assume the supplied execution result and remaining gas."
+      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63. Public entry assumes two distinct existing accounts and the post-purchase, post-nonce journal. Account posting checks assume the supplied execution result and remaining gas. The salted entry comparison uses a successfully signed transaction with the specified destination, body, value and available intrinsic gas."
     },
     {
       "id": "tx-0x53",
@@ -1351,9 +1368,16 @@
         "Ghost.RootBatch.entriesFit",
         "Ghost.Best.droppedByWork",
         "Ghost.History.ancestorVerdict",
-        "Ghost.History.matchesRebuild"
+        "Ghost.History.matchesRebuild",
+        "Ghost.RootBatch.sameCut",
+        "Ghost.RootBatch.sameAnswer",
+        "Ghost.RootBatch.acceptedExactly",
+        "Ghost.RootBatch.admissionReads",
+        "Ghost.RootBatch.observedHashes",
+        "Ghost.RootBatch.sameMeeting",
+        "Ghost.RootBatch.recordedWalk"
       ],
-      "assumptions": "Honest branch selection and faithful root-index storage. History assumes stable parent links and a valid starting prefix."
+      "assumptions": "Honest branch selection and faithful root-index storage. History assumes stable parent links and a valid starting prefix. Header references denote immutable values during the walk. Digest observations must be deterministic. Canonical and index rereads are separate inputs."
     },
     {
       "id": "C16",
@@ -1566,15 +1590,20 @@
       "packages": [
         "(root)",
         "units",
-        "rollback"
+        "rollback",
+        "commitbody"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
         "Ghost.Units.parseIff",
         "Ghost.Rollback.snapshotIsolation",
-        "Ghost.Rollback.fundingConservation"
+        "Ghost.Rollback.fundingConservation",
+        "Ghost.CommitBody.acceptedPrepared",
+        "Ghost.CommitBody.preparedHandoff",
+        "Ghost.CommitBody.preparedDeposit",
+        "Ghost.CommitBody.reconstruct"
       ],
-      "assumptions": "Keccak commitment binding (A1) and Go deposit handler equivalence. Rollback covers projected journal effects. The compiled coin and data deposit amounts are examples."
+      "assumptions": "Keccak commitment binding (A1) and Go deposit handler equivalence. Rollback covers projected journal effects. The compiled coin and data deposit amounts are examples. Commit preparation and receipt comparisons assume observed cryptographic outputs and the documented fresh storage, balance and gas conditions."
     },
     {
       "id": "C25",
@@ -1827,7 +1856,7 @@
         "Ghost.ValueFlow.actualReceipt",
         "Ghost.ValueFlow.outerRollback"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap. This step covers 137 defined instructions and 110 invalid bytes on the selected table. It assumes no nested dispatch in the metered frame, representable code and gas, and the stated prepared journal, a fresh transaction log label and supplied block metadata. Account reads assume launch access rules, supplied precompile membership and stable code bytes, sizes and identities. Non-gas admission and excluded instructions remain outside this result. The account call uses the posted fee offer and usage, admitted value transfer and specified halt. Its successful extra journal operations are restricted to refund changes."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap. This step covers 139 defined instructions and 110 invalid bytes on the selected table. It assumes no nested dispatch in the metered frame, representable code and gas, and the stated prepared journal, a fresh transaction log label and supplied block metadata. Account reads assume launch access rules, supplied precompile membership and stable code bytes, sizes and identities. KECCAK256 uses a supplied digest observation for each exact byte string with preimage recording off. A cancellation signal has a supplied first visible dispatch and remains set. Thread scheduling and interruption inside host calls are excluded. Non-gas admission and excluded instructions remain outside this result. The account call uses the posted fee offer and usage, admitted value transfer and specified halt. Its successful extra journal operations are restricted to refund changes."
     },
     {
       "id": "C31",
@@ -2222,7 +2251,8 @@
         "eracodec",
         "coinrecovery",
         "confirmation",
-        "datarecovery"
+        "datarecovery",
+        "markersearch"
       ],
       "theorems": [
         "Ghost.Spend.recordedOnce",
@@ -2352,9 +2382,18 @@
         "Ghost.Confirmation.lostFullConfirmation",
         "Ghost.Confirmation.replaced",
         "Ghost.DataRecovery.unchangedOnReplacement",
-        "Ghost.DataRecovery.exactlyAffected"
+        "Ghost.DataRecovery.exactlyAffected",
+        "Ghost.RootBatch.sameEdits",
+        "Ghost.RootBatch.rereadIndex",
+        "Ghost.RootBatch.rereadFork",
+        "Ghost.RootBatch.sameFallback",
+        "Ghost.MarkerSearch.exactSearch",
+        "Ghost.MarkerSearch.sameNextFree",
+        "Ghost.MarkerSearch.replaySame",
+        "Ghost.MarkerSearch.interrupted",
+        "Ghost.MarkerSearch.productionBound"
       ],
-      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence. Receipt import assumes stable inputs, normally returning helpers, additive batch sizes, and observed header, storage and fork choice responses. Ordered complete accounting requires both writers to succeed. The copied-origin model assumes ordinary updates with distinct address keys, complete iteration and fresh allocations. Recovery assumes correctly bounded encodings, matching history metadata, complete reverse deltas and successful sequential storage operations. The storage round trip uses bounded key labels, a valid retained parent trie, intermediate roots between ordinary transactions and successful reads and writes. Historical replay assumes stable files, valid decoded entries, matching digest and root observations, and reliable sequential reads. Interrupted writes must leave a distinct snap hash. This model checks import and export order without executing the historical transactions. Archive decoding assumes representable offsets, stable section reads per call, exclusive typed readers, deterministic field decoders, owned outputs and successful allocation. Complete archive iteration assumes readable indexed sections and successful, stable decoder responses. Closing an owned file proves the attempt only. Client refresh uses saved settled boundaries and supplied selected headers, receipt and tree observations. Confirmation rechecks use the currently selected block at the claimed height. Status comparison concerns a common selection and the supplied replacement receipts."
+      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence. Receipt import assumes stable inputs, normally returning helpers, additive batch sizes, and observed header, storage and fork choice responses. Ordered complete accounting requires both writers to succeed. The copied-origin model assumes ordinary updates with distinct address keys, complete iteration and fresh allocations. Recovery assumes correctly bounded encodings, matching history metadata, complete reverse deltas and successful sequential storage operations. The storage round trip uses bounded key labels, a valid retained parent trie, intermediate roots between ordinary transactions and successful reads and writes. Historical replay assumes stable files, valid decoded entries, matching digest and root observations, and reliable sequential reads. Interrupted writes must leave a distinct snap hash. This model checks import and export order without executing the historical transactions. Archive decoding assumes representable offsets, stable section reads per call, exclusive typed readers, deterministic field decoders, owned outputs and successful allocation. Complete archive iteration assumes readable indexed sections and successful, stable decoder responses. Closing an owned file proves the attempt only. Client refresh uses saved settled boundaries and supplied selected headers, receipt and tree observations. Confirmation rechecks use the currently selected block at the claimed height. Status comparison concerns a common selection and the supplied replacement receipts. Marker hints rely on stable reads under the history lock and atomic writes to distinct slots. The cumulative read bound counts successful searches on one reusable index."
     },
     {
       "id": "C43",

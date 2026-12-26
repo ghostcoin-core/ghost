@@ -56,4 +56,15 @@ def reads (depth : Nat) (fetch : Bool) : Reads :=
   let extra := if fetch then 1 else 0
   ⟨1 * depth + 1 * extra, 1 * depth + 4 + 1 * extra, 2, 1⟩
 
+-- These labels stand for header references and digest observations.
+-- The walk stops at the first match and keeps its canonical value.
+def atBoundary (canonical observed : Nat) : Bool := decide (canonical = observed)
+def saveFork (canonical : Nat) := canonical
+def walkHashes (depth : Nat) : Nat := 1 * depth + 1
+
+-- The right side is only evaluated for distinct references.
+def needsHashes (old cur : Nat) : Bool := decide (old ≠ cur)
+def separateParents (old cur left right : Nat) : Bool :=
+  needsHashes old cur && decide (left ≠ right)
+
 end Ghost.Root
