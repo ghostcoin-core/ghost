@@ -425,7 +425,7 @@
       "name": "writes",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Storage write inventory, EVM frame isolation, paired index paths, fixed slot addresses and full insertion order"
+      "summary": "Storage writes, EVM frame isolation, paired index paths, fixed slot addresses, predecessor search and full insertion order"
     }
   ],
   "entrypoints": [
@@ -1233,9 +1233,15 @@
         "Ghost.Writes.IndexSlots.samePath",
         "Ghost.Writes.IndexSlots.allAccesses",
         "Ghost.Writes.IndexSlots.writeCapacity",
-        "Ghost.Writes.IndexSlots.fullInsert"
+        "Ghost.Writes.IndexSlots.fullInsert",
+        "Ghost.Writes.Search.liveNeighbor",
+        "Ghost.Writes.Search.searchToInsert",
+        "Ghost.Writes.Search.nextView",
+        "Ghost.Writes.Search.readLow",
+        "Ghost.Writes.Search.pointerUpdate",
+        "Ghost.Writes.Search.recordedSearch"
       ],
-      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. The slot tables assume stable address derivation, initialized tables and ordinary Go map and slice behavior."
+      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. The slot tables assume stable address derivation, initialized tables and ordinary Go map and slice behavior. Predecessor and insertion proofs assume a valid ordered tree, linked occupied positions, fresh bounded inputs and stable reads. Readback assumes completed writes and distinct addresses for the finite coordinates in use."
     },
     {
       "id": "C22",
