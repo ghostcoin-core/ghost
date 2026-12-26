@@ -79,6 +79,8 @@ fi
 
 # These checks replay data across the Rust client and the pinned Go node.
 if [[ $suite == all || $suite == protocol || $suite == records ]]; then
+  # Resolve the pinned test dependencies before the offline Go comparisons.
+  (cd "$node" && go list -mod=readonly -deps -test ./core ./core/txpool >/dev/null)
   check_package commitbody
   echo "Checked cross-language records against $pin."
 fi
