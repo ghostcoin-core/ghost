@@ -114,6 +114,11 @@ PY
     cp "$supply"/*.olean "$work/gasfees/"
     python3 -B "$verify/check.py" "$work/gasfees"
 
+    # Follow the same fee computation through snapshots and account writes.
+    verify=proofs/verification/accountjournal
+    python3 -B "$verify/project.py" "$node" "$work/accountjournal"
+    python3 -B "$verify/check.py" "$work/accountjournal"
+
     # Tie the receipt budget to the exact intrinsic charge for decoded inputs.
     verify=proofs/verification/intrinsic
     python3 -B "$verify/project.py" "$node" "$work/intrinsic"
@@ -215,6 +220,13 @@ writes="$work/writes"
 verify=proofs/verification/writes
 python3 -B "$verify/project.py" "$node" "$writes"
 python3 -B "$verify/check.py" "$writes"
+
+# Compare finalization, copied origins and path history with the same state implementation.
+for pkg in statefinal statecopy pathrecovery recoveryroundtrip; do
+    verify="proofs/verification/$pkg"
+    python3 -B "$verify/project.py" "$node" "$work/$pkg"
+    python3 -B "$verify/check.py" "$work/$pkg"
+done
 
 # Header arithmetic and its saturation boundaries use the same consensus profiles.
 clock="$work/clock"

@@ -1,11 +1,17 @@
 {
-  "node_commit": "7ec745fc932d7232a446afe19d92a99d3fdf8a85",
+  "node_commit": "dc199747ba9a5d315cec686b55abba179e7e9417",
   "packages": [
     {
       "name": "(root)",
       "level": "L1",
       "ci_job": "reveal-conservation",
       "summary": "Ordinary coin/data conservation, one-use markers, openings, rule switch, framing, journal, frontier, roots, receipts, and deposit-to-spend funding"
+    },
+    {
+      "name": "accountjournal",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Reversible account updates, nested snapshots, fee settlement and dirty counts"
     },
     {
       "name": "activation",
@@ -236,6 +242,12 @@
       "summary": "Hybrid ML-KEM-768 + X25519 handshake state machine, discovery amplification/table caps, peer ban LRU/subnet tracker, and public RPC limits"
     },
     {
+      "name": "pathrecovery",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Stored path history, decoding, reverse deltas and retention of the target state"
+    },
+    {
       "name": "payment",
       "level": "L1",
       "ci_job": "reveal-conservation",
@@ -300,6 +312,12 @@
       "level": "L1",
       "ci_job": "import-verification",
       "summary": "Receipt validation, ancient and live cutover, freezer writes, batch acknowledgements and original block positions"
+    },
+    {
+      "name": "recoveryroundtrip",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Storage reads across intermediate roots, copies, commit, path recovery and reopen"
     },
     {
       "name": "registry",
@@ -372,6 +390,18 @@
       "level": "L1",
       "ci_job": "security-verification",
       "summary": "BabyBear prime and degree-8 extension algebra, DEEP quotient and arity-2 FRI folding identities, standalone 128/64 STARK gates, and recursive bundle obligation gating"
+    },
+    {
+      "name": "statecopy",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Preservation of original and staged account and storage values across state copies"
+    },
+    {
+      "name": "statefinal",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Account storage through transaction finalization, staged writes, block origins and commit"
     },
     {
       "name": "stock",
@@ -1420,7 +1450,11 @@
         "blockgas",
         "gasfees",
         "intrinsic",
-        "receiptfields"
+        "receiptfields",
+        "accountjournal",
+        "statefinal",
+        "statecopy",
+        "recoveryroundtrip"
       ],
       "theorems": [
         "Ghost.Supply.completeSupply",
@@ -1451,9 +1485,33 @@
         "Ghost.ReceiptFields.receiptReplay",
         "Ghost.ReceiptFields.readBack",
         "Ghost.ReceiptFields.lookupLog",
-        "Ghost.ReceiptFields.publishedLogs"
+        "Ghost.ReceiptFields.publishedLogs",
+        "Ghost.AccountJournal.programExact",
+        "Ghost.AccountJournal.history",
+        "Ghost.AccountJournal.accountIsolation",
+        "Ghost.AccountJournal.dirtyHistory",
+        "Ghost.AccountJournal.transactionAccounts",
+        "Ghost.AccountJournal.failureState",
+        "Ghost.AccountJournal.callApplied",
+        "Ghost.AccountJournal.transactionNonce",
+        "Ghost.StateFinal.firstValue",
+        "Ghost.StateFinal.flushRead",
+        "Ghost.StateFinal.blockOrigin",
+        "Ghost.StateFinal.wordRoundtrip",
+        "Ghost.StateFinal.commitRead",
+        "Ghost.StateFinal.everyRead",
+        "Ghost.StateFinal.backendAgreement",
+        "Ghost.StateCopy.copyExact",
+        "Ghost.StateCopy.finiteCopies",
+        "Ghost.StateCopy.latestWrite",
+        "Ghost.StateCopy.originalEntry",
+        "Ghost.RecoveryRoundtrip.changedExact",
+        "Ghost.RecoveryRoundtrip.phaseOrder",
+        "Ghost.RecoveryRoundtrip.deepExact",
+        "Ghost.RecoveryRoundtrip.copiedTrace",
+        "Ghost.RecoveryRoundtrip.readCommitted"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged."
     },
     {
       "id": "C31",
@@ -1711,7 +1769,10 @@
         "forkchoice",
         "headpublication",
         "reorganization",
-        "receiptimport"
+        "receiptimport",
+        "statecopy",
+        "pathrecovery",
+        "recoveryroundtrip"
       ],
       "theorems": [
         "Ghost.Spend.recordedOnce",
@@ -1781,9 +1842,24 @@
         "Ghost.ReceiptImport.missingTotal",
         "Ghost.ReceiptImport.completeImport",
         "Ghost.ReceiptImport.callBound",
-        "Ghost.ReceiptImport.nonzeroIndex"
+        "Ghost.ReceiptImport.nonzeroIndex",
+        "Ghost.StateCopy.restoreAll",
+        "Ghost.StateCopy.restoreCopy",
+        "Ghost.StateCopy.independentChildren",
+        "Ghost.PathRecovery.historyBack",
+        "Ghost.PathRecovery.archiveBack",
+        "Ghost.PathRecovery.canRecover",
+        "Ghost.PathRecovery.slotRestoration",
+        "Ghost.PathRecovery.permutationDelta",
+        "Ghost.PathRecovery.recoverParent",
+        "Ghost.PathRecovery.closedRecovery",
+        "Ghost.RecoveryRoundtrip.admissible",
+        "Ghost.RecoveryRoundtrip.storedHistory",
+        "Ghost.RecoveryRoundtrip.recoveredRead",
+        "Ghost.RecoveryRoundtrip.roundTrip",
+        "Ghost.RecoveryRoundtrip.pairTrip"
       ],
-      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence. Receipt import assumes stable inputs, normally returning helpers, additive batch sizes, and observed header, storage and fork choice responses. Ordered complete accounting requires both writers to succeed."
+      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence. Receipt import assumes stable inputs, normally returning helpers, additive batch sizes, and observed header, storage and fork choice responses. Ordered complete accounting requires both writers to succeed. The copied-origin model assumes ordinary updates with distinct address keys, complete iteration and fresh allocations. Recovery assumes correctly bounded encodings, matching history metadata, complete reverse deltas and successful sequential storage operations. The storage round trip uses bounded key labels, a valid retained parent trie, intermediate roots between ordinary transactions and successful reads and writes."
     },
     {
       "id": "C43",

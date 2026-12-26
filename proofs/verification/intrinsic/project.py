@@ -16,7 +16,7 @@ PINS = {
     "core/types/tx_ghost_public_root.go": "d725896c2eb9a00b9cbef0cbc297438d6e90d23054ffba95036801bbf378a451",
     "core/types/tx_access_list.go": "94d19536fe4865f7f55819d9869a48cf909723e6dfaf765828f2653094f57e7b",
     "core/vm/interface.go": "bc093b2b68af88a161b7a233451b92dde461a3cf97016e501dfd1d49e11c5685",
-    "core/state/statedb.go": "b47ac31dc6cc43484ada78c052a8e2fe39531b74cc949ec6437de995271fa5a7",
+    "core/state/statedb.go": "9f1abd2db785386899d9cabbbd3d2bd4a51001d1d63ed4c6fff6fb09f04812c8",
     "core/ghostpriv/commit.go": "2765ca84f495fe5bfcc966f8521be4b9d896eed063f62bb38217eb7587f62947",
     "core/ghostpriv/ghostpriv.go": "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf",
     "params/vars/protocol_params.go": "508450c5dc472d2485699a045ded55a259695db9c3176cd3129a2abcca0dd292",
