@@ -108,6 +108,30 @@ def ordinary (p : Program) (s : Machine) (op : Flat) (fee : Nat) : Step :=
   | none => endFrame s .noGas
   | some left => advance p {s with gas := left, world := flatWorld s op} (flatWord p s left op)
 
+-- EXP reads its base from the top of the stack and prices the next
+-- word by the number of bytes in its unsigned representation.
+def byteLength (n : Nat) := if n = 0 then 0 else (n.log2+1+7)/8
+
+def expPrice (word : Nat) := expBase + expByte * byteLength (word % modulus)
+
+-- Keep every intermediate in one VM word. The fuel is the number of
+-- exponent bits remaining. This also evaluates full-width operands.
+def powerLoop : Nat → Nat → Nat → Nat → Nat
+  | 0, _, _, acc => acc
+  | n+1, base, ex, acc =>
+    if ex = 0 then acc else
+      powerLoop n ((base*base)%modulus) (ex/2)
+        (if ex%2 = 0 then acc else (acc*base)%modulus)
+
+def powerWord (base ex : Nat) := powerLoop 256 (base%modulus) (ex%modulus) 1
+
+def exponentiate (p : Program) (s : Machine) : Step :=
+  let base := back s.vm.stack 0
+  let ex := back s.vm.stack 1
+  match useGas s.gas (expPrice ex) with
+  | none => endFrame s .noGas
+  | some gas => advance p {s with gas} (powerWord base ex)
+
 def lowAddress (word : Nat) := word % 2^160
 
 def owner (s : Machine) := lowAddress (back s.vm.stack 0)
@@ -204,9 +228,15 @@ def emit (op : Mem) (a : VMMemory.Args) (data : List UInt8) (w : World) : World 
     | none => w.logs
     | some n => w.logs ++ [payloadAt n a data]}
 
+def digestInput (a : VMMemory.Args) (data : List UInt8) :=
+  readIn data (low (a 0)) (low (a 1))
+
+def digestWord (p : Program) (xs : List UInt8) := p.digest xs % modulus
+
 def afterMemory (op : Mem) (a : VMMemory.Args) (data : List UInt8) (w : World) : World :=
-  {emit op a data w with addresses :=
-    if op = .extCopy then lowAddress (a 0) :: w.addresses else w.addresses}
+  {emit op a data w with
+    addresses := if op = .extCopy then lowAddress (a 0) :: w.addresses else w.addresses
+    requests := if op = .digest then w.requests ++ [digestInput a data] else w.requests}
 
 def externalBytes (p : Program) (a : VMMemory.Args) :=
   padded (visible p (lowAddress (a 0))).code (sourceOffset (a 2)) (low (a 3))
@@ -239,12 +269,14 @@ def memory (p : Program) (s : Machine) (op : Mem) : Step :=
     else if op = .returnCopy ∧ ¬returnFits 0 (a 1) (a 2) then
       endFrame ready .returnBounds
     else
-      let result := if op = .load then VMStack.numeric (readIn bytes (low (a 0)) 32) else 0
+      let result := if op = .load then VMStack.numeric (readIn bytes (low (a 0)) 32)
+        else if op = .digest then digestWord p (digestInput a bytes) else 0
       advance p {ready with bytes := writeMem p op a bytes, world := afterMemory op a bytes s.world} result
 
 def execute (p : Program) (s : Machine) : Instruction → Step
   | .plain op cost => ordinary p s op cost
   | .inspect q => inspectAccount p s q
+  | .exponent => exponentiate p s
   | .load => loadSlot p s
   | .store => storeSlot p s
   | .sized op => memory p s op

@@ -277,6 +277,73 @@ theorem queryStep (q : Query) (inside : s.vm.pc < p.code.length) (width : s.vm.p
   · simp only [if_pos short]
   · simp only [if_neg short,advance,progress]
 
+theorem twoInputs {n : Nat} (inside : s.vm.pc < p.code.length) (width : s.vm.pc+1 < 2^64)
+    (found : opcode p s = n) (tail : List Nat) (x y : Nat)
+    (shape : s.vm.stack = tail ++ [y,x]) (room : tail.length+2 ≤ 1024)
+    (next : (row n).handler = .next) (actions : (row n).accesses = [.pop,.peek])
+    (declared : (row n).declared = ⟨2,1⟩) (notPC : (row n).code ≠ 88) :
+    step p s = execute p s (decode n) ∧ VMMemory.back s.vm.stack 0 = x ∧
+    VMMemory.back s.vm.stack 1 = y ∧
+    ∀ v, VMStack.resume p.code {} s.vm v = some ⟨s.vm.pc+1,tail++[v]⟩ := by
+  have gate : admitted p s := by
+    rw [admitted,found]
+    simp only [VMStack.nodeGate,VMStack.blocked,Bool.false_and,Bool.false_eq_true,↓reduceIte,
+      declared,VMStack.maximum,VMStack.limit,shape,List.length_append,List.length_cons,List.length_nil]
+    split
+    · omega
+    split
+    · omega
+    rfl
+  have operands : s.vm.stack = tail ++ [x,y].reverse := by simpa using shape
+  refine ⟨?_,readOperand [x,y] tail operands (i := 0) (by simp),
+    readOperand [x,y] tail operands (i := 1) (by simp),?_⟩
+  · have equal : VMStack.nodeGate (row (opcode p s)) {} s.vm.stack.length = .execute := gate
+    simp only [step,← show opcode p s = VMStack.getOp p.code s.vm.pc from rfl,equal]
+    rw [found]
+  intro v
+  have nextPC : VMStack.nextPC (row n) p.code s.vm.pc s.vm.stack = some (s.vm.pc+1) := by
+    simp [VMStack.nextPC,next,VMStack.widthOf,Nat.mod_eq_of_lt width]
+  have word : VMStack.word (row n) p.code s.vm v = v := by
+    simp [VMStack.word,next,notPC]
+  rw [resumed inside gate,found,nextPC,word,actions,operands]
+  exact congrArg (fun d => some (VMStack.State.mk (s.vm.pc+1) d)) (replaceArgs [x,y] tail v)
+
+theorem exponentStep (inside : s.vm.pc < p.code.length) (width : s.vm.pc+1 < 2^64)
+    (found : opcode p s = 10) (tail : List Nat) (base ex : Nat)
+    (shape : s.vm.stack = tail ++ [ex,base]) (room : tail.length+2 ≤ 1024) :
+    step p s = fixedEnd s (expPrice ex) tail (base^(ex%modulus)%modulus) := by
+  obtain ⟨decoded,next,actions,declared,code,_⟩ := exponentRow
+  obtain ⟨select,top,second,resume⟩ := twoInputs inside width found tail base ex shape room
+    next actions declared (by rw [code]; decide)
+  simp only [select,decoded,execute,exponentiate,top,second,VMMemory.useGas,fixedEnd]
+  by_cases short : s.gas < expPrice ex
+  · simp only [if_pos short]
+  · simp only [if_neg short,advance,resume,(exponentWord base ex).1]
+
+theorem digestStep (inside : s.vm.pc < p.code.length) (width : s.vm.pc+1 < 2^64)
+    (found : opcode p s = 32) (tail : List Nat) (offset size : Nat)
+    (shape : s.vm.stack = tail ++ [size,offset]) (room : tail.length+2 ≤ 1024)
+    (ready : VMMemory.Ready s.mem) (small : s.gas < VMMemory.modulus)
+    (backing : s.bytes.length = s.mem.bytes)
+    (entered : (VMMemory.charge (memoryOp .digest) (VMMemory.back s.vm.stack)
+      (accessContext s) s.mem s.gas).status = .enter) :
+    let out := VMMemory.charge (memoryOp .digest) (VMMemory.back s.vm.stack) (accessContext s) s.mem s.gas
+    let bytes := VMMemory.resizeData s.bytes out.mem.bytes
+    let input := (bytes.drop offset).take size
+    input.length = size ∧
+    step p s = .next {s with
+      vm := ⟨s.vm.pc+1,tail++[digestWord p input]⟩, gas := out.gas, mem := out.mem, bytes
+      world := {s.world with requests := s.world.requests ++ [input]}} := by
+  obtain ⟨decoded,next,actions,declared,code,_⟩ := digestRow
+  obtain ⟨select,top,second,resume⟩ := twoInputs inside width found tail offset size shape room
+    next actions declared (by rw [code]; decide)
+  obtain ⟨_,_,backed,_⟩ := expansion (op := .digest) ready small backing entered
+  obtain ⟨input,len,_,_,after⟩ := digestExact (p := p) backed s.world
+  rw [top,second] at input len after
+  refine ⟨len,?_⟩
+  simp only [select,decoded,execute,memory,entered]
+  simp [terminal,advance,resume,writeMem,after,input]
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.index
@@ -300,3 +367,6 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.previousParent
 #print axioms Ghost.VMFlow.windowEdges
 #print axioms Ghost.VMFlow.queryStep
+#print axioms Ghost.VMFlow.twoInputs
+#print axioms Ghost.VMFlow.exponentStep
+#print axioms Ghost.VMFlow.digestStep

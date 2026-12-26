@@ -16,6 +16,7 @@ structure Observation where
   storage : List Nat
   logs : List Log
   addresses : List Bool
+  requests : List (List UInt8 × Nat)
   deriving Repr, DecidableEq
 
 -- Isolate the return-copy operation when a nested call supplied bytes.
@@ -77,7 +78,10 @@ def Trial.program (t : Trial) : Program :=
     { coinbase := addressLabel 23, timestamp := 1797256830, number := 257,
       difficulty := 37, chainID := 6777972, history := (List.range 256).map (288-·),
       transaction := 1, txIndex := 1, firstLog := 1, blockHash := 73, emptyCode := (t.peers.getD {}).emptyLabel }
-  let frame := {code := t.code, data := t.input, initial := t.initial, context := block, peers := t.accounts : Program}
+  let oracle := fun xs => (t.observed.requests.lookup xs).getD 0
+  let frame : Program :=
+    {code := t.code, data := t.input, initial := t.initial, context := block,
+     peers := t.accounts, digest := oracle}
   publicFrame frame t.offer (addressLabel 21) (addressLabel 22) 19 817000 t.access
 
 def summary (p : Program) (o : GasFees.Offer) (h : Halt) : Observation :=
@@ -89,7 +93,8 @@ def summary (p : Program) (o : GasFees.Offer) (h : Halt) : Observation :=
   let visibleAddresses := if h.why.success then h.world.addresses else p.prepared
   let warm := [0x1031,0x1032,0x1033,0x1034].map fun addr => decide (addr ∈ visibleAddresses)
   ⟨h.why,u.left,u.counter,recpt.output,recpt.status,recpt.gas,recpt.cumulative,
-    GasFees.remaining o u,pool,balances,(List.range 7).map (finalSlot p h),receiptLogs p h,warm⟩
+    GasFees.remaining o u,pool,balances,(List.range 7).map (finalSlot p h),receiptLogs p h,warm,
+    h.world.requests.map (fun xs => (xs,digestWord p xs))⟩
 
 def Trial.accepts (t : Trial) : Bool :=
   let entry := accountEntry t.program t.access 62744 t.offer 4000101 800000
@@ -128,7 +133,30 @@ theorem canonical {t : Trial} (checked : check t) :
       wide profile small (GasFees.accepted.mp gate) rfl rfl rfl (by decide) path
     exact ⟨tr,qs,complete path (Nat.le_trans len enough),outcome,test.1,test.2,budget⟩
 
+-- No fixture can silently use the default observation. This includes
+-- repeated reads and successful requests made before a later frame fault.
+theorem coveredQuery (f : List UInt8 → Nat) (inputs : List (List UInt8))
+    (xs : List UInt8) (hit : xs ∈ inputs) :
+    (inputs.map (fun key => (key,f key))).lookup xs = some (f xs) := by
+  induction inputs with
+  | nil => contradiction
+  | cons y ys ih =>
+    by_cases same : xs = y
+    · subst y; simp
+    · have ne : (xs == y) = false := Bool.eq_false_iff.mpr (fun h => same (eq_of_beq h))
+      have rest : xs ∈ ys := by simpa [same] using hit
+      simp [List.lookup,ne,ih rest]
+
+theorem observedDigest {t : Trial} {h : Halt}
+    (result : summary t.program t.offer h = t.observed)
+    (xs : List UInt8) (hit : xs ∈ h.world.requests) :
+    t.observed.requests.lookup xs = some (digestWord t.program xs) := by
+  rw [← result]
+  exact coveredQuery (digestWord t.program) h.world.requests xs hit
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.fixtureFee
 #print axioms Ghost.VMFlow.canonical
+#print axioms Ghost.VMFlow.coveredQuery
+#print axioms Ghost.VMFlow.observedDigest

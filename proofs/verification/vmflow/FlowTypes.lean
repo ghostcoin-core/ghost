@@ -60,6 +60,9 @@ structure Program where
   context : Context := {}
   peers : List (Nat × Peer) := []
   prepared : List Nat := []
+  -- A supplied stable observation for each byte string. No hash
+  -- implementation or property of the output is assumed here.
+  digest : List UInt8 → Nat := fun _ => 0
 
 inductive Flat where
   | stack | jump | jumpi | pc | gas | msize | codeSize | callValue | inputSize | inputWord
@@ -71,13 +74,14 @@ inductive Flat where
 
 inductive Mem where
   | load | store | store8 | move | dataCopy | codeCopy | ret | revert
-  | extCopy | returnCopy | log0 | log1 | log2 | log3 | log4
+  | digest | extCopy | returnCopy | log0 | log1 | log2 | log3 | log4
   deriving DecidableEq, Repr
 
 inductive Instruction where
   | plain (action : Flat) (cost : Nat)
   | sized (action : Mem)
   | inspect (action : Query)
+  | exponent
   | load | store | stop | invalid | outside
   deriving DecidableEq, Repr
 
@@ -114,6 +118,8 @@ structure World where
   counter : Nat := 0
   logs : List Payload := []
   addresses : List Nat := []
+  -- Passive tracing of the inputs supplied to the digest callback.
+  requests : List (List UInt8) := []
 
 structure Machine where
   vm : VMStack.State := {}

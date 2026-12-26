@@ -149,6 +149,11 @@ theorem probed (entered :
         next amount done =>
           simpa [copyProbe,initial,memoryOp,rounded,priced] using copyInner done
 
+-- The passive trace of digest inputs is outside the StateDB journal.
+theorem traceOnly {w : World} (sync : Mirror p a base w (view r)) (requests : List (List UInt8)) :
+    Mirror p a base {w with requests} (view r) :=
+  ⟨sync.storage,sync.warm,sync.transit,sync.counter,sync.logs,sync.size,sync.addresses⟩
+
 theorem mirrorMemory (sync : Mirror p a base s.world (view r)) (op : Mem) :
     Mirrored p a base (copyRun r (edits p a s (.sized op))) (memory p s op) := by
   simp only [memory]
@@ -173,11 +178,11 @@ theorem mirrorMemory (sync : Mirror p a base s.world (view r)) (op : Mem) :
         | none =>
           simp only [edits,topic,Option.isSome_none,Bool.false_eq_true,and_false,↓reduceIte,
             afterMemory,emit,if_neg external]
-          exact sync
+          exact traceOnly sync _
         | some n =>
           simp only [edits,topic,Option.isSome_some,enter,and_self,↓reduceIte,afterMemory,
             emit,if_neg external]
-          exact mirrorLog sync _
+          exact traceOnly (mirrorLog sync _) _
 
 theorem mirrorInspect (sync : Mirror p a base s.world (view r)) (q : Query) :
     Mirrored p a base (copyRun r (edits p a s (.inspect q))) (inspectAccount p s q) := by
@@ -197,6 +202,12 @@ theorem mirrorHandler (sync : Mirror p a base s.world (view r)) (ok : Valid p bu
     Mirrored p a base (copyRun r (edits p a s i)) (execute p s i) := by
   cases i with
   | plain op cost => exact mirrorPlain sync op cost
+  | exponent =>
+    simp only [execute,exponentiate,edits,copyRun]
+    split
+    · exact fun h => by contradiction
+    · apply mirrorAdvance
+      exact sync
   | inspect q => exact mirrorInspect sync q
   | sized op => exact mirrorMemory sync op
   | load => exact mirrorLoad sync
@@ -219,6 +230,7 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.mirrorWrite
 #print axioms Ghost.VMFlow.copyInner
 #print axioms Ghost.VMFlow.probed
+#print axioms Ghost.VMFlow.traceOnly
 #print axioms Ghost.VMFlow.mirrorMemory
 #print axioms Ghost.VMFlow.mirrorInspect
 #print axioms Ghost.VMFlow.mirrorHandler

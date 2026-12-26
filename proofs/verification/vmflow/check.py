@@ -47,7 +47,10 @@ REQUIRED = {"Ghost.VMFlow." + name for name in (
     "accountRow externalRow addressMask addressCosts codePadding codeSegments copyPrice emptyCodeAccount "
     "missingAccount selfQuery senderQuery queryStep inspectStep mirrorAddress copyInner probed mirrorInspect "
     "preparedExact accessReadback passiveEdit passiveRun passiveActions journalColumns enteredColumns frameColumns "
-    "accountsObserved compiledAccounts compiledLogs compiledState compiledWords joinChecked"
+    "accountsObserved compiledAccounts compiledLogs compiledState compiledWords joinChecked "
+    "byteLimit expTariff powerLoopExact exponentWord exponentRow digestRow digestPrice digestExact "
+    "twoInputs exponentStep digestStep powerProgress traceOnly coveredQuery observedDigest "
+    "compiledDynamic dynamicObserved"
 ).split()}
 
 
@@ -84,6 +87,7 @@ def changed_sources(work):
         "signed": ("(.scalar .sdiv) 5", "(.scalar .smod) 5", "decode 5 = .plain (.scalar .sdiv) 5"),
         "wide": ("(.scalar .addmod) 8", "(.scalar .mulmod) 8", "decode 8 = .plain (.scalar .addmod) 8"),
         "origin": ("(.source .origin) 2", "(.source .caller) 2", "decode 50 = .plain (.source .origin) 2"),
+        "exp": ("def expByte : Nat := 50", "def expByte : Nat := 51", "expByte = 50"),
         "account": (".inspect .size", ".inspect .hash", "decode 59 = .inspect .size"),
         "window": ("(.source .blockHash) 20", "(.source .blockHash) 21",
                    "decode 64 = .plain (.source .blockHash) 20"),
@@ -241,6 +245,21 @@ def charged (code : List UInt8) (gas : Nat) :=
         "exitWhy [97,16,49,49,0] 2602 = some .stop",
         "charged [97,16,49,49,97,16,49,59,0] 3000 = some 2940",
         "passive (.edit (.balance 13 3)) = true",
+        "powerWord 0 0 = 0",
+        "powerWord 7 3 = 2187",
+        "powerWord 2 256 = 1",
+        "byteLength 0 = 1",
+        "byteLength 255 = 2",
+        "expPrice 256 = 60",
+        "expPrice (modulus-1) = 1600",
+        "exitWhy [95,95,10,0] 14 = some .noGas",
+        "exitWhy [97,1,0,96,2,10,0] 115 = some .stop",
+        "digestInput (Ghost.VMMemory.back [2,1]) [42,43,44,45] = [42,43]",
+        "digestInput (Ghost.VMMemory.back [0,1]) [42,43] = [43]",
+        "digestWord {account with digest:=fun _ => modulus+5} [1] = modulus+5",
+        "charged [96,33,95,32,0] 100 = some 53",
+        "exitWhy [96,33,95,32,0] 52 = some .stop",
+        "exitWhy [96,1,95,25,32,0] 100 = some .noGas",
     )
     # Prove each negation in the kernel. Printing failed reductions of entire
     # VM traces uses much more memory than checking the negated statements.

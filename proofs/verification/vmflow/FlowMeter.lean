@@ -8,6 +8,7 @@ open Ghost.VMMemory (back required useGas)
 -- instructions do not forward gas to a child in this profile.
 def tariff (p : Program) (s : Machine) : Instruction → Nat
   | .plain _ cost => cost
+  | .exponent => expPrice (back s.vm.stack 1)
   | .inspect _ => addressPrice s.world (owner s)
   | .sized op => required (memoryOp op) (back s.vm.stack) (accessContext s) s.mem
   | .load => if back s.vm.stack 0 ∈ s.world.warm then VMCalls.warmRead else VMCalls.coldLoad
@@ -82,6 +83,11 @@ theorem paidHandler (ok : Valid p budget s) (i : Instruction) :
   | stop => exact fun _ => rfl
   | store => exact paidStore p s
   | sized op => exact paidMemory ok op
+  | exponent =>
+    simp only [execute,exponentiate,tariff]
+    split
+    · exact fun h => by contradiction
+    next left used => exact paidAdvance p _ (payment used) _
   | inspect q =>
     simp only [execute,inspectAccount,tariff]
     split

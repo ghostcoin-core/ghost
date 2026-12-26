@@ -183,6 +183,30 @@ func flowPrograms() []flowProgram {
 	read("copyColdShort", 2615, false, 0x60, 1, 0x5f, 0x5f, 0x61, 0x10, 0x31, 0x3c, 0)
 	read("peerRollback", 6000, false, 0x61, 0x10, 0x31, 0x31, 0x5f, 0x5f, 0xa0, 0x5f, 0x5f, 0xfd)
 	read("peerPreparedRollback", 5000, true, 0x61, 0x10, 0x32, 0x3b, 0x61, 0x10, 0x31, 0x31, 0xfe)
+	// EXP consumes the top base and the next exponent. Exact budgets
+	// distinguish zero-width, one-byte and two-byte charges.
+	add("powerZero", 14, 0x5f, 0x5f, 0x0a, 0)
+	add("powerBaseZero", 65, 0x60, 9, 0x5f, 0x0a, 0)
+	add("powerOrder", 66, 0x60, 3, 0x60, 7, 0x0a, 0)
+	add("powerByte", 66, 0x60, 255, 0x60, 2, 0x0a, 0)
+	add("powerWord", 116, 0x61, 1, 0, 0x60, 2, 0x0a, 0)
+	add("powerByteShort", 115, 0x61, 1, 0, 0x60, 2, 0x0a, 0)
+	add("powerFull", 1618, 0x5f, 0x19, 0x60, 1, 0x0a, 0)
+	add("powerUnderflow", 500, 0x60, 1, 0x0a, 0)
+	add("powerRollback", 30000, 0x60, 3, 0x60, 7, 0x0a, 0x5f, 0x55, 0x5f, 0x5f, 0xfd)
+
+	// Capture the node's actual digest observations. The comparator
+	// checks memory, tariff and result routing without a second hash.
+	add("digestEmpty", 34, 0x5f, 0x5f, 0x20, 0)
+	add("digestEmptyOffset", 37, 0x5f, 0x5f, 0x19, 0x20, 0)
+	add("digestBytes", 100, 0x62, 0x61, 0x70, 0x32, 0x5f, 0x52, 0x60, 3, 0x60, 29, 0x20, 0x5f, 0x52, 0x60, 32, 0x5f, 0xf3)
+	add("digestTwoWords", 53, 0x60, 33, 0x5f, 0x20, 0)
+	add("digestShort", 52, 0x60, 33, 0x5f, 0x20, 0)
+	add("digestOverflow", 100, 0x60, 1, 0x5f, 0x19, 0x20, 0)
+	add("digestRepeat", 300, 0x60, 52, 0x5f, 0x53, 0x60, 1, 0x5f, 0x20, 0x60, 1, 0x5f, 0x20, 0x14, 0)
+	add("digestReset", 300, 0x60, 52, 0x5f, 0x53, 0x60, 1, 0x5f, 0x20, 0x60, 19, 0x5f, 0x53, 0x60, 1, 0x5f, 0x20, 0)
+	add("digestRollback", 30000, 0x5f, 0x5f, 0x20, 0x5f, 0x55, 0x5f, 0x5f, 0xa0, 0x5f, 0x5f, 0xfd)
+	add("digestFault", 3000, 0x5f, 0x5f, 0x20, 0x5f, 0x5f, 0xa1, 0xfe)
 	return cases
 }
 
@@ -202,6 +226,9 @@ type flowTrace struct {
 	env                             *vm.EVM
 	gas, limit, left, rest, counter uint64
 	events                          []string
+	requests                        []string
+	digestPending                   bool
+	digestStart, digestSize         uint64
 	last                            vm.OpCode
 	why                             string
 	out                             []byte
@@ -230,11 +257,33 @@ func (x *flowTrace) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, scop
 	if len(stack) > 0 {
 		top = stack[len(stack)-1].ToBig()
 	}
+	// CaptureState precedes memory expansion. The next event sees the
+	// resized bytes read by the operation and the word it just returned.
+	if x.digestPending {
+		if len(stack) == 0 {
+			x.t.Fatal("missing digest result")
+		}
+		var input []byte
+		if x.digestSize != 0 {
+			mem := scope.Memory.Data()
+			if x.digestStart > uint64(len(mem)) || x.digestSize > uint64(len(mem))-x.digestStart {
+				x.t.Fatal("missing digest input")
+			}
+			input = mem[x.digestStart : x.digestStart+x.digestSize]
+		}
+		x.requests = append(x.requests, fmt.Sprintf("(%s,%s)", flowBytes(input), top))
+		x.digestPending = false
+	}
+	if op == vm.KECCAK256 && err == nil {
+		x.digestStart = stack[len(stack)-1].Uint64()
+		x.digestSize = stack[len(stack)-2].Uint64()
+		x.digestPending = true
+	}
 	x.events = append(x.events, fmt.Sprintf("⟨%d,%d,%d,%d,%s⟩", pc, byte(op), gas, len(stack), top))
 	x.last = op
 }
 func (x *flowTrace) CaptureEnd(output []byte, gasUsed uint64, err error) {
-	if x.gas < gasUsed || x.env == nil || x.why != "" {
+	if x.digestPending || x.gas < gasUsed || x.env == nil || x.why != "" {
 		x.t.Fatal("bad frame accounting")
 	}
 	x.left = x.gas - gasUsed
@@ -406,9 +455,9 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	if err := read.Error(); err != nil {
 		t.Fatal(err)
 	}
-	result := fmt.Sprintf("⟨.%s,%d,%d,%s,%t,%d,%d,%d,%d,%s,%s,%s,%s⟩", tr.why, tr.left, tr.counter,
+	result := fmt.Sprintf("⟨.%s,%d,%d,%s,%t,%d,%d,%d,%d,%s,%s,%s,%s,%s⟩", tr.why, tr.left, tr.counter,
 		flowBytes(tr.out), receipt.Status == types.ReceiptStatusSuccessful, receipt.GasUsed,
-		receipt.CumulativeGasUsed, tr.rest, pool.Gas(), flowList(balances), flowList(slots), flowList(logs), flowList(warm))
+		receipt.CumulativeGasUsed, tr.rest, pool.Gas(), flowList(balances), flowList(slots), flowList(logs), flowList(warm), flowList(tr.requests))
 	return fmt.Sprintf("  ⟨%q,%s,%s,%s,%s,%d,%d,\n    %s,\n    %s,%s⟩", p.name, flowBytes(p.code),
 		flowBytes(p.data), flowList(initial), flowBytes(p.warm), p.gas, intrinsic, flowList(tr.events), result, labels), len(tr.events)
 }

@@ -208,6 +208,12 @@ theorem logPrice (ok : Valid p budget s) (i : Instruction) :
     · apply logAdvance
       simp only [flatWorld]
       split <;> exact Nat.le_add_right _ _
+  | exponent =>
+    simp only [execute,exponentiate]
+    split
+    · exact fun h => by contradiction
+    · apply logAdvance
+      exact Nat.le_add_right _ _
   | inspect q =>
     simp only [execute,inspectAccount]
     split

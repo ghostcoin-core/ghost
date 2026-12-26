@@ -37,6 +37,7 @@ var accountHandlers = map[string]string{
 }
 
 var memHandlers = map[string]string{
+	"opKeccak256":      "digest",
 	"opExtCodeCopy":    "extCopy",
 	"opReturnDataCopy": "returnCopy",
 	"makeLog(0)":       "log0", "makeLog(1)": "log1", "makeLog(2)": "log2", "makeLog(3)": "log3", "makeLog(4)": "log4",
@@ -148,6 +149,21 @@ func data() {
 	exact("gasSLoadEIP2929", "loc:=stack.peek()slot:=common.Hash(loc.Bytes32())"+
 		"if_,slotPresent:=evm.StateDB.SlotInAccessList(contract.Address(),slot);!slotPresent{evm.StateDB.AddSlotToAccessList(contract.Address(),slot)returnvars.ColdSloadCostEIP2929,nil}"+
 		"returnvars.WarmStorageReadCostEIP2929,nil")
+}
+
+func dynamicWords() {
+	exact("opExp", "base,exponent:=scope.Stack.pop(),scope.Stack.peek()exponent.Exp(&base,exponent)returnnil,nil")
+	exact("gasExpEIP158", "expByteLen:=uint64((stack.data[stack.len()-2].BitLen()+7)/8)"+
+		"var(gas=expByteLen*vars.ExpByteEIP158overflowbool)ifgas,overflow=math.SafeAdd(gas,vars.ExpGas);"+
+		"overflow{return0,ErrGasUintOverflow}returngas,nil")
+	// Check the interface and data flow only. The hash callback is opaque.
+	exact("opKeccak256", "offset,size:=scope.Stack.pop(),scope.Stack.peek()"+
+		"data:=scope.Memory.GetPtr(int64(offset.Uint64()),int64(size.Uint64()))"+
+		"ifinterpreter.hasher==nil{interpreter.hasher=crypto.NewKeccakState()}else{interpreter.hasher.Reset()}"+
+		"interpreter.hasher.Write(data)interpreter.hasher.Read(interpreter.hasherBuf[:])"+
+		"evm:=interpreter.evmifevm.Config.EnablePreimageRecording{evm.StateDB.AddPreimage(interpreter.hasherBuf,data)}"+
+		"size.SetBytes(interpreter.hasherBuf[:])returnnil,nil")
+	exact("Memory.GetPtr", "ifsize==0{returnnil}iflen(m.store)>int(offset){returnm.store[offset:offset+size]}returnnil")
 }
 
 func accountReads() {
@@ -286,6 +302,9 @@ func emitFlow() {
 			continue
 		}
 		switch handler {
+		case "opExp":
+			require(cost == 0 && text(row["dynamicGas"]) == "gasExpEIP158" && row["memorySize"] == nil, "EXP price")
+			rows = append(rows, ".exponent")
 		case "opStop":
 			require(cost == 0 && row["dynamicGas"] == nil, "STOP price")
 			rows = append(rows, ".stop")
@@ -305,6 +324,7 @@ func emitFlow() {
 	output := "-- Generated from the active Ghost instruction table.\nimport FlowTypes\n\nnamespace Ghost.VMFlow\n\n" +
 		"def instructions : List Instruction := [\n" + strings.Join(lines, ",\n") + "\n]\n\n" +
 		"def decode (op : Nat) : Instruction := instructions[op]?.getD .outside\n\n" +
+		fmt.Sprintf("def expBase : Nat := %d\n\ndef expByte : Nat := %d\n\n", amount("vars.ExpGas"), amount("vars.ExpByteEIP158")) +
 		fmt.Sprintf("def warmPrice : Nat := %d\n\ndef coldPrice : Nat := %d\n\n", amount("vars.WarmStorageReadCostEIP2929"), amount("vars.ColdAccountAccessCostEIP2929")) +
 		"def memoryOp : Mem → VMMemory.Op\n" + strings.Join(mem, "\n") + "\n\nend Ghost.VMFlow\n"
 	require(os.WriteFile(filepath.Join(os.Args[2], "FlowTable.lean"), []byte(output), 0600) == nil, "flow table")
@@ -317,6 +337,7 @@ func main() {
 	scalarHandlers()
 	environment()
 	data()
+	dynamicWords()
 	accountReads()
 	receiptsAndReturnData()
 	emitFlow()

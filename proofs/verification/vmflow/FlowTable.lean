@@ -5,10 +5,10 @@ namespace Ghost.VMFlow
 
 def instructions : List Instruction := [
   .stop, .plain .add 3, .plain .mul 5, .plain .sub 3, .plain .div 5, .plain (.scalar .sdiv) 5, .plain .mod 5, .plain (.scalar .smod) 5,
-  .plain (.scalar .addmod) 8, .plain (.scalar .mulmod) 8, .outside, .plain (.scalar .signExtend) 5, .invalid, .invalid, .invalid, .invalid,
+  .plain (.scalar .addmod) 8, .plain (.scalar .mulmod) 8, .exponent, .plain (.scalar .signExtend) 5, .invalid, .invalid, .invalid, .invalid,
   .plain .lt 3, .plain .gt 3, .plain (.scalar .slt) 3, .plain (.scalar .sgt) 3, .plain .eq 3, .plain .iszero 3, .plain .and 3, .plain .or 3,
   .plain .xor 3, .plain .not 3, .plain .byte 3, .plain .shl 3, .plain .shr 3, .plain (.scalar .sar) 3, .invalid, .invalid,
-  .outside, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
+  .sized .digest, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
   .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
   .plain (.source .address) 2, .inspect .balance, .plain (.source .origin) 2, .plain (.source .caller) 2, .plain .callValue 2, .plain .inputWord 3, .plain .inputSize 2, .sized .dataCopy,
   .plain .codeSize 2, .sized .codeCopy, .plain (.source .gasPrice) 2, .inspect .size, .sized .extCopy, .plain (.source .returnSize) 2, .sized .returnCopy, .inspect .hash,
@@ -40,11 +40,16 @@ def instructions : List Instruction := [
 
 def decode (op : Nat) : Instruction := instructions[op]?.getD .outside
 
+def expBase : Nat := 10
+
+def expByte : Nat := 50
+
 def warmPrice : Nat := 100
 
 def coldPrice : Nat := 2600
 
 def memoryOp : Mem → VMMemory.Op
+  | .digest => ⟨32,30,.region 0 1,.perWord 1 6 false⟩
   | .dataCopy => ⟨55,3,.region 0 2,.perWord 2 3 false⟩
   | .codeCopy => ⟨57,3,.region 0 2,.perWord 2 3 false⟩
   | .extCopy => ⟨60,100,.region 1 3,.perWord 3 3 true⟩
