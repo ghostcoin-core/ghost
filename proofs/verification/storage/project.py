@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "core/blockchain.go": "80f6000c62a2ec5eaa3e74f3371d57e07f40f07bc65d6d3b0ebe3176709b2636",
+    "core/blockchain.go": "4bc72e1ca822e66aaa32751521d91be3426e6808adc24c0d7f0b81e763e8ebd1",
     "core/blockchain_reader.go": "7f6725b691b6bebd0851731cf3e2f41d4b7e42357999270f41652d35436cfc6e",
     "core/state/statedb.go": "b47ac31dc6cc43484ada78c052a8e2fe39531b74cc949ec6437de995271fa5a7",
     "core/rawdb/accessors_chain.go": "28faf7c12e687ca73e1f9f4da9561fbfb4c53b0dd85a954420fb29021d7a7e01",

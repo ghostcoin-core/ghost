@@ -157,12 +157,44 @@ func checkIndex(m, ix *ast.File) {
 	// first-write ordering and loop boundaries, including zero-slot fallback.
 	expect(text(declaration(ix, "MarkerSetDepth")), "40")
 	expect(text(declaration(ix, "markerSetCapacity")), "uint64(1) << MarkerSetDepth")
+	function(ix, "newSetSpec").exact(
+		"sp.countSlot = K(sp.slotTag, []byte{keyCount})",
+		"sp.rootSlot = K(sp.slotTag, []byte{keyIndexRoot})",
+		"for level := range sp.firstNodes { for i := range sp.firstNodes[level] { sp.firstNodes[level][i] = sp.nodeSlot(level, uint64(i)) } }",
+		"for id := range sp.firstBranches { for field := range sp.firstBranches[id] { sp.firstBranches[id][field] = sp.branchSlot(uint64(id), byte(field)) } }",
+		"sp.zeros = make([]common.Hash, MarkerSetDepth+1)",
+		"sp.sentinel = make([]common.Hash, MarkerSetDepth+1)",
+		"sp.zeros[0], sp.sentinel[0] = EmptyLeaf, sp.hashLeaf(setLeaf{extra: sp.sentinelX})",
+		"for l := 0; l < MarkerSetDepth; l++ { sp.zeros[l+1] = sp.hashNode(l, sp.zeros[l], sp.zeros[l]) sp.sentinel[l+1] = sp.hashNode(l, sp.sentinel[l], sp.zeros[l]) }",
+		"return &sp")
+	function(ix, "newISet").exact(
+		"return &iset{sp: sp, st: st}")
+	function(ix, "countKey").exact(
+		"return s.sp.countSlot")
+	function(ix, "leafKey").exact(
+		"return K(s.sp.slotTag, []byte{keyLeaf}, index5(pos), []byte{field})")
+	function(ix, "nodeSlot").exact(
+		"return K(sp.slotTag, []byte{keyNode}, []byte{byte(level)}, index5(i))")
 	function(ix, "nodeKey").exact(
-		"return s.key(keyNode, []byte{byte(level)}, index5(i))")
+		"if i < uint64(len(s.sp.firstNodes[0])) && uint(level) <= MarkerSetDepth { return s.sp.firstNodes[level][i] }",
+		"return s.sp.nodeSlot(level, i)")
+	function(ix, "indexRootKey").exact(
+		"return s.sp.rootSlot")
+	function(ix, "indexNodeKey").exact(
+		"if id < uint64(len(s.sp.firstBranches)) && field < byte(len(s.sp.firstBranches[0])) { return s.sp.firstBranches[id][field] }",
+		"return s.sp.branchSlot(id, field)")
+	function(ix, "branchSlot").exact(
+		"return K(sp.slotTag, []byte{keyIndexNode}, index5(id), []byte{field})")
+	function(ix, "setLeaf").exact(
+		"s.set(s.leafKey(pos, leafValue), l.key)",
+		"s.set(s.leafKey(pos, leafNextValue), l.nextKey)",
+		"s.set(s.leafKey(pos, leafNextIndex), word(l.nextIndex))",
+		"if s.sp.layout == layoutCoinMarker { s.set(s.leafKey(pos, leafExtra), word(l.extra)) }")
 	function(ix, "get").exact(
 		"if v, ok := s.writes[key]; ok { return v }",
 		"return s.st.GetState(s.sp.account(), key)")
 	function(ix, "set").exact(
+		"if s.writes == nil { const slots = 2*MarkerSetDepth + 1 + 4 + 2 + 1 + 4 s.writes = make(map[common.Hash]common.Hash, slots) s.order = make([]common.Hash, 0, slots) }",
 		"if _, ok := s.writes[key]; !ok { s.order = append(s.order, key) }",
 		"s.writes[key] = value")
 	function(ix, "node").exact(
@@ -209,7 +241,7 @@ func checkIndex(m, ix *ast.File) {
 func projectLedger(b *strings.Builder, dir string, p, c, t, m, l, types *ast.File) {
 	checkLeaf(p, c, t, m, l)
 	checkTotals(p, c)
-	ix := read(dir, "core/ghosttree/indexedset.go", "a023ca6b102021ebe29e620db0855147342dcbcf801ea445e96f379b452cd34d")
+	ix := read(dir, "core/ghosttree/indexedset.go", "ef721ea46ed4b249c2b59f8f2fb54c4436db50bb9e89787eea2baad6b9fa632a")
 	checkIndex(m, ix)
 	depth := read(dir, "core/ghosttree/depth_32.go", "80164ffcb9ea6706ca824b8076880f712d4f060ed01c29c3f8aeba5879f8bde5")
 	list := func(k string, x []byte) {

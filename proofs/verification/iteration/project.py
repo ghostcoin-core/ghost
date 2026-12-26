@@ -15,7 +15,7 @@ CHAIN = "core/blockchain.go"
 WORKERS = "core/sender_cacher.go"
 PINS = {
     ITERATOR: "3ec0c43b0655a8c90beb3f89184dcc40801dabf5f1461eec30aaf938c37c5681",
-    CHAIN: "80f6000c62a2ec5eaa3e74f3371d57e07f40f07bc65d6d3b0ebe3176709b2636",
+    CHAIN: "4bc72e1ca822e66aaa32751521d91be3426e6808adc24c0d7f0b81e763e8ebd1",
     WORKERS: "ef22a3d2b78c3c0a8323c18d0ee4961c3ae013b1eb701abde6dfeb8601dcdf35",
     "core/types.go": "de5d9bdc373d941862da16893783f077fdf82f38497e059e2604fce41bea973c",
     "core/types/block.go": "c0c0326354344fa22d6b691b1f29b4d8ca2513c48ddd51f896f57cdcdaa2189e",

@@ -10,7 +10,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "core/ghosttree/tree.go": "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7",
-    "core/ghosttree/indexedset.go": "a023ca6b102021ebe29e620db0855147342dcbcf801ea445e96f379b452cd34d",
+    "core/ghosttree/indexedset.go": "ef721ea46ed4b249c2b59f8f2fb54c4436db50bb9e89787eea2baad6b9fa632a",
     "core/ghosttree/markerset.go": "7327603487eb91d73ba91b8a0ed6d7d48eb0f1bd2cbecfa6ef3586e49a440aec",
     "core/ghosttree/tree_test.go": "07866a6e22900143094295af0e1433c488dbbbb711893e08397a757e7a6ea40a",
     "params/ghost/treeaccounts.go": "69466b2b47372e3d985b611ef03939086f36959d596433ca2094650ea5451922",
