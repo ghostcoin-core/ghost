@@ -111,12 +111,13 @@ func main() {
 		"for j := uint64(0); j < width; j++", "h.header(tip.number, tip.hash)",
 		"tip = blockID{tip.number - 1, header.ParentHash}", "ends[0] = tip.hash",
 		"for i := 0; i <= splits; i++", "if i != 0", "tip.hash = ends[i]", "h.walk(first, tip, visit)")
-	sequence(body["applyRange"], "if pending == nil { return nil }", "commitHead(pending, last)",
+	sequence(body["applyRange"], "var hints markerHints", "if pending == nil { return nil }", "commitHead(pending, last)",
 		"pending, count = nil, 0", "h.walk(first, tip,", "h.header(b.number, b.hash)",
 		"if err != nil { return err }", "records(header)", "if writeErr := flush(); writeErr != nil { return writeErr }",
 		"if len(recs) == 0", "WriteGhostTreeBlock(pending, b.hash, encodeBlock(b.number, nil))",
 		"last = b", "count++", "return flush()", "if err := flush(); err != nil { return err }",
-		"h.applyBlock(batch, b.hash, b.number, recs)", "errStaleHistory", "return commitHead(batch, b)",
+		"next := hints", "h.applyBlock(batch, b.hash, b.number, recs, &next)", "errStaleHistory",
+		"if err := commitHead(batch, b); err != nil { return err }", "hints = next", "return nil",
 		"if err != nil { return err }", "return flush()")
 	sequence(body["writeHead"], "WriteGhostTreeTagged(w)", "WriteGhostTreeMarked(w)", "WriteGhostTreeBlock(w, headKey, enc)")
 	sequence(body["commitHead"], "writeHead(batch, tip.number, tip.hash)", "return batch.Write()")
@@ -137,7 +138,7 @@ func main() {
 	if spell(parts.Fun) != "int" || len(parts.Args) != 1 {
 		panic("unexpected split conversion")
 	}
-	callback := rhs(body["applyRange"].List[4], "err", token.DEFINE).(*ast.CallExpr).Args[2].(*ast.FuncLit)
+	callback := rhs(body["applyRange"].List[5], "err", token.DEFINE).(*ast.CallExpr).Args[2].(*ast.FuncLit)
 	empty := callback.Body.List[4].(*ast.IfStmt).Body.List
 	names := map[string]string{
 		"number": "number", "tip.number": "tip", "head.ParentHash": "parent", "hash": "hash",

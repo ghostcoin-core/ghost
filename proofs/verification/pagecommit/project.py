@@ -10,12 +10,12 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "core/ghosttree/history.go": "2dcf5a73757507ac952b01764d0e26a52fe9704c4288fae86018116680c731ae",
-    "core/ghosttree/page_commit_test.go": "d4f0fb3841dbe3a53f9a68a5db916b4979311295cb0242d6512d3f5bff147a7f",
+    "core/ghosttree/history.go": "a217b0c55b4ea96863a2faa21e6d569ba7f164185f0a9814f56d16c82368702a",
+    "core/ghosttree/page_commit_test.go": "0602022fd03c6526a342acb8c1bb0a77a874c383e4f10802180c3caa8e1c302c",
     "core/ghosttree/leaf_range.go": "31e1cb0c042591e0011d9139bc0ce05418bb97ae7047d5dfffc570152baa3141",
     "core/ghosttree/leaf_range_test.go": "ada037552fe61a3ef28447723c85806b7a0f43fab76493e10976a287638b35dd",
     "core/ghosttree/tree.go": "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7",
-    "core/ghosttree/sync.go": "f833d9cd4edc38043c71d619727793f208372b7e7715e3ef3dfb65246cff002d",
+    "core/ghosttree/sync.go": "5b10694b762480a84850afd04d67850103f52c47a7afd21428faea7a1c06cf03",
     "core/ghosttree/pages.go": "6547095630617eb764ae6636eaf749ac3e1bf8cb5444ceffd8b33c77f6d48f2d",
     "core/rawdb/accessors_ghosttree_history.go": "43609016c99e521812c3e6b6726545861b24e08c7ca9234faaa294e562827fac",
     "core/rawdb/ghosttree_leaves.go": "fed7061e94e8ade59825bdb4180a79d1f556d468f8db3eed4eae33a627cf5386",

@@ -9,8 +9,8 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "core/ghosttree/sync.go": "f833d9cd4edc38043c71d619727793f208372b7e7715e3ef3dfb65246cff002d",
-    "core/ghosttree/history.go": "2dcf5a73757507ac952b01764d0e26a52fe9704c4288fae86018116680c731ae",
+    "core/ghosttree/sync.go": "5b10694b762480a84850afd04d67850103f52c47a7afd21428faea7a1c06cf03",
+    "core/ghosttree/history.go": "a217b0c55b4ea96863a2faa21e6d569ba7f164185f0a9814f56d16c82368702a",
     "core/ghosttree/serve.go": "4e951c0e4dfc392264eaf74ecb5cdeda7e896db85da2c6938665eccac24e7604",
     "core/ghosttree/sync_test.go": "644486851d3ae3e3a94ee7f4d1cb98029664612ba649b4cadf64745ffc2b04ff",
     "core/ghosttree/history_test.go": "f66b5edab249b0d4c391de62383db9c1c7bf24ad407c94df861360e1ca1e53c7",
@@ -47,6 +47,9 @@ def extract(path, work):
         ("return writeErr", "return err", "missing ordered operation"),
         ("if err := flush(true);", "if err := flush(false);", "missing ordered operation"),
         ("return batch.Write()", "return nil", "missing ordered operation"),
+        ("next := hints", "next := markerHints{}", "missing ordered operation"),
+        ("recs, &next", "recs, &hints", "missing ordered operation"),
+        ("hints = next", "hints = markerHints{}", "missing ordered operation"),
     ):
         if original.count(old) != 1:
             raise SystemExit(f"Expected one source control for {old}")
@@ -60,7 +63,7 @@ def extract(path, work):
         elif old == "old.number >= cur.number":
             (changed / "sync.go").write_bytes(probe.read_bytes())
             (changed / "SyncRules.lean").write_bytes(result.stdout)
-    print("Checked the history projection and eight source controls.", flush=True)
+    print("Checked the history projection and eleven source controls.", flush=True)
 
 
 def project(node, work):

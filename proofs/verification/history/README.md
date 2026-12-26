@@ -39,7 +39,7 @@ from genesis if the head is absent.
 [The projector](project.py) pins the selected node files by digest.
 [The extractor](project.go) parses `core/ghosttree/sync.go`, checks the
 order of key operations and exits, and emits [the guards and arithmetic](SyncRules.lean).
-The rest of the Lean control flow is a hand-written model. Eight changes
+The rest of the Lean control flow is a hand-written model. Eleven changes
 to scratch copies must alter the projection or be rejected. The cursor
 proof is recompiled against the changed tie rule and must fail.
 
