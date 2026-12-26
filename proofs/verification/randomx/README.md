@@ -1,7 +1,7 @@
 # RandomX epoch schedule, cache lifecycle, and header validation
 
 This package verifies the consensus control logic around Ghost's RandomX
-proof-of-work engine in `ghost-node` (pinned at commit `f5779227`). It links
+proof-of-work engine in `ghost-node` (pinned at commit `145db1bc`). It links
 extracted Go AST constants and live `go test` observations directly to Lean 4
 theorems covering the key-block schedule, bounded cache residency, and header
 seal validation.
@@ -66,6 +66,19 @@ seal validation.
   mix-digest, zero-uncle (`VerifyUncles`), and PoW seal invariants simultaneously,
   along with unconditional rejection theorems for every violated check.
 
+- **Height and lookup records ([HeightRecord.lean](HeightRecord.lean))**
+  A branch starting at height zero with each child accepted by the
+  checked header rules has height no greater than its timestamp, and
+  height strictly below `2^63`. Storing height plus one in a 64-bit word
+  always leaves zero available for absence. A direct helper call at
+  `2^64 - 1` is outside this range. The guard rejects it before mutation.
+  For decoded list records, the first change in a later block sets the
+  position, subsequent changes preserve it, and a read in a different
+  block omits the list. The [journal](../project-journal.go) and
+  [marker](../project-spend.go) projections check the guards and record
+  operations with the openings suite. This argument assumes successful
+  storage reads and distinct record slots.
+
 - **Live Go tie-in ([RandomXCases.lean](RandomXCases.lean)):**
   Verifies all 28 `SeedHeight` observations (including `2^64 - 1`), the
   protected-recent and plain-LRU `cacheSet` traces, 24 `SealValid` boundary
@@ -76,7 +89,7 @@ seal validation.
 ## Reproduction
 
 With Lean 4.24.0, Go, Python 3, and a read-only checkout of `ghost-node` at
-commit `f5779227baf85f2067b9efe0da9a40f01ea376dd`:
+commit `145db1bc3d33b3fa1eefa55a079de3d7cdec36b7`:
 
 ```sh
 work=$(mktemp -d)
@@ -85,14 +98,14 @@ python3 -B proofs/verification/randomx/check.py "$work"
 rm -rf "$work"
 ```
 
-`project.py` verifies exact SHA-256 digests of all 13 pinned Go source files,
+`project.py` verifies exact SHA-256 digests of all 16 pinned Go source files,
 parses their AST with `project.go` to regenerate and compare
 [RandomXLayout.lean](RandomXLayout.lean) byte-for-byte, runs `go test` with the
 [record_test.go](record_test.go) overlay plus 10 existing `consensus/randomx`
-unit tests, and compares [RandomXRows.lean](RandomXRows.lean) byte-for-byte.
+unit tests and two lookup height tests, and compares [RandomXRows.lean](RandomXRows.lean) byte-for-byte.
 `check.py` compiles all modules with `-DwarningAsError=true`, verifies that
 every theorem uses only Lean's standard axioms (`propext`, `Classical.choice`,
-`Quot.sound`), and confirms the kernel rejects all 10 negative controls.
+`Quot.sound`), and confirms the kernel rejects all 13 negative controls.
 
 ## Scope and assumptions
 

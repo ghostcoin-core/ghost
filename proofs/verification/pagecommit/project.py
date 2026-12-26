@@ -14,7 +14,7 @@ PINS = {
     "core/ghosttree/page_commit_test.go": "0602022fd03c6526a342acb8c1bb0a77a874c383e4f10802180c3caa8e1c302c",
     "core/ghosttree/leaf_range.go": "31e1cb0c042591e0011d9139bc0ce05418bb97ae7047d5dfffc570152baa3141",
     "core/ghosttree/leaf_range_test.go": "dc5fef9256a6705ac6e78f9189d5273f9ee34a7c5a9003a8ff966225ba5fbac9",
-    "core/ghosttree/tree.go": "4e08c804607b4a07dff1026d14cbedc292d489ddd7eff8f6e725d5c016fc94f8",
+    "core/ghosttree/tree.go": "378aa64a3844e5730b9a62ad2e16511d0e52baa16a98add1e23f2e2c4f4965ae",
     "core/ghosttree/sync.go": "5b10694b762480a84850afd04d67850103f52c47a7afd21428faea7a1c06cf03",
     "core/ghosttree/pages.go": "6547095630617eb764ae6636eaf749ac3e1bf8cb5444ceffd8b33c77f6d48f2d",
     "core/rawdb/accessors_ghosttree_history.go": "43609016c99e521812c3e6b6726545861b24e08c7ca9234faaa294e562827fac",

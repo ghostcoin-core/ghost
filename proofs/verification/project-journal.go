@@ -168,6 +168,7 @@ func checkPublication(t, p, r *ast.File) {
 		"if err := Release.Check(); err != nil { return AppendResult{}, err }",
 		"if !kind.valid() { return AppendResult{}, ErrUnknownKind }",
 		"if leaf == (common.Hash{}) { return AppendResult{}, ErrZeroLeaf }",
+		"if height == math.MaxUint64 { return AppendResult{}, ErrBlockHeight }",
 		"g, err := nextGlobal(Release, st, kind, height)",
 		"if err != nil { return AppendResult{}, err }", "var lookup *iset",
 		"if !tag.IsZero() { if lookup, err = planLookup(st, kind, g, tag); err != nil { return AppendResult{}, err } }",
@@ -211,6 +212,14 @@ func checkAuxiliary(dir string, t, m *ast.File) {
 		"switch list { case listCoinLeaves: return ghost.CoinTreeAccount case listDataLeaves: return ghost.DataTreeAccount case listCoinMarkers: return ghost.CoinMarkerAccount }",
 		"return ghost.DataMarkerAccount")
 	function(d, "recordKey").exact("return K(TagBlockLookupSlot, []byte{list, field})")
+	function(d, "blockStart").exact(
+		`addr := listAccount(list)`,
+		`h, ok := readUint(st.GetState(addr, recordKey(list, recordHeight)))`,
+		`if !ok { return 0, false, fmt.Errorf("%w: block record %d height out of range", ErrCorruptTreeState, list) }`,
+		`if h == 0 || h-1 != height { return 0, false, nil }`,
+		`start, ok := readUint(st.GetState(addr, recordKey(list, recordStart)))`,
+		`if !ok { return 0, false, fmt.Errorf("%w: block record %d start out of range", ErrCorruptTreeState, list) }`,
+		`return start, true, nil`)
 	function(d, "noteBlockStart").exact("addr := listAccount(list)",
 		"if st.GetState(addr, recordKey(list, recordHeight)) == word(height+1) { return }",
 		"ensureAccount(st, addr)",

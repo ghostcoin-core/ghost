@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-const revision = "f5779227baf85f2067b9efe0da9a40f01ea376dd"
+const revision = "145db1bc3d33b3fa1eefa55a079de3d7cdec36b7"
 
 // Pin the whole files too. In particular, a change outside the projected
 // statements, including a new success path, requires reviewing the model.
@@ -182,7 +182,7 @@ func main() {
 		panic("review the spend projection for the selected node revision")
 	}
 	dir := os.Args[2]
-	tree := read(dir, "core/ghosttree/tree.go", "4e08c804607b4a07dff1026d14cbedc292d489ddd7eff8f6e725d5c016fc94f8")
+	tree := read(dir, "core/ghosttree/tree.go", "378aa64a3844e5730b9a62ad2e16511d0e52baa16a98add1e23f2e2c4f4965ae")
 	markers := read(dir, "core/ghosttree/markerset.go", "7327603487eb91d73ba91b8a0ed6d7d48eb0f1bd2cbecfa6ef3586e49a440aec")
 	reveal := read(dir, "core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
 	accounts := read(dir, "params/ghost/treeaccounts.go", "69466b2b47372e3d985b611ef03939086f36959d596433ca2094650ea5451922")
@@ -215,9 +215,10 @@ func main() {
 	zeroTest := capture(function(markers, "planMarker")[0], `if marker (==|!=) \(common\.Hash\{\}\) \{ return 0, ErrZeroMarker \}`)
 
 	write := function(tree, "MarkSpent")
-	value := capture(write[8], `st\.SetState\(addr, marker, word\(([0-9]+)\)\)`)
+	value := capture(write[9], `st\.SetState\(addr, marker, word\(([0-9]+)\)\)`)
 	write.exact(
 		"if !kind.valid() { return ErrUnknownKind }",
+		"if height == math.MaxUint64 { return ErrBlockHeight }",
 		"if IsSpent(st, kind, marker) { return ErrMarkerSpent }",
 		"if kind == Data { appended = 0 }",
 		"set := newISet(markerSpec(kind), st)",

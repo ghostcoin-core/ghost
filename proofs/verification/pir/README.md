@@ -73,7 +73,7 @@ history probing, snapshot admission budgets, and request window accounting).
 ## Reproduction
 
 With Lean 4.24.0, Go 1.26+, Python 3, and a read-only checkout of the pinned
-node repository at commit `f5779227baf85f2067b9efe0da9a40f01ea376dd`:
+node repository at commit `145db1bc3d33b3fa1eefa55a079de3d7cdec36b7`:
 
 ```bash
 work=$(mktemp -d)

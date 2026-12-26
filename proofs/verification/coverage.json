@@ -1,5 +1,5 @@
 {
-  "node_commit": "f5779227baf85f2067b9efe0da9a40f01ea376dd",
+  "node_commit": "145db1bc3d33b3fa1eefa55a079de3d7cdec36b7",
   "packages": [
     {
       "name": "(root)",
@@ -2015,6 +2015,8 @@
         "Ghost.Emission.bounded",
         "Ghost.RandomX.defaultSchedule_boundaries",
         "Ghost.RandomX.sealer_matches_verifier",
+        "Ghost.RandomX.admittedHeight",
+        "Ghost.RandomX.lookupRoundTrip",
         "Ghost.Miner.minerImportParity"
       ],
       "assumptions": "RandomX PoW hash/VM security and honest-majority hashrate (A4)."
