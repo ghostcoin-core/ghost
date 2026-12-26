@@ -9,33 +9,106 @@ open Ghost.GasFees (Offer Usage Halt Eligible applied kept reserve settle callSt
 variable {xs : List Address} {s : State} {payer to beneficiary : Address}
   {o : Offer} {pool : Nat}
 
+-- A storage operation can change the refund counter without touching
+-- balances. Allow any number of the projected counter increments.
+def refundOnly (xs : List Op) := ∀ x ∈ xs, ∃ n, x = .refund n
+
+theorem refundKeeps (xs : List Op) (only : refundOnly xs) (w : Work) :
+    balances (writes w xs) = balances w ∧ nonceAt (writes w xs) = nonceAt w := by
+  induction xs generalizing w with
+  | nil => exact ⟨rfl,rfl⟩
+  | cons x xs ih =>
+    obtain ⟨n,rfl⟩ := only x (by simp)
+    exact ih (fun x mem => only x (List.mem_cons_of_mem _ mem)) (nodeWrite w (.refund n))
+
+theorem refundTail (w : Work) (payer to : Address) (n : Nat) (xs : List Op)
+    (only : refundOnly xs) :
+    let result := writes w (nodeCallOps w payer to n xs)
+    let base := writes w (nodeCallOps w payer to n [])
+    balances result = balances base ∧ nonceAt result = nonceAt base := by
+  unfold nodeCallOps
+  dsimp only
+  split
+  · split
+    · exact ⟨rfl,rfl⟩
+    exact refundKeeps xs only (nodeWrite
+      (nodeWrite (nodeWrite w (.make to)) (.sub payer n)) (.add to n))
+  exact refundKeeps xs only (nodeWrite (nodeWrite w (.sub payer n)) (.add to n))
+
+theorem transferNonce (w : Work) (payer to : Address) (n : Nat) :
+    nonceAt (writes w (nodeCallOps w payer to n [])) = nonceAt w := by
+  have sent (s : Work) :
+      nonceAt (nodeWrite (nodeWrite s (.sub payer n)) (.add to n)) = nonceAt s :=
+    congrArg Prod.fst ((addInfo _ _ _).trans (subInfo _ _ _))
+  unfold nodeCallOps
+  dsimp only
+  split
+  next missing =>
+    split
+    · rfl
+    have created : nodeEnsure w.journal to = nodeCreate w.journal to := if_pos missing
+    have preserved := ensureInfo w.journal to
+    rw [created] at preserved
+    exact (sent (nodeWrite w (.make to))).trans (congrArg Prod.fst preserved)
+  exact sent w
+
+theorem callNonce (s : DB) (payer to : Address) (amount : Nat) (xs : List Op)
+    (halt : Halt) (plain : halt = .success → refundOnly xs)
+    (fresh : ∀ rev ∈ s.live, rev.id < s.nextId) (after : DB)
+    (ok : nodeCall s payer to amount xs halt = some after) :
+    nonceAt after.current = nonceAt s.current := by
+  by_cases success : halt = .success
+  · simp [nodeCall,success] at ok
+    subst after
+    exact (refundTail _ _ _ _ _ (plain success)).2.trans (transferNonce _ _ _ _)
+  rw [failedFrame _ _ _ _ _ _ success fresh] at ok
+  obtain rfl := Option.some.inj ok
+  rfl
+
+theorem transactionNonce (s : DB) (payer to miner : Address) (o : Offer)
+    (xs : List Op) (halt : Halt) (left : Nat) (after : DB) (u : Usage)
+    (plain : halt = .success → refundOnly xs)
+    (fresh : ∀ rev ∈ s.live, rev.id < s.nextId)
+    (ok : nodeTransaction s payer to miner o xs halt left = some (after,u)) :
+    nonceAt after.current payer = (nonceAt s.current payer + 1) % gasWord := by
+  let start := {s with current := nodePrepaid s.current payer o}
+  cases called : nodeCall start payer to o.value xs halt with
+  | none =>
+    simp [nodeTransaction,show {s with current := nodePrepaid s.current payer o} = start from rfl,called] at ok
+  | some frame =>
+    have keep := callNonce start payer to o.value xs halt plain fresh frame called
+    simp [nodeTransaction,show {s with current := nodePrepaid s.current payer o} = start from rfl,called] at ok
+    obtain ⟨rfl,rfl⟩ := ok
+    have paid := payInfo frame.current payer miner o (nodeUsage frame.current halt left)
+    exact (congrFun (congrArg Prod.fst paid) payer).trans
+      ((congrFun keep payer).trans (paidCounter s.current payer o).1)
+
 theorem callApplied (db : DB) (fresh : ∀ rev ∈ db.live, rev.id < db.nextId)
     (matching : balances db.current = s.accounts)
     (safe : Safe xs s) (source : payer ∈ xs) (dest : to ∈ xs)
     (ok : Eligible o (s.accounts payer) pool) (halt : Halt) (extra : List Op)
-    (plain : halt = .success → extra = []) :
+    (plain : halt = .success → refundOnly extra) :
     let paid := {db with current := nodePrepaid db.current payer o}
     ∃ after, nodeCall paid payer to o.value extra halt = some after ∧
       balances after.current = (callState s payer to o halt).accounts := by
   have debit := prepayLedger _ matching safe source ok
   let paid := {db with current := nodePrepaid db.current payer o}
   by_cases success : halt = .success
-  · obtain rfl := plain success
-    refine ⟨execute (nodeSnapshot paid).2 (nodeCallOps paid.current payer to o.value []),
+  · refine ⟨execute (nodeSnapshot paid).2 (nodeCallOps paid.current payer to o.value extra),
       by simp [paid,nodeCall,success], ?_⟩
     rw [callState, if_pos success]
-    exact transferLedger _ debit safe source dest ok
+    exact (refundTail _ _ _ _ extra (plain success)).1.trans (transferLedger _ debit safe source dest ok)
   · refine ⟨_,failedFrame paid payer to o.value extra halt success fresh,?_⟩
     rw [callState,if_neg success]
     exact debit
 
 -- The failure cases permit arbitrary tentative balance, account and
--- refund edits. The success case retains the top-level transfer alone.
+-- refund edits. On success the transfer is the only balance change.
 theorem transactionAccounts (db : DB) (fresh : ∀ rev ∈ db.live, rev.id < db.nextId)
     (matching : balances db.current = s.accounts)
     (safe : Safe xs s) (source : payer ∈ xs) (dest : to ∈ xs) (miner : beneficiary ∈ xs)
     (ok : Eligible o (s.accounts payer) pool) (halt : Halt) (extra : List Op)
-    (plain : halt = .success → extra = []) (left : Nat) (remaining : left ≤ o.limit) :
+    (plain : halt = .success → refundOnly extra) (left : Nat) (remaining : left ≤ o.limit) :
     ∃ after u, nodeTransaction db payer to beneficiary o extra halt left = some (after,u) ∧
       u.left ≤ o.limit ∧ balances after.current = (applied s payer to beneficiary o u halt).accounts ∧
       ∀ a, balances after.current a + (if a = payer then kept o halt + net o u else 0) =
@@ -101,6 +174,11 @@ theorem failedOwnFee (db : DB) (fresh : ∀ rev ∈ db.live, rev.id < db.nextId)
 
 end Ghost.AccountJournal
 
+#print axioms Ghost.AccountJournal.refundKeeps
+#print axioms Ghost.AccountJournal.refundTail
+#print axioms Ghost.AccountJournal.transferNonce
+#print axioms Ghost.AccountJournal.callNonce
+#print axioms Ghost.AccountJournal.transactionNonce
 #print axioms Ghost.AccountJournal.callApplied
 #print axioms Ghost.AccountJournal.transactionAccounts
 #print axioms Ghost.AccountJournal.failureState

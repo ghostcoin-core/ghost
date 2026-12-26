@@ -78,9 +78,8 @@ func (m accountLabels) cache(acct []byte, slots map[common.Hash][]byte, exists b
 func (m accountLabels) row(t *testing.T, s *StateDB, a common.Address) string {
 	t.Helper()
 	obj := s.stateObjects[a]
-	pending, dirty := false, false
-	_, pending = s.stateObjectsPending[a]
-	_, dirty = s.stateObjectsDirty[a]
+	_, pending := s.stateObjectsPending[a]
+	_, dirty := s.stateObjectsDirty[a]
 	marker, marked := s.stateObjectsDestruct[a]
 	if obj == nil {
 		if pending || dirty || marked || s.Exist(a) || !s.GetBalance(a).IsZero() {
