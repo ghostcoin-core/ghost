@@ -9,7 +9,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "core/blockchain.go": "4bc72e1ca822e66aaa32751521d91be3426e6808adc24c0d7f0b81e763e8ebd1",
+    "core/blockchain.go": "a99e28bd28875cb409aa82f10bf403275f99d29ef80cbeeafb655e10a1ec81be",
     "core/types/header_ghost.go": "41ed58d1b2fe7a5d25b76792b2fde7eff75b0cb2e0a050278d98e6ae0cac56f4",
     "core/restore_restart_test.go": "b68675db0dfad0f34b1ad42f6e37a9892111f91c953f16669c6d1148f4ea51b8",
     "cmd/geth/chaincmd.go": "e08b47e976302c32d97879e762b21a1482bfd5ae2cca9e8e6da463c458c66abd",

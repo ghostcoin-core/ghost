@@ -13,6 +13,7 @@ case ${1:-} in
   --protocol) suite=protocol; shift ;;
   --network) suite=network; shift ;;
   --vm) suite=vm; shift ;;
+  --nested) suite=nested; shift ;;
   --clients) suite=clients; shift ;;
   --records) suite=records; shift ;;
   --imports) suite=imports; shift ;;
@@ -27,7 +28,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 if (( $# > 1 )); then
-  echo "usage: $0 [--protocol | --network | --vm | --clients | --records | --imports | --execution | --archives] [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --network | --vm | --nested | --clients | --records | --imports | --execution | --archives] [local-node-repository]" >&2
   exit 2
 fi
 
@@ -68,6 +69,12 @@ if [[ $suite == all || $suite == protocol || $suite == vm ]]; then
   echo "Checked fork activation, rollback and VM execution against $pin."
 fi
 
+# Nested calls rebuild the frame prerequisites on a standalone runner.
+if [[ $suite == all || $suite == protocol || $suite == nested ]]; then
+  check_package vmstateful
+  echo "Checked nested VM calls against $pin."
+fi
+
 check_client() {
   local pkg=$1
   echo "== Checking proofs/verification/$pkg =="
@@ -90,9 +97,11 @@ if [[ $suite == all || $suite == protocol || $suite == records ]]; then
   check_package receiptread
   # Standalone record checks need the same fresh recovery objects as a full run.
   if [[ $suite == records ]]; then
+    check_client revealencoding
     check_client datarecovery
   fi
   check_client datavisitor
+  check_client dataadmission
   echo "Checked cross-language records against $pin."
 fi
 
@@ -109,5 +118,10 @@ if [[ $suite == all || $suite == imports || $suite == archives ]]; then
   for pkg in receiptimport eracodec eraarchive sortedwitness historyrecords; do
     check_package "$pkg"
   done
+  # Execution and archives share the checked storage decoder in a full run.
+  if [[ $suite == archives ]]; then
+    check_package receiptfields
+  fi
+  check_package historycallback
   echo "Checked receipt import and historical archives against $pin."
 fi

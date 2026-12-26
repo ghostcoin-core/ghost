@@ -319,7 +319,7 @@ func encodedFields(file *ast.File, name string, fields ...string) {
 }
 
 func checkReceipt(dir string, p *ast.File) {
-	r := read(dir, "core/types/receipt.go", "9d9c64c7ea7417038b92cffc98527780e0749a7000475730436f889e006ad0a8")
+	r := read(dir, "core/types/receipt.go", "62e98f2ac5bef9a2a53413b404585d75bc5a9a1e9fa9b7a1877c36efdf0dcda1")
 	l := read(dir, "core/types/log.go", "66814e96d565f73b4dd5b59b13b3e73a38a7f944833f0d2ccbd2efcc2fcb4105")
 	index := read(dir, "core/types/hashing.go", "c5a68b2b213c50a3b9934420f30f963dde8c04a9c88b342097dda0fe50b485db")
 	encodedFields(r, "receiptRLP", "PostStateOrStatus []byte", "CumulativeGasUsed uint64", "Bloom Bloom", "Logs []*Log")
