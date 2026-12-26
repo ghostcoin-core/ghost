@@ -18,7 +18,7 @@ PINS = {
     "core/ghosttree/sync.go": "5b10694b762480a84850afd04d67850103f52c47a7afd21428faea7a1c06cf03",
     "core/ghosttree/pages.go": "6547095630617eb764ae6636eaf749ac3e1bf8cb5444ceffd8b33c77f6d48f2d",
     "core/rawdb/accessors_ghosttree_history.go": "43609016c99e521812c3e6b6726545861b24e08c7ca9234faaa294e562827fac",
-    "core/rawdb/ghosttree_leaves.go": "fed7061e94e8ade59825bdb4180a79d1f556d468f8db3eed4eae33a627cf5386",
+    "core/rawdb/ghosttree_leaves.go": "e306f27c7b24cb939a7462fa0aa01e3375a4d77f322179598e3fae14d031009d",
     "core/rawdb/schema.go": "a078919b75e8b0679e5b329650d2e9a9c4fdd3f137df204aba33053a8deca193",
 }
 TESTS = ("PageCommitProjection", "HistoryPageCommit", "HistoryPagePrefixBounds", "HistoryPagePrefixErrors")

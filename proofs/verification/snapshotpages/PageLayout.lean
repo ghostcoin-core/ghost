@@ -18,6 +18,11 @@ def hintSlots : Nat := 16
 def maxNotes : Nat := 4294967296
 def scanThreshold : Nat := 8
 def suffixBytes : Nat := 4
+def rootLimit : Nat := 4096
+
+def fullRoots (count : Nat) := count / pageLeaves
+
+def rootEnd (first size : Nat) := first + min rootLimit (size - first)
 
 def scanEligible (n : Nat) (disk : Bool) := decide (n ≥ scanThreshold) && disk
 

@@ -27,6 +27,13 @@ REQUIRED = {"Ghost.SnapshotPages." + name for name in (
     "oneRelease scanReleaseCount onlyPointReads pointPrefix failedAtFront firstLeafFailure "
     "refusedAcquisition shortOrWrapped emptyRead orderedRange orderedDiskPage boundedScan "
     "rangeEquivalent samePageObservation pointValues samePageGroup readAllPages orderedSnapshot "
+    "rootWindowCount denseRootCost "
+    "rootBounds storedPage rootStep rootPlanCover rootBatchSize rootPrefix rootCoverage "
+    "rootPosition tailIsPartial rootHit rootRetry rootIO rootLease rootLeaseBound "
+    "rootSuffix rootAfterPrefix completeRootBatch missingRoot shortPageRebuild "
+    "rootLeafRead resumeCopied rootBatchEquivalent rootAcquireFailure allRootBatches "
+    "smallRootTable pageRootsEquivalent firstRootFailure rootTrialCoverage "
+    "rootDifferential "
     "bucketRoute skipRange noSkippedRead duplicatePosition skipFailure successfulSkips "
     "skippedWord sameBucketWord skippedBalanced seekBalanced skippedBound seekBound "
     "seekKeepsScan acceptedTag leafBeforeTag checkedBucketRecord bucketStop bucketBalanced "
@@ -45,6 +52,10 @@ def reject_changes(work):
     # definitions untouched. The corresponding boundary must become false.
     layout = (work / "PageLayout.lean").read_text()
     for name, old, new, claim in [
+        ("RootSize", "rootLimit : Nat := 4096", "rootLimit : Nat := 4097",
+         "rootEnd 4096 9000 = 8192"),
+        ("RootFloor", "count / pageLeaves", "(count + pageLeaves - 1) / pageLeaves",
+         "fullRoots 4097 = 1"),
         ("BucketSpan", "bucketLimit : Nat := 8192", "bucketLimit : Nat := 8191",
          "bucketDense 4096 0 16383 = true"),
         ("BucketDensity", "span ≤ 4*size", "span ≤ 3*size",
@@ -66,11 +77,12 @@ def main(work):
     for name in ("PageTypes", "PageLayout", "PagePartition", "PageHistory", "PageReplies",
                  "PageNotes", "PageHints", "PageWitness", "PageEquivalence", "PageRead",
                  "PageLease", "PageRanges", "PageReadRows", "PageRows", "PageCases",
+                 "PageRootBatch", "PageRootCopy", "PageRootRead", "PageRootRows", "PageRootTrials",
                  "PageBucketScan", "PageBucketRead", "PageBucketPlan", "PageBuckets",
                  "PageBucketAnchor", "PageBucketTrials", "PageBucketRows", "PageBucketChecks"):
         path = work / f"{name}.lean"
         source = HERE / path.name
-        if name not in {"PageLayout", "PageRows", "PageReadRows", "PageBucketRows"}:
+        if name not in {"PageLayout", "PageRows", "PageReadRows", "PageRootRows", "PageBucketRows"}:
             shutil.copyfile(source, path)
         require(path.read_bytes() == source.read_bytes(), f"Review {name} against the node")
         result = bridge["run"]([*bridge["LEAN"], "-o", f"{name}.olean", path.name],
@@ -91,6 +103,14 @@ def main(work):
                          "[.advance 4]"),
         ("BucketSkip", "(seekBucket ⟨[],fun _ => .absent,fun _ => .failed 1⟩ true 7 8).actions = "
                        "[.advance 7,.release]"),
+        ("RootThreshold", "scanEligible (fullRoots 32767) true = true"),
+        ("RootBoundary", "rootEnd 4096 4103 = 8192"),
+        ("RootTail", "rootTail 4097 = []"),
+        ("RootWidth", "rootProbe ⟨[], fun _ => .absent, fun i => .key 4 [] i (.found [1])⟩ 0 = "
+                      ".found [1]"),
+        ("RootGap", "(copyRoots ⟨[], fun _ => .absent, fun _ => .exhausted⟩ [3,4]).pending = [4]"),
+        ("RootFailure", "(copyRoots ⟨[], fun _ => .absent, fun _ => .failed 1⟩ [3,4]).actions = "
+                        "[.advance 3,.advance 4,.release]"),
         ("Short", "scanEligible 7 true = true"),
         ("Threshold", "scanEligible 8 true = false"),
         ("Wrapped", "scanEligible 4096 false = true"),
@@ -121,7 +141,7 @@ def main(work):
     ]:
         test = f"RejectPage{name}.lean"
         (work / test).write_text(
-            "import PageCases\nimport PageBucketChecks\nopen Ghost.SnapshotPages\n"
+            "import PageCases\nimport PageBucketChecks\nimport PageRootTrials\nopen Ghost.SnapshotPages\n"
             "def accepted : Except HintError HintInput → Bool\n"
             "  | .ok _ => true\n  | .error _ => false\n"
             f"example : {claim} := by decide\n")

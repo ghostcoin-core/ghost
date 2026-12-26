@@ -48,6 +48,24 @@ inputs from stable, accepted pages.
   slices do not overlap. Coin witnesses are 1,024 bytes and witnesses that
   include a leaf are 1,056 bytes at release depth.
 
+## Reading stored page roots
+
+`pageRootsEquivalent` compares the roots used by the history view with
+the original ordered point reads. Only complete pages are eligible.
+Pebble and LevelDB scan tables with at least eight full roots in batches
+of at most 4,096 roots. Smaller tables and other stores use point reads.
+`rootCoverage` proves that concatenating the batches and final partial
+page covers the original page range exactly. `denseRootCost` counts one
+advance per stored root and one release per batch for complete reads.
+
+A missing key, wrong key or value of the wrong width stops scanning.
+The reader releases the iterator and resumes point reads at that same
+page. The original decoder reports malformed widths. A missing root is
+rebuilt from leaves before looking at the next page. A partial final page
+always uses its leaves. `rootLeafRead` connects that rebuild to the leaf
+model. `firstRootFailure` proves that a failed page discards the entire
+result, including earlier copied roots.
+
 ## Reading a note bucket
 
 `bucketPageEquivalent` compares the ordered and point readers after the
@@ -85,7 +103,7 @@ python3 check.py "$WORK"
 
 `project.py` verifies file digests. `project.go` checks typed Go statements
 and selector bindings, extracts dimensions for `PageLayout.lean` and rejects
-21 changed operators and 14 omitted statements in memory. The temporary
+29 changed operators and 18 omitted statements in memory. The temporary
 test overlay compiles a copy of the actual `readTree` body with a recording
 history receiver. It observes 24 tree sizes and nine response scenarios.
 A separate fixture runs the unchanged reader and database builders over
@@ -99,6 +117,11 @@ It checks value consumption, error precedence, maximum position, nil versus
 empty records and repeated release. Native tests compare ordered and point
 reads on reopened Pebble and LevelDB stores through a history rollback and
 exercise Pebble closure before acquisition and during an active scan.
+
+`rootDifferential` compares nine compiled batch traces with the model,
+including a late value error. The iterator overwrites its borrowed bytes
+on each advance and release. Separate disk tests cross a 4,096-root
+boundary and check a missing root before a malformed one.
 
 The bucket overlay recompiles the selection, clipping and leaf loop plus
 `nextBucketLeaf` with a recording store. The tag filter, record decoder
@@ -122,7 +145,12 @@ release configuration on a 64-bit host. Ordered and point reads must agree
 on each non-fallback observation, including errors. Equivalence assumes
 successful acquisition if selected. A refused acquisition is modeled
 separately. The trace abstracts borrowed values as immutable bytes at the
-time of consumption and records effective releases. It assumes the database
+time of consumption and records effective releases. The root comparison
+applies to a fixed history with a stable choice of backend. It assumes
+agreement only on accepted root bytes and reported I/O errors. A failed
+root batch acquisition returns its own error before reading any record
+in that batch. The comparison uses the same deterministic page hash
+and observations of rebuilt leaves on both sides. It assumes the database
 and standard library provide their advertised key and byte semantics,
 including a sorted permutation for the position sort. The bucket proof
 starts with a successful bounded tag scan. It assumes agreement only for
