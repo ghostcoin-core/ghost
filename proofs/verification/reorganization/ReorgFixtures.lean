@@ -38,13 +38,15 @@ def observe (r : Row) (s : Store) (cached : Bool) : Snapshot :=
 def execute (r : Row) : Option Failure × Snapshot × Snapshot :=
   let s := start r
   let i := fun (_ : Block) => Index.moved
-  match walk r.left r.right with
-  | .stop e => (some e, observe r s true, observe r s true)
+  let result := walk r.left r.right
+  let cached := (remaining (some ⟨0,0,0⟩) result).isSome
+  match result with
+  | .stop e => (some e, observe r s cached, observe r s cached)
   | .ok p =>
     let partialDB := replay i s (intermediate p)
     let scan := (List.range' (cutoff p + 1) r.heights).map fun n =>
       hashOf (partialDB (.canonical n))
-    (none, observe r (cleaned i s p scan) false, observe r (publish i s p scan r.tip) false)
+    (none, observe r (cleaned i s p scan) cached, observe r (publish i s p scan r.tip) cached)
 
 def agrees (r : Row) := execute r == (r.failure, r.afterReorg, r.afterHead)
 

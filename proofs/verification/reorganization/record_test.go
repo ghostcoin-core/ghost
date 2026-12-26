@@ -111,6 +111,21 @@ func runReorgTrace(t *testing.T, k reorgShape) string {
 	for _, b := range active[1:] {
 		bc.writeHeadBlock(b.block)
 	}
+	// Fill the cache from the original branch. Matching transaction
+	// hashes may move to different blocks and positions during replacement.
+	checkCache := func(b reorgTraceBlock, j, key int) {
+		t.Helper()
+		loc, tx, err := bc.GetTransactionLookup(txids[key])
+		if err != nil || loc == nil || tx == nil || tx.Hash() != txids[key] ||
+			loc.BlockHash != b.block.Hash() || loc.BlockIndex != b.block.NumberU64() || loc.Index != uint64(j) {
+			t.Fatalf("wrong cached location for transaction %d", key)
+		}
+	}
+	for _, b := range active {
+		for j, key := range b.txs {
+			checkCache(b, j, key)
+		}
+	}
 	incoming := slices.Clone(prefix)
 	for j := 1; j <= k.next; j++ {
 		keys := []int{70 + j}
@@ -194,15 +209,29 @@ func runReorgTrace(t *testing.T, k reorgShape) string {
 		bc.writeHeadBlock(tip.block)
 	}
 	after := snapshot()
-	if err == nil && k.omit != "gap" {
+	if err == nil {
+		if bc.txLookupCache.Len() != 0 {
+			t.Fatal("old transaction cache survived branch replacement")
+		}
 		// Check every indexed transaction in the selected chain against the
 		// actual body reader, not just the raw lookup bytes.
 		for _, b := range incoming {
 			for j, key := range b.txs {
+				checkCache(b, j, key)
+				checkCache(b, j, key) // Repeat with the new cached entry.
 				tx, h, n, index := rawdb.ReadTransaction(db, txids[key])
 				if tx == nil || tx.Hash() != txids[key] || h != b.block.Hash() || n != b.block.NumberU64() || index != uint64(j) {
 					t.Fatalf("read transaction %d at wrong location", key)
 				}
+			}
+		}
+	} else {
+		for _, b := range active {
+			for j, key := range b.txs {
+				if !bc.txLookupCache.Contains(txids[key]) {
+					t.Fatalf("cleared transaction %d before completing parent reads", key)
+				}
+				checkCache(b, j, key)
 			}
 		}
 	}

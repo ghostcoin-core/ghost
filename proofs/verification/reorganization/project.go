@@ -177,6 +177,11 @@ def walk : List Block → List Block → Search
       let r := lower a.head.number (b :: bs)
       extend [] r.1 (align (a :: as) r.2)
 
+-- Cache state for any given transaction immediately after the walk.
+def remaining (prior : Option Location) : Search → Option Location
+  | .stop _ => prior
+  | .ok _ => none
+
 def difference (a b : List Nat) := a.filter fun t => !b.contains t
 
 def deletion (p : Plan) := difference (txs p.dropped) (txs (intermediate p))

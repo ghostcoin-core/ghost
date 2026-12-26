@@ -10,7 +10,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require, run, lean = (bridge[key] for key in ("require", "run", "LEAN"))
 MODULES = (
     "ReorgTypes ReorgLayout ReorgWalk ReorgPrefix ReorgAnchor ReorgIndexes ReorgEffects "
-    "ReorgContinuity ReorgCanonical ReorgBridge ReorgFixtures ReorgRows ReorgCases"
+    "ReorgContinuity ReorgCanonical ReorgCache ReorgBridge ReorgFixtures ReorgRows ReorgCases"
 ).split()
 REQUIRED = {"Ghost.Reorganization." + name for name in (
     "lowerParts lowerFirst lowerMissing unequalLength unequalAt alignFound alignFirst alignIff "
@@ -23,7 +23,8 @@ REQUIRED = {"Ghost.Reorganization." + name for name in (
     "baseKept pastTip currentMarker beforeTip beforeTransaction beforeRead probeLength "
     "startDense probeStep aboveCut readUntil deleteExactly deriveSpan liveSuffix liveVacated "
     "priorPrefix archiveStable beyondGap stillLinked forkIff forkStops headCalls logCalls "
-    "displaced compiled observed"
+    "displaced compiled observed unchangedOnStop retainedOnStop purge firstLookup readTwice "
+    "discarded atTip earlierWrite"
 ).split()}
 
 
@@ -62,7 +63,7 @@ def p : Plan := ⟨a,[b],[d,c]⟩
         (work / test).write_text(changed + base + f"example : {claim} := by decide\n")
         bridge["must_reject"](work, test, f"changed {tag} projection")
 
-    preamble = "import ReorgCanonical\n" + base + """
+    preamble = "import ReorgCache\n" + base + """
 def emptyStore : Store := fun _ => []
 def index : Block → Index := fun _ => .moved
 def old := replay index emptyStore [a,b]
@@ -85,6 +86,10 @@ def switched := publish index old p [0] d
         ("Return", "switched (.tx 6) = []", "losing a transaction restored by the candidate"),
         ("Stale", "canonical switched (fun _ => some []) 1 = 20", "reading the displaced block"),
         ("Archive", "canonical switched (fun _ => some [17]) 2 = 40", "ignoring archived data"),
+        ("Early", "remaining (some ⟨20,1,0⟩) (.stop .old) = none", "purging after a missing parent"),
+        ("StaleCache", "(fetch (some ⟨20,1,0⟩) (.ok p) none none).1 = .found ⟨20,1,0⟩",
+         "using the old cached location after a switch"),
+        ("Pending", "(fetch none (.ok p) none (some false)).1 = .missing", "hiding pending indexing"),
         ("NoRead", "canonical switched (fun _ => none) 2 = 40", "assuming the read callback ran"),
     ])
 
