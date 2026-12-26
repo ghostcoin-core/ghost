@@ -77,10 +77,29 @@ def controls(node, work, tool):
         (table, "execute:     opLt,", "execute:     opGt,", "less"),
         (table, "execute:     opSdiv,", "execute:     opSmod,", "signed"),
         (table, "execute:     opAddmod,", "execute:     opMulmod,", "wide"),
+        (table, "execute:     opExtCodeSize,", "execute:     opExtCodeHash,", "account"),
         (table, "execute:     opOrigin,", "execute:     opCaller,", "origin"),
         (rates, "GasExtStep     uint64 = 20", "GasExtStep     uint64 = 21", "window"),
     )
     guards = (
+        (op, "slot.Bytes20()", "slot.Bytes32()", "opBalance"),
+        (op, "GetCodeSize(slot.Bytes20())", "GetCodeSize(scope.Contract.Address())", "opExtCodeSize"),
+        (op, "if interpreter.evm.StateDB.Empty(address)", "if !interpreter.evm.StateDB.Empty(address)",
+         "opExtCodeHash"),
+        (op, "GetCodeHash(address)", "GetCodeHash(scope.Contract.Address())", "opExtCodeHash"),
+        (op, "uint64CodeOffset = math.MaxUint64", "uint64CodeOffset = 0", "opExtCodeCopy"),
+        (op, "uint64CodeOffset, length.Uint64()", "uint64CodeOffset, memOffset.Uint64()", "opExtCodeCopy"),
+        (acl, "!evm.StateDB.AddressInAccessList(addr)", "evm.StateDB.AddressInAccessList(addr)",
+         "gasEip2929AccountCheck"),
+        (acl, "evm.StateDB.AddAddressToAccessList(addr)", "evm.StateDB.AddAddressToAccessList(contract.Address())",
+         "gasExtCodeCopyEIP2929"),
+        (db, "return so == nil || so.empty()", "return so == nil", "StateDB.Empty"),
+        (db, "return stateObject.CodeSize()", "return 0", "StateDB.GetCodeSize"),
+        (db, "return stateObject.Balance()", "return common.U2560", "StateDB.GetBalance"),
+        (db, "return s.accessList.ContainsAddress(addr)", "return true", "StateDB.AddressInAccessList"),
+        ("core/state/state_object.go", "s.data.Nonce == 0", "s.data.Nonce != 0", "stateObject.empty"),
+        ("core/state/access_list.go", "al.addresses[address] = -1", "al.addresses[address] = 0",
+         "accessList.AddAddress"),
         (vm, "in.returnData = nil", "in.returnData = input", "EVMInterpreter.Run"),
         (op, "end.Add(&dataOffset, &length)", "end.Add(&dataOffset, &dataOffset)", "opReturnDataCopy"),
         (op, "< end64", "<= end64", "opReturnDataCopy"),
@@ -159,7 +178,7 @@ def controls(node, work, tool):
     for name, old, new, label in variants + guards:
         source = changed / name
         data = source.read_text()
-        start = data.index(f"func {label}(") if label.startswith(("op", "makeLog", "gasSLoad", "applyTransaction")) else 0
+        start = data.index(f"func {label}(") if label.startswith(("op", "makeLog", "gas", "applyTransaction")) else 0
         if old not in data[start:]:
             raise SystemExit(f"Missing control in {name}: {old}")
         source.write_text(data[:start] + data[start:].replace(old, new, 1))

@@ -23,6 +23,8 @@ structure Context where
   txIndex : Nat := 0
   firstLog : Nat := 0
   blockHash : Nat := 0
+  emptyCode : Nat := 0
+  natives : List Nat := []
 
 inductive Scalar where
   | sdiv | smod | addmod | mulmod | signExtend | slt | sgt | sar
@@ -31,6 +33,20 @@ inductive Scalar where
 inductive Source where
   | address | origin | caller | gasPrice | returnSize | blockHash | coinbase | timestamp
   | number | difficulty | gasLimit | chainID | selfBalance | baseFee
+  deriving DecidableEq, Repr
+
+-- Immutable projection of ordinary account fields after prepayment
+-- and the sender nonce update, before the frame value transfer. Code
+-- identities are supplied opaque labels from the StateDB reader.
+structure Peer where
+  balance : Nat := 0
+  nonce : Nat := 0
+  code : List UInt8 := []
+  label : Nat := 0
+  deriving DecidableEq, Repr
+
+inductive Query where
+  | balance | size | hash
   deriving DecidableEq, Repr
 
 -- Frame-local bytecode, immutable input and committed storage. A missing
@@ -42,6 +58,8 @@ structure Program where
   initial : List (Nat × Nat) := []
   warm : List Nat := []
   context : Context := {}
+  peers : List (Nat × Peer) := []
+  prepared : List Nat := []
 
 inductive Flat where
   | stack | jump | jumpi | pc | gas | msize | codeSize | callValue | inputSize | inputWord
@@ -53,12 +71,13 @@ inductive Flat where
 
 inductive Mem where
   | load | store | store8 | move | dataCopy | codeCopy | ret | revert
-  | returnCopy | log0 | log1 | log2 | log3 | log4
+  | extCopy | returnCopy | log0 | log1 | log2 | log3 | log4
   deriving DecidableEq, Repr
 
 inductive Instruction where
   | plain (action : Flat) (cost : Nat)
   | sized (action : Mem)
+  | inspect (action : Query)
   | load | store | stop | invalid | outside
   deriving DecidableEq, Repr
 
@@ -94,6 +113,7 @@ structure World where
   transient : List (Nat × Nat) := []
   counter : Nat := 0
   logs : List Payload := []
+  addresses : List Nat := []
 
 structure Machine where
   vm : VMStack.State := {}
@@ -131,7 +151,7 @@ structure Trace where
   events : List Event
   halt : Halt
 
-def start (p : Program) (gas : Nat) : Machine := {gas, world := {warm := p.warm}}
+def start (p : Program) (gas : Nat) : Machine := {gas, world := {warm := p.warm, addresses := p.prepared}}
 
 def lookup (a : Nat) (xs : List (Nat × Nat)) := (xs.lookup a).getD 0
 

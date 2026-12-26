@@ -6,6 +6,18 @@ open Ghost.Rollback (Account Reference)
 open Ghost.VMCalls (Work copyRun storeWork)
 open Ghost.VMMemory (back)
 
+-- Before the cold surcharge the Go callback has already computed a
+-- valid memory quote and the word charge. A later failure still leaves
+-- a tentative address entry for the frame snapshot to undo.
+def copyProbe (s : Machine) : Bool :=
+  let a := back s.vm.stack
+  let op := memoryOp .extCopy
+  let inner := do
+    let size ← VMMemory.rounded a op.shape
+    let quote ← VMMemory.memoryGas s.mem size
+    VMMemory.dynamicBase a {} quote.fee (.perWord 3 3 false)
+  decide (warmPrice ≤ s.gas) && inner.isSome
+
 -- Project to StateDB calls of the supplied interpreter. The dynamic gas
 -- hook precedes the second gas check, including on an unfunded SSTORE.
 def edits (p : Program) (a : Nat) (s : Machine) : Instruction → Work
@@ -14,9 +26,13 @@ def edits (p : Program) (a : Nat) (s : Machine) : Instruction → Work
     let key := back s.vm.stack 0
     let cell := (focus p key s.world.slots).cell
     storeWork s.gas false cell (back s.vm.stack 1) s.world.counter a key (decide (key ∈ s.world.warm))
+  | .inspect _ =>
+    if warmPrice ≤ s.gas then .edit (.address (owner s)) else .skip
   | .sized op =>
-    let out := VMMemory.charge (memoryOp op) (back s.vm.stack) {} s.mem s.gas
-    if out.status = .enter ∧ op.topics.isSome then
+    let out := VMMemory.charge (memoryOp op) (back s.vm.stack) (accessContext s) s.mem s.gas
+    if op = .extCopy then
+      if copyProbe s then .edit (.address (owner s)) else .skip
+    else if out.status = .enter ∧ op.topics.isSome then
       .edit (.log p.context.transaction s.world.logs.length)
     else .skip
   | .plain .tstore fee =>
@@ -100,6 +116,39 @@ theorem mirrorWrite (sync : Mirror p a base s.world (view r)) (ok : Valid p budg
         apply mirrorAdvance
         exact mirrorStore (mirrorPrice (mirrorWarm sync key) width updated) key value
 
+theorem copyInner {a : VMMemory.Args} {c : VMMemory.Context} {fee price : Nat}
+    (done : VMMemory.dynamicBase a c fee (.perWord 3 3 true) = some price) :
+    (VMMemory.dynamicBase a {} fee (.perWord 3 3 false)).isSome := by
+  by_cases huge : a 3 ≥ VMMemory.modulus
+  · simp [VMMemory.dynamicBase,huge] at done
+  cases words : VMMemory.safeMul (VMMemory.wordCount (a 3)) 3 with
+  | none => simp [VMMemory.dynamicBase,huge,words] at done
+  | some w =>
+    cases subtotal : VMMemory.safeAdd fee w with
+    | none => simp [VMMemory.dynamicBase,huge,words,subtotal] at done
+    | some n => simp [VMMemory.dynamicBase,huge,words,subtotal]
+
+theorem probed (entered :
+    (VMMemory.charge (memoryOp .extCopy) (back s.vm.stack) (accessContext s) s.mem s.gas).status = .enter) :
+    copyProbe s := by
+  simp only [VMMemory.charge,memoryOp] at entered
+  split at entered
+  · contradiction
+  next budget paid =>
+    have initial : warmPrice ≤ s.gas := (VMMemory.paid.mp paid).1
+    split at entered
+    · contradiction
+    next size rounded =>
+      split at entered
+      · contradiction
+      split at entered
+      · contradiction
+      next quote priced =>
+        split at entered
+        · contradiction
+        next amount done =>
+          simpa [copyProbe,initial,memoryOp,rounded,priced] using copyInner done
+
 theorem mirrorMemory (sync : Mirror p a base s.world (view r)) (op : Mem) :
     Mirrored p a base (copyRun r (edits p a s (.sized op))) (memory p s op) := by
   simp only [memory]
@@ -110,24 +159,45 @@ theorem mirrorMemory (sync : Mirror p a base s.world (view r)) (op : Mem) :
     split
     next term =>
       have none : op.topics = .none := by cases op <;> simp [terminal,Mem.topics] at *
-      simp only [edits,none,Option.isSome_none,Bool.false_eq_true,and_false,↓reduceIte]
+      have internal : op ≠ .extCopy := by intro eq; subst op; contradiction
+      simp only [edits,if_neg internal,none,Option.isSome_none,Bool.false_eq_true,and_false,↓reduceIte]
       exact fun _ => sync
     · split
       · exact fun h => by contradiction
       · apply mirrorAdvance
+        by_cases external : op = .extCopy
+        · subst op
+          simp only [edits,probed enter,↓reduceIte]
+          exact mirrorAddress sync (owner s)
         cases topic : op.topics with
         | none =>
-          simp only [edits,topic,Option.isSome_none,Bool.false_eq_true,and_false,↓reduceIte,emit]
+          simp only [edits,topic,Option.isSome_none,Bool.false_eq_true,and_false,↓reduceIte,
+            afterMemory,emit,if_neg external]
           exact sync
         | some n =>
-          simp only [edits,topic,Option.isSome_some,enter,and_self,↓reduceIte,emit]
+          simp only [edits,topic,Option.isSome_some,enter,and_self,↓reduceIte,afterMemory,
+            emit,if_neg external]
           exact mirrorLog sync _
+
+theorem mirrorInspect (sync : Mirror p a base s.world (view r)) (q : Query) :
+    Mirrored p a base (copyRun r (edits p a s (.inspect q))) (inspectAccount p s q) := by
+  simp only [inspectAccount]
+  split
+  · exact fun h => by contradiction
+  next g used =>
+    have bound : warmPrice ≤ addressPrice s.world (owner s) := by
+      unfold addressPrice; split <;> decide
+    have canPay := Nat.le_trans bound (VMMemory.paid.mp used).1
+    simp only [edits,if_pos canPay]
+    apply mirrorAdvance
+    exact mirrorAddress sync _
 
 theorem mirrorHandler (sync : Mirror p a base s.world (view r)) (ok : Valid p budget s)
     (i : Instruction) :
     Mirrored p a base (copyRun r (edits p a s i)) (execute p s i) := by
   cases i with
   | plain op cost => exact mirrorPlain sync op cost
+  | inspect q => exact mirrorInspect sync q
   | sized op => exact mirrorMemory sync op
   | load => exact mirrorLoad sync
   | store => exact mirrorWrite sync ok
@@ -147,6 +217,9 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.mirrorPlain
 #print axioms Ghost.VMFlow.mirrorLoad
 #print axioms Ghost.VMFlow.mirrorWrite
+#print axioms Ghost.VMFlow.copyInner
+#print axioms Ghost.VMFlow.probed
 #print axioms Ghost.VMFlow.mirrorMemory
+#print axioms Ghost.VMFlow.mirrorInspect
 #print axioms Ghost.VMFlow.mirrorHandler
 #print axioms Ghost.VMFlow.mirrorStep

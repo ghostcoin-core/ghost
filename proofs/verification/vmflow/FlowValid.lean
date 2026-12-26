@@ -103,6 +103,19 @@ theorem loadStep (frame : Admitted p budget s) :
     exact advanceWith frame _ rfl (show s.gas-cost < s.gas by omega)
       frame.aligned frame.backing (afterDebit frame.funded (Nat.sub_le s.gas cost))
 
+theorem inspectStep (frame : Admitted p budget s) (q : Query) :
+    Proper p budget s (inspectAccount p s q) := by
+  let cost := addressPrice s.world (owner s)
+  have positive : 0 < cost := by unfold cost addressPrice; split <;> decide
+  simp only [inspectAccount]
+  split
+  · exact noGas p budget s
+  next g used =>
+    have pay : VMMemory.useGas s.gas cost = some g := used
+    obtain ⟨paid,rfl⟩ := VMMemory.paid.mp pay
+    exact advanceWith frame _ rfl (show s.gas-cost < s.gas by omega)
+      frame.aligned frame.backing (afterDebit frame.funded (Nat.sub_le s.gas cost))
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.beginFrame
@@ -114,3 +127,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.advanceWith
 #print axioms Ghost.VMFlow.flatStep
 #print axioms Ghost.VMFlow.loadStep
+#print axioms Ghost.VMFlow.inspectStep

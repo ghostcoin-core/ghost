@@ -11,7 +11,7 @@ PINS = {
     "client/src/restore/coins.rs": "557d5ab2af66ce496784080a90bcca3243eed0b25cb8e21277b8de3ca66cc2c9",
     "client/src/restore/history.rs": "ffb192de9a6061d5a219315f13a44066cce3d96a34c18617905609056ca67eb5",
     "client/src/restore/paths.rs": "0b4d56df8bae64a6101a985ca6c87d16cda2b9a79be4aaab362dcd926175cb62",
-    "client/src/restore.rs": "3dc5b8ec82fd377e1fa22dc33d3fa9de789f7953bc47f925f1fec5b11706c0ef",
+    "client/src/restore.rs": "e6665b97c3d48606b905a1b91a6632b1da6f4139c1c5ce54711b65b803c72a7f",
     "client/src/tree_state.rs": "328c54b0af7c455cbca3fa31725dd6859894affaaeeb7784b7ed0fae98eebb1a",
     "client/src/lookup.rs": "d0453fa2a9f775840b677320c331a2ab21ef2fdbada28b38e183753c14f80cdf",
     "client/src/header_sample.rs": "b2d0dd0bf94d5d18b45aa3d0582bf623727d79e20b1aaae306a7b244d75c3ced",

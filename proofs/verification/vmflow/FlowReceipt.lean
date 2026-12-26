@@ -155,9 +155,10 @@ theorem logBase (logs : List Payload) : 375 * logs.length ≤ logGas logs := by
     omega
 
 theorem emissionFee {op : Mem} {n : Nat} {args : VMMemory.Args} {data : List UInt8}
-    (kind : op.topics = some n) (backed : Backed op args data) (w : World) (m : VMMemory.Memory) :
+    (kind : op.topics = some n) (backed : Backed op args data) (w : World)
+    (c : VMMemory.Context) (m : VMMemory.Memory) :
     logGas (emit op args data w).logs + VMMemory.delta m (VMMemory.need args (.region 0 1)) =
-    logGas w.logs + VMMemory.required (memoryOp op) args {} m := by
+    logGas w.logs + VMMemory.required (memoryOp op) args c m := by
   obtain ⟨count,_,_,width⟩ := payloadExact kind backed
   simp only [emit,kind,logGas,List.map_append,List.map_cons,List.map_nil,List.sum_append_nat,
     List.sum_cons,List.sum_nil,Nat.add_zero,Payload.fee,count,width,logCost kind,Nat.add_assoc]
@@ -189,9 +190,9 @@ theorem logMemory (ok : Valid p budget s) (op : Mem) :
       · exact fun h => by contradiction
       · apply logAdvance
         cases kind : op.topics with
-        | none => simp [emit,kind]
+        | none => simp [afterMemory,emit,kind]
         | some n =>
-          have fee := emissionFee kind backed s.world s.mem
+          have fee := emissionFee kind backed s.world (accessContext s) s.mem
           exact Nat.le_trans (Nat.le_add_right _ _) (Nat.le_of_eq fee)
 
 theorem logPrice (ok : Valid p budget s) (i : Instruction) :
@@ -207,6 +208,12 @@ theorem logPrice (ok : Valid p budget s) (i : Instruction) :
     · apply logAdvance
       simp only [flatWorld]
       split <;> exact Nat.le_add_right _ _
+  | inspect q =>
+    simp only [execute,inspectAccount]
+    split
+    · exact fun h => by contradiction
+    · apply logAdvance
+      exact Nat.le_add_right _ _
   | load =>
     simp only [execute,loadSlot]
     split

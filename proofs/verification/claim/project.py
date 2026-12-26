@@ -10,7 +10,7 @@ ROOT = HERE.parents[2]
 PINS = {
     "client/src/spend.rs": "866af97d169d2bc525d7010e0dc9b68234b2ee7a22a37d39fd5c4deca5daffa0",
     "client/src/reveal.rs": "d0a575148e414d17bb7938e463deff884a9e2dfef5c22df9515eaa0f471a00bb",
-    "client/src/restore.rs": "3dc5b8ec82fd377e1fa22dc33d3fa9de789f7953bc47f925f1fec5b11706c0ef",
+    "client/src/restore.rs": "e6665b97c3d48606b905a1b91a6632b1da6f4139c1c5ce54711b65b803c72a7f",
     "client/src/derive.rs": "7d8e5bdf68fa3c017918daf9d5f8d88c19cfbff7bf9e2218c26fe32873dba670",
     "webapp/src/flow.mjs": "2143d348d67795158193ffca43273a5505e22e6bd2c9867a7222f1c98aada18f",
     "webapp/src/bytes.mjs": "5c21744ded5b273400e76e8eab85b14e3599ace28ef9461ceddc7998f9d1744d",

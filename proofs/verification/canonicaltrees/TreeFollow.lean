@@ -32,12 +32,13 @@ def publish (s : Local) (q : Proof) (bs : List Block) (a : Nat) (work : Run) : L
   ⟨some q.network,floor,(checkpointHash s bs a floor).getD 0,
     retained s a floor work.entries,work.state,s.window⟩
 
-def follow (s : Local) (q : Proof) (bs : List Block) : Report × Local :=
+def usingRunner (runner : Proof → Forest → List Block → Run)
+    (s : Local) (q : Proof) (bs : List Block) : Report × Local :=
   match select s q bs with
   | .attach a =>
     let xs := disconnected s a
     let ancestor := begin s.current xs
-    let work := run q ancestor bs
+    let work := runner q ancestor bs
     match work.error with
     | some (h,e) =>
       let previous := reconnect (rewind work.state (save ancestor)) xs
@@ -47,6 +48,8 @@ def follow (s : Local) (q : Proof) (bs : List Block) : Report × Local :=
       let code := if lost.isEmpty then Report.extended bs.length else .reorganised a lost bs.length
       (code,publish s q bs a work)
   | decision => (.stop decision,s)
+
+def follow := usingRunner run
 
 variable {s : Local} {q : Proof} {bs : List Block} {a : Nat}
 
@@ -93,11 +96,11 @@ theorem refusedUnchanged (h : Sound s) (go : select s q bs = .attach a)
   have rollbackOK := rollback old q bs
   dsimp only at rollbackOK
   unfold trial at bad
-  simp [follow,go,bad,rollbackOK]
+  simp [follow,usingRunner,go,bad,rollbackOK]
 
 theorem stopped (no : ∀ a, select s q bs ≠ .attach a) :
     follow s q bs = (.stop (select s q bs),s) := by
-  cases choice : select s q bs <;> simp [follow,choice]
+  cases choice : select s q bs <;> simp [follow,usingRunner,choice]
   exact False.elim (no _ choice)
 
 theorem successReport (go : select s q bs = .attach a)
@@ -106,7 +109,7 @@ theorem successReport (go : select s q bs = .attach a)
       (if (displaced s a).isEmpty then .extended bs.length else .reorganised a (displaced s a) bs.length,
        publish s q bs a (trial s q bs a)) := by
   unfold trial at *
-  simp [follow,go,ok]
+  simp [follow,usingRunner,go,ok]
 
 -- Only selected entries need runtime snapshots. Filtering the ghost
 -- journal implements the two native drains followed by connected.extend.

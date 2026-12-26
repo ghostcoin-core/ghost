@@ -18,15 +18,15 @@ def compliant (op : Nat) : Bool :=
   | .plain action cost =>
     decide (0 < cost ∧ proceeds h ∧ (h = .jump ↔ action = .jump) ∧
       (h = .jumpi ↔ action = .jumpi) ∧ (action = .pc ↔ op = 88))
-  | .load | .store => decide (h = .next)
+  | .load | .store | .inspect _ => decide (h = .next)
   | .sized action =>
     decide ((memoryOp action).code = op ∧
       h = (if action = .ret then .halt else if action = .revert then .revert else .next))
 
 theorem inventory : instructions.length = 256 ∧
-    (instructions.filter (· == .outside)).length = 13 ∧
+    (instructions.filter (· == .outside)).length = 9 ∧
     (instructions.filter (· == .invalid)).length = 110 ∧
-    (instructions.filter fun op => op != .invalid && op != .outside).length = 133 := by decide +kernel
+    (instructions.filter fun op => op != .invalid && op != .outside).length = 137 := by decide +kernel
 
 theorem linked : (List.range 256).all compliant = true := by decide +kernel
 
@@ -45,7 +45,7 @@ theorem plainCost {n cost : Nat} {action : Flat} (valid : n < 256)
 theorem dynamicCost (op : Mem) :
     memoryOp op ∈ VMMemory.ops ∧
     VMMemory.findOp (memoryOp op).code = some (memoryOp op) ∧
-    (memoryOp op).constant = (if terminal op || op.topics.isSome then 0 else 3) := by cases op <;> decide +kernel
+    (memoryOp op).constant = (if op = .extCopy then warmPrice else if terminal op || op.topics.isSome then 0 else 3) := by cases op <;> decide +kernel
 
 theorem storageRows :
     decode 84 = .load ∧ decode 85 = .store ∧
@@ -125,10 +125,10 @@ theorem sourceRows (field : Source) : fixedRow field.code field.arity field.gas 
 -- Keep the unmodeled instructions explicit when the node table evolves.
 theorem excluded :
     (List.range 256).filter (fun op => decode op == .outside) =
-    [10,32,49,59,60,63,240,241,242,244,245,250,255] := by decide +kernel
+    [10,32,240,241,242,244,245,250,255] := by decide +kernel
 
-theorem continuingCost {op : Mem} (run : terminal op = false) (a : VMMemory.Args) :
-    0 < VMMemory.surcharge (memoryOp op) a {} := by
+theorem continuingCost {op : Mem} (run : terminal op = false) (a : VMMemory.Args) (c : VMMemory.Context) :
+    0 < VMMemory.surcharge (memoryOp op) a c := by
   cases op <;> simp [terminal,VMMemory.surcharge,memoryOp,VMMemory.upfront,VMMemory.additional,
     VMMemory.logBase] at run ⊢ <;> omega
 
@@ -142,6 +142,22 @@ theorem logRow {op : Mem} {n : Nat} (logging : op.topics = some n) :
 theorem copyRow :
     decode 62 = .sized .returnCopy ∧ memoryOp .returnCopy = ⟨62,3,.region 0 2,.perWord 2 3 false⟩ ∧
     (row 62).declared = ⟨3,0⟩ ∧ (row 62).accesses = [.pop,.pop,.pop] := by decide +kernel
+
+def Query.code : Query → Nat
+  | .balance => 49 | .size => 59 | .hash => 63
+
+theorem accountRow (query : Query) :
+    decode query.code = .inspect query ∧ (row query.code).handler = .next ∧
+    (row query.code).accesses = [.peek] ∧ (row query.code).declared = ⟨1,1⟩ ∧
+    (row query.code).code = query.code ∧ query.code ≠ 88 := by
+  cases query <;> decide +kernel
+
+theorem externalRow :
+    decode 60 = .sized .extCopy ∧ (row 60).accesses = [.pop,.pop,.pop,.pop] ∧
+    (row 60).declared = ⟨4,0⟩ ∧
+    memoryOp .extCopy = ⟨60,warmPrice,.region 1 3,.perWord 3 3 true⟩ ∧
+    warmPrice = 100 ∧ coldPrice = 2600 ∧ VMMemory.coldCost + warmPrice = coldPrice := by
+  decide +kernel
 
 end Ghost.VMFlow
 
@@ -160,3 +176,5 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.continuingCost
 #print axioms Ghost.VMFlow.logRow
 #print axioms Ghost.VMFlow.copyRow
+#print axioms Ghost.VMFlow.accountRow
+#print axioms Ghost.VMFlow.externalRow

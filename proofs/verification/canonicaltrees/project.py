@@ -10,9 +10,9 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 CLIENT = HERE.parents[2] / "client/src"
-SOURCE = "628337daa3d7934ee10ee4d85bb11dd383fefce8b870a70384889137ef81aafb"
-RESIDUAL = "36284e2d22bda8cfdae593f5ebf60c32d5e49066524527b333f735cd6053d11c"
-TRANSLATION = "86bae06a5565af5b25e5c3000238e6e89f526c4d247112e6a6fd0986f8910bd2"
+SOURCE = "346a3aecc406c98504716bec4314f32e9a3cc608763d89b6dd8415039357245d"
+RESIDUAL = "2c17b07a6040598e69bacbecc59cfb38bb4d1172ca090776baf1846ac6a12e5f"
+TRANSLATION = "79870f18a06d21b7f7187a70cea0989d8f0533b06163c63168319f3ac3d0813f"
 OBSERVED = "3c790bf0760859dce250460e68296170e3754d9b018c8a3fd0d8e87c79d2afe3"
 DECISIONS = "e8d72b90d830642d46e1566601b0371069c7adb65c5a20c8e864e81b17c931d8"
 
@@ -151,6 +151,8 @@ CHANGES = (
     ("Start", "canonical", "snapshot + 1..", "snapshot + 0..", "snapshot + 1", "snapshot + 0"),
     ("Later", "canonical", "answer.later_blocks.len() as u64 != expected",
      "answer.later_blocks.len() as u64 == expected", "got ≠ want", "got = want"),
+    ("Reuse", "canonical", ".filter(|_| block.coin_leaves.is_empty())",
+     ".filter(|_| !block.coin_leaves.is_empty())", "leaves = 0", "leaves ≠ 0"),
     ("Coin", "canonical", "!= roots.coin_tree_root", "== roots.coin_tree_root", "coin ≠ header", "coin = header"),
     ("Index", "canonical", "!= roots.coin_lookup_root", "== roots.coin_lookup_root", "index ≠ header", "index = header"),
     ("Marker", "canonical", "!= roots.coin_marker_root", "== roots.coin_marker_root",
@@ -175,6 +177,9 @@ REJECT = (
     ("Work", "canonical", "sum.checked_add(connected.work)", "sum.checked_add(1)"),
     ("Digest", "canonical", "!crate::lookup::check_lookup_digest(&block.list",
      "crate::lookup::check_lookup_digest(&block.list"),
+    ("FirstRoot", "canonical", "let mut previous_coin_root = None", "let mut previous_coin_root = Some([0; 32])"),
+    ("Advance", "canonical", "previous_coin_root = Some(roots.coin_tree_root)",
+     "previous_coin_root = Some(roots.coin_lookup_root)"),
     ("Commit", "canonical", "extension.commit()", "drop(extension)"),
     ("Gone", "canonical", "self.blocks.drain(kept..)", "self.blocks.drain(..kept)"),
     ("Network", "canonical", "self.network = Some(proof.network())", "self.network = None"),

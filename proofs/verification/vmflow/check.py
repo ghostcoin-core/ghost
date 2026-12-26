@@ -43,7 +43,11 @@ REQUIRED = {"Ghost.VMFlow." + name for name in (
     "fillExact fillSize fillRead cachedExact cacheSeries entryFields frameReadback scalarObserved sourceObserved "
     "continuingCost logRow copyRow returnBounds emptyReturn copyBounds copySegments logCost payloadExact "
     "logIndex publishedPayloads logDiscarded returnBoundsResult resolveLogs logBase emissionFee "
-    "logAdvance logMemory logPrice logStep logCharges receiptBudget mirrorLog readLogs logObserved copyObserved"
+    "logAdvance logMemory logPrice logStep logCharges receiptBudget mirrorLog readLogs logObserved copyObserved "
+    "accountRow externalRow addressMask addressCosts codePadding codeSegments copyPrice emptyCodeAccount "
+    "missingAccount selfQuery senderQuery queryStep inspectStep mirrorAddress copyInner probed mirrorInspect "
+    "preparedExact accessReadback passiveEdit passiveRun passiveActions journalColumns enteredColumns frameColumns "
+    "accountsObserved compiledAccounts compiledLogs compiledState compiledWords joinChecked"
 ).split()}
 
 
@@ -80,6 +84,7 @@ def changed_sources(work):
         "signed": ("(.scalar .sdiv) 5", "(.scalar .smod) 5", "decode 5 = .plain (.scalar .sdiv) 5"),
         "wide": ("(.scalar .addmod) 8", "(.scalar .mulmod) 8", "decode 8 = .plain (.scalar .addmod) 8"),
         "origin": ("(.source .origin) 2", "(.source .caller) 2", "decode 50 = .plain (.source .origin) 2"),
+        "account": (".inspect .size", ".inspect .hash", "decode 59 = .inspect .size"),
         "window": ("(.source .blockHash) 20", "(.source .blockHash) 21",
                    "decode 64 = .plain (.source .blockHash) 20"),
     }
@@ -121,6 +126,11 @@ def history : Context := {number:=257, history:=[173,172,171]}
 def withEvent (why : Reason) : Halt :=
   ⟨why,80,{logs:=[⟨[10,20],[12,13]⟩]},[]⟩
 def events (why : Reason) := receiptLogs {code:=[0], context:={firstLog:=3}} (withEvent why)
+def book : Program :=
+  {code := [0], value := 3, context := {address:=12, sender:=13, balance:=7, emptyCode:=37},
+   peers := [(11,{balance:=2,label:=37}), (13,{balance:=42,nonce:=1,label:=37}),
+     (14,{nonce:=1,label:=37}), (15,{code:=[97,72,33],label:=77})]}
+def checkCopy (gas dst : Nat) : Machine := {gas, vm:={stack:=[1,0,dst,15]}}
 def observedGas (why : Reason) := (receipt offer 17 (outcome why)).gas
 def shown (why : Reason) := receipt offer 17 (outcome why)
 def storage (why : Reason) := finalSlot account (outcome why) 1
@@ -212,6 +222,25 @@ def charged (code : List UInt8) (gas : Nat) :=
         "copyReturn [9,8,7] [1,2,3,4] 1 2 2 = some [1,7,0,4]",
         "exitWhy [95,95,95,62,0] 9 = some .returnBounds",
         "exitWhy [96,1,95,96,33,62,0] 16 = some .returnBounds",
+        "lowAddress (2^160+11) = 2^160+11",
+        "queryValue book 10 .hash = 37",
+        "queryValue book 11 .hash = 0",
+        "queryValue book 12 .balance = 7",
+        "queryValue book 13 .balance = 42",
+        "queryValue book 14 .hash = 0",
+        "queryValue book 15 .size = 2",
+        "queryValue book 15 .hash = 37",
+        "addressPrice (mark {} 13) 13 = 2600",
+        "addressPrice (mark {} 13) 15 = 100",
+        "addressPrice {addresses:=[13]} 13 = 0",
+        "copyProbe (checkCopy 99 0) = true",
+        "copyProbe (checkCopy 100 0) = false",
+        "copyProbe (checkCopy 3000 (2^64)) = true",
+        "tariff book (checkCopy 3000 0) (.sized .extCopy) = 2603",
+        "writeMem book .extCopy (Ghost.VMMemory.back [3,1,0,15]) [8,8,8] = [72,33,8]",
+        "exitWhy [97,16,49,49,0] 2602 = some .stop",
+        "charged [97,16,49,49,97,16,49,59,0] 3000 = some 2940",
+        "passive (.edit (.balance 13 3)) = true",
     )
     # Prove each negation in the kernel. Printing failed reductions of entire
     # VM traces uses much more memory than checking the negated statements.

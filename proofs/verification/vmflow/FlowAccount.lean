@@ -170,6 +170,16 @@ theorem cacheSeries (c : Context) (queries : List Nat) (h : History)
     simp only [series,List.map_cons]
     exact ⟨congr (congrArg List.cons value) values,after,Nat.le_trans growth later,limit⟩
 
+-- StateDB.Prepare with the launch account-access and coinbase rules.
+def preparedAddresses (c : Context) (sender target : Nat) (access : List Access) :=
+  sender :: target :: c.coinbase :: (c.natives ++ access.map Access.address)
+
+theorem preparedExact (c : Context) (sender target addr : Nat) (access : List Access) :
+    addr ∈ preparedAddresses c sender target access ↔
+      addr = sender ∨ addr = target ∨ addr = c.coinbase ∨ addr ∈ c.natives ∨
+      ∃ item ∈ access, item.address = addr := by
+  simp [preparedAddresses]
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.warmExact
@@ -180,3 +190,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.fillRead
 #print axioms Ghost.VMFlow.cachedExact
 #print axioms Ghost.VMFlow.cacheSeries
+#print axioms Ghost.VMFlow.preparedExact

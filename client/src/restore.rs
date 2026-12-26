@@ -1031,9 +1031,18 @@ impl Trees {
     }
 
     /// Compares the rebuilt roots with the header's.
-    fn check_roots(&self, height: u64, roots: &HeaderRoots) -> Result<(), CanonicalError> {
+    fn check_roots(
+        &self,
+        block: &CanonicalBlock,
+        roots: &HeaderRoots,
+        previous_coin_root: Option<[u8; 32]>,
+    ) -> Result<(), CanonicalError> {
+        let height = block.height;
         let refuse = |root| Err(CanonicalError::Root { height, root });
-        if self.coins.root() != roots.coin_tree_root {
+        let coin_root = previous_coin_root
+            .filter(|_| block.coin_leaves.is_empty())
+            .unwrap_or_else(|| self.coins.root());
+        if coin_root != roots.coin_tree_root {
             return refuse(TreeRoot::CoinTree);
         }
         if self.index.root() != roots.coin_lookup_root {
@@ -1293,6 +1302,9 @@ impl CanonicalTrees {
             blocks[(checkpoint - ancestor - 1) as usize].hash
         };
         let extension = Extension::begin(&mut self.current, disconnected);
+        // Start fresh after any rewind. Within this suffix only a coin
+        // append changes the frontier. Still compare every header's root.
+        let mut previous_coin_root = None;
         let mut connected = Vec::with_capacity((to - ancestor.max(checkpoint)) as usize);
         for block in blocks {
             let height = block.height;
@@ -1306,7 +1318,8 @@ impl CanonicalTrees {
             let changed = !block.coin_leaves.is_empty() || !block.appended.is_empty();
             let before = (height > checkpoint && changed).then(|| Box::new(extension.trees.snapshot()));
             extension.trees.apply(block)?;
-            extension.trees.check_roots(height, &roots)?;
+            extension.trees.check_roots(block, &roots, previous_coin_root)?;
+            previous_coin_root = Some(roots.coin_tree_root);
             if height > checkpoint {
                 connected.push(Connected {
                     block: block.clone(),
@@ -1560,6 +1573,57 @@ mod tests {
             other.append(if index == 6 { &[0xee; 32] } else { leaf });
         }
         assert_ne!(other.root(), frontier.root());
+    }
+
+    #[test]
+    fn every_header_is_checked_with_or_without_a_coin_append() {
+        let mut trees = Trees::genesis();
+        let roots = |t: &Trees| HeaderRoots {
+            coin_tree_root: t.coins.root(),
+            coin_lookup_root: t.index.root(),
+            coin_marker_root: t.markers.root(),
+            lookup_digest: [0; 32],
+        };
+        let mut block = CanonicalBlock {
+            height: 1,
+            hash: [1; 32],
+            list: BlockLookupList::default(),
+            coin_leaves: vec![],
+            appended: vec![],
+        };
+        let empty = roots(&trees);
+        trees.apply(&block).unwrap();
+        trees.check_roots(&block, &empty, None).unwrap();
+
+        block.height = 2;
+        block.list.coin_tags.push([1; 16]);
+        block.coin_leaves.push(Commitment::from_bytes([2; 32]));
+        trees.apply(&block).unwrap();
+        let added = roots(&trees);
+        let previous = Some(empty.coin_tree_root);
+        trees.check_roots(&block, &added, previous).unwrap();
+        let refuse = |height, root| Err(CanonicalError::Root { height, root });
+        assert_eq!(trees.check_roots(&block, &empty, previous), refuse(2, TreeRoot::CoinTree));
+
+        block.height = 3;
+        block.list.coin_start = 1;
+        block.list.coin_tags.clear();
+        block.coin_leaves.clear();
+        block.list.coin_markers.push([3; 32]);
+        block.appended.push(None);
+        trees.apply(&block).unwrap();
+        let spent = roots(&trees);
+        let previous = Some(added.coin_tree_root);
+        trees.check_roots(&block, &spent, previous).unwrap();
+        let mut stale_coin = spent;
+        stale_coin.coin_tree_root = empty.coin_tree_root;
+        let mut stale_index = spent;
+        stale_index.coin_lookup_root = empty.coin_lookup_root;
+        for prior in [None, previous] {
+            assert_eq!(trees.check_roots(&block, &stale_coin, prior), refuse(3, TreeRoot::CoinTree));
+            assert_eq!(trees.check_roots(&block, &stale_index, prior), refuse(3, TreeRoot::CoinLookup));
+            assert_eq!(trees.check_roots(&block, &added, prior), refuse(3, TreeRoot::CoinMarker));
+        }
     }
 
     #[test]

@@ -236,6 +236,47 @@ theorem windowEdges :
     requested 256 0 = true ∧ requested 257 0 = false ∧ requested 257 1 = true ∧
     requested 257 257 = false ∧ requested 257 (2^64 + 1) = false := by decide
 
+theorem queryStep (q : Query) (inside : s.vm.pc < p.code.length) (width : s.vm.pc+1 < 2^64)
+    (found : opcode p s = q.code) (tail : List Nat) (x : Nat)
+    (shape : s.vm.stack = tail ++ [x]) (room : tail.length < 1024) :
+    let addr := lowAddress x
+    let fee := addressPrice s.world addr
+    step p s = if s.gas < fee then endFrame s .noGas else
+      .next {s with
+        gas := s.gas-fee, vm := ⟨s.vm.pc+1,tail++[queryValue p addr q]⟩,
+        world := mark s.world addr} := by
+  obtain ⟨decoded,next,actions,declared,code,notPC⟩ := accountRow q
+  have gate : admitted p s := by
+    rw [admitted,found]
+    simp only [VMStack.nodeGate,VMStack.blocked,Bool.false_and,Bool.false_eq_true,↓reduceIte,
+      declared,VMStack.maximum,VMStack.limit,shape,List.length_append,List.length_cons,List.length_nil]
+    split
+    · omega
+    split
+    · omega
+    rfl
+  have selected : step p s = inspectAccount p s q := by
+    have equal : VMStack.nodeGate (row (opcode p s)) {} s.vm.stack.length = .execute := gate
+    simp only [step,← show opcode p s = VMStack.getOp p.code s.vm.pc from rfl,equal]
+    rw [found,decoded]
+    rfl
+  have top : owner s = lowAddress x := by
+    rw [owner,readOperand [x] tail (by simpa using shape) (by simp : 0 < [x].length)]
+    rfl
+  have advancePC : VMStack.nextPC (row q.code) p.code s.vm.pc s.vm.stack = some (s.vm.pc+1) := by
+    simp [VMStack.nextPC,next,VMStack.widthOf,Nat.mod_eq_of_lt width]
+  let v := queryValue p (lowAddress x) q
+  have fresh : VMStack.word (row q.code) p.code s.vm v = v := by
+    simp [VMStack.word,next,code,notPC]
+  have progress : VMStack.resume p.code {} s.vm v = some ⟨s.vm.pc+1,tail++[v]⟩ := by
+    rw [resumed inside gate,found,advancePC,fresh,actions,shape]
+    simp [VMStack.execute,peekOne]
+  unfold v at progress
+  simp only [selected,inspectAccount,top,VMMemory.useGas]
+  by_cases short : s.gas < addressPrice s.world (lowAddress x)
+  · simp only [if_pos short]
+  · simp only [if_neg short,advance,progress]
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.index
@@ -258,3 +299,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.previousIndex
 #print axioms Ghost.VMFlow.previousParent
 #print axioms Ghost.VMFlow.windowEdges
+#print axioms Ghost.VMFlow.queryStep
