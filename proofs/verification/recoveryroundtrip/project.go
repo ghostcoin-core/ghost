@@ -1,0 +1,144 @@
+// Project the map arguments passed to triestate.New and check their
+// passage through the path database to the retained history writer.
+package main
+
+import (
+	"bytes"
+	"fmt"
+	"go/ast"
+	"go/format"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func require(ok bool, name string) {
+	if !ok {
+		panic("commit projection: " + name)
+	}
+}
+
+func text(n ast.Node) string {
+	var b bytes.Buffer
+	require(format.Node(&b, token.NewFileSet(), n) == nil, "format")
+	return strings.Join(strings.Fields(b.String()), "")
+}
+
+func body(file, name string, guards ...string) *ast.BlockStmt {
+	f, err := parser.ParseFile(token.NewFileSet(), filepath.Join(os.Args[1], file), nil, parser.SkipObjectResolution)
+	require(err == nil, file)
+	var body *ast.BlockStmt
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if ok && fn.Name.Name == name {
+			require(body == nil, file+" duplicate "+name)
+			body = fn.Body
+		}
+	}
+	require(body != nil, file+" missing "+name)
+	code := text(body)
+	for _, guard := range guards {
+		pos := strings.Index(code, guard)
+		require(pos != -1, file+" "+name+" "+guard)
+		code = code[pos+len(guard):]
+	}
+	return body
+}
+
+func origins() (string, string) {
+	commit := body("core/state/statedb.go", "Commit", "origin:=s.originalRoot", "ifroot!=origin{",
+		"set:=triestate.New(", "s.db.TrieDB().Update(root,origin,block,nodes,set)")
+	var args []ast.Expr
+	for _, stmt := range commit.List {
+		branch, ok := stmt.(*ast.IfStmt)
+		if !ok || text(branch.Cond) != "root!=origin" {
+			continue
+		}
+		for _, line := range branch.Body.List {
+			a, ok := line.(*ast.AssignStmt)
+			if !ok || a.Tok != token.DEFINE || len(a.Lhs) != 1 || text(a.Lhs[0]) != "set" {
+				continue
+			}
+			require(args == nil && len(a.Rhs) == 1, "unique set")
+			call, ok := a.Rhs[0].(*ast.CallExpr)
+			require(ok && text(call.Fun) == "triestate.New", "constructor")
+			args = call.Args
+		}
+	}
+	require(len(args) == 3 && text(args[2]) == "incomplete", "arguments")
+	pick := func(arg ast.Expr, expected, lean, omitted string) string {
+		if text(arg) == "nil" {
+			return omitted
+		}
+		require(text(arg) == expected, expected)
+		return lean
+	}
+	return pick(args[0], "s.accountsOrigin", ".account a => fs.accountsOrigin a", ".account _ => none"),
+		pick(args[1], "s.storagesOrigin", ".slot a k => StateCopy.readNested fs.storagesOrigin a k", ".slot _ _ => none")
+}
+
+func caches() string {
+	body("core/state/statedb.go", "Copy", "foraddr:=ranges.stateObjectsDirty{",
+		"state.stateObjects[addr]=s.stateObjects[addr].deepCopy(state)")
+	body("core/state/state_object.go", "Copy", "cpy:=make(Storage,len(s))",
+		"forkey,value:=ranges{cpy[key]=value}", "returncpy")
+	obj := body("core/state/state_object.go", "deepCopy", "ifs.trie!=nil{obj.trie=db.db.CopyTrie(s.trie)}")
+	found := make(map[string]string)
+	for _, line := range obj.List {
+		a, ok := line.(*ast.AssignStmt)
+		if !ok || a.Tok != token.ASSIGN || len(a.Lhs) != 1 || len(a.Rhs) != 1 {
+			continue
+		}
+		left, right := text(a.Lhs[0]), text(a.Rhs[0])
+		if !strings.HasSuffix(left, "Storage") {
+			continue
+		}
+		require(found[left] == "", "duplicate "+left)
+		found[left] = right
+	}
+	var fields []string
+	for _, name := range []string{"dirty", "origin", "pending"} {
+		source := found["obj."+name+"Storage"]
+		selectField := strings.TrimSuffix(strings.TrimPrefix(source, "s."), "Storage.Copy()")
+		require(selectField == "dirty" || selectField == "origin" || selectField == "pending", name)
+		require(source == "s."+selectField+"Storage.Copy()", name+" copy")
+		fields = append(fields, fmt.Sprintf("    %s := StateCopy.fill (fun i => (t i).%s) %s StateCopy.emptyRows k", name, selectField, name))
+	}
+	return strings.Join(fields, "\n")
+}
+
+func main() {
+	accounts, slots := origins()
+	body("trie/triestate/state.go", "New", "Accounts:accounts,", "Storages:storages,", "Incomplete:incomplete}")
+	body("triedb/database.go", "Update", "returndb.backend.Update(root,parent,block,nodes,states)")
+	body("triedb/pathdb/database.go", "Update", "db.tree.add(root,parentRoot,block,nodes,states)")
+	body("triedb/pathdb/layertree.go", "add", "parent.update(root,parent.stateID()+1,block,nodes.Flatten(),states)")
+	for _, layer := range []string{"disklayer", "difflayer"} {
+		body("triedb/pathdb/"+layer+".go", "update", "returnnewDiffLayer(dl,root,id,block,nodes,states)")
+	}
+	body("triedb/pathdb/difflayer.go", "newDiffLayer", "states:states,")
+	body("triedb/pathdb/disklayer.go", "commit", "writeHistory(dl.db.freezer,bottom)")
+	body("triedb/pathdb/history.go", "newHistory", "rangestates.Accounts", "rangestates.Storages",
+		"slices.SortFunc(slist,common.Hash.Cmp)", "accounts:states.Accounts,", "storages:states.Storages,")
+	body("triedb/pathdb/history.go", "writeHistory",
+		"newHistory(dl.rootHash(),dl.parentLayer().rootHash(),dl.block,dl.states)",
+		"rawdb.WriteStateHistory(freezer,dl.stateID(),history.meta.encode(),accountIndex,storageIndex,accountData,storageData)")
+	fmt.Printf(`-- Generated by project.go from the StateDB commit handoff.
+import CopyHistory
+import SlotValues
+
+namespace Ghost.RecoveryRoundtrip
+
+def commitRows (fs : StateCopy.Fields) : StateCopy.Key → Option StateCopy.Stored
+  | %s
+  | %s
+
+def copyCaches (t : StateFinal.Table) (dirty origin pending : List Nat) : StateFinal.Table :=
+  fun k => {t k with
+%s}
+
+end Ghost.RecoveryRoundtrip
+`, accounts, slots, caches())
+}
