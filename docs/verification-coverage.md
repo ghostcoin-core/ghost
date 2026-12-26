@@ -9,7 +9,7 @@ check in one command with `scripts/verify-release.sh`.
 
 | Metric | Value |
 | --- | --- |
-| Pinned node commit | `df4105498d2ba2d330cc73131ce377baef2570f4` |
+| Pinned node commit | `1ac94a78ae381375f3a4de465c3212c00364fb06` |
 | Lean verification packages | 95 |
 | Lean source files | 1138 |
 | Lean lines | 138260 |
