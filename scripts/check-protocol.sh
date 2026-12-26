@@ -53,7 +53,7 @@ check_package() {
 }
 
 if [[ $suite == all || $suite == protocol || $suite == network ]]; then
-  for pkg in txgate txpool randomx p2p miner pir ffibounds snapshotpages pagecommit; do
+  for pkg in txgate txpool randomx p2p miner pir ffibounds snapshotpages pagecommit historyframe; do
     check_package "$pkg"
   done
   echo "Checked network and transaction processing against $pin."

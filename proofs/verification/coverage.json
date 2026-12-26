@@ -224,6 +224,12 @@
       "summary": "Canonical history selection, revert and replay order, durable prefixes and interrupted reset"
     },
     {
+      "name": "historyframe",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Check the shared history frame and anchor height before decoding slots."
+    },
+    {
       "name": "holding",
       "level": "L1",
       "ci_job": "reveal-conservation",
@@ -1972,7 +1978,8 @@
         "coinrecovery",
         "cachecut",
         "restoreplan",
-        "pagecommit"
+        "pagecommit",
+        "historyframe"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -2040,9 +2047,15 @@
         "Ghost.PageCommit.expectedRoot",
         "Ghost.PageCommit.sameBlock",
         "Ghost.PageCommit.samePublication",
-        "Ghost.PageCommit.differential"
+        "Ghost.PageCommit.differential",
+        "Ghost.HistoryFrame.blockRoundTrip",
+        "Ghost.HistoryFrame.reencode",
+        "Ghost.HistoryFrame.sameDecode",
+        "Ghost.HistoryFrame.sameSlotReport",
+        "Ghost.HistoryFrame.sameCoverage",
+        "Ghost.HistoryFrame.writtenCoverage"
       ],
-      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count. Ordered reads need a stable canonical view, successful iterator acquisition and matching observations on reads that stay on the ordered path. Ordered bucket reads assume a successful tag scan, stable requested leaves and equivalent point and iterator values. The anchor result concerns the logical leaf trace. The completion proof assumes the history lock, a common validated pending set, successful iterator acquisition for read equivalence, and matching non-gap observations on the same disk state. Hashes and the common writer are opaque."
+      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count. Ordered reads need a stable canonical view, successful iterator acquisition and matching observations on reads that stay on the ordered path. Ordered bucket reads assume a successful tag scan, stable requested leaves and equivalent point and iterator values. The anchor result concerns the logical leaf trace. The completion proof assumes the history lock, a common validated pending set, successful iterator acquisition for read equivalence, and matching non-gap observations on the same disk state. Hashes and the common writer are opaque. Coverage assumes stable raw database replies under the history lock, representable Go slices and the recorded byte order."
     },
     {
       "id": "C42",
