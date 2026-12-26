@@ -109,9 +109,13 @@ jobs:
           persist-credentials: false
       - run: scripts/ci-gate.sh shell-lint
 
-  # Run the kernel check independently of the general Rust test jobs.
+  # Both clean builds feed the same required rust-proofs aggregate.
   reveal-conservation:
-    name: reveal-conservation
+    name: reveal-conservation (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [evaluator, openings]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -140,10 +144,13 @@ jobs:
           tar --zstd --no-same-owner -xf "$LEAN_ARCHIVE"
           echo "$RUNNER_TEMP/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
       - name: Check the ordinary v2 evaluator and conservation theorems
+        if: matrix.suite == 'evaluator'
         run: scripts/check-reveal-conservation.sh
       - name: Check retained openings against the node and both proof libraries
+        if: matrix.suite == 'openings'
         run: scripts/check-spend-once.sh --openings
       - name: Check the Lean verification coverage matrix and hygiene
+        if: matrix.suite == 'evaluator'
         run: python3 -B proofs/verification/check-coverage.py
 
   # The required rust-proofs job checks the result of the entire matrix.
