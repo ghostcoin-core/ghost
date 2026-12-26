@@ -62,6 +62,12 @@
       "summary": "Byte-order correspondence from grouped reveal wire bodies to proof inputs and receipts"
     },
     {
+      "name": "cachecut",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Lookup cache invalidation, parent-first cloning, row visits and equivalence after rewinds"
+    },
+    {
       "name": "chain",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -96,6 +102,18 @@
       "level": "L3",
       "ci_job": "code-verification",
       "summary": "Mechanically AST-extracted Rust (syn) and Go (go/parser) production functions, Plonky3 degree-8 evaluator bridge, and live compiled differential proofs"
+    },
+    {
+      "name": "coinrecovery",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Selected receipt scans, saved boundaries, rollback and marker refresh"
+    },
+    {
+      "name": "confirmation",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Receipt inclusion, retained transaction intent and rechecks against the selected branch"
     },
     {
       "name": "consent",
@@ -150,6 +168,12 @@
       "level": "L1",
       "ci_job": "import-verification",
       "summary": "Proof-of-work selection from retained totals and ordinary import outcomes"
+    },
+    {
+      "name": "funding",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Native coin and data payment preparation, fee and debit limits, backup checks and retained envelope verification."
     },
     {
       "name": "gaps",
@@ -326,6 +350,12 @@
       "summary": "Receipt validation, ancient and live cutover, freezer writes, batch acknowledgements and original block positions"
     },
     {
+      "name": "receipttrie",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Receipt trie root equivalence, ordered inputs, topics and encoding buffer bound"
+    },
+    {
       "name": "recoveryroundtrip",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -350,10 +380,22 @@
       "summary": "Private restore (PIR) multi-word query sum, carry, and modulus arithmetic"
     },
     {
+      "name": "restoreplan",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Native recovery request order, bounded probing, response selection, follow-up addresses and retries."
+    },
+    {
       "name": "retry",
       "level": "L1",
       "ci_job": "reveal-conservation",
       "summary": "Wallet payment retry identity pinning across fee updates and replacement blocks"
+    },
+    {
+      "name": "revealencoding",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Final coin and data reveal checks, exact wire encoding and tracking after validation"
     },
     {
       "name": "rollback",
@@ -1198,14 +1240,18 @@
       "packages": [
         "(root)",
         "display",
-        "witness"
+        "witness",
+        "revealencoding"
       ],
       "theorems": [
         "Ghost.Opening.Frontier.authenticated",
         "Ghost.Display.amountCountOnce",
-        "Ghost.Witness.included"
+        "Ghost.Witness.included",
+        "Ghost.RevealEncoding.ancestorIff",
+        "Ghost.RevealEncoding.differentCoinRoot",
+        "Ghost.RevealEncoding.differentDataRoot"
       ],
-      "assumptions": "Crowd size and timing anonymity remain user/network dependent (A10)."
+      "assumptions": "Crowd size and timing anonymity remain user/network dependent (A10). Encoding uses a supplied chain and selected ancestor observation."
     },
     {
       "id": "C18",
@@ -1264,7 +1310,8 @@
         "display",
         "pir",
         "clientcrypto",
-        "writes"
+        "writes",
+        "restoreplan"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -1287,9 +1334,13 @@
         "Ghost.Writes.Search.nextView",
         "Ghost.Writes.Search.readLow",
         "Ghost.Writes.Search.pointerUpdate",
-        "Ghost.Writes.Search.recordedSearch"
+        "Ghost.Writes.Search.recordedSearch",
+        "Ghost.RestorePlan.complete",
+        "Ghost.RestorePlan.highest",
+        "Ghost.RestorePlan.selectedInSession",
+        "Ghost.RestorePlan.verifiedOrigin"
       ],
-      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. The slot tables assume stable address derivation, initialized tables and ordinary Go map and slice behavior. Predecessor and insertion proofs assume a valid ordered tree, linked occupied positions, fresh bounded inputs and stable reads. Readback assumes completed writes and distinct addresses for the finite coordinates in use."
+      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. The slot tables assume stable address derivation, initialized tables and ordinary Go map and slice behavior. Predecessor and insertion proofs assume a valid ordered tree, linked occupied positions, fresh bounded inputs and stable reads. Readback assumes completed writes and distinct addresses for the finite coordinates in use. Finding the last eligible position needs contiguous eligible histories and completed source calls."
     },
     {
       "id": "C22",
@@ -1300,7 +1351,8 @@
         "chain",
         "stock",
         "security",
-        "circuits"
+        "circuits",
+        "funding"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -1314,9 +1366,14 @@
         "Ghost.Security.Branch.b3_with_bundles_security",
         "Ghost.Circuits.L7_crossType_disjoint",
         "Ghost.Circuits.coinRevealV2_L1_L6",
-        "Ghost.Circuits.coinRevealV2_C1_complete"
+        "Ghost.Circuits.coinRevealV2_C1_complete",
+        "Ghost.Funding.coinAmount",
+        "Ghost.Funding.dataAmount",
+        "Ghost.Funding.publicCoin",
+        "Ghost.Funding.fileAndPayment",
+        "Ghost.Funding.streamAndPayment"
       ],
-      "assumptions": "Primitive hardness in CryptoAssumptions (A1, A2); applied recursive bundles explicitly charge recExtract + poseidon2Coll."
+      "assumptions": "Primitive hardness in CryptoAssumptions (A1, A2); applied recursive bundles explicitly charge recExtract + poseidon2Coll. The native funding decision ends at the retained payment. Backup and proof outputs are inputs."
     },
     {
       "id": "C23",
@@ -1421,16 +1478,24 @@
         "mixed",
         "writes",
         "txgate",
-        "txpool"
+        "txpool",
+        "revealencoding"
       ],
       "theorems": [
         "Ghost.Frame.intentBound",
         "Ghost.Mixed.bundleMarks",
         "Ghost.Writes.preserved",
         "Ghost.TxGate.senderOnlyAccountTx",
-        "Ghost.TxPool.invalidRevealCannotOccupyMarker"
+        "Ghost.TxPool.invalidRevealCannotOccupyMarker",
+        "Ghost.RevealEncoding.coinIff",
+        "Ghost.RevealEncoding.dataIff",
+        "Ghost.RevealEncoding.coinLength",
+        "Ghost.RevealEncoding.dataLength",
+        "Ghost.RevealEncoding.trackedIff",
+        "Ghost.RevealEncoding.coinTracked",
+        "Ghost.RevealEncoding.dataTracked"
       ],
-      "assumptions": "STARK soundness (A2) and Go state/pool transition correspondence."
+      "assumptions": "STARK soundness (A2) and Go state/pool transition correspondence. Pre-submission checks assume fixed-width fields, valid proof construction and observed prices, header lookup, record recovery and digest operations."
     },
     {
       "id": "C29",
@@ -1472,7 +1537,8 @@
         "accountjournal",
         "statefinal",
         "statecopy",
-        "recoveryroundtrip"
+        "recoveryroundtrip",
+        "funding"
       ],
       "theorems": [
         "Ghost.Supply.completeSupply",
@@ -1527,9 +1593,16 @@
         "Ghost.RecoveryRoundtrip.phaseOrder",
         "Ghost.RecoveryRoundtrip.deepExact",
         "Ghost.RecoveryRoundtrip.copiedTrace",
-        "Ghost.RecoveryRoundtrip.readCommitted"
+        "Ghost.RecoveryRoundtrip.readCommitted",
+        "Ghost.Funding.supported",
+        "Ghost.Funding.exactGas",
+        "Ghost.Funding.gasFits",
+        "Ghost.Funding.debitExact",
+        "Ghost.Funding.safeBounds",
+        "Ghost.Funding.payment",
+        "Ghost.Funding.canonicalFits"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations."
     },
     {
       "id": "C31",
@@ -1599,7 +1672,8 @@
         "p2p",
         "clientcrypto",
         "security",
-        "circuits"
+        "circuits",
+        "funding"
       ],
       "theorems": [
         "Ghost.Registry.noRescue",
@@ -1616,9 +1690,12 @@
         "Ghost.Security.Branch.r4_slh_rescue_auth",
         "Ghost.Circuits.mldsa_slot_sound",
         "Ghost.Circuits.z_norm_sound",
-        "Ghost.Circuits.txFramedMessage_injective"
+        "Ghost.Circuits.txFramedMessage_injective",
+        "Ghost.Funding.schemes",
+        "Ghost.Funding.wireSupported",
+        "Ghost.Funding.oneSignedIntent"
       ],
-      "assumptions": "ML-DSA-44, SLH-DSA, and ML-KEM-768 cryptographic hardness (A12), recursive extraction for 0x56/0x57 public-root slots, and cross-table ML-DSA key-identity/challenge wiring (assumed as premises in MldsaAir.mldsa_slot_sound)."
+      "assumptions": "ML-DSA-44, SLH-DSA, and ML-KEM-768 cryptographic hardness (A12), recursive extraction for 0x56/0x57 public-root slots, and cross-table ML-DSA key-identity/challenge wiring (assumed as premises in MldsaAir.mldsa_slot_sound). The scheme selection and retained payment fields are checked separately from signature verification."
     },
     {
       "id": "C36",
@@ -1722,7 +1799,9 @@
         "consent",
         "display",
         "witness",
-        "retry"
+        "retry",
+        "receipttrie",
+        "confirmation"
       ],
       "theorems": [
         "Ghost.Clock.clientArithmetic",
@@ -1732,9 +1811,22 @@
         "Ghost.Approval.costBound",
         "Ghost.Display.amountCountOnce",
         "Ghost.Witness.included",
-        "Ghost.Retry.sameIff"
+        "Ghost.Retry.sameIff",
+        "Ghost.ReceiptTrie.adaptersOnce",
+        "Ghost.ReceiptTrie.branchCoverage",
+        "Ghost.ReceiptTrie.sameRoot",
+        "Ghost.ReceiptTrie.childExact",
+        "Ghost.ReceiptTrie.checkedIff",
+        "Ghost.ReceiptTrie.topicsPreserved",
+        "Ghost.ReceiptTrie.scratchLength",
+        "Ghost.Confirmation.uniqueConfirmation",
+        "Ghost.Confirmation.settledCommit",
+        "Ghost.Confirmation.settledPayment",
+        "Ghost.Confirmation.inclusionEvidence",
+        "Ghost.Confirmation.depthBridge",
+        "Ghost.Confirmation.settlementBridge"
       ],
-      "assumptions": "Uncompromised web host or self-verified static build (A8, A13) and pinned start header."
+      "assumptions": "Uncompromised web host or self-verified static build (A8, A13) and pinned start header. Receipt trie equivalence uses one shared digest and captured input bytes, with explicit 64-bit length and frame bounds. Confirmation assumes matching scheme and digest observations, decoded receipts, trusted branch reads and the fixed field widths."
     },
     {
       "id": "C41",
@@ -1748,7 +1840,10 @@
         "datareturn",
         "pir",
         "snapshotpages",
-        "sortedwitness"
+        "sortedwitness",
+        "coinrecovery",
+        "cachecut",
+        "restoreplan"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -1775,9 +1870,27 @@
         "Ghost.SortedWitness.refusesRoot",
         "Ghost.SortedWitness.acceptsRoot",
         "Ghost.SortedWitness.cellBound",
-        "Ghost.SortedWitness.machineBounds"
+        "Ghost.SortedWitness.machineBounds",
+        "Ghost.CoinRecovery.acceptedIff",
+        "Ghost.CoinRecovery.sameReadCount",
+        "Ghost.CoinRecovery.ownedEvidence",
+        "Ghost.CoinRecovery.refreshSaved",
+        "Ghost.CoinRecovery.fromFullReplay",
+        "Ghost.CacheCut.cutExact",
+        "Ghost.CacheCut.cloneValid",
+        "Ghost.CacheCut.exactUpdate",
+        "Ghost.CacheCut.sameRead",
+        "Ghost.CacheCut.afterAppend",
+        "Ghost.CacheCut.afterRewind",
+        "Ghost.CacheCut.coldBound",
+        "Ghost.RestorePlan.planExact",
+        "Ghost.RestorePlan.schedule",
+        "Ghost.RestorePlan.searchSafe",
+        "Ghost.RestorePlan.spareProbe",
+        "Ghost.RestorePlan.followLinked",
+        "Ghost.RestorePlan.defaultBudget"
       ],
-      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation."
+      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count."
     },
     {
       "id": "C42",
@@ -1805,7 +1918,9 @@
         "pathrecovery",
         "recoveryroundtrip",
         "eraarchive",
-        "eracodec"
+        "eracodec",
+        "coinrecovery",
+        "confirmation"
       ],
       "theorems": [
         "Ghost.Spend.recordedOnce",
@@ -1927,9 +2042,15 @@
         "Ghost.EraArchive.indexedHeights",
         "Ghost.EraArchive.lastIndex",
         "Ghost.EraArchive.finalRow",
-        "Ghost.EraArchive.exampleFinalRead"
+        "Ghost.EraArchive.exampleFinalRead",
+        "Ghost.CoinRecovery.rollbackLeaves",
+        "Ghost.CoinRecovery.selectedMarkers",
+        "Ghost.CoinRecovery.twoScans",
+        "Ghost.Confirmation.displaced",
+        "Ghost.Confirmation.lostFullConfirmation",
+        "Ghost.Confirmation.replaced"
       ],
-      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence. Receipt import assumes stable inputs, normally returning helpers, additive batch sizes, and observed header, storage and fork choice responses. Ordered complete accounting requires both writers to succeed. The copied-origin model assumes ordinary updates with distinct address keys, complete iteration and fresh allocations. Recovery assumes correctly bounded encodings, matching history metadata, complete reverse deltas and successful sequential storage operations. The storage round trip uses bounded key labels, a valid retained parent trie, intermediate roots between ordinary transactions and successful reads and writes. Historical replay assumes stable files, valid decoded entries, matching digest and root observations, and reliable sequential reads. Interrupted writes must leave a distinct snap hash. This model checks import and export order without executing the historical transactions. Archive decoding assumes representable offsets, stable section reads per call, exclusive typed readers, deterministic field decoders, owned outputs and successful allocation. Complete archive iteration assumes readable indexed sections and successful, stable decoder responses. Closing an owned file proves the attempt only."
+      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence. Receipt import assumes stable inputs, normally returning helpers, additive batch sizes, and observed header, storage and fork choice responses. Ordered complete accounting requires both writers to succeed. The copied-origin model assumes ordinary updates with distinct address keys, complete iteration and fresh allocations. Recovery assumes correctly bounded encodings, matching history metadata, complete reverse deltas and successful sequential storage operations. The storage round trip uses bounded key labels, a valid retained parent trie, intermediate roots between ordinary transactions and successful reads and writes. Historical replay assumes stable files, valid decoded entries, matching digest and root observations, and reliable sequential reads. Interrupted writes must leave a distinct snap hash. This model checks import and export order without executing the historical transactions. Archive decoding assumes representable offsets, stable section reads per call, exclusive typed readers, deterministic field decoders, owned outputs and successful allocation. Complete archive iteration assumes readable indexed sections and successful, stable decoder responses. Closing an owned file proves the attempt only. Client refresh uses saved settled boundaries and supplied selected headers, receipt and tree observations. Confirmation rechecks use the currently selected block at the claimed height."
     },
     {
       "id": "C43",

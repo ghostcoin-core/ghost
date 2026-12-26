@@ -321,6 +321,71 @@ fn receipts_roots_match_the_simple_trie_at_every_size() {
     }
 }
 
+#[test]
+fn receipt_adapters_are_borrowed_once_in_order() {
+    use std::cell::Cell;
+
+    struct Observed<'a> {
+        next: &'a Cell<usize>,
+        index: usize,
+        bytes: &'a [u8],
+    }
+    impl AsRef<[u8]> for Observed<'_> {
+        fn as_ref(&self) -> &[u8] {
+            assert_eq!(self.next.get(), self.index);
+            self.next.set(self.index + 1);
+            self.bytes
+        }
+    }
+
+    for count in [0, 1, 2, 127, 128, 129, 257] {
+        let block = block(0, count);
+        let next = Cell::new(0);
+        let observed: Vec<_> = block
+            .receipts
+            .iter()
+            .enumerate()
+            .map(|(index, bytes)| Observed { next: &next, index, bytes })
+            .collect();
+        let root = simple_receipts_root(&block.receipts);
+        assert_eq!(receipts_root(&observed), root);
+        assert_eq!(next.replace(0), count);
+        let checked = check_block_receipts(&observed, &root).unwrap();
+        assert_eq!(next.replace(0), count);
+        check_leaves(&[checked], 0, 0, &block.leaves).unwrap();
+        let mut wrong = root;
+        wrong[0] ^= 1;
+        assert_eq!(check_block_receipts(&observed, &wrong), Err(ReceiptError::RootMismatch));
+        assert_eq!(next.get(), count);
+    }
+}
+
+#[test]
+#[ignore = "release-mode receipt root and full block timing"]
+fn receipt_check_cost() {
+    use std::{hint::black_box, time::Instant};
+
+    for count in [1, 16, 64, 512, 2048, 32768] {
+        let block = block(0, count);
+        let receipts = &block.receipts;
+        let root = receipts_root(receipts);
+        let checked = check_block_receipts(receipts, &root).unwrap();
+        check_leaves(&[checked], 0, 0, &block.leaves).unwrap();
+        let rounds = (16_384 / count).max(2);
+        let start = Instant::now();
+        for _ in 0..rounds {
+            black_box(receipts_root(black_box(receipts)));
+        }
+        let root_ns = start.elapsed().as_nanos() / rounds as u128;
+        let start = Instant::now();
+        for _ in 0..rounds {
+            black_box(check_block_receipts(black_box(receipts), black_box(&root)).unwrap());
+        }
+        let checked_ns = start.elapsed().as_nanos() / rounds as u128;
+        println!("receipts={count} root_ns={root_ns} checked_ns={checked_ns} root={root:02x?}");
+    }
+}
+
 // ---------------------------------------------------------------- honest
 
 #[test]

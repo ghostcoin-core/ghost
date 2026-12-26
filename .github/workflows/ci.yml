@@ -194,7 +194,11 @@ jobs:
         run: scripts/check-ledger.sh "--$SUITE"
 
   protocol-verification:
-    name: protocol-verification
+    name: protocol-verification (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [network, clients]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -221,14 +225,15 @@ jobs:
           echo "$LEAN_SHA256  $LEAN_ARCHIVE" | sha256sum --check
           tar --zstd --no-same-owner -xf "$LEAN_ARCHIVE"
           echo "$RUNNER_TEMP/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - if: matrix.suite == 'network'
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: 1.26.9
           cache-dependency-path: webapp/test/e2e/NODE_COMMIT
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - name: Check transaction gates, pool, RandomX, P2P, miner, PIR, client crypto and FFI proofs
-        run: scripts/check-protocol.sh --protocol
+      - name: Check the selected protocol or client proofs
+        run: scripts/check-protocol.sh --${{ matrix.suite }}
 
   import-verification:
     name: import-verification (${{ matrix.suite }})

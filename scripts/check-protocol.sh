@@ -11,6 +11,8 @@ esac
 suite=all
 case ${1:-} in
   --protocol) suite=protocol; shift ;;
+  --network) suite=network; shift ;;
+  --clients) suite=clients; shift ;;
   --imports) suite=imports; shift ;;
   --execution) suite=execution; shift ;;
   --archives) suite=archives; shift ;;
@@ -22,22 +24,24 @@ pin=$(<webapp/test/e2e/NODE_COMMIT)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
-node="$work/node"
-mkdir "$node"
-
-if (( $# == 0 )); then
-  repo="$work/src.git"
-  git init --quiet --bare "$repo"
-  git -C "$repo" fetch --quiet --no-tags --depth=1 https://github.com/ghostcoin-core/ghost-node.git "$pin"
-  test "$(git -C "$repo" rev-parse FETCH_HEAD)" = "$pin"
-elif (( $# == 1 )); then
-  repo=$1
-else
-  echo "usage: $0 [--protocol | --imports | --execution | --archives] [local-node-repository]" >&2
+if (( $# > 1 )); then
+  echo "usage: $0 [--protocol | --network | --clients | --imports | --execution | --archives] [local-node-repository]" >&2
   exit 2
 fi
 
-git -C "$repo" archive "$pin" | tar xf - -C "$node"
+if [[ $suite != clients ]]; then
+  node="$work/node"
+  mkdir "$node"
+  if (( $# == 0 )); then
+    repo="$work/src.git"
+    git init --quiet --bare "$repo"
+    git -C "$repo" fetch --quiet --no-tags --depth=1 https://github.com/ghostcoin-core/ghost-node.git "$pin"
+    test "$(git -C "$repo" rev-parse FETCH_HEAD)" = "$pin"
+  else
+    repo=$1
+  fi
+  git -C "$repo" archive "$pin" | tar xf - -C "$node"
+fi
 export GOTOOLCHAIN=local
 
 check_package() {
@@ -47,14 +51,20 @@ check_package() {
   python3 -B "$verify/check.py" "$work/$pkg"
 }
 
-if [[ $suite == all || $suite == protocol ]]; then
+if [[ $suite == all || $suite == protocol || $suite == network ]]; then
   for pkg in txgate txpool randomx p2p miner pir activation rollback ffibounds snapshotpages; do
     check_package "$pkg"
   done
-  echo "== Checking proofs/verification/clientcrypto =="
-  python3 -B proofs/verification/clientcrypto/project.py "$work/clientcrypto"
-  python3 -B proofs/verification/clientcrypto/check.py "$work/clientcrypto"
-  echo "Checked all 11 protocol verification packages against $pin."
+  echo "Checked network and transaction processing against $pin."
+fi
+
+if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
+  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut funding restoreplan; do
+    echo "== Checking proofs/verification/$pkg =="
+    python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
+    python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"
+  done
+  echo "Checked the native client verification packages."
 fi
 
 if [[ $suite == all || $suite == imports || $suite == execution ]]; then
