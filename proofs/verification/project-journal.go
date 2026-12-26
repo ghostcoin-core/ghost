@@ -207,11 +207,17 @@ func checkBlock(dir string) {
 }
 
 func checkAuxiliary(dir string, t, m *ast.File) {
-	d := read(dir, "core/ghosttree/lookupdigest.go", "a14407cc35b895b5d6339d59e4cb781d5f5f3cf41d7fdcf389defa8c03fc4bb9")
+	d := read(dir, "core/ghosttree/lookupdigest.go", "0a8102abb94dfcb5ff998f809f87487141e9fe57022290f05395bcad4a2d99c6")
 	function(d, "listAccount").exact(
 		"switch list { case listCoinLeaves: return ghost.CoinTreeAccount case listDataLeaves: return ghost.DataTreeAccount case listCoinMarkers: return ghost.CoinMarkerAccount }",
 		"return ghost.DataMarkerAccount")
-	function(d, "recordKey").exact("return K(TagBlockLookupSlot, []byte{list, field})")
+	if text(declaration(d, "recordKeys")) != "buildRecordKeys()" {
+		panic("lookup slot table")
+	}
+	function(d, "buildRecordKeys").exact(
+		"for list := range keys { for field := range keys[list] { keys[list][field] = K(TagBlockLookupSlot, []byte{byte(list), byte(field)}) } }",
+		"return keys")
+	function(d, "recordKey").exact("return recordKeys[list][field]")
 	function(d, "blockStart").exact(
 		`addr := listAccount(list)`,
 		`h, ok := readUint(st.GetState(addr, recordKey(list, recordHeight)))`,

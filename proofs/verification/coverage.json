@@ -1,5 +1,5 @@
 {
-  "node_commit": "145db1bc3d33b3fa1eefa55a079de3d7cdec36b7",
+  "node_commit": "e839964e45246c31126f6a3777d0ea4face127d7",
   "packages": [
     {
       "name": "(root)",
@@ -1336,6 +1336,8 @@
         "Ghost.RootBatch.entriesFit",
         "Ghost.Validation.randomXStateIff",
         "Ghost.Validation.validationIff",
+        "Ghost.Validation.sameStateCheck",
+        "Ghost.Validation.shareAll",
         "Ghost.Import.allTrees",
         "Ghost.Import.noEarlyTrees"
       ],

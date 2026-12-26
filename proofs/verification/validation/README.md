@@ -9,6 +9,16 @@ It models 64-bit Go counters including wraparound. The corollary excluding
 all blobs on a supported RandomX header assumes the total fits a signed
 64-bit counter.
 
+[SharedRead](SharedRead.lean) compares rereading both trees with
+forwarding the two validated frontiers to the lookup reader. It preserves
+every field and the first error, including a failure after reading only
+one list, and therefore preserves the state validation result. This
+assumes stable reads of one post-block state and models the decoded trees,
+lists, root methods and digest results as observations. A successful
+header read saves two logical frontier loads. A separate lookup still
+loads its own trees. The compiled comparisons exercise snapshots, full
+trees, each block record key, storage reads and ordered errors.
+
 [Trees](Trees.lean) separates state validation from header presence.
 State validation alone accepts absent fields, three matching base fields
 or all seven matching fields. Any carried field requires a successful

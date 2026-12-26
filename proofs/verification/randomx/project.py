@@ -10,7 +10,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "core/ghosttree/tree.go": "378aa64a3844e5730b9a62ad2e16511d0e52baa16a98add1e23f2e2c4f4965ae",
-    "core/ghosttree/lookupdigest.go": "a14407cc35b895b5d6339d59e4cb781d5f5f3cf41d7fdcf389defa8c03fc4bb9",
+    "core/ghosttree/lookupdigest.go": "0a8102abb94dfcb5ff998f809f87487141e9fe57022290f05395bcad4a2d99c6",
     "core/ghosttree/lookup_height_test.go": "785e790c46e040528ccccfb644069ace4875f5b1955337e0ad4e2ee4db1a1402",
     "consensus/randomx/key.go": "e91b331b21f28972fd7d4ef503191e07eea2ba492b2ddc6673add47595ec5d74",
     "consensus/randomx/consensus.go": "0d05c15b9ed4ca6e15e95ef163830803c41e908c643a145b19417c5e3beaf045",

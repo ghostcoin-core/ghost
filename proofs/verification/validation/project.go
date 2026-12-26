@@ -78,7 +78,7 @@ func method(pkg *packages.Package, file, receiver, name, signature string) []ast
 					} else {
 						id := x.X.(*ast.Ident)
 						path := map[string]string{
-							"fmt": "fmt", "errors": "errors", "types": node + "core/types",
+							"math": "math", "fmt": "fmt", "errors": "errors", "types": node + "core/types",
 							"ghosttree": node + "core/ghosttree", "ghost": node + "params/ghost",
 							"trie": node + "trie", "vars": node + "params/vars",
 							"common": node + "common", "consensus": node + "consensus",
@@ -302,6 +302,39 @@ func rejectFlip(stmts []ast.Stmt, rules map[string]string, cond *ast.BinaryExpr)
 	gates(stmts, rules)
 }
 
+// The state is read in one block context. The shared pass must supply
+// exactly the validated trees that produced the two header roots.
+func localFields(tree *packages.Package) {
+	exact(method(tree, "headerfields.go", "", "ReadHeaderFields", "func(st StateDB, height uint64) (*HeaderFields, error)"),
+		"var ( f HeaderFields err error )",
+		"if err = Release.Check(); err != nil { return nil, err }",
+		"var trees [2]*treeState",
+		"for _, k := range []Kind{Coin, Data} { if trees[k], err = load(Release, st, k); err != nil { return nil, err } }",
+		"f.CoinTreeRoot = trees[Coin].frontierRoot(Release, Coin)",
+		"f.DataTreeRoot = trees[Data].frontierRoot(Release, Data)",
+		"if f.DataMarkerRoot, err = DataMarkerRoot(st); err != nil { return nil, err }",
+		"if f.CoinLookupRoot, err = LookupRoot(st, Coin); err != nil { return nil, err }",
+		"if f.DataLookupRoot, err = LookupRoot(st, Data); err != nil { return nil, err }",
+		"if f.CoinMarkerRoot, err = CoinMarkerRoot(st); err != nil { return nil, err }",
+		"lookup, err := readBlockLookup(st, height, trees)",
+		"if err != nil { return nil, err }",
+		"f.LookupDigest = lookup.Digest()",
+		"return &f, nil")
+	exact(method(tree, "lookupdigest.go", "", "ReadBlockLookup", "func(st StateDB, height uint64) (*BlockLookup, error)"),
+		"if err := Release.Check(); err != nil { return nil, err }",
+		"return readBlockLookup(st, height, [2]*treeState{})")
+	exact(method(tree, "lookupdigest.go", "", "readBlockLookup", "func(st StateDB, height uint64, trees [2]*treeState) (*BlockLookup, error)"),
+		"b := new(BlockLookup)", "var err error",
+		"if b.CoinStart, b.CoinTags, err = blockLeaves(Release, st, Coin, height, trees[Coin]); err != nil { return nil, err }",
+		"if b.DataStart, b.DataTags, err = blockLeaves(Release, st, Data, height, trees[Data]); err != nil { return nil, err }",
+		"if b.CoinMarkers, err = blockMarkers(st, Coin, height); err != nil { return nil, err }",
+		"if b.DataMarkers, err = blockMarkers(st, Data, height); err != nil { return nil, err }",
+		"return b, nil")
+	leaves := method(tree, "lookupdigest.go", "", "blockLeaves", "func(p Params, st StateDB, kind Kind, height uint64, s *treeState) (uint64, []LookupTag, error)")
+	expect(leaves[0], "if s == nil { var err error s, err = load(p, st, kind) if err != nil { return 0, nil, err } }")
+	expect(leaves[1], "start, changed, err := blockStart(st, leafList(kind), height)")
+}
+
 func main() {
 	cfg := packages.Config{
 		Mode: packages.LoadSyntax, BuildFlags: []string{"-mod=readonly"},
@@ -309,11 +342,13 @@ func main() {
 			return parser.ParseFile(fs, name, src, parser.SkipObjectResolution)
 		},
 	}
-	pkgs, err := packages.Load(&cfg, "./core", "./consensus/randomx")
-	require(err == nil && len(pkgs) == 2 && packages.PrintErrors(pkgs) == 0, fmt.Sprint(err))
-	var core, rx *packages.Package
+	pkgs, err := packages.Load(&cfg, "./core", "./consensus/randomx", "./core/ghosttree")
+	require(err == nil && len(pkgs) == 3 && packages.PrintErrors(pkgs) == 0, fmt.Sprint(err))
+	var core, rx, tree *packages.Package
 	for _, pkg := range pkgs {
 		switch pkg.PkgPath {
+		case node + "core/ghosttree":
+			tree = pkg
 		case node + "core":
 			core = pkg
 		case node + "consensus/randomx":
@@ -321,6 +356,8 @@ func main() {
 		}
 	}
 	require(core != nil && rx != nil && core.TypesSizes.Sizeof(types.Typ[types.Int]) == 8, "64-bit node")
+	require(tree != nil, "missing header reader")
+	localFields(tree)
 	body := method(core, "block_validator.go", "BlockValidator", "ValidateBody", "func(block *types.Block) error")
 	state := method(core, "block_validator.go", "BlockValidator", "ValidateState", "func(block *types.Block, statedb *state.StateDB, receipts types.Receipts, usedGas uint64) error")
 	b, s := gates(body, bodyRules), gates(state, stateRules)
