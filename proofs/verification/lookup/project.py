@@ -15,7 +15,7 @@ CLIENT = {
 NODE = {
     "core/ghosttree/lookup.go": "aabeee3101f4a43bd398147395cc05bc9d8fca862e240340ebac99dbbff64fcd",
     "core/ghosttree/indexedset.go": "ef721ea46ed4b249c2b59f8f2fb54c4436db50bb9e89787eea2baad6b9fa632a",
-    "core/ghosttree/tree.go": "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7",
+    "core/ghosttree/tree.go": "903c0a85b300991b9d39ae0d478c65583544a057943f5b7ec0262937133cc525",
     "core/ghosttree/lookup_golden_test.go": "8e4ac75b295cf46125970194fa1a8ac16aa0d99642255a837ae95862121a0c18",
 }
 

@@ -1,5 +1,5 @@
 {
-  "node_commit": "0c86dcedfb848c12486ae49c65cc5f4a944e8b3d",
+  "node_commit": "486853e75d67a939d0c0704170a43d01e356671b",
   "packages": [
     {
       "name": "(root)",
@@ -1325,6 +1325,8 @@
       ],
       "theorems": [
         "Ghost.Opening.Frontier.authenticated",
+        "Ghost.Opening.Frontier.sharedReadback",
+        "Ghost.Opening.Frontier.exactSavings",
         "Ghost.Opening.Frontier.verifiedReplay",
         "Ghost.Opening.Frontier.resumeReplay",
         "Ghost.Opening.Frontier.releaseWork",

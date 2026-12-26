@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-const revision = "0c86dcedfb848c12486ae49c65cc5f4a944e8b3d"
+const revision = "486853e75d67a939d0c0704170a43d01e356671b"
 
 // Pin the whole files too. In particular, a change outside the projected
 // statements, including a new success path, requires reviewing the model.
@@ -182,14 +182,14 @@ func main() {
 		panic("review the spend projection for the selected node revision")
 	}
 	dir := os.Args[2]
-	tree := read(dir, "core/ghosttree/tree.go", "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7")
+	tree := read(dir, "core/ghosttree/tree.go", "903c0a85b300991b9d39ae0d478c65583544a057943f5b7ec0262937133cc525")
 	markers := read(dir, "core/ghosttree/markerset.go", "7327603487eb91d73ba91b8a0ed6d7d48eb0f1bd2cbecfa6ef3586e49a440aec")
 	reveal := read(dir, "core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
 	accounts := read(dir, "params/ghost/treeaccounts.go", "69466b2b47372e3d985b611ef03939086f36959d596433ca2094650ea5451922")
 
 	if len(os.Args) == 8 {
 		projectFrontier(tree, os.Args[7])
-		projectRestore(read(dir, "core/ghosttree/restore.go", "51be2fbc764def7b5d99c968d00006d278fa55f242a49488db9e7c873abfd5e7"))
+		projectRestore(read(dir, "core/ghosttree/restore.go", "50025e0f6ccdfa6d99e21afa7560ff20a81d5092816041a45a0c44b6d18fcada"))
 	}
 	coin, data := projectReveal(reveal)
 	projectWire(dir, reveal, tree, markers, os.Args[3])

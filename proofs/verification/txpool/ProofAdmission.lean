@@ -246,7 +246,7 @@ def isUnverifiableOutcome : PreimageOutcome → Bool
   | .noVerifier | .statementUnsupported | .preimageDomain | .verifierPanic => true
   | _ => false
 
-/-- Core `0c86dced` theorem: a verifier panic (or any unsupported/unverifiable
+/-- Core `486853e7` theorem: a verifier panic (or any unsupported/unverifiable
     verifier fault) maps to `ErrProofUnsupported`, is NEVER charged to peers,
     NEVER caches the transaction in `rejected`, NEVER marks it `passed`, and
     NEVER bars the sender. -/
