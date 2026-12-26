@@ -12,6 +12,7 @@ REQUIRED = {"Ghost.Validation." + name for name in (
     "firstClear firstRejected issueIff compareIff clearAppend clearOne issueRejected comparisonRejected "
     "sidecarsIff firstIndex scanStops scanCounts withdrawalsIff gasIff ancestorIff "
     "ancestorRefusal bodyIff bodyRejectedIff countZero randomXBodyIff withdrawalsRejected gasRejected "
+    "shareDigest shareTail shareAll sameStateCheck failedRead publishedValues savedLoads "
     "rootLayout presenceLayout fieldMembership allFields absentIff noLookupsIff "
     "checkFieldIff fieldsIff clearCons treesIff presenceIff headerTreesIff treeReadFirst "
     "fieldRejected presenceRejected stateIff stateRejectedIff treeRejectedIff headerRejectedIff randomXStateIff "
@@ -23,7 +24,7 @@ REQUIRED = {"Ghost.Validation." + name for name in (
 def main(work):
     seen = set()
     for name in ("ValidationTypes", "ValidationLayout", "First", "Body", "Trees",
-                 "Validation", "ValidationRows", "ValidationCases"):
+                 "Validation", "SharedRead", "ValidationRows", "ValidationCases"):
         path = work / f"{name}.lean"
         source = HERE / path.name
         if name not in {"ValidationLayout", "ValidationRows"}:
@@ -34,6 +35,9 @@ def main(work):
         seen.update(bridge["check_axioms"](result, name))
     require(seen == REQUIRED, f"Changed validation results {sorted(seen ^ REQUIRED)}")
     for name, claim in [
+        ("Loaded", "(obtainTree (some 3) (.ok 4)).toOption = some 4"),
+        ("ReadError", "(obtainTree none (.error 2)).toOption = some 0"),
+        ("Reload", "loads (some 1) (some 2) = 1"),
         ("Sidecar", "firstSidecar 0 [⟨2, false⟩, ⟨1, true⟩, ⟨1, true⟩] = some (.sidecar 2)"),
         ("Quotient", "blobCheck gasPerBlob ⟨false, false, (0,0), (0,0), none, none, "
                      "[⟨1, false⟩], some 262144, true, true⟩ = none"),
@@ -47,7 +51,7 @@ def main(work):
     ]:
         test = f"Reject{name}.lean"
         (work / test).write_text(
-            f"import ValidationCases\nopen Ghost.Validation\nexample : {claim} := by decide\n")
+            f"import ValidationCases\nimport SharedRead\nopen Ghost.Validation\nexample : {claim} := by decide\n")
         bridge["must_reject"](work, test, claim)
     print(f"Checked {len(seen)} validator results against the selected node.")
 

@@ -13,6 +13,7 @@ def compliant (op : Nat) : Bool :=
   let h := (row op).handler
   match decode op with
   | .stop => decide (op = 0 ∧ h = .halt)
+  | .release => decide (op = 255 ∧ h = .halt)
   | .invalid => decide (h = .invalid)
   | .outside => decide (h ≠ .invalid)
   | .plain action cost =>
@@ -24,9 +25,9 @@ def compliant (op : Nat) : Bool :=
       h = (if action = .ret then .halt else if action = .revert then .revert else .next))
 
 theorem inventory : instructions.length = 256 ∧
-    (instructions.filter (· == .outside)).length = 7 ∧
+    (instructions.filter (· == .outside)).length = 6 ∧
     (instructions.filter (· == .invalid)).length = 110 ∧
-    (instructions.filter fun op => op != .invalid && op != .outside).length = 139 := by decide +kernel
+    (instructions.filter fun op => op != .invalid && op != .outside).length = 140 := by decide +kernel
 
 theorem linked : (List.range 256).all compliant = true := by decide +kernel
 
@@ -126,7 +127,7 @@ theorem sourceRows (field : Source) : fixedRow field.code field.arity field.gas 
 -- Keep the unmodeled instructions explicit when the node table evolves.
 theorem excluded :
     (List.range 256).filter (fun op => decode op == .outside) =
-    [240,241,242,244,245,250,255] := by decide +kernel
+    [240,241,242,244,245,250] := by decide +kernel
 
 theorem continuingCost {op : Mem} (run : terminal op = false) (a : VMMemory.Args) (c : VMMemory.Context) :
     0 < VMMemory.surcharge (memoryOp op) a c := by
@@ -169,6 +170,11 @@ theorem digestRow : decode 32 = .sized .digest ∧ (row 32).handler = .next ∧
     (row 32).code = 32 ∧ memoryOp .digest = ⟨32,30,.region 0 1,.perWord 1 6 false⟩ := by
   decide +kernel
 
+theorem releaseRow :
+    decode 255 = .release ∧ (row 255).handler = .halt ∧
+    (row 255).declared = ⟨1,0⟩ ∧ (row 255).accesses = [.pop] ∧
+    releaseBase = 5000 ∧ coldPrice = 2600 ∧ releaseCreate = 25000 := by decide +kernel
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.inventory
@@ -190,3 +196,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.externalRow
 #print axioms Ghost.VMFlow.exponentRow
 #print axioms Ghost.VMFlow.digestRow
+#print axioms Ghost.VMFlow.releaseRow

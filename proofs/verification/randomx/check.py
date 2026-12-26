@@ -11,7 +11,7 @@ require = bridge["require"]
 run = bridge["run"]
 
 MODULES = (
-    "RandomXLayout KeySchedule CacheLifecycle HeaderVerify RandomXRows RandomXCases"
+    "RandomXLayout KeySchedule CacheLifecycle HeaderVerify HeightRecord RandomXRows RandomXCases"
 ).split()
 
 REQUIRED = {"Ghost.RandomX." + name for name in (
@@ -46,6 +46,9 @@ REQUIRED = {"Ghost.RandomX." + name for name in (
     "reject_non_empty_uncle_hash reject_non_zero_mix_digest "
     "reject_uncles_present reject_non_ghost23_under_london "
     "sealer_matches_verifier "
+    # HeightRecord (12)
+    "genesisBound admittedHeight representable recordNonzero onlyWrap guardExact readCurrent "
+    "changedStart firstPosition laterAbsent lookupRoundTrip heightEndpoints "
     # RandomXCases (8)
     "observedSeeds_match observedProtectedCache_match observedPlainLRU_match "
     "observedSeals_match observedUncles_match observedSealDelays_match "
@@ -53,6 +56,24 @@ REQUIRED = {"Ghost.RandomX." + name for name in (
 ).split()}
 
 NEGATIVES = (
+    (
+        "Wrap.lean",
+        "import HeightRecord\nopen Ghost.RandomX\n"
+        "example : recordStart maxHeightWord 5 ⟨0,0⟩ = some ⟨0,5⟩ := by decide\n",
+        "writing the zero sentinel as a height",
+    ),
+    (
+        "MovedStart.lean",
+        "import HeightRecord\nopen Ghost.RandomX\n"
+        "example : recordStart 0 5 ⟨1,3⟩ = some ⟨1,5⟩ := by decide\n",
+        "moving an earlier deposit in the same block",
+    ),
+    (
+        "EarlierBlock.lean",
+        "import HeightRecord\nopen Ghost.RandomX\n"
+        "example : readStart 8 ⟨8,5⟩ = some 5 := by decide\n",
+        "including a list from an earlier block",
+    ),
     (
         "WrongEpochBoundary.lean",
         "import KeySchedule\nopen Ghost.RandomX\n"

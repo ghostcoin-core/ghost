@@ -77,6 +77,20 @@ theorem memoryStep (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (g
         exact advanceWith frame _ rfl (show out.gas < s.gas by omega)
           aligned ((writeLength p fit).trans backing) counter
 
+theorem releaseProgress (ok : Valid p budget s) :
+    Proper p budget s (releaseFunds p s) := by
+  simp only [releaseFunds]
+  split
+  · exact noGas p budget s
+  split
+  · exact failed p budget s _ (by simp)
+  next left paid =>
+    obtain ⟨_,rfl⟩ := VMMemory.paid.mp paid
+    have less := Nat.sub_le s.gas (releasePrice p s)
+    split
+    · exact ⟨less,⟨by simp,by simp,by simp [Reason.success]⟩,by simp⟩
+    · exact ⟨less,⟨by simp,by simp,fun _ => VMCalls.afterDebit ok.funded less⟩,by simp⟩
+
 theorem enter (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (gate : admitted p s)
     (supportedOp : decode (opcode p s) ≠ .outside) :
     Proper p budget s (execute p s (decode (opcode p s))) := by
@@ -85,6 +99,7 @@ theorem enter (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (gate :
   | outside => contradiction
   | invalid => exact failed p budget s s.world (by simp)
   | stop => exact stop ok
+  | release => exact releaseProgress ok
   | plain op cost =>
     obtain ⟨fee,flow,_⟩ := plainCost (index p s) kind
     exact flatStep ⟨ok,inside,gate,flow⟩ op fee
@@ -127,5 +142,6 @@ end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.storeStep
 #print axioms Ghost.VMFlow.memoryStep
+#print axioms Ghost.VMFlow.releaseProgress
 #print axioms Ghost.VMFlow.enter
 #print axioms Ghost.VMFlow.stepExact

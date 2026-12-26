@@ -1,4 +1,4 @@
-import FrontMachine
+import FrontSkip
 
 namespace Ghost.Opening.Frontier
 
@@ -50,11 +50,11 @@ theorem restoreSnapshot (room : n < 2^h) (path : LeftPath K tag f h 0 n a)
   exact ⟨room, step, padded⟩
 
 def restoreRoot (K : Hash) (tag : List Nat) (f : Front) (h n : Nat) :=
-  if n = 2^h then f.finalRoot else rootLoop K tag f n h 0 (zero K tag 0)
+  frontierRoot K tag f h n
 
 theorem restoredRoot (ok : Correct K tag h n f a) :
     restoreRoot K tag f h n = levels K tag 0 a h 0 := by
-  simpa only [root, restoreRoot, rootLoopMatches, Nat.pow_zero, Nat.div_one] using readRoot ok
+  exact sharedReadback ok
 
 -- Independent reference writes at consecutive positions in the entire layer.
 def install (a : Layer) (n : Nat) : List Digest → Layer

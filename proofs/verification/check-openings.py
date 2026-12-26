@@ -12,8 +12,8 @@ MODULES = (
     "FieldLaw RevealEquations Conservation AmountProfiles MappedCells MappedWords ProfileRows EmptyPolicy ProfileBalance ProfileTrail ProfileExamples "
     "MarkerStep SpendOnce OpeningLayout NodeWire "
     "Opening Wire Retained Accounting Leaf Membership Identity Change Interval Index Holding Content Binding "
-    "FrontStep FrontInvariant FrontRoot FrontPath FrontCount FrontArchive FrontHistory "
-    "FrontSelect FrontRead FrontStore FrontBoundary FrontMachine FrontRestore FrontAnchor FrontWork "
+    "FrontStep TaggedInput FrontInvariant FrontRoot FrontPath FrontCount FrontArchive FrontHistory "
+    "FrontSelect FrontRead FrontStore FrontBoundary FrontMachine FrontSkip FrontRestore FrontAnchor FrontWork "
     "Sample SampleValues Examples Outcomes BoundCases RootStep RootIndex Branch BranchCases "
     "ExecutionStep Journal Execution Isolation Calls CallHistory Notices Receipt ReceiptEncoding "
     "RuleLayout RuleCells RuleSelection RuleRange RuleMatch RuleAuthority RuleSample RuleWitnesses RuleCases "
@@ -55,6 +55,10 @@ REQUIRED = {
         "beforeLast siblingsSupplyLeft restoreSnapshot restoredRoot replayCorrect replayFromLast replayFromEmpty "
         "finishEven carryReadback endFold seedReadback equalSiblings anchorAccepted verifiedReplay "
         "resumeReplay potentialBound paidCarry exactWork boundedWork releaseWork "
+        "feedAll taggedBytes sameTagInput splitInput emptyTagPrefix coinTagPrefix dataTagPrefix "
+        "emptyDigest parentDigest "
+        "runBound skippedBit firstSet tableBound liveAtStart dropEmpty sharedFold sharedReadback "
+        "emptyRun emptyCost completedCost exactSavings releaseExamples "
         "pushLoopMatches rootLoopMatches atMostDepth exitsFull readsBound fixedDepth "
         "initialTape storeHere storeEarlier tapeStep newlyAdded headCoherent lastInTree locate "
         "historicalPath nextAgrees legal roomNext advances rolled fullNow justFilled nextBlock "
@@ -333,6 +337,15 @@ def frontier_drift(work):
         model.replace(" ||| ", " &&& ") +
         "\nexample : Ghost.Opening.Frontier.selected 32 3 2 = true := by decide\n")
     must_reject(bad, "Missing.lean", "a reader omitting the destination of a carry")
+    for name, claim, reason in (
+        ("Skipped", "firstLevel 32 4097 = 12", "skipping an occupied first level"),
+        ("Depth", "firstLevel 14 0 = 64", "reading beyond the reduced-depth table"),
+        ("Unaligned", "firstLevel 32 4096 = 13", "passing the first occupied subtree"),
+    ):
+        path = f"{name}.lean"
+        (bad / path).write_text(
+            model + "\nopen Ghost.Opening.Frontier\n" + f"example : {claim} := by decide\n")
+        must_reject(bad, path, reason)
 
 
 def amount_drift(work):

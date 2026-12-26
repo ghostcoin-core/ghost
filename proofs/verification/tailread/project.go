@@ -216,7 +216,7 @@ const NextBody = `{
  }
  if k.valid() {
  want := HeaderRoot(header, k)
- if want == nil || s.restoreRoot(h.p, k) != *want {
+ if want == nil || s.frontierRoot(h.p, k) != *want {
  return empty, fmt.Errorf("%w: %v tree %d at block %d", ErrRootMismatch, k, s.index, n)
  }
  }
@@ -282,7 +282,7 @@ func check(size, read, next, last *ast.FuncDecl) {
 		[2]string{"s.count%PageLeaves == 0", "s.count%PageLeaves != 0"},
 		[2]string{"ok && page != root", "!ok && page != root"},
 		[2]string{"h.checkRestoreEnd(k, n, s)", "h.checkRestoreEnd(k, t.number, s)"},
-		[2]string{"s.restoreRoot(h.p, k) != *want", "s.restoreRoot(h.p, k) == *want"},
+		[2]string{"s.frontierRoot(h.p, k) != *want", "s.frontierRoot(h.p, k) == *want"},
 		[2]string{"ends, hash, n", "ends, hash, t.number"})
 	exact(last.Body, checkRestoreEndBody,
 		[2]string{"next.treeIndex++", "next.treeIndex--"},

@@ -198,6 +198,35 @@ func accountReads() {
 	exact("stateObject.empty", "returns.data.Nonce==0&&s.data.Balance.IsZero()&&bytes.Equal(s.data.CodeHash,types.EmptyCodeHash.Bytes())")
 }
 
+func releaseRules() {
+	require(text(declarations["gasSelfdestructEIP3529"]) == "makeSelfdestructGasFn(false)", "SELFDESTRUCT refund")
+	exact("makeSelfdestructGasFn", "gasFunc:=func(evm*EVM,contract*Contract,stack*Stack,mem*Memory,memorySizeuint64)(uint64,error){"+
+		"var(gasuint64address=common.Address(stack.peek().Bytes20()))"+
+		"if!evm.StateDB.AddressInAccessList(address){evm.StateDB.AddAddressToAccessList(address)gas=vars.ColdAccountAccessCostEIP2929}"+
+		"ifevm.StateDB.Empty(address)&&evm.StateDB.GetBalance(contract.Address()).Sign()!=0{gas+=vars.CreateBySelfdestructGas}"+
+		"ifrefundsEnabled&&!evm.StateDB.HasSelfDestructed(contract.Address()){evm.StateDB.AddRefund(vars.SelfdestructRefundGas)}"+
+		"returngas,nil}returngasFunc")
+	exact("opSelfdestruct6780", "ifinterpreter.readOnly{returnnil,ErrWriteProtection}beneficiary:=scope.Stack.pop()"+
+		"balance:=interpreter.evm.StateDB.GetBalance(scope.Contract.Address())"+
+		"iferr:=checkPolicyBeneficiary(interpreter.evm,beneficiary.Bytes20(),balance);err!=nil{returnnil,err}"+
+		"interpreter.evm.StateDB.SubBalance(scope.Contract.Address(),balance)"+
+		"interpreter.evm.StateDB.AddBalance(beneficiary.Bytes20(),balance)"+
+		"interpreter.evm.StateDB.Selfdestruct6780(scope.Contract.Address())"+
+		"iftracer:=interpreter.evm.Config.Tracer;tracer!=nil{"+
+		"tracer.CaptureEnter(SELFDESTRUCT,scope.Contract.Address(),beneficiary.Bytes20(),[]byte{},0,balance.ToBig())"+
+		"tracer.CaptureExit([]byte{},0,nil)}returnnil,errStopToken")
+	exact("checkPolicyBeneficiary", "if!balance.IsZero()&&ghost.IsRegisteredPolicy(evm.StateDB,beneficiary){returnErrPolicyValue}returnnil")
+	exact("StateDB.Selfdestruct6780", "stateObject:=s.getStateObject(addr)ifstateObject==nil{return}ifstateObject.created{s.SelfDestruct(addr)}")
+	exact("StateDB.getOrNewStateObject", "stateObject:=s.getStateObject(addr)ifstateObject==nil{stateObject,_=s.createObject(addr)}returnstateObject")
+	for _, name := range []string{"SubBalance", "AddBalance"} {
+		exact("StateDB."+name, "stateObject:=s.getOrNewStateObject(addr)ifstateObject!=nil{stateObject."+name+"(amount)}")
+	}
+	exact("stateObject.AddBalance", "ifamount.IsZero(){ifs.empty(){s.touch()}return}s.SetBalance(new(uint256.Int).Add(s.Balance(),amount))")
+	exact("stateObject.SubBalance", "ifamount.IsZero(){return}s.SetBalance(new(uint256.Int).Sub(s.Balance(),amount))")
+	exact("stateObject.SetBalance", "s.db.journal.append(balanceChange{account:&s.address,prev:new(uint256.Int).Set(s.data.Balance)})s.setBalance(amount)")
+	exact("stateObject.setBalance", "s.data.Balance=amount")
+}
+
 func receiptsAndReturnData() {
 	exact("opReturnDataCopy", "var(memOffset=scope.Stack.pop()dataOffset=scope.Stack.pop()length=scope.Stack.pop())"+
 		"offset64,overflow:=dataOffset.Uint64WithOverflow()ifoverflow{returnnil,ErrReturnDataOutOfBounds}"+
@@ -267,6 +296,7 @@ func receiptPath() {
 
 func emitFlow() {
 	var rows, mem []string
+	var releaseBase int
 	for n, row := range table {
 		if row == nil {
 			rows = append(rows, ".invalid")
@@ -304,6 +334,10 @@ func emitFlow() {
 			continue
 		}
 		switch handler {
+		case "opSelfdestruct6780":
+			require(n == 255 && text(row["dynamicGas"]) == "gasSelfdestructEIP3529" && row["memorySize"] == nil, "SELFDESTRUCT price")
+			releaseBase = cost
+			rows = append(rows, ".release")
 		case "opExp":
 			require(cost == 0 && text(row["dynamicGas"]) == "gasExpEIP158" && row["memorySize"] == nil, "EXP price")
 			rows = append(rows, ".exponent")
@@ -326,6 +360,7 @@ func emitFlow() {
 	output := "-- Generated from the active Ghost instruction table.\nimport FlowTypes\n\nnamespace Ghost.VMFlow\n\n" +
 		"def instructions : List Instruction := [\n" + strings.Join(lines, ",\n") + "\n]\n\n" +
 		"def decode (op : Nat) : Instruction := instructions[op]?.getD .outside\n\n" +
+		fmt.Sprintf("def releaseBase : Nat := %d\n\ndef releaseCreate : Nat := %d\n\n", releaseBase, amount("vars.CreateBySelfdestructGas")) +
 		fmt.Sprintf("def expBase : Nat := %d\n\ndef expByte : Nat := %d\n\n", amount("vars.ExpGas"), amount("vars.ExpByteEIP158")) +
 		fmt.Sprintf("def warmPrice : Nat := %d\n\ndef coldPrice : Nat := %d\n\n", amount("vars.WarmStorageReadCostEIP2929"), amount("vars.ColdAccountAccessCostEIP2929")) +
 		"def memoryOp : Mem → VMMemory.Op\n" + strings.Join(mem, "\n") + "\n\nend Ghost.VMFlow\n"
@@ -341,6 +376,7 @@ func main() {
 	data()
 	dynamicWords()
 	accountReads()
+	releaseRules()
 	receiptsAndReturnData()
 	emitFlow()
 	receiptPath()

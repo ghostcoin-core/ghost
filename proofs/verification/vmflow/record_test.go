@@ -2,6 +2,7 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"math/big"
@@ -24,6 +25,7 @@ type flowProgram struct {
 	gas                uint64
 	data, slots, warm  []byte
 	accounts, warmPeer bool
+	zero, policy       bool
 	cancelEvent        int // One-based event number. Zero leaves the frame uninterrupted.
 }
 
@@ -234,6 +236,42 @@ func flowPrograms() []flowProgram {
 		code := append([]byte{0x5f, 0x60, 1, 0x55, 0x5f, 0x5f, 0xa0}, test.suffix...)
 		cases = append(cases, flowProgram{name: test.name, code: code, gas: 12000, slots: []byte{1}, cancelEvent: 4})
 	}
+
+	// Precommitted code is never a same-transaction creation. Check
+	// both the access surcharge and the zero/nonzero transfer rule.
+	read("releasePeer", 7603, false, 0x61, 0x10, 0x31, 0xff, 0xfe)
+	read("releasePrewarmed", 5003, true, 0x61, 0x10, 0x31, 0xff)
+	read("releaseBalance", 7603, false, 0x61, 0x10, 0x32, 0xff)
+	read("releaseNonce", 7603, false, 0x61, 0x10, 0x34, 0xff)
+	read("releaseNew", 32603, false, 0x61, 0x10, 0x33, 0xff)
+	read("releaseNewWarm", 32608, false, 0x61, 0x10, 0x33, 0x80, 0x31, 0x50, 0xff)
+	read("releaseNewShort", 32602, false, 0x61, 0x10, 0x33, 0xff)
+	read("releaseColdShort", 7602, false, 0x61, 0x10, 0x31, 0xff)
+	read("releaseBaseShort", 5002, false, 0x61, 0x10, 0x31, 0xff)
+	read("releaseSelf", 5002, false, 0x30, 0xff)
+	read("releaseSender", 5002, false, 0x33, 0xff)
+	read("releaseMiner", 5002, false, 0x41, 0xff)
+	read("releaseEmptyStack", 40000, false, 0xff)
+	read("releaseAlias", 8000, false, 0x60, 1, 0x60, 160, 0x1b, 0x61, 0x10, 0x31, 0x01, 0xff)
+	cases = append(cases,
+		flowProgram{name: "releaseZero", code: []byte{0x61, 0x10, 0x33, 0xff}, gas: 7603, accounts: true, zero: true},
+		flowProgram{name: "releaseZeroPolicy", code: []byte{0x61, 0x10, 0x31, 0xff}, gas: 7603, accounts: true, zero: true, policy: true},
+		flowProgram{name: "releaseUnpaidPolicy", code: []byte{0x61, 0x10, 0x31, 0xff}, gas: 7602, accounts: true, policy: true},
+	)
+	for _, test := range []struct {
+		name   string
+		policy bool
+		gas    uint64
+	}{
+		{"releaseStore", false, 20000},
+		{"releasePolicy", true, 20000},
+		{"releaseNoGas", false, 11000},
+	} {
+		cases = append(cases, flowProgram{name: test.name, gas: test.gas, accounts: true,
+			policy: test.policy, slots: []byte{1, 2}, code: []byte{
+				0x5f, 0x60, 1, 0x55, 0x5f, 0x5f, 0xa0, 0x61, 0x10, 0x31, 0xff,
+			}})
+	}
 	return cases
 }
 
@@ -257,6 +295,9 @@ type flowTrace struct {
 	requests                        []string
 	digestPending                   bool
 	digestStart, digestSize         uint64
+	release                         *common.Address
+	releaseOpen                     bool
+	targetBalance                   uint64
 	last                            vm.OpCode
 	why                             string
 	out                             []byte
@@ -271,10 +312,19 @@ func (x *flowTrace) CaptureStart(env *vm.EVM, from, to common.Address, create bo
 	x.env = env
 	x.gas = gas
 }
-func (x *flowTrace) CaptureEnter(vm.OpCode, common.Address, common.Address, []byte, uint64, *big.Int) {
-	x.t.Fatal("nested call outside profile")
+func (x *flowTrace) CaptureEnter(op vm.OpCode, from, to common.Address, input []byte, gas uint64, value *big.Int) {
+	if op != vm.SELFDESTRUCT || x.last != op || x.release != nil || len(input) != 0 || gas != 0 ||
+		from != (common.Address{0x16}) || value == nil || !value.IsUint64() || value.Uint64() != x.targetBalance {
+		x.t.Fatal("unexpected release callback")
+	}
+	x.release, x.releaseOpen = &to, true
 }
-func (x *flowTrace) CaptureExit([]byte, uint64, error)                                            { x.t.Fatal("nested exit outside profile") }
+func (x *flowTrace) CaptureExit(out []byte, used uint64, err error) {
+	if !x.releaseOpen || len(out) != 0 || used != 0 || err != nil {
+		x.t.Fatal("unexpected release exit")
+	}
+	x.releaseOpen = false
+}
 func (x *flowTrace) CaptureFault(uint64, vm.OpCode, uint64, uint64, *vm.ScopeContext, int, error) {}
 func (x *flowTrace) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, scope *vm.ScopeContext, rData []byte, depth int, err error) {
 	if depth != 1 {
@@ -324,7 +374,7 @@ func (x *flowTrace) CaptureState(pc uint64, op vm.OpCode, gas, cost uint64, scop
 	x.last = op
 }
 func (x *flowTrace) CaptureEnd(output []byte, gasUsed uint64, err error) {
-	if x.digestPending || x.gas < gasUsed || x.env == nil || x.why != "" {
+	if x.releaseOpen || x.digestPending || x.gas < gasUsed || x.env == nil || x.why != "" {
 		x.t.Fatal("bad frame accounting")
 	}
 	x.left = x.gas - gasUsed
@@ -334,6 +384,10 @@ func (x *flowTrace) CaptureEnd(output []byte, gasUsed uint64, err error) {
 	var over *vm.ErrStackOverflow
 	var unknown *vm.ErrInvalidOpCode
 	switch {
+	case err == nil && x.last == vm.SELFDESTRUCT && x.release != nil:
+		x.why = fmt.Sprintf("released %s", x.release.Big())
+	case errors.Is(err, vm.ErrPolicyValue) && x.release == nil:
+		x.why = "policy"
 	case err == nil && x.last == vm.RETURN:
 		x.why = "returned"
 	case err == nil && x.env.Cancelled() && (x.last == vm.JUMP || x.last == vm.JUMPI):
@@ -384,6 +438,11 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 		From: sender, To: &target, Value: big.NewInt(101), GasPrice: big.NewInt(11), GasFeeCap: big.NewInt(20),
 		GasTipCap: big.NewInt(4), Data: p.data, AccessList: access, ExtraIntrinsicGas: 62744,
 	}
+	initialBalance := uint64(19)
+	if p.zero {
+		msg.Value = new(big.Int)
+		initialBalance = 0
+	}
 	intrinsic, err := msg.intrinsicGas(false, true, true, true)
 	if err != nil {
 		t.Fatal(err)
@@ -405,7 +464,7 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	}
 	st := open(types.EmptyRootHash)
 	st.SetBalance(sender, uint256.NewInt(4_000_101))
-	st.SetBalance(target, uint256.NewInt(19))
+	st.SetBalance(target, uint256.NewInt(initialBalance))
 	st.SetBalance(miner, uint256.NewInt(29))
 	st.SetCode(target, p.code)
 	if p.accounts {
@@ -413,6 +472,9 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 		st.SetCode(peer, []byte{0x60, 0xab, 0x00})
 		st.SetBalance(empty, uint256.NewInt(7))
 		st.SetNonce(nonce, 1)
+		if p.policy {
+			ghost.RegisterPolicy(st, peer, 1, st.GetCodeHash(peer))
+		}
 	}
 	var initial []string
 	for _, k := range p.slots {
@@ -428,7 +490,10 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	if p.accounts {
 		// All identifiers are supplied directly by the ordinary state
 		// reader. No code identity is derived inside the Lean model.
-		labels = fmt.Sprintf("some ⟨%t,%s,%s,%s⟩", p.warmPeer, st.GetCodeHash(target).Big(),
+		if ghost.IsRegisteredPolicy(st, peer) != p.policy {
+			t.Fatal("policy fixture")
+		}
+		labels = fmt.Sprintf("some ⟨%t,%t,%t,%s,%s,%s⟩", p.warmPeer, p.zero, p.policy, st.GetCodeHash(target).Big(),
 			st.GetCodeHash(peer).Big(), st.GetCodeHash(empty).Big())
 	}
 	// Start with a previous transaction's log and a nonzero global index.
@@ -444,7 +509,7 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	pool := new(GasPool).AddGas(800000)
 	header := &types.Header{Number: big.NewInt(257), ParentHash: flowHeaderValue(256), Difficulty: big.NewInt(37), BaseFee: big.NewInt(7), GasLimit: 817000, Time: g.Timestamp + 30}
 	ctx := NewEVMBlockContext(header, flowChain{}, &miner)
-	tr := &flowTrace{t: t, cancelEvent: p.cancelEvent}
+	tr := &flowTrace{t: t, cancelEvent: p.cancelEvent, targetBalance: initialBalance + msg.Value.Uint64()}
 	evm := vm.NewEVM(ctx, NewEVMTxContext(msg), st, g.Config, vm.Config{Tracer: tr})
 	receipt, err := applyTransaction(msg, g.Config, pool, st, header.Number, block, tx, &before, evm)
 	if err != nil {
@@ -498,6 +563,18 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 		slots = append(slots, read.GetState(target, common.Hash{31: k}).Big().String())
 	}
 	balances := []string{read.GetBalance(sender).ToBig().String(), read.GetBalance(target).ToBig().String(), read.GetBalance(miner).ToBig().String()}
+	if !bytes.Equal(read.GetCode(target), p.code) || read.GetNonce(target) != 0 || !read.Exist(target) {
+		t.Fatalf("pre-existing target changed for %s", p.name)
+	}
+	if p.accounts {
+		for k := byte(0x31); k <= 0x34; k++ {
+			balances = append(balances, read.GetBalance(common.Address{18: 0x10, 19: k}).ToBig().String())
+		}
+		missing := common.Address{18: 0x10, 19: 0x33}
+		if read.Exist(missing) != (tr.release != nil && *tr.release == missing && !p.zero) {
+			t.Fatalf("unfunded or missing beneficiary for %s", p.name)
+		}
+	}
 	if err := read.Error(); err != nil {
 		t.Fatal(err)
 	}

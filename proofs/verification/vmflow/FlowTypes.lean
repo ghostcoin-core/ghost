@@ -66,6 +66,8 @@ structure Program where
   -- None is the ordinary execution profile. A threshold encodes the
   -- first event with a visible cancellation flag in a single frame.
   cancelAt : Option Nat := none
+  -- Supplied membership of the policy registry during this frame.
+  policies : List Nat := []
 
 inductive Flat where
   | stack | jump | jumpi | pc | gas | msize | codeSize | callValue | inputSize | inputWord
@@ -84,7 +86,7 @@ inductive Instruction where
   | plain (action : Flat) (cost : Nat)
   | sized (action : Mem)
   | inspect (action : Query)
-  | exponent
+  | exponent | release
   | load | store | stop | invalid | outside
   deriving DecidableEq, Repr
 
@@ -133,6 +135,8 @@ structure Machine where
 
 inductive Reason where
   | stop | returned | reverted
+  | released (beneficiary : Nat)
+  | policy
   | underflow | overflow | invalid | badJump | noGas | gasOverflow | returnBounds
   -- Explicit exclusions from receipt semantics.
   | unsupported | counterGuard

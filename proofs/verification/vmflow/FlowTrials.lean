@@ -36,6 +36,8 @@ def copyAgrees (t : CopySample) : Bool :=
 
 structure FixturePeers where
   prewarm : Bool := false
+  zero : Bool := false
+  policy : Bool := false
   targetLabel : Nat := 0
   peerLabel : Nat := 0
   emptyLabel : Nat := 0
@@ -61,14 +63,17 @@ def Trial.access (t : Trial) : List Intrinsic.Access :=
   let storage : List Intrinsic.Access := if t.warm = [] then [] else [⟨addressLabel 22,t.warm⟩]
   if (t.peers.getD {}).prewarm then storage ++ [⟨0x1031,[]⟩] else storage
 
-def Trial.offer (t : Trial) : GasFees.Offer := ⟨t.intrinsic+t.gas,20,4,7,101⟩
+def Trial.offer (t : Trial) : GasFees.Offer :=
+  ⟨t.intrinsic+t.gas,20,4,7,if (t.peers.getD {}).zero then 0 else 101⟩
+
+def Trial.balance (t : Trial) := if (t.peers.getD {}).zero then 0 else 19
 
 def Trial.accounts (t : Trial) : List (Nat × Peer) :=
   match t.peers with
   | none => []
   | some f =>
     [(addressLabel 21,{balance := 4000101 - GasFees.prepay t.offer, nonce := 1, label := f.emptyLabel}),
-     (addressLabel 22,{balance := 19, code := t.code, label := f.targetLabel}),
+     (addressLabel 22,{balance := t.balance, code := t.code, label := f.targetLabel}),
      (addressLabel 23,{balance := 29, label := f.emptyLabel}),
      (0x1031,{balance := 77, code := [0x60,0xab,0x00], label := f.peerLabel}),
      (0x1032,{balance := 7, label := f.emptyLabel}),
@@ -82,8 +87,8 @@ def Trial.frame (t : Trial) : Program :=
   let oracle := fun xs => (t.observed.requests.lookup xs).getD 0
   let frame : Program :=
     {code := t.code, data := t.input, initial := t.initial, context := block,
-     peers := t.accounts, digest := oracle}
-  publicFrame frame t.offer (addressLabel 21) (addressLabel 22) 19 817000 t.access
+     peers := t.accounts, digest := oracle, policies := if (t.peers.getD {}).policy then [0x1031] else []}
+  publicFrame frame t.offer (addressLabel 21) (addressLabel 22) t.balance 817000 t.access
 
 def Trial.program (t : Trial) : Program :=
   let threshold := t.trigger.bind fun index => cutoff t.frame index (start t.frame t.gas)
@@ -93,8 +98,13 @@ def summary (p : Program) (o : GasFees.Offer) (h : Halt) : Observation :=
   let u := usage h
   let recpt := receipt o 17000 h
   let pool := GasFees.returnGas o u (GasFees.buy o 4000101 800000).pool
-  let balances := [4000101 - GasFees.net o u - transfer p h, 19 + transfer p h,
-    29 + GasFees.reward o u]
+  let c := p.context
+  let posted := routed c.address (c.balance+p.value) h.why
+  let payer := 4000101 - GasFees.prepay o - transfer p h
+  let others := if p.peers.isEmpty then [] else
+    [0x1031,0x1032,0x1033,0x1034].map fun b => posted b (lookupPeer p b).balance
+  let balances := [posted c.sender payer + GasFees.returnValue o u,
+    posted c.address (c.balance+transfer p h), posted c.coinbase 29 + GasFees.reward o u] ++ others
   let visibleAddresses := if h.why.success then h.world.addresses else p.prepared
   let warm := [0x1031,0x1032,0x1033,0x1034].map fun addr => decide (addr ∈ visibleAddresses)
   ⟨h.why,u.left,u.counter,recpt.output,recpt.status,recpt.gas,recpt.cumulative,

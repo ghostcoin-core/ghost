@@ -11,7 +11,7 @@ structure Valid (p : Program) (budget : Nat) (s : Machine) : Prop where
   funded : CounterInvariant budget s.gas s.world.counter (cells s.world.slots)
 
 def Reason.success : Reason → Bool
-  | .stop | .returned => true
+  | .stop | .returned | .released _ => true
   | _ => false
 
 structure Known (budget : Nat) (h : Halt) : Prop where

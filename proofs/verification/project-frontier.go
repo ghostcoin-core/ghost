@@ -56,11 +56,24 @@ func projectFrontier(tree *ast.File, path string) {
 		`if !kind.valid() { return common.Hash{}, ErrUnknownKind }`,
 		`s, err := load(p, st, kind)`,
 		`if err != nil { return common.Hash{}, err }`,
-		`if s.count == p.capacity() { return s.finalRoot, nil }`,
+		`return s.frontierRoot(p, kind), nil`,
+	)
+	if text(declaration(tree, "releaseZeros")) != "[2][]common.Hash{zeros(Coin, Release.Depth), zeros(Data, Release.Depth)}" {
+		panic("wrong empty-root table")
+	}
+	method(tree, "Params", "zeros").exact(
+		`if p.Depth == Release.Depth { return releaseZeros[kind] }`,
+		`return zeros(kind, p.Depth)`,
+	)
+	fold := method(tree, "*treeState", "frontierRoot")
+	width := capture(fold[2], `start := min\(p\.Depth, bits\.TrailingZeros(64)\(s\.count\)\)`)
+	fold.exact(
+		`if s.count == p.capacity() { return s.finalRoot }`,
 		`z := p.zeros(kind)`,
-		`cur := z[0]`,
-		`for l := 0; l < p.Depth; l++ { if s.count>>l&1 == 1 { cur = node(kind, l, s.frontier[l], cur) } else { cur = node(kind, l, cur, z[l]) } }`,
-		`return cur, nil`,
+		"start := min(p.Depth, bits.TrailingZeros"+width+"(s.count))",
+		`cur := z[start]`,
+		`for l := start; l < p.Depth; l++ { if s.count>>l&1 == 1 { cur = node(kind, l, s.frontier[l], cur) } else { cur = node(kind, l, cur, z[l]) } }`,
+		`return cur`,
 	)
 
 	load := function(tree, "load")
@@ -88,8 +101,16 @@ namespace Ghost.Opening.Frontier
 def selected (h n i : Nat) :=
   decide (n = 2^h ∨ (((n %s (n+1)) >>> i) &&& 1) = 1)
 
+-- The bit width is fixed by the Go trailing-zero operation. A zero
+-- word scans to the limit. Depth is clamped before indexing the table.
+def clearRun (n i : Nat) : Nat → Nat
+  | 0 => 0
+  | w+1 => if ((n >>> i) &&& 1) = 0 then clearRun n (i+1) w + 1 else 0
+
+def firstLevel (h n : Nat) := min h (clearRun n 0 %s)
+
 end Ghost.Opening.Frontier
-`, op)
+`, op, width)
 	if err := os.WriteFile(path, []byte(model), 0600); err != nil {
 		panic(err)
 	}
@@ -105,19 +126,12 @@ func projectRestore(file *ast.File) {
 		"if s.count == p.capacity() { s.finalRoot = cur }",
 		"return page",
 	)
-	function(file, "restoreRoot").exact(
-		"if s.count == p.capacity() { return s.finalRoot }",
-		"z := p.zeros(k)",
-		"cur := z[0]",
-		"for l := 0; l < p.Depth; l++ { if s.count>>l&1 != 0 { cur = node(k, l, s.frontier[l], cur) } else { cur = node(k, l, cur, z[l]) } }",
-		"return cur",
-	)
 	init := function(file, "NewRestoreTail")
 	loop := init[len(init)-2].(*ast.RangeStmt)
 	body(loop.Body.List).contains(
 		"s.index, s.count = e.Index, e.Count",
 		"if s.count > 0 { if len(e.Siblings) != h.p.Depth { return nil, fmt.Errorf(\"%w: %v snapshot path has %d siblings\", ErrCorruptHistory, k, len(e.Siblings)) } s.count-- z := h.p.zeros(k) for l, sibling := range e.Siblings { if s.count>>l&1 == 0 && sibling != z[l] { return nil, fmt.Errorf(\"%w: %v snapshot path extends past the final leaf\", ErrRootMismatch, k) } } copy(s.frontier[:], e.Siblings) s.restoreAppend(h.p, k, e.Leaf) }",
 		"want := HeaderRoot(header, k)",
-		"if want == nil || s.restoreRoot(h.p, k) != *want { return nil, fmt.Errorf(\"%w: %v snapshot at block %d\", ErrRootMismatch, k, n) }",
+		"if want == nil || s.frontierRoot(h.p, k) != *want { return nil, fmt.Errorf(\"%w: %v snapshot at block %d\", ErrRootMismatch, k, n) }",
 	)
 }

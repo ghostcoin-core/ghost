@@ -61,7 +61,7 @@ theorem endFold (K tag f n v h) :
 theorem seedReadback (room : n < 2^h) (v : Digest) :
     restoreRoot K tag (seed K tag f h n v) h (n+1) =
       (endPath K tag f n).fold K tag v h := by
-  simp only [restoreRoot, seed, pushLoopMatches, rootLoopMatches, Nat.pow_zero, Nat.div_one]
+  simp only [restoreRoot, sharedFold, root, seed, pushLoopMatches, Nat.pow_zero, Nat.div_one]
   exact (carryReadback K tag f 0 room v).trans (endFold K tag f n v h)
 
 -- The path-binding premise is local to the two paths, just as in equalLeaf.

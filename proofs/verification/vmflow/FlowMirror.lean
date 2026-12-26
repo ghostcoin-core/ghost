@@ -153,6 +153,126 @@ theorem mirrorAddress (sync : Mirror p a base w (view r)) (address : Nat) :
     change put (view r).warm address true k = _
     by_cases equal : k = address <;> simp [put,mark,equal,sync.addresses]
 
+-- SELFDESTRUCT at an existing contract transfers the full balance.
+-- It neither marks the account destroyed nor schedules a code reset.
+-- Zero is the journal's default empty code label for a fresh account.
+def codeLabel (c : Context) (code : Nat) :=
+  if code = 0 then c.emptyCode else code
+
+def creditObject (amount : Nat) (o : Account) : Account :=
+  if amount = 0 then o else {o with balance := (o.balance+amount) % modulus}
+
+def credit (c : Context) (b amount : Nat) (old : Option Account) : VMCalls.Work :=
+  let create := if old.isNone then VMCalls.Work.edit (.create b) else .skip
+  let obj := old.getD {}
+  let edit :=
+    if amount = 0 then
+      if obj.balance = 0 ∧ obj.nonce = 0 ∧ codeLabel c obj.code = c.emptyCode then
+        VMCalls.Work.edit (.touch b)
+      else .skip
+    else .edit (.balance b ((obj.balance+amount) % modulus))
+  .pair create edit
+
+theorem creditView (c : Context) (b amount : Nat) (r : Reference) :
+    view (copyRun r (credit c b amount ((view r).objects b))) =
+      (view r).set b (some (creditObject amount (((view r).objects b).getD {}))) := by
+  cases old : (view r).objects b with
+  | none =>
+    unfold view at old
+    by_cases zero : amount = 0 <;>
+      simp [credit,view,copyRun,applyEdit,change,accountEdit,old,zero,creditObject,codeLabel,
+        record,View.set,put]
+    all_goals funext k; by_cases eq : k = b <;> simp [put,eq]
+  | some obj =>
+    unfold view at old
+    by_cases zero : amount = 0
+    · have restore : put r.current.ledger.view.objects b (some obj) = r.current.ledger.view.objects := by
+        funext k
+        by_cases eq : k = b <;> simp [put,eq,old]
+      simp only [credit,view,Option.isNone_some,Bool.false_eq_true,↓reduceIte,zero,Option.getD_some,
+        copyRun,creditObject,View.set,restore]
+      split <;> rfl
+    · simp [credit,view,copyRun,applyEdit,change,accountEdit,old,zero,creditObject,record]
+
+def debit (a amount : Nat) : VMCalls.Work :=
+  if amount = 0 then .skip else .edit (.balance a 0)
+
+def debited (a amount : Nat) (v : View) :=
+  if amount = 0 then v else v.modify a (fun x => {x with balance := 0})
+
+theorem debitView (a amount : Nat) (r : Reference) :
+    view (copyRun r (debit a amount)) = debited a amount (view r) := by
+  by_cases zero : amount = 0
+  · simp [debit,debited,zero,copyRun]
+  cases old : (view r).objects a with
+  | none =>
+    unfold view at old
+    have restore : put r.current.ledger.view.objects a none = r.current.ledger.view.objects := by
+      funext k
+      by_cases eq : k = a <;> simp [put,eq,old]
+    simp [view,debit,debited,zero,copyRun,applyEdit,change,accountEdit,old,View.modify,View.set,restore]
+  | some obj =>
+    unfold view at old
+    simp [view,debit,debited,zero,copyRun,applyEdit,change,accountEdit,old,View.modify,record]
+
+def distribute (c : Context) (a amount : Nat) (why : Reason) (r : Reference) : VMCalls.Work :=
+  match why with
+  | .released b =>
+    let less := debit a amount
+    .pair less (credit c b amount ((view (copyRun r less)).objects b))
+  | _ => .skip
+
+def delivered (a amount : Nat) (why : Reason) (v : View) : View :=
+  match why with
+  | .released b =>
+    let after := debited a amount v
+    after.set b (some (creditObject amount ((after.objects b).getD {})))
+  | _ => v
+
+theorem distribution (c : Context) (a amount : Nat) (why : Reason) (r : Reference) :
+    view (copyRun r (distribute c a amount why r)) = delivered a amount why (view r) := by
+  cases why with
+  | released b =>
+    simp only [distribute,copyRun,delivered]
+    rw [creditView,debitView]
+  | _ => rfl
+
+def routed (a amount : Nat) (why : Reason) (k balance : Nat) : Nat :=
+  match why with
+  | .released b =>
+    if amount = 0 then balance else
+      let less := if k = a then 0 else balance
+      if k = b then (less+amount) % modulus else less
+  | _ => balance
+
+def closing (a : Nat) (base : Account) (why : Reason) :=
+  {base with balance := routed a base.balance why a base.balance}
+
+theorem balanceKept (a b amount : Nat) (fits : amount < modulus) :
+    routed a amount (.released b) a amount = if a = b then amount else 0 := by
+  by_cases zero : amount = 0 <;> simp [routed,zero,Nat.mod_eq_of_lt fits]
+
+theorem balanceMoved {a b amount prior : Nat} (diff : a ≠ b) (fits : prior+amount < modulus) :
+    routed a amount (.released b) a amount + routed a amount (.released b) b prior =
+      amount + prior := by
+  by_cases zero : amount = 0 <;>
+    simp [routed,zero,diff,Ne.symm diff,Nat.mod_eq_of_lt fits,Nat.add_comm amount]
+
+theorem mirrorDelivery {why : Reason} (sync : Mirror p a base w (view r)) :
+    Mirror p a (closing a base why) w
+      (view (copyRun r (distribute p.context a base.balance why r))) := by
+  rw [distribution]
+  cases why with
+  | released b =>
+    by_cases zero : base.balance = 0 <;>
+      simp only [delivered,debited,zero,↓reduceIte] <;>
+      refine ⟨?_,sync.warm,sync.transit,sync.counter,sync.logs,sync.size,sync.addresses⟩
+    all_goals
+      by_cases alias : a = b
+      · subst b; simp [closing,routed,View.modify,View.set,put,creditObject,zero,sync.storage,contract]
+      · simp [closing,routed,View.modify,View.set,put,creditObject,zero,alias,sync.storage,contract]
+  | _ => exact sync
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.storeView
@@ -164,3 +284,9 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.mirrorPrice
 #print axioms Ghost.VMFlow.mirrorLog
 #print axioms Ghost.VMFlow.mirrorAddress
+#print axioms Ghost.VMFlow.creditView
+#print axioms Ghost.VMFlow.debitView
+#print axioms Ghost.VMFlow.distribution
+#print axioms Ghost.VMFlow.balanceKept
+#print axioms Ghost.VMFlow.balanceMoved
+#print axioms Ghost.VMFlow.mirrorDelivery

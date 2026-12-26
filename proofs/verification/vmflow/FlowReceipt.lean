@@ -216,6 +216,13 @@ theorem logPrice (ok : Valid p budget s) (i : Instruction) :
     · exact fun h => by contradiction
     · apply logAdvance
       exact Nat.le_add_right _ _
+  | release =>
+    simp only [execute,releaseFunds]
+    split
+    · exact fun h => by contradiction
+    split
+    · exact fun h => by contradiction
+    split <;> exact fun _ => Nat.le_add_right _ _
   | inspect q =>
     simp only [execute,inspectAccount]
     split
@@ -301,6 +308,21 @@ theorem interruptedEffects {s : Machine} (gate : admitted p s) (branch : isJump 
   rw [interruptedJump gate branch signal,if_neg (Nat.not_lt.mpr funded)]
   exact ⟨rfl,success,bytes,gas,value,slots,(publishedPayloads p h).1⟩
 
+theorem policyDenial (found : opcode p s = 255) (has : 0 < s.vm.stack.length)
+    (depth : s.vm.stack.length ≤ 1024) (funded : releasePrice p s ≤ s.gas)
+    (flag : owner s ∈ p.policies) (nonzero : p.context.balance+p.value ≠ 0)
+    (o : Offer) (before : Nat) :
+    let h := Halt.mk .policy (s.gas-releasePrice p s) (mark s.world (owner s)) []
+    step p s = .halt h ∧ receipt o before h = ⟨false,o.limit,before+o.limit,[]⟩ ∧
+    usage h = ⟨0,0⟩ ∧ transfer p h = 0 ∧ (∀ k, finalSlot p h k = lookup k p.initial) ∧
+    receiptLogs p h = [] := by
+  let h := Halt.mk .policy (s.gas-releasePrice p s) (mark s.world (owner s)) []
+  obtain ⟨result,spent,lost,restored⟩ := exceptionalResult (h := h) rfl p o before
+  refine ⟨?_,result,spent,lost,restored,logDiscarded (h := h) rfl p⟩
+  rw [releaseExact found has depth funded,if_pos (show blockedRelease p (owner s) by
+    exact decide_eq_true ⟨nonzero,flag⟩)]
+  rfl
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.revertResult
@@ -322,3 +344,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.logCharges
 #print axioms Ghost.VMFlow.receiptBudget
 #print axioms Ghost.VMFlow.interruptedEffects
+#print axioms Ghost.VMFlow.policyDenial

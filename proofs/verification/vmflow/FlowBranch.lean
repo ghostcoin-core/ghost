@@ -400,6 +400,58 @@ theorem noJumpAfter {t : Machine} (moved : step p s = .next t)
   rw [interruptedJump gate branch signal] at moved
   split at moved <;> contradiction
 
+theorem releaseQuote (p : Program) (s : Machine) :
+    releasePrice p s =
+      5000 + ((if owner s ∈ s.world.addresses then 0 else 2600) +
+        (if (visible p (owner s)).empty p.context.emptyCode ∧ p.context.balance+p.value ≠ 0
+          then 25000 else 0)) ∧
+    5000 ≤ releasePrice p s ∧ releasePrice p s ≤ 32600 := by
+  simp only [releasePrice,releaseBase,releaseCreate,coldPrice]
+  split <;> split <;> decide
+
+theorem releaseDebit (p : Program) (s : Machine) (funded : releaseBase ≤ s.gas) :
+    VMMemory.useGas s.gas (releasePrice p s) =
+      VMMemory.useGas (s.gas-releaseBase) (releasePrice p s-releaseBase) := by
+  have floor : releaseBase ≤ releasePrice p s := (releaseQuote p s).2.1
+  generalize releasePrice p s = price at *
+  generalize releaseBase = firstFee at *
+  unfold VMMemory.useGas
+  by_cases short : s.gas < price
+  · rw [if_pos short,if_pos (by omega)]
+  · rw [if_neg short,if_neg (by omega)]
+    exact congrArg some (by omega)
+
+theorem releaseDispatch (found : opcode p s = 255) (depth : s.vm.stack.length ≤ 1024) :
+    step p s =
+      if s.vm.stack.length = 0 then endFrame s .underflow
+      else releaseFunds p s := by
+  simp only [step,← show opcode p s = VMStack.getOp p.code s.vm.pc from rfl,found]
+  rw [releaseRow.1]
+  by_cases empty : s.vm.stack.length = 0
+  · rw [if_pos empty,empty]; rfl
+  · have admitted : VMStack.nodeGate (row 255) {} s.vm.stack.length = .execute := by
+      simp only [VMStack.nodeGate,VMStack.blocked,Bool.false_and,Bool.false_eq_true,↓reduceIte,
+        VMStack.maximum,VMStack.limit,releaseRow.2.2.1]
+      rw [if_neg (by omega),if_neg (by omega)]
+    rw [if_neg empty,admitted]
+    rfl
+
+theorem releaseExact (found : opcode p s = 255) (has : 0 < s.vm.stack.length)
+    (depth : s.vm.stack.length ≤ 1024) (funded : releasePrice p s ≤ s.gas) :
+    let b := owner s
+    step p s = endFrame {s with gas := s.gas-releasePrice p s, world := mark s.world b}
+      (if blockedRelease p b then .policy else .released b) := by
+  have base : releaseBase ≤ s.gas := Nat.le_trans (releaseQuote p s).2.1 funded
+  rw [releaseDispatch found depth,if_neg (Nat.ne_of_gt has)]
+  simp only [releaseFunds,VMMemory.useGas,if_neg (Nat.not_lt.mpr base),if_neg (Nat.not_lt.mpr funded)]
+  split <;> rfl
+
+theorem zeroRelease (p : Program) (s : Machine) (zero : p.context.balance+p.value = 0) :
+    blockedRelease p (owner s) = false ∧
+    releasePrice p s = if owner s ∈ s.world.addresses then 5000 else 7600 := by
+  simp [blockedRelease,zero,(releaseQuote p s).1]
+  split <;> decide
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.index
@@ -430,3 +482,8 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.sameFlag
 #print axioms Ghost.VMFlow.interruptedJump
 #print axioms Ghost.VMFlow.noJumpAfter
+#print axioms Ghost.VMFlow.releaseQuote
+#print axioms Ghost.VMFlow.releaseDebit
+#print axioms Ghost.VMFlow.releaseDispatch
+#print axioms Ghost.VMFlow.releaseExact
+#print axioms Ghost.VMFlow.zeroRelease

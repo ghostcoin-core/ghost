@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-const revision = "0c86dcedfb848c12486ae49c65cc5f4a944e8b3d"
+const revision = "68ae1d330882c3d9deb72bb85d3657c4da9d6143"
 
 // Pin the whole files too. In particular, a change outside the projected
 // statements, including a new success path, requires reviewing the model.
@@ -182,14 +182,14 @@ func main() {
 		panic("review the spend projection for the selected node revision")
 	}
 	dir := os.Args[2]
-	tree := read(dir, "core/ghosttree/tree.go", "d973e9cc4cd93c1c2181ed9dd5082374c712b3af6f992e672a144839a46921e7")
+	tree := read(dir, "core/ghosttree/tree.go", "378aa64a3844e5730b9a62ad2e16511d0e52baa16a98add1e23f2e2c4f4965ae")
 	markers := read(dir, "core/ghosttree/markerset.go", "7327603487eb91d73ba91b8a0ed6d7d48eb0f1bd2cbecfa6ef3586e49a440aec")
 	reveal := read(dir, "core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
 	accounts := read(dir, "params/ghost/treeaccounts.go", "69466b2b47372e3d985b611ef03939086f36959d596433ca2094650ea5451922")
 
 	if len(os.Args) == 8 {
 		projectFrontier(tree, os.Args[7])
-		projectRestore(read(dir, "core/ghosttree/restore.go", "51be2fbc764def7b5d99c968d00006d278fa55f242a49488db9e7c873abfd5e7"))
+		projectRestore(read(dir, "core/ghosttree/restore.go", "50025e0f6ccdfa6d99e21afa7560ff20a81d5092816041a45a0c44b6d18fcada"))
 	}
 	coin, data := projectReveal(reveal)
 	projectWire(dir, reveal, tree, markers, os.Args[3])
@@ -215,9 +215,10 @@ func main() {
 	zeroTest := capture(function(markers, "planMarker")[0], `if marker (==|!=) \(common\.Hash\{\}\) \{ return 0, ErrZeroMarker \}`)
 
 	write := function(tree, "MarkSpent")
-	value := capture(write[8], `st\.SetState\(addr, marker, word\(([0-9]+)\)\)`)
+	value := capture(write[9], `st\.SetState\(addr, marker, word\(([0-9]+)\)\)`)
 	write.exact(
 		"if !kind.valid() { return ErrUnknownKind }",
+		"if height == math.MaxUint64 { return ErrBlockHeight }",
 		"if IsSpent(st, kind, marker) { return ErrMarkerSpent }",
 		"if kind == Data { appended = 0 }",
 		"set := newISet(markerSpec(kind), st)",

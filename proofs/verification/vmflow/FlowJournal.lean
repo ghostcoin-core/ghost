@@ -59,21 +59,30 @@ theorem receiveMirror {sender : Nat} {payer : Account} {w : World} (different : 
     Rollback.View.set,put,if_neg (Ne.symm different),old]
   exact ⟨by simp [put,contract,received],sync.warm,sync.transit,sync.counter,sync.logs,sync.size,sync.addresses⟩
 
-def frameWork (p : Program) (a sender : Nat) (base payer : Account) (gas fuel : Nat) (tr : Trace) :=
-  Work.scope (!tr.halt.why.success)
-    (.pair (send sender a payer.balance base.balance p.value)
-      (journal p a fuel (start p gas)))
+-- The passive opcode journal ends after the last address probe.
+-- A release then performs a debit and a StateDB add (possibly create
+-- or touch) in this same snapshot. Its input is the post-debit view.
+def frameBody (p : Program) (a sender : Nat) (base payer : Account) (gas fuel : Nat) (tr : Trace)
+    (r : Reference) :=
+  let prior := Work.pair (send sender a payer.balance base.balance p.value)
+    (journal p a fuel (start p gas))
+  Work.pair prior (distribute p.context a (base.balance+p.value) tr.halt.why (copyRun (save r) prior))
+
+def frameWork (p : Program) (a sender : Nat) (base payer : Account) (gas fuel : Nat) (tr : Trace)
+    (r : Reference) :=
+  Work.scope (!tr.halt.why.success) (frameBody p a sender base payer gas fuel tr r)
 
 structure Readback (p : Program) (a : Nat) (base : Account) (r : Reference)
     (tr : Trace) (after : Database) : Prop where
   recipient : ∃ obj, after.journal.ledger.view.objects a = some obj ∧
-    obj.balance = base.balance + transfer p tr.halt ∧
+    obj.balance = (if tr.halt.why.success then
+      (closing a (received base p.value) tr.halt.why).balance else base.balance) ∧
     ∀ key, obj.storage key = finalSlot p tr.halt key
   refund : after.journal.ledger.view.refund = (usage tr.halt).counter
   revert : tr.halt.why.success = false →
     after.journal = r.current ∧ after.validRevisions = (project r).validRevisions
   success : tr.halt.why.success →
-    Mirror p a (received base p.value) tr.halt.world after.journal.ledger.view
+    Mirror p a (closing a (received base p.value) tr.halt.why) tr.halt.world after.journal.ledger.view
   logs : after.journal.ledger.view.logs p.context.transaction = logRefs p (retained tr.halt).length
   size : after.journal.ledger.view.logSize = p.context.firstLog+(retained tr.halt).length
 
@@ -88,17 +97,16 @@ theorem journalResult {gas sender : Nat} {payer : Account}
     (width : p.code.length+32 < 2^63) (profile : supported p) (small : gas < 2^63)
     (valid : Rollback.Valid r) (different : sender ≠ a) (funded : (view r).objects sender = some payer)
     (sync : Mirror p a base (start p gas).world (view r)) (done : run p fuel (start p gas) = some tr) :
-    ∃ after, VMCalls.execute (project r) (frameWork p a sender base payer gas fuel tr) = some after ∧
+    ∃ after, VMCalls.execute (project r) (frameWork p a sender base payer gas fuel tr r) = some after ∧
       Readback p a base r tr after := by
-  let body := Work.pair (send sender a payer.balance base.balance p.value)
-    (journal p a fuel (start p gas))
+  let body := frameBody p a sender base payer gas fuel tr r
   cases success : tr.halt.why.success with
   | false =>
     obtain ⟨after,ran,same,old,_⟩ := VMCalls.restoreParent r valid body
     refine ⟨after,by simp only [frameWork,success,Bool.not_false]; exact ran,
       ⟨⟨contract p base (start p gas).world,?_,?_,?_⟩,?_,fun _ => ⟨same,old⟩,(fun h => by simp [success] at h),?_,?_⟩⟩
     · rw [same]; exact sync.storage
-    · simp [contract,transfer,success]
+    · simp [contract,success]
     · intro k
       rw [finalSlot,if_neg (by simp [success])]
       rfl
@@ -111,12 +119,13 @@ theorem journalResult {gas sender : Nat} {payer : Account}
       exact sync.size
   | true =>
     have before := receiveMirror different funded sync p.value
-    have after := mirrorRun width ((supportExact p).mp profile) before (beginFrame p gas small) done success
+    have prior := mirrorRun width ((supportExact p).mp profile) before (beginFrame p gas small) done success
+    have after := mirrorDelivery (why := tr.halt.why) prior
     have finished := nestedScopes r valid (.scope false body)
     refine ⟨_,by simp only [frameWork,success,Bool.not_true]; exact finished.run,
-      ⟨⟨contract p (received base p.value) tr.halt.world,after.storage,?_,?_⟩,?_,
+      ⟨⟨contract p (closing a (received base p.value) tr.halt.why) tr.halt.world,after.storage,?_,?_⟩,?_,
         fun h => by simp [success] at h,(fun _ => after),?_,?_⟩⟩
-    · simp [contract,received,transfer,success]
+    · simp only [contract,success,↓reduceIte]
     · intro k
       rw [finalSlot,if_pos success]
       rfl
@@ -146,7 +155,7 @@ theorem accountJournal {sender scheme fee balance pool before limit : Nat}
     let gas := entry.purchase.left
     entry.verdict = .ready ∧ gas + initialCost p access fee = o.limit ∧ p.value ≤ payer.balance ∧
     ∃ tr qs after, run p (gas+1) (start p gas) = some tr ∧ Result p gas (start p gas) tr ∧
-      VMCalls.execute (project r) (frameWork p a sender base payer gas (gas+1) tr) = some after ∧
+      VMCalls.execute (project r) (frameWork p a sender base payer gas (gas+1) tr r) = some after ∧
       Readback p a base r tr after ∧ base.balance + transfer p tr.halt < 2^256 ∧
       Settled p o gas (initialCost p access fee) before pool balance limit tr qs ∧
       (receipt o before tr.halt).gas +
@@ -201,10 +210,12 @@ theorem frameReadback {sender scheme fee balance pool before limit : Nat}
     let q := publicFrame p o sender a base.balance limit access
     let gas := (accountEntry q access fee o balance pool).purchase.left
     ∃ tr qs after obj, run q (gas+1) (start q gas) = some tr ∧
-      VMCalls.execute (project r) (frameWork q a sender base payer gas (gas+1) tr) = some after ∧
+      VMCalls.execute (project r) (frameWork q a sender base payer gas (gas+1) tr r) = some after ∧
       Readback q a base r tr after ∧ Settled q o gas (initialCost q access fee) before pool balance limit tr qs ∧
       after.journal.ledger.view.objects a = some obj ∧
-      obj.balance = (if tr.halt.why.success then sourceWord q 0 .selfBalance else base.balance) := by
+      obj.balance = (if tr.halt.why.success then
+        routed a (sourceWord q 0 .selfBalance) tr.halt.why a (sourceWord q 0 .selfBalance)
+        else base.balance) := by
   let q := publicFrame p o sender a base.balance limit access
   have startState : Mirror q a base {warm := prewarmed a access, addresses := q.prepared} (view r) :=
     ⟨sync.storage,sync.warm,sync.transit,sync.counter,sync.logs,sync.size,sync.addresses⟩
@@ -213,8 +224,7 @@ theorem frameReadback {sender scheme fee balance pool before limit : Nat}
       valid different funded purchased space startState rfl
   obtain ⟨obj,read,same,_⟩ := visible.recipient
   refine ⟨tr,qs,after,obj,done,applied,visible,account,read,?_⟩
-  rw [same,transfer]
-  split <;> rfl
+  exact same
 
 theorem accessReadback {gas : Nat} {after : Database}
     (sync : Mirror p a base (start p gas).world (view r))
@@ -232,7 +242,25 @@ theorem accessReadback {gas : Nat} {after : Database}
 def Peer.fields (peer : Peer) := (peer.balance,peer.nonce,peer.label)
 
 def columns (c : Context) (v : Rollback.View) (address : Nat) :=
-  ((v.objects address).map fun obj => (obj.balance,obj.nonce,obj.code)).getD (0,0,c.emptyCode)
+  let obj := (v.objects address).getD {}
+  (obj.balance,obj.nonce,codeLabel c obj.code)
+
+def finalColumns (a amount : Nat) (why : Reason) (k : Nat) (prior : Nat × Nat × Nat) :=
+  (routed a amount why k prior.1,prior.2)
+
+theorem deliveredColumns (c : Context) (a amount : Nat) (why : Reason) (v : Rollback.View) (k : Nat) :
+    columns c (delivered a amount why v) k =
+      finalColumns a amount why k (columns c v k) := by
+  cases why with
+  | released b =>
+    by_cases zero : amount = 0 <;> by_cases same : k = a <;> by_cases hit : k = b
+    all_goals
+      first | subst b | skip
+      first | subst a | skip
+      simp [columns,finalColumns,codeLabel,routed,delivered,debited,Rollback.View.modify,Rollback.View.set,
+        put,creditObject, *]
+    all_goals cases v.objects k <;> simp
+  | _ => rfl
 
 def passive : Work → Bool
   | .skip => true
@@ -280,7 +308,7 @@ theorem passiveActions (p : Program) (a : Nat) (s : Machine) : passive (actions 
   unfold actions
   split
   · cases decode (opcode p s) with
-    | inspect => simp only [edits]; split <;> rfl
+    | release | inspect => simp only [edits]; split <;> rfl
     | sized => simp only [edits]; split <;> split <;> rfl
     | plain op _ => cases op <;> try rfl
                     simp only [edits]; split <;> rfl
@@ -333,22 +361,24 @@ theorem enteredColumns {payer : Account} {gas : Nat}
   · simpa [columns,visible,dst,src,put] using atK
 
 -- The same balances, nonces and code identities are available before
--- every instruction (any fuel prefix) and after a successful call. A
--- failed call restores the columns observed before the transfer.
+-- every instruction (any fuel prefix). A successful release routes
+-- the balance after the last lookup. Other successful exits keep all
+-- columns. Failure restores the view observed before the transfer.
 theorem frameColumns {payer : Account} {gas : Nat} {after : Database}
     (valid : Rollback.Valid r) (different : p.context.sender ≠ p.context.address)
     (funded : (view r).objects p.context.sender = some payer)
     (sync : Mirror p p.context.address base (start p gas).world (view r))
     (balance : p.context.balance = base.balance) (aligned : Consistent p (view r))
     (ran : VMCalls.execute (project r)
-      (frameWork p p.context.address p.context.sender base payer gas fuel tr) = some after)
+      (frameWork p p.context.address p.context.sender base payer gas fuel tr r) = some after)
     (k : Nat) :
     let paid := copyRun (save r)
       (send p.context.sender p.context.address payer.balance base.balance p.value)
     (∀ n, columns p.context (view (copyRun paid (journal p p.context.address n (start p gas)))) k =
        (visible p k).fields) ∧
     columns p.context after.journal.ledger.view k =
-      if tr.halt.why.success then (visible p k).fields else (lookupPeer p k).fields := by
+      if tr.halt.why.success then finalColumns p.context.address (base.balance+p.value)
+        tr.halt.why k (visible p k).fields else (lookupPeer p k).fields := by
   have entry := enteredColumns different funded sync balance aligned k
   have prefixRead (n : Nat) := (congrFun (journalColumns p p.context.address n (start p gas)
     (copyRun (save r) (send p.context.sender p.context.address payer.balance base.balance p.value))) k).trans entry
@@ -357,7 +387,118 @@ theorem frameColumns {payer : Account} {gas : Nat} {after : Database}
   obtain rfl := Option.some.inj ran
   cases done : tr.halt.why.success with
   | false => simp only [frameWork,copyRun,done,Bool.not_false,Bool.false_eq_true,↓reduceIte]; exact aligned k
-  | true => simp only [frameWork,copyRun,done,Bool.not_true,Bool.false_eq_true,↓reduceIte]; exact prefixRead fuel
+  | true =>
+    simp only [frameWork,copyRun,done,Bool.not_true,Bool.false_eq_true,↓reduceIte]
+    let prior := copyRun (copyRun (save r)
+      (send p.context.sender p.context.address payer.balance base.balance p.value))
+      (journal p p.context.address fuel (start p gas))
+    change columns p.context (view (copyRun prior (distribute p.context p.context.address
+      (base.balance+p.value) tr.halt.why prior))) k = _
+    rw [distribution,deliveredColumns]
+    exact congrArg (finalColumns _ _ _ _) (prefixRead fuel)
+
+-- Account for each address separately, so aliases of the sender,
+-- beneficiary and block fee recipient receive every applicable posting.
+def share (k address amount : Nat) := if k = address then amount else 0
+
+def releasedAmount (p : Program) : Reason → Nat
+  | .released _ => p.context.balance+p.value
+  | _ => 0
+
+def releaseShare (p : Program) (k : Nat) : Reason → Nat
+  | .released b => share k b (p.context.balance+p.value)
+  | _ => 0
+
+def CreditRoom (p : Program) (why : Reason) :=
+  ∀ b, why = .released b →
+    (if b = p.context.address then 0 else (visible p b).balance) +
+      (p.context.balance+p.value) < modulus
+
+theorem routedAmount (p : Program) (k : Nat) (why : Reason) (room : CreditRoom p why) :
+    routed p.context.address (p.context.balance+p.value) why k (visible p k).balance +
+        share k p.context.address (releasedAmount p why) =
+      (visible p k).balance + releaseShare p k why := by
+  cases why with
+  | released b =>
+    have fits := room b rfl
+    by_cases self : k = p.context.address
+    · subst k
+      by_cases same : b = p.context.address
+      · subst b
+        simp only [↓reduceIte,Nat.zero_add] at fits
+        simp [share,releasedAmount,releaseShare,visible,balanceKept _ _ _ fits]
+      · simp [share,releasedAmount,releaseShare,visible,routed,Ne.symm same]
+    by_cases dest : k = b
+    · subst k
+      rw [if_neg self] at fits
+      simp [share,releaseShare,routed,self,Nat.mod_eq_of_lt fits]
+    · simp [share,releaseShare,routed,self,dest]
+  | _ => simp [routed,share,releasedAmount,releaseShare]
+
+theorem enteredAmount (p : Program) (k : Nat) (different : p.context.sender ≠ p.context.address)
+    (money : p.value ≤ (lookupPeer p p.context.sender).balance) :
+    (visible p k).balance + share k p.context.sender p.value =
+      (if k = p.context.address then p.context.balance else (lookupPeer p k).balance) +
+      share k p.context.address p.value := by
+  by_cases target : k = p.context.address
+  · simp [visible,target,share,Ne.symm different]
+  by_cases sender : k = p.context.sender
+  · simp [visible,share,sender,different,Nat.sub_add_cancel money]
+  · simp [visible,share,sender,target]
+
+def moneyAt (p : Program) (o : GasFees.Offer) (h : Halt) (v : Rollback.View) (k : Nat) :=
+  (columns p.context v k).1 + share k p.context.sender (GasFees.returnValue o (usage h)) +
+    share k p.context.coinbase (GasFees.reward o (usage h))
+
+theorem addressSettlement {payer : Account} {gas : Nat} {after : Database}
+    {o : GasFees.Offer} {intrinsic before pool balance limit : Nat} {qs : List Nat}
+    (valid : Rollback.Valid r) (different : p.context.sender ≠ p.context.address)
+    (funded : (view r).objects p.context.sender = some payer)
+    (sync : Mirror p p.context.address base (start p gas).world (view r))
+    (prior : p.context.balance = base.balance) (aligned : Consistent p (view r))
+    (money : p.value ≤ (lookupPeer p p.context.sender).balance)
+    (room : CreditRoom p tr.halt.why)
+    (ran : VMCalls.execute (project r)
+      (frameWork p p.context.address p.context.sender base payer gas fuel tr r) = some after)
+    (fees : Settled p o gas intrinsic before pool balance limit tr qs) (k : Nat) :
+    let fee := GasFees.reward o (usage tr.halt)
+    let retained := transfer p tr.halt
+    let c := p.context
+    moneyAt p o tr.halt after.journal.ledger.view k +
+      share k c.sender (retained + fee + GasFees.burned o (usage tr.halt)) +
+      share k c.address (releasedAmount p tr.halt.why) =
+    (columns c (view r) k).1 + share k c.sender (GasFees.prepay o) +
+      share k c.address retained + releaseShare p k tr.halt.why + share k c.coinbase fee := by
+  have atTarget : (lookupPeer p p.context.address).balance = p.context.balance := by
+    have initial := aligned p.context.address
+    simp only [columns,Peer.fields,sync.storage,contract,Option.getD_some,Prod.mk.injEq] at initial
+    exact initial.1.symm.trans prior.symm
+  have entered := enteredAmount p k different money
+  have equal : (if k = p.context.address then p.context.balance else (lookupPeer p k).balance) =
+      (lookupPeer p k).balance := by
+    split
+    · next h => rw [h,atTarget]
+    · rfl
+  rw [equal] at entered
+  have routedFunds := routedAmount p k tr.halt.why room
+  have post := (frameColumns valid different funded sync prior aligned ran k).2
+  have paid := fees.fee
+  simp only [moneyAt,post,aligned k,← prior]
+  cases status : tr.halt.why.success with
+  | true =>
+    simp only [status,transfer,↓reduceIte,finalColumns,Peer.fields]
+    unfold share at entered routedFunds ⊢
+    by_cases sender : k = p.context.sender
+    · simp only [sender,↓reduceIte] at entered routedFunds ⊢
+      omega
+    · simp only [if_neg sender] at entered ⊢
+      omega
+  | false =>
+    have empty : releasedAmount p tr.halt.why = 0 ∧ releaseShare p k tr.halt.why = 0 := by
+      cases reason : tr.halt.why <;> first | exact ⟨rfl,rfl⟩ | rw [reason] at status; contradiction
+    simp only [status,transfer,Bool.false_eq_true,↓reduceIte,empty.1,empty.2,Peer.fields]
+    unfold share
+    split <;> omega
 
 end Ghost.VMFlow
 
@@ -369,9 +510,13 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.entryFields
 #print axioms Ghost.VMFlow.frameReadback
 #print axioms Ghost.VMFlow.accessReadback
+#print axioms Ghost.VMFlow.deliveredColumns
 #print axioms Ghost.VMFlow.passiveEdit
 #print axioms Ghost.VMFlow.passiveRun
 #print axioms Ghost.VMFlow.passiveActions
 #print axioms Ghost.VMFlow.journalColumns
 #print axioms Ghost.VMFlow.enteredColumns
 #print axioms Ghost.VMFlow.frameColumns
+#print axioms Ghost.VMFlow.routedAmount
+#print axioms Ghost.VMFlow.enteredAmount
+#print axioms Ghost.VMFlow.addressSettlement

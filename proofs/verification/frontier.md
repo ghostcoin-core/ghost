@@ -21,8 +21,18 @@ An empty tree starts from the blank frontier.
 prefix gives exactly the same frontier as replaying both parts together.
 For a depth-32 tree, seeding and appending *k* new leaves uses at most
 *k* + 33 parent hashes inside the carry loops. This follows by charging
-one unit per occupied subtree. Reading a root separately costs up to 32
-parent hashes. Neither bound includes database access or checking a block.
+one unit per occupied subtree. The [shared root reader](FrontSkip.lean) skips the low zero bits of the
+count up to the tree depth. At each skipped level the old step combines
+two identical empty subtrees, exactly the next entry of the empty table.
+The proof works for any deterministic parent operation and any values in
+unused slots. It connects the state reader and restore path to the same
+full fold and then to the padded tree.
+
+For the release depth the table is precomputed. An empty or full tree
+needs no parent hashes to read its root. A partially filled tree uses 32
+minus the number of trailing zero bits in its count. For example, a tree
+with 4,096 leaves needs 20 parent hashes and one with 4,097 needs 32.
+These bounds exclude table construction, storage and block validation.
 
 The Go projection matches the two loops and the last-leaf checks. The
 result covers one coin or data tree at a time. It assumes an ordered
@@ -31,6 +41,15 @@ selection, storage, page checks, marker lists and reorganization handling
 remain separate from these equivalences.
 
 ## What the kernel checks
+
+[The tagged input proof](TaggedInput.lean) relates the streaming Go
+writer to the previous array of input slices. Under the digest library
+contract, writing two adjacent slices equals writing their concatenation
+and an empty write leaves the state unchanged. The proof preserves the
+one-byte tag length, tag bytes and every input in order. It instantiates
+the result at the empty leaf and both parent domains using the projected
+node tags. It assumes the library contract and leaves the digest itself
+opaque.
 
 [The history theorem](FrontHistory.lean) starts at an empty tree or a
 frontier consistent with its earlier leaves. The frontier is the small
@@ -73,9 +92,12 @@ persistent state as reading all slots, including a full reset at rollover.
 
 Run `scripts/check-spend-once.sh --openings` as in the [opening
 guide](openings.md). The [source checker](project-frontier.go) matches
-the selected node's tree functions, extracts the mask operator and
-regenerates [the selector](FrontSelect.lean). A negative case must fail
-when the model discards a carry destination.
+the selected node's tree functions, checks the empty table and extracts
+the mask operator and trailing-zero width to regenerate
+[the selector](FrontSelect.lean). The bit scan models the specified result
+of the 64-bit count operation, including 64 for zero. Negative cases
+reject missing carry destinations, skipped live slots and a read beyond
+the reduced-depth table.
 
 The correspondence uses a source projection and a manual translation
 of the loops. Lean does not execute the node binary. The history contains
