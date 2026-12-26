@@ -380,6 +380,12 @@
       "summary": "Private restore (PIR) multi-word query sum, carry, and modulus arithmetic"
     },
     {
+      "name": "restoreplan",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Native recovery request order, bounded probing, response selection, follow-up addresses and retries."
+    },
+    {
       "name": "retry",
       "level": "L1",
       "ci_job": "reveal-conservation",
@@ -1304,7 +1310,8 @@
         "display",
         "pir",
         "clientcrypto",
-        "writes"
+        "writes",
+        "restoreplan"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -1327,9 +1334,13 @@
         "Ghost.Writes.Search.nextView",
         "Ghost.Writes.Search.readLow",
         "Ghost.Writes.Search.pointerUpdate",
-        "Ghost.Writes.Search.recordedSearch"
+        "Ghost.Writes.Search.recordedSearch",
+        "Ghost.RestorePlan.complete",
+        "Ghost.RestorePlan.highest",
+        "Ghost.RestorePlan.selectedInSession",
+        "Ghost.RestorePlan.verifiedOrigin"
       ],
-      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. The slot tables assume stable address derivation, initialized tables and ordinary Go map and slice behavior. Predecessor and insertion proofs assume a valid ordered tree, linked occupied positions, fresh bounded inputs and stable reads. Readback assumes completed writes and distinct addresses for the finite coordinates in use."
+      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. The slot tables assume stable address derivation, initialized tables and ordinary Go map and slice behavior. Predecessor and insertion proofs assume a valid ordered tree, linked occupied positions, fresh bounded inputs and stable reads. Readback assumes completed writes and distinct addresses for the finite coordinates in use. Finding the last eligible position needs contiguous eligible histories and completed source calls."
     },
     {
       "id": "C22",
@@ -1831,7 +1842,8 @@
         "snapshotpages",
         "sortedwitness",
         "coinrecovery",
-        "cachecut"
+        "cachecut",
+        "restoreplan"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -1870,9 +1882,15 @@
         "Ghost.CacheCut.sameRead",
         "Ghost.CacheCut.afterAppend",
         "Ghost.CacheCut.afterRewind",
-        "Ghost.CacheCut.coldBound"
+        "Ghost.CacheCut.coldBound",
+        "Ghost.RestorePlan.planExact",
+        "Ghost.RestorePlan.schedule",
+        "Ghost.RestorePlan.searchSafe",
+        "Ghost.RestorePlan.spareProbe",
+        "Ghost.RestorePlan.followLinked",
+        "Ghost.RestorePlan.defaultBudget"
       ],
-      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations."
+      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count."
     },
     {
       "id": "C42",

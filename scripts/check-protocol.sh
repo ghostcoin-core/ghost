@@ -59,7 +59,7 @@ if [[ $suite == all || $suite == protocol || $suite == network ]]; then
 fi
 
 if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
-  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut funding; do
+  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut funding restoreplan; do
     echo "== Checking proofs/verification/$pkg =="
     python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
     python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"
