@@ -45,4 +45,28 @@ def nodeReady : Cursor → Bool
   | .empty => true
   | .loaded bs n => n == bs.length
 
+structure BindingStore where
+  bindings : Option (List Nat)
+  next : Nat
+deriving DecidableEq, Repr
+
+def nodeStoreInstall (s : BindingStore) (xs : List Tx) (listed : List Nat) :
+    Option BindingStore :=
+  if s.bindings.isSome then none
+  else if listed.length < 1 then none
+  else if nodeScan xs == some listed then some {s with bindings := some listed}
+  else none
+
+def nodeStoreConsume (s : BindingStore) (current : Nat) : Option BindingStore :=
+  match s.bindings with
+  | none => none
+  | some bs =>
+    if s.next ≥ bs.length then none
+    else if bs[s.next]? == some current then some {s with next := s.next + 1} else none
+
+def nodeStoreReady (s : BindingStore) : Bool :=
+  match s.bindings with
+  | none => true
+  | some bs => s.next == bs.length
+
 end Ghost.Processor

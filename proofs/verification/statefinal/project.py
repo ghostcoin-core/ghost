@@ -14,7 +14,7 @@ PINS = {
     "core/state/state_object.go": "14dced452c9bbcdea8172acba4381a33b72c2be219d431c7dac51fd2e2b266e5",
     "core/state/database.go": "b824c69d162a505367fcfb5185ba498961b81ea3cf7f77f8cfb58e32d9847b57",
     "core/state/snapshot/snapshot.go": "627509425f93c6b4519b8be09868d0f78752b57ffc6cec92c4d7e06f51f5699b",
-    "core/state_processor.go": "425192e57710ac245158745079d365891af36e5e8e47bbf7789a40cc6ea7845e",
+    "core/state_processor.go": "afbd94b0219c572922f127ee02950ba4d5a9f0a2c00c53a5939a0a3643806b34",
     "core/state_transition.go": "6255657bf74863885670a4217d1cd266d642a20076c617f056f6ff77cf707032",
     "core/vm/instructions.go": "133b3fd26eee6e388b5f676fb9be03bad3363c2e6e59ca69009a3099f091e3e4",
     "core/vm/evm.go": "b7120a2b152501fd557ab7191aaf9a1875dfa5b6cd38e7e920322d9c23081587",

@@ -101,7 +101,7 @@ func main() {
 	wire := read("core/types/tx_ghost_bundle.go", "05a356655df43c25d63a1e5e9b3a5a7b40bdc12f398bf8ddedaead0234377646")
 	privateTx := read("core/types/tx_ghost_private.go", "5c244e7613c101c2dc45fde9af6b2deb922ad06241ddd88972ef4f9d1f5a7974")
 	block := read("params/ghost/gaslimit.go", "f30f16e47b083b8de477922e5837839b28651c104fe08a17154b654fbf43de41")
-	processor := read("core/state_processor.go", "425192e57710ac245158745079d365891af36e5e8e47bbf7789a40cc6ea7845e")
+	processor := read("core/state_processor.go", "afbd94b0219c572922f127ee02950ba4d5a9f0a2c00c53a5939a0a3643806b34")
 	pool := read("core/gaspool.go", "85e39bf8101ab523d9c65845ffd11e2c74cab7ccddf03c70472243f0191e38d6")
 	fees["readAmount"].expect(0, `if len(w) != 32 { return nil, fmt.Errorf("%w: %d bytes", ErrAmountRange, len(w)) }`)
 	fees["readAmount"].expect(1, `for _, b := range w[:20] { if b != 0 { return nil, ErrAmountRange } }`)

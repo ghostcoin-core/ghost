@@ -13,7 +13,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require, run, lean = bridge["require"], bridge["run"], bridge["LEAN"]
 GATE = ("TxGateLayout", "TypeGate")
 MODULES = (
-    "ProcessorSpec ProcessorLayout ProcessorStep ProcessorRun ProcessorPairing ProcessorOutcome "
+    "ProcessorSpec ProcessorLayout ProcessorStep ProcessorRun ProcessorPairing ProcessorBindings ProcessorOutcome "
     "ProcessorFixtures ProcessorRows ProcessorCases"
 ).split()
 REQUIRED = {"Ghost.Processor." + name for name in (
@@ -21,6 +21,8 @@ REQUIRED = {"Ghost.Processor." + name for name in (
     "stepExact stepPasses appendExact completeIff finalizedOnce passesCons successIff "
     "successGuards collectCons loopSuccess successOutput receiptCount failureOutput "
     "firstError failurePrefix scanExact noRootInBindings installExact consumeExact "
+    "storeInitial storeShape storeInstallExact storeConsumeExact storeReadyExact storeStepExact "
+    "storeStepValid storeStepRefines storeLoopExact storeProcessExact storeProcessIff "
     "pairedRoot loadedIff emptyIff processIff preserveCount alignedFinish finishCountExact "
     "withdrawalBoundary withdrawalsLast transactionFailureIff observationsMatch everyRouteInOrder"
 ).split()}
@@ -51,6 +53,12 @@ def negative_controls(work):
          "(process {} [{kind := 0x51, handlerOK := false}, {kind := 0x52}]).checks = [0, 1]"),
         ("publishing partial gas usage after an error",
          "(process {} [{kind := 0x52, gasAfter := 7}, {kind := 0}]).out.gas = 7"),
+        ("installing an empty binding list", "(nodeStoreInstall ⟨none, 0⟩ [] []).isSome = true"),
+        ("replacing an exhausted root", "(nodeStoreInstall ⟨some [1], 1⟩ "
+         "[{kind := 0x57, atRoot := 2}] [2]).isSome = true"),
+        ("consuming a binding with no root", "(nodeStoreConsume ⟨none, 0⟩ 0).isSome = true"),
+        ("skipping the next binding", "nodeStoreConsume ⟨some [1, 2], 0⟩ 1 = some ⟨some [1, 2], 2⟩"),
+        ("completing an unfinished store", "nodeStoreReady ⟨some [1], 0⟩ = true"),
         ("a binding before its root", "(process {} [{kind := 0x57}]).failure = none"),
         ("a second root passing the suffix scan",
          "(invoked {} {kind := 0x56} [{kind := 0x56}]).isSome = true"),
@@ -66,7 +74,7 @@ def negative_controls(work):
     # Batch the controls, but require a false proposition diagnostic on
     # every expected line. A missing import or unrelated error cannot pass.
     test = bad / "Refuse.lean"
-    test.write_text("import ProcessorCases\nopen Ghost.Processor\n" + "".join(
+    test.write_text("import ProcessorCases\nimport ProcessorBindings\nopen Ghost.Processor\n" + "".join(
         f"example : {statement} := by decide\n" for _, statement in claims))
     result = subprocess.run([*lean, test.name], cwd=bad, env={**os.environ, "LEAN_PATH": str(bad)},
                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=False)
@@ -75,7 +83,7 @@ def negative_controls(work):
     require(result.returncode == 1 and result.stdout.count("\nis false\n") == len(claims)
             and result.stdout.count(": error:") == len(claims),
             "Expected only false proposition diagnostics.\n" + result.stdout)
-    for i, (reason, _) in enumerate(claims, start=3):
+    for i, (reason, _) in enumerate(claims, start=4):
         require(str(i) in lines, f"Expected the kernel to reject {reason}.\n" + result.stdout)
     print(f"The kernel rejected {len(claims)} false statements.")
 

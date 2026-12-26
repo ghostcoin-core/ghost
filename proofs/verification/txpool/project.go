@@ -363,10 +363,14 @@ func main() {
 		panic("addPublicRoot must never call p.insert")
 	}
 
-	decodeRootBody := text(findFunc(fPubRoot, "", "DecodePublicRoot").Body)
+	decodeRoot := text(findFunc(fPubRoot, "", "DecodePublicRoot").Body)
+	assertContains(decodeRoot, "r, err := decodePublicRoot(envelope)", "public decoder delegation")
+	decodeRootBody := text(findFunc(fPubRoot, "", "decodePublicRoot").Body)
 	assertContains(decodeRootBody, "if n < 1", "DecodePublicRoot rejects zero bindings")
 
-	verifyRootBody := text(findFunc(fPubRoot, "", "VerifyPublicRoot").Body)
+	verifyRoot := text(findFunc(fPubRoot, "", "VerifyPublicRoot").Body)
+	assertContains(verifyRoot, "return verifyPublicRoot(verifier, in, proof, copyRootProof)", "public verifier delegation")
+	verifyRootBody := text(findFunc(fPubRoot, "", "verifyPublicRoot").Body)
 	assertContains(verifyRootBody, "rv, ok := verifier.(PublicRootVerifier)", "VerifyPublicRoot interface check")
 	assertContains(verifyRootBody, "ErrPublicRootUnsupported", "VerifyPublicRoot unsupported error")
 

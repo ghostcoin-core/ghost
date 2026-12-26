@@ -34,7 +34,7 @@ PINS = {
     "core/rawdb/database.go": "a7a20b2e41ca1abf5534cab483a04a4ab4f41b23caf87ca0793de204ee1fa6d8",
     "core/rawdb/schema.go": "a078919b75e8b0679e5b329650d2e9a9c4fdd3f137df204aba33053a8deca193",
     "ethdb/pebble/pebble.go": "5b2f9d4e50dc2aa8e11312d8f93ec8fd7437a4e36c962321813ba6a3988503a8",
-    "core/state_processor.go": "425192e57710ac245158745079d365891af36e5e8e47bbf7789a40cc6ea7845e",
+    "core/state_processor.go": "afbd94b0219c572922f127ee02950ba4d5a9f0a2c00c53a5939a0a3643806b34",
     "core/state_transition.go": "6255657bf74863885670a4217d1cd266d642a20076c617f056f6ff77cf707032",
     "core/state/statedb.go": "9f1abd2db785386899d9cabbbd3d2bd4a51001d1d63ed4c6fff6fb09f04812c8",
 }

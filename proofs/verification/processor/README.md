@@ -28,6 +28,13 @@ stops the scan before the first root handler is called.
   exactly its nonempty list of bindings. Their values must agree both with
   the list reconstructed on the root's state and with the values checked
   at each binding transaction. Other transaction types may be interleaved.
+- [ProcessorBindings](ProcessorBindings.lean) relates the checked binding
+  slice and its next index to that cursor. A nil slice denotes no root.
+  A successful installation stores a nonempty slice. Each consumed binding
+  advances exactly one position within its length. The representation
+  preserves both refusal and continuation at each step. `storeProcessExact`
+  gives equality of the entire report for every finite transaction list,
+  including finalization and the first error.
 - [ProcessorOutcome](ProcessorOutcome.lean) proves the unconsumed count
   equals the number of bindings left in the suffix after each successful
   step from an aligned cursor. Starting with the empty cursor, a count
@@ -49,7 +56,7 @@ python3 -B proofs/verification/processor/check.py "$work/processor"
 pins. [project.go](project.go) checks a restricted Go grammar for the loop,
 error exits, handler arguments, context updates, appends, binding helpers
 and finalization. It emits [the Lean projection](ProcessorLayout.lean).
-Fourteen changes to scratch copies must be detected even after checking
+Twenty-seven changes to scratch copies must be detected even after checking
 the source hashes. One produces a changed public-root log branch against
 which the dispatch proof must fail.
 
@@ -73,7 +80,10 @@ The theorem is about the extracted control flow and its Lean interpreter.
 It assumes well-formed Go objects, agreement between concrete transaction
 types and their bytes, stable ordered slices, successful setup including
 the fork prelude, and calls that return normally. The extractor and
-observation bridge remain trusted. Receipt, log and binding labels preserve
+observation bridge remain trusted. The syntax checks include the private
+transaction envelope, the capped proof view and the copy sites for the
+public APIs. Go tests exercise mutation and retention. The Lean theorem
+assumes Go slice allocation and copying behave as specified. Receipt, log and binding labels preserve
 equality. The model takes message conversion, state-dependent checks,
 handler outcomes and cumulative gas observations as inputs. It does not
 prove the internals of the handlers, gas arithmetic, proof verification,
