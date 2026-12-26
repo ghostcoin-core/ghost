@@ -326,6 +326,12 @@
       "summary": "Receipt validation, ancient and live cutover, freezer writes, batch acknowledgements and original block positions"
     },
     {
+      "name": "receipttrie",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Receipt trie root equivalence, ordered inputs, topics and encoding buffer bound"
+    },
+    {
       "name": "recoveryroundtrip",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -1722,7 +1728,8 @@
         "consent",
         "display",
         "witness",
-        "retry"
+        "retry",
+        "receipttrie"
       ],
       "theorems": [
         "Ghost.Clock.clientArithmetic",
@@ -1732,9 +1739,16 @@
         "Ghost.Approval.costBound",
         "Ghost.Display.amountCountOnce",
         "Ghost.Witness.included",
-        "Ghost.Retry.sameIff"
+        "Ghost.Retry.sameIff",
+        "Ghost.ReceiptTrie.adaptersOnce",
+        "Ghost.ReceiptTrie.branchCoverage",
+        "Ghost.ReceiptTrie.sameRoot",
+        "Ghost.ReceiptTrie.childExact",
+        "Ghost.ReceiptTrie.checkedIff",
+        "Ghost.ReceiptTrie.topicsPreserved",
+        "Ghost.ReceiptTrie.scratchLength"
       ],
-      "assumptions": "Uncompromised web host or self-verified static build (A8, A13) and pinned start header."
+      "assumptions": "Uncompromised web host or self-verified static build (A8, A13) and pinned start header. Receipt trie equivalence uses one shared digest and captured input bytes, with explicit 64-bit length and frame bounds."
     },
     {
       "id": "C41",
