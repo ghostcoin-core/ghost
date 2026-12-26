@@ -24,6 +24,19 @@ def scanEligible (n : Nat) (disk : Bool) := decide (n ≥ scanThreshold) && disk
 def scanKey (length base : Nat) (samePrefix : Bool) (position requested : Nat) :=
   !(length != base+suffixBytes || !samePrefix || position != requested)
 
+def bucketLimit : Nat := 8192
+
+def bucketScanLimit : Nat := 262144
+
+def bucketDense (size first last : Nat) :=
+  let span := last+1-first
+  decide (size ≥ scanThreshold) && decide (span ≤ 2*bucketLimit) && decide (span ≤ 4*size)
+
+def tagNumber (a b c : UInt8) : Nat :=
+  (a.toNat <<< 16) ||| (b.toNat <<< 8) ||| c.toNat
+
+def tagWithin (first last tag : Nat) : Bool := !(tag < first || tag > last)
+
 def request (start left : Nat) : Request :=
   let size := min width left
   if 0 < start ∧ size < width then ⟨.single, start, 1⟩

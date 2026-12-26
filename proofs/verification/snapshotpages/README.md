@@ -48,6 +48,31 @@ inputs from stable, accepted pages.
   slices do not overlap. Coin witnesses are 1,024 bytes and witnesses that
   include a leaf are 1,056 bytes at release depth.
 
+## Reading a note bucket
+
+`bucketPageEquivalent` compares the ordered and point readers after the
+canonical view, geometry and tag index scan have succeeded. Both use the
+same tag range and hit list. Sorting keeps duplicates. Filtering starts
+at the requested position and excludes hits at or above the anchor count.
+A positive limit clips the sorted sequence before any leaf read. Nonpositive
+limits are unlimited. `clippedPrefix` preserves the 32-bit continuation
+field even for repeated final positions.
+
+A supported disk store can scan a run of at least eight selected positions
+if it spans at most 16,384 keys and at most four keys per selection on
+average. `selectedScanLimits` bounds all iterator advances, including skips.
+`orderedBucketTrace` gives the exact trace for a complete, strictly increasing
+run. A repeated position or failed skip releases the iterator before the
+point lookup. Unselected bytes are never decoded. A requested record must
+decode and pass its tag check before the next record. `bucketPageFailure`
+keeps the first error and `acceptedBucketPage` keeps the order, tags and
+continuation on success.
+
+`anchoredBucketRead` proves that adding any interleaved hits beyond an
+earlier count does not change its plan or logical leaf actions when the
+observations below that count and the acquisition outcome are unchanged.
+This does not bound allocations or internal work in the storage engine.
+
 ## Reproduction
 
 With the node checkout in `NODE` and a scratch directory in `WORK`, run
@@ -60,11 +85,11 @@ python3 check.py "$WORK"
 
 `project.py` verifies file digests. `project.go` checks typed Go statements
 and selector bindings, extracts dimensions for `PageLayout.lean` and rejects
-ten changed operators and nine omitted cleanup or handoff statements in
-memory. The temporary test overlay compiles a copy of the actual
-`readTree` body with a recording history receiver. It
-observes 24 tree sizes and nine response scenarios. A separate fixture runs
-the unchanged reader and database builders over real in-memory history.
+21 changed operators and 14 omitted statements in memory. The temporary
+test overlay compiles a copy of the actual `readTree` body with a recording
+history receiver. It observes 24 tree sizes and nine response scenarios.
+A separate fixture runs the unchanged reader and database builders over
+real in-memory history.
 It compares every packed note, witness, bucket and overflow entry against
 the history and the prior per-record path construction, covering 36,866
 notes and 40,980 witnesses across all four kinds.
@@ -74,6 +99,13 @@ It checks value consumption, error precedence, maximum position, nil versus
 empty records and repeated release. Native tests compare ordered and point
 reads on reopened Pebble and LevelDB stores through a history rollback and
 exercise Pebble closure before acquisition and during an active scan.
+
+The bucket overlay recompiles the selection, clipping and leaf loop plus
+`nextBucketLeaf` with a recording store. The tag filter, record decoder
+and sorting run as in the node. `bucketDifferential` compares all 18
+compiled traces, status codes, returned indices and continuation fields
+against the Lean reader. They include a wrapped store, skipped and requested
+errors, duplicates, negative limits and the final 32-bit position.
 
 The generated layout and finite observations must match the reviewed
 Lean files byte for byte. `check.py` checks each named result and its axiom
@@ -91,7 +123,11 @@ on each non-fallback observation, including errors. Equivalence assumes
 successful acquisition if selected. A refused acquisition is modeled
 separately. The trace abstracts borrowed values as immutable bytes at the
 time of consumption and records effective releases. It assumes the database
-and standard library provide their advertised key and byte semantics.
+and standard library provide their advertised key and byte semantics,
+including a sorted permutation for the position sort. The bucket proof
+starts with a successful bounded tag scan. It assumes agreement only for
+non-fallback reads of requested positions. The anchor comparison also
+requires the same observed skips below the count.
 
 The previous page schedule and witness loop are reference specifications.
 Hashing, the Go compiler and runtime, database internals, PIR preprocessing,

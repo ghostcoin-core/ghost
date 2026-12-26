@@ -386,6 +386,119 @@ func checkBackends(peb, level *packages.Package) {
 		"r := util.BytesPrefix(prefix)", "r.Start = append(r.Start, start...)", "return r")
 }
 
+func checkBucketPage(f *ast.FuncDecl) {
+	ordered(f, "if !kind.valid()", "if bits > MaxBucketBits", "if uint64(prefix) >= uint64(1)<<bits",
+		"if err := h.p.pageable(); err != nil", "h.lock.RLock()", "defer h.lock.RUnlock()",
+		"number, _, err := h.canonicalHeader(anchor)", "if err != nil { return nil, err }",
+		"if err := h.tagged(anchor, number); err != nil { return nil, err }",
+		"count, err := h.countAt(kind, treeIndex, number)", "if err != nil { return nil, err }",
+		"if count == 0 && treeIndex > 0", "if want := BucketBits(count); bits != want",
+		"out := &NoteBucket{Entries: []BucketEntry{}}", "if count == 0 || uint64(start) >= count { return out, nil }",
+		"first, last := tagRange(bits, prefix)", "var positions []uint32",
+		"if t.Position >= start { positions = append(positions, t.Position) }",
+		"scan := bucketScan", "for level := uint32(0); level <= bits; level++",
+		"read, err := rawdb.ScanGhostTreeTagRange(h.db, uint8(kind), uint8(level), treeIndex, first, last, count, scan, keep)",
+		"if errors.Is(err, rawdb.ErrGhostTreeTagScan)", "ErrBucketTooLarge", "if err != nil", "ErrCorruptHistory,err",
+		"scan -= read", "slices.Sort(positions)", "if limit > 0 && len(positions) > limit",
+		"out.More, out.Next = true, positions[limit-1]+1", "positions = positions[:limit]",
+		"out.Entries = make([]BucketEntry, 0, len(positions))", "var reader *rawdb.GhostTreeLeafRange", "var next uint64",
+		"if denseBucket(positions) { reader, err = rawdb.OpenGhostTreeLeafRange(h.db, uint8(kind), treeIndex, positions[0])",
+		"if err != nil { return nil, err } if reader != nil { next = uint64(positions[0]) defer reader.Release() } }",
+		"for _, pos := range positions { var enc []byte if reader != nil { enc, err = nextBucketLeaf(reader, next, pos)",
+		"if err != nil { return nil, err } if enc == nil { reader.Release() reader = nil } else { next = uint64(pos)+1 } }",
+		"var rec stored if enc == nil { rec, err = h.mustRead(slot{kind, treeIndex, pos}) } else { rec, err = storedValue(enc) }",
+		"if err != nil { return nil, err }", "if t := tagNumber(noteTag(&rec.note)); t < first || t > last",
+		"ErrCorruptHistory, kind, treeIndex, pos)",
+		"out.Entries = append(out.Entries, BucketEntry{Position: pos, PageEntry: PageEntry{Leaf: rec.leaf, Note: rec.note, Salt: rec.salt}})",
+		"return out, nil")
+	require(len(f.Body.List) == 28, "bucket body")
+}
+
+func checkDensity(f *ast.FuncDecl) {
+	ordered(f, "if len(positions) < minLeafScan { return false }",
+		"span := uint64(positions[len(positions)-1])+1-uint64(positions[0])",
+		"return span <= 2*MaxBucketEntries && span <= 4*uint64(len(positions))")
+}
+
+func checkSkip(f *ast.FuncDecl) {
+	ordered(f, "for ; next < uint64(pos); next++",
+		"if data, err := reader.Next(uint32(next)); err != nil || data == nil { return nil,nil }",
+		"if next != uint64(pos) { return nil,nil }", "return reader.Next(pos)")
+}
+
+func checkTagIndex(f *ast.FuncDecl) {
+	ordered(f, "if first > last || last >= 1<<(8*GhostTreeTagBytes)", "if count == 0 { return 0,nil }",
+		"prefix := ghostTreeTagTreeKey(kind, level, treeIndex)",
+		"start := []byte{byte(first >> 16), byte(first >> 8), byte(first)}",
+		"it := db.NewIterator(prefix,start)", "defer it.Release()", "read := 0", "for it.Next()",
+		"if len(rest) != GhostTreeTagBytes+4", "if tag > last { break }",
+		"if maxKeys >= 0 && read >= maxKeys { return read,ErrGhostTreeTagScan }", "read++",
+		"if position := binary.BigEndian.Uint32(rest[GhostTreeTagBytes:]); uint64(position) < count",
+		"keep(GhostTreeTagged{Tag: tag, Position: position})", "return read,it.Error()")
+}
+
+// Recompile the actual selection, clipping, fetch and tag checks. The
+// recorder supplies successful tag-index hits and scripts the storage
+// observations. Go's storedValue and the tag functions are unchanged.
+func bucketTrace(page, skip *ast.FuncDecl, target string) {
+	head := "package ghosttree\nimport (\"fmt\"; \"slices\"; \"" + module + "core/rawdb\")\n"
+	src := head + show(skip) + "\nfunc tracedBucket(h *bucketRecorder, kind Kind, treeIndex uint64, bits, prefix uint32, count uint64, start uint32, limit int) (*NoteBucket,error) {\nvar err error\n"
+	for _, stmt := range page.Body.List[13:18] {
+		src += show(stmt) + "\n"
+	}
+	src += "for _, p := range h.hits { if uint64(p)<count {keep(rawdb.GhostTreeTagged{Position:p})} }\n"
+	for _, stmt := range page.Body.List[20:] {
+		src += show(stmt) + "\n"
+	}
+	src = strings.NewReplacer("*rawdb.GhostTreeLeafRange", "*bucketRecorder",
+		"rawdb.OpenGhostTreeLeafRange(h.db,", "h.open(",
+		"nextBucketLeaf(", "tracedNextBucketLeaf(").Replace(src + "}\n")
+	out, err := format.Source([]byte(src))
+	require(err == nil, fmt.Sprint(err))
+	if err := os.WriteFile(target, out, 0600); err != nil {
+		panic(err)
+	}
+}
+
+func checkBuckets(tree, raw *packages.Package, target string) (uint64, uint64) {
+	get := func(name string) *ast.FuncDecl { return function(tree, "buckets.go", name, "") }
+	page, skip, dense := get("ReadNoteBucketPage"), get("nextBucketLeaf"), get("denseBucket")
+	checkBucketPage(page)
+	sig := tree.TypesInfo.Defs[page.Name].Type().(*types.Signature)
+	require(sig.Params().At(6).Type() == types.Typ[types.Uint32] && sig.Params().At(7).Type() == types.Typ[types.Int], "bucket start and signed limit")
+	checkSkip(skip)
+	checkDensity(dense)
+	span := dense.Body.List[1].(*ast.AssignStmt).Rhs[0]
+	require(tree.TypesInfo.TypeOf(span) == types.Typ[types.Uint64], "bucket span type")
+	bounds := dense.Body.List[2].(*ast.ReturnStmt).Results[0].(*ast.BinaryExpr)
+	multiple := func(x ast.Expr) uint64 {
+		factor := x.(*ast.BinaryExpr).Y.(*ast.BinaryExpr).X
+		return value(tree.TypesInfo.Types[factor].Value)
+	}
+	ordered(get("noteTag"), "copy(tag[:], note[:TagBytes])", "return tag")
+	ordered(get("tagNumber"), "return uint32(tag[0])<<16 | uint32(tag[1])<<8 | uint32(tag[2])")
+	ordered(get("tagRange"), "shift := MaxBucketBits-bits", "return prefix << shift, (prefix+1)<<shift - 1")
+	index := function(raw, "accessors_ghosttree_tags.go", "ScanGhostTreeTagRange", "")
+	checkTagIndex(index)
+
+	reject(index, checkTagIndex, "uint64(position) < count", token.LEQ)
+	reject(dense, checkDensity, "len(positions) < minLeafScan", token.LEQ)
+	reject(dense, checkDensity, "span <= 2*MaxBucketEntries", token.LSS)
+	reject(dense, checkDensity, "span <= 4*uint64(len(positions))", token.LSS)
+	reject(skip, checkSkip, "next < uint64(pos)", token.LEQ)
+	reject(skip, checkSkip, "next != uint64(pos)", token.EQL)
+	reject(skip, checkSkip, "err != nil || data == nil", token.LAND)
+	reject(page, checkBucketPage, "t.Position >= start", token.GTR)
+	reject(page, checkBucketPage, "len(positions) > limit", token.GEQ)
+	reject(page, checkBucketPage, "uint64(pos) + 1", token.SUB)
+	reject(page, checkBucketPage, "t < first || t > last", token.LAND)
+	for _, stmt := range []string{"slices.Sort(positions)", "positions = positions[:limit]", "defer reader.Release()", "reader.Release()", "reader = nil"} {
+		rejectOmission(page, checkBucketPage, stmt)
+	}
+	bucketTrace(page, skip, target)
+	return multiple(bounds.X), multiple(bounds.Y)
+}
+
 func main() {
 	cfg := packages.Config{
 		Mode: packages.LoadSyntax, BuildFlags: []string{"-mod=readonly"},
@@ -406,6 +519,7 @@ func main() {
 	require(raw != nil && peb != nil && level != nil, "ordered read packages")
 	checkBackends(peb, level)
 	suffix := checkOrderedReads(tree, raw, peb)
+	span, density := checkBuckets(tree, raw, os.Args[2])
 	checkHistory(tree)
 	loop := function(pir, "databases.go", "readTree", "")
 	checkLoop(loop)
@@ -479,6 +593,19 @@ def scanEligible (n : Nat) (disk : Bool) := decide (n ≥ scanThreshold) && disk
 def scanKey (length base : Nat) (samePrefix : Bool) (position requested : Nat) :=
   !(length != base+suffixBytes || !samePrefix || position != requested)
 
+def bucketLimit : Nat := %d
+
+def bucketScanLimit : Nat := %d
+
+def bucketDense (size first last : Nat) :=
+  let span := last+1-first
+  decide (size ≥ scanThreshold) && decide (span ≤ %d*bucketLimit) && decide (span ≤ %d*size)
+
+def tagNumber (a b c : UInt8) : Nat :=
+  (a.toNat <<< 16) ||| (b.toNat <<< 8) ||| c.toNat
+
+def tagWithin (first last tag : Nat) : Bool := !(tag < first || tag > last)
+
 def request (start left : Nat) : Request :=
   let size := min width left
   if 0 < start ∧ size < width then ⟨.single, start, 1⟩
@@ -527,5 +654,5 @@ end Ghost.SnapshotPages
 `, number(tree, "PageSetPages"), number(tree, "PageLeaves"), number(tree, "PageLevels"), number(tree, "releaseDepth"),
 		number(common, "HashLength"), number(tree, "TagBytes"), number(tree, "NoteBytes"), number(tree, "SaltBytes"),
 		number(tree, "storedSize"), number(tree, "storedSaltedSize"), number(pir, "NoteRecordSize"), number(pir, "HintSlots"),
-		value(pir.TypesInfo.Types[maxCount].Value), number(tree, "minLeafScan"), suffix)
+		value(pir.TypesInfo.Types[maxCount].Value), number(tree, "minLeafScan"), suffix, number(tree, "MaxBucketEntries"), number(tree, "MaxBucketScan"), span, density)
 }

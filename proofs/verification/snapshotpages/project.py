@@ -15,7 +15,9 @@ PINS = {
     "core/ghostpir/snapshot.go": "2ca6a41981f9ce37dcbee8035665c05de636fc37db29f1516c51277feeda05ae",
     "core/ghostpir/tables.go": "95bf0cf1d8b4419eec429f0c201deac1d02ab299c261c61e2a485c528bf7c822",
     "core/ghostpir/tables_test.go": "c7fc4394df85cf192eb2432bb752940ec44ec61b0da11bfc79fc15ffe1b9ad89",
-    "core/ghosttree/buckets.go": "1a3598f4f64f3f4d4a1055bb1420d6ad5d0a76ae7485cd48474d3d14141be223",
+    "core/ghosttree/buckets.go": "12648cfd5e74fff9e95964b9677dd55888eef3296ca3a08807140d23cad59dd0",
+    "core/ghosttree/bucket_range_test.go": "0f3325c9f5711f176b9bb5fc340c411ae765a064ce397332f84de9dd19007097",
+    "core/rawdb/accessors_ghosttree_tags.go": "0a40fd913737b8485e53210f4aaa4baadb857b99ff45ca4fb41c58a06b798a8d",
     "core/ghosttree/depth_32.go": "80164ffcb9ea6706ca824b8076880f712d4f060ed01c29c3f8aeba5879f8bde5",
     "core/ghosttree/history.go": "04dbb2eb83c23183d7c07b0eed2f89155d252d648b9e60dfaaa3a399b9d1986a",
     "core/ghosttree/pages.go": "6547095630617eb764ae6636eaf749ac3e1bf8cb5444ceffd8b33c77f6d48f2d",
@@ -35,6 +37,9 @@ PINS = {
 TESTS = (
     "SnapshotPageProjection",
     "OrderedLeafProjection",
+    "OrderedBucketProjection",
+    "BucketScanBounds",
+    "BucketOrderedReads",
     "SnapshotBuildUsesCheckedNotes",
     "SnapshotRebuildAfterReorg",
     "HistoryKeepsTheSaltWithTheLeaf",
@@ -55,13 +60,16 @@ def project(node, work):
     with TemporaryDirectory(dir=work) as tmp:
         root = Path(tmp)
         loop = root / "loop.txt"
+        bucket_loop = root / "bucket_loop.txt"
         layout = subprocess.check_output(
-            ["go", "run", "-mod=readonly", HERE / "project.go", loop], cwd=node)
+            ["go", "run", "-mod=readonly", HERE / "project.go", loop, bucket_loop], cwd=node)
         if layout != (HERE / "PageLayout.lean").read_bytes():
             raise SystemExit("The restore page widths or structural projection changed")
 
         package = node / "core/ghostpir"
         replacements = {
+            node / "core/ghosttree/zz_bucket_trace_test.go": bucket_loop,
+            node / "core/ghosttree/zz_bucket_rows_test.go": HERE / "bucket_test.go",
             node / "core/rawdb/zz_leaf_projection_test.go": HERE / "range_test.go",
             package / "snapshot_loop_test.go": loop,
             package / "snapshot_projection_test.go": HERE / "record_test.go",
@@ -72,18 +80,20 @@ def project(node, work):
         overlay.write_text(json.dumps({"Replace": {str(k): str(v) for k, v in replacements.items()}}))
         rows = root / "PageRows.lean"
         ordered = root / "PageReadRows.lean"
+        buckets = root / "PageBucketRows.lean"
         result = subprocess.run([
             "go", "test", "-mod=readonly", "-count=1", "-p", "1", "-v", "-overlay", overlay,
             "-run", "^Test(" + "|".join(TESTS) + ")$", "-timeout", "90s",
             "./core/ghostpir", "./core/ghosttree", "./core/rawdb", "./ethdb/pebble",
-        ], cwd=node, env={**os.environ, "GHOST_PAGE_ROWS": str(rows), "GHOST_LEAF_ROWS": str(ordered)},
+        ], cwd=node, env={**os.environ, "GHOST_PAGE_ROWS": str(rows), "GHOST_LEAF_ROWS": str(ordered),
+                          "GHOST_BUCKET_ROWS": str(buckets)},
             stdout=subprocess.PIPE, text=True, check=False)
         print(result.stdout, end="", flush=True)
         result.check_returncode()
         for test in TESTS:
             if result.stdout.count(f"--- PASS: Test{test} (") != 1:
                 raise SystemExit(f"Expected exactly one successful Test{test}")
-        for observed in (rows, ordered):
+        for observed in (rows, ordered, buckets):
             if observed.read_bytes() != (HERE / observed.name).read_bytes():
                 raise SystemExit(f"Compiled observations changed in {observed.name}")
             (work / observed.name).write_bytes(observed.read_bytes())
