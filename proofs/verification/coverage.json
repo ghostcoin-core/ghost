@@ -116,6 +116,12 @@
       "summary": "Selected receipt scans, saved boundaries, rollback and marker refresh"
     },
     {
+      "name": "commitbody",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Compare Rust commit preparation, the two Go admission gates, stored operands and receipt reconstruction."
+    },
+    {
       "name": "confirmation",
       "level": "L1",
       "ci_job": "protocol-verification",
@@ -751,7 +757,8 @@
         "processor",
         "vmcalls",
         "vmflow",
-        "valueflow"
+        "valueflow",
+        "commitbody"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
@@ -774,9 +781,13 @@
         "Ghost.ValueFlow.gasPurchase",
         "Ghost.ValueFlow.gasRefund",
         "Ghost.ValueFlow.publicBlock",
-        "Ghost.ValueFlow.accountFrame"
+        "Ghost.ValueFlow.accountFrame",
+        "Ghost.CommitBody.preparedBytes",
+        "Ghost.CommitBody.poolRoute",
+        "Ghost.CommitBody.stateRoute",
+        "Ghost.CommitBody.recorded"
       ],
-      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63. Public entry assumes two distinct existing accounts and the post-purchase, post-nonce journal. Account posting checks assume the supplied execution result and remaining gas."
+      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63. Public entry assumes two distinct existing accounts and the post-purchase, post-nonce journal. Account posting checks assume the supplied execution result and remaining gas. The salted entry comparison uses a successfully signed transaction with the specified destination, body, value and available intrinsic gas."
     },
     {
       "id": "tx-0x53",
@@ -1579,15 +1590,20 @@
       "packages": [
         "(root)",
         "units",
-        "rollback"
+        "rollback",
+        "commitbody"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
         "Ghost.Units.parseIff",
         "Ghost.Rollback.snapshotIsolation",
-        "Ghost.Rollback.fundingConservation"
+        "Ghost.Rollback.fundingConservation",
+        "Ghost.CommitBody.acceptedPrepared",
+        "Ghost.CommitBody.preparedHandoff",
+        "Ghost.CommitBody.preparedDeposit",
+        "Ghost.CommitBody.reconstruct"
       ],
-      "assumptions": "Keccak commitment binding (A1) and Go deposit handler equivalence. Rollback covers projected journal effects. The compiled coin and data deposit amounts are examples."
+      "assumptions": "Keccak commitment binding (A1) and Go deposit handler equivalence. Rollback covers projected journal effects. The compiled coin and data deposit amounts are examples. Commit preparation and receipt comparisons assume observed cryptographic outputs and the documented fresh storage, balance and gas conditions."
     },
     {
       "id": "C25",
@@ -1840,7 +1856,7 @@
         "Ghost.ValueFlow.actualReceipt",
         "Ghost.ValueFlow.outerRollback"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap. This step covers 139 defined instructions and 110 invalid bytes on the selected table. It assumes no nested dispatch in the metered frame, representable code and gas, and the stated prepared journal, a fresh transaction log label and supplied block metadata. Account reads assume launch access rules, supplied precompile membership and stable code bytes, sizes and identities. KECCAK256 uses a supplied digest observation for each exact byte string with preimage recording off. Non-gas admission and excluded instructions remain outside this result. The account call uses the posted fee offer and usage, admitted value transfer and specified halt. Its successful extra journal operations are restricted to refund changes."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap. This step covers 139 defined instructions and 110 invalid bytes on the selected table. It assumes no nested dispatch in the metered frame, representable code and gas, and the stated prepared journal, a fresh transaction log label and supplied block metadata. Account reads assume launch access rules, supplied precompile membership and stable code bytes, sizes and identities. KECCAK256 uses a supplied digest observation for each exact byte string with preimage recording off. A cancellation signal has a supplied first visible dispatch and remains set. Thread scheduling and interruption inside host calls are excluded. Non-gas admission and excluded instructions remain outside this result. The account call uses the posted fee offer and usage, admitted value transfer and specified halt. Its successful extra journal operations are restricted to refund changes."
     },
     {
       "id": "C31",

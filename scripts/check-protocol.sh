@@ -73,6 +73,7 @@ if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
     python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
     python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"
   done
+  check_package commitbody
   echo "Checked the native client verification packages."
 fi
 
