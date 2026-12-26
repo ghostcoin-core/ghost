@@ -272,6 +272,12 @@
       "summary": "Header MMR range commitment binding and 6,048-byte path bound"
     },
     {
+      "name": "receiptfields",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Metadata and log positions rebuilt from stored receipts, cumulative gas and ordered transactions"
+    },
+    {
       "name": "registry",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -1370,7 +1376,8 @@
         "importer",
         "blockgas",
         "gasfees",
-        "intrinsic"
+        "intrinsic",
+        "receiptfields"
       ],
       "theorems": [
         "Ghost.Supply.completeSupply",
@@ -1397,9 +1404,13 @@
         "Ghost.Intrinsic.totalExact",
         "Ghost.Intrinsic.machine",
         "Ghost.Intrinsic.entryExact",
-        "Ghost.Intrinsic.receipt"
+        "Ghost.Intrinsic.receipt",
+        "Ghost.ReceiptFields.receiptReplay",
+        "Ghost.ReceiptFields.readBack",
+        "Ghost.ReceiptFields.lookupLog",
+        "Ghost.ReceiptFields.publishedLogs"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation."
     },
     {
       "id": "C31",
