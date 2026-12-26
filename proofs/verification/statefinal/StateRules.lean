@@ -44,6 +44,14 @@ def nodeRoot (a : Account) : Account :=
     else {a with waiting := false}
   else a
 
+-- The path backend can overwrite the reset object's provisional
+-- first value with the corresponding slot from the old account.
+-- "aborted" means a deletion iterator reported its configured limit.
+def nodeOrigin (path cleared aborted : Bool) (s : Slot) : Bool × Option Word :=
+  if !path || !cleared then (false,s.first)
+  else if aborted then (true,none)
+  else if s.base = 0 then (false,s.first) else (false,some s.base)
+
 -- Successful Commit followed by opening the returned root. The external
 -- store must faithfully make the resulting trie image available to New.
 def nodeCommit (a : Account) : Account :=
