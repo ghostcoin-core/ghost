@@ -1,0 +1,135 @@
+import FlowMirror
+
+namespace Ghost.VMFlow
+
+open Ghost.Rollback (Account Reference)
+open Ghost.VMCalls (Work copyRun storeWork)
+open Ghost.VMMemory (back)
+
+-- Project to StateDB calls of the supplied interpreter. The dynamic gas
+-- hook precedes the second gas check, including on an unfunded SSTORE.
+def edits (p : Program) (a : Nat) (s : Machine) : Instruction → Work
+  | .load => .edit (.slot a (back s.vm.stack 0))
+  | .store =>
+    let key := back s.vm.stack 0
+    let cell := (focus p key s.world.slots).cell
+    storeWork s.gas false cell (back s.vm.stack 1) s.world.counter a key (decide (key ∈ s.world.warm))
+  | .plain .tstore fee =>
+    if fee ≤ s.gas then .edit (.transient a (back s.vm.stack 0) (back s.vm.stack 1)) else .skip
+  | _ => .skip
+
+def actions (p : Program) (a : Nat) (s : Machine) :=
+  match VMStack.nodeGate (row (opcode p s)) {} s.vm.stack.length with
+  | .execute => edits p a s (decode (opcode p s))
+  | _ => Work.skip
+
+-- No commitment to the visibility of tentative changes after a failed
+-- halt is required. The outer snapshot discards *all* edits in that case.
+def Mirrored (p : Program) (a : Nat) (base : Account) (r : Reference) : Step → Prop
+  | .next t => Mirror p a base t.world (view r)
+  | .halt h => h.why.success → Mirror p a base h.world (view r)
+
+variable {p : Program} {a : Nat} {base : Account} {s : Machine} {r : Reference} {budget : Nat}
+
+theorem mirrorAdvance (sync : Mirror p a base s.world (view r)) (n : Nat) :
+    Mirrored p a base r (advance p s n) := by
+  unfold advance
+  split
+  · exact sync
+  · exact fun h => by contradiction
+
+theorem mirrorPlain (sync : Mirror p a base s.world (view r)) (op : Flat) (fee : Nat) :
+    Mirrored p a base (copyRun r (edits p a s (.plain op fee))) (ordinary p s op fee) := by
+  unfold ordinary
+  split
+  · exact fun h => by contradiction
+  next left paid =>
+    apply mirrorAdvance
+    have enough := (VMMemory.paid.mp paid).1
+    cases op <;> try exact sync
+    simp only [edits,if_pos enough]
+    exact mirrorTransient sync _ _
+
+theorem mirrorLoad (sync : Mirror p a base s.world (view r)) :
+    Mirrored p a base (copyRun r (edits p a s .load)) (loadSlot p s) := by
+  simp only [loadSlot]
+  split
+  · exact fun h => by contradiction
+  · apply mirrorAdvance
+    exact mirrorWarm sync _
+
+theorem mirrorWrite (sync : Mirror p a base s.world (view r)) (ok : Valid p budget s) :
+    Mirrored p a base (copyRun r (edits p a s .store)) (storeSlot p s) := by
+  let key := back s.vm.stack 0
+  let value := back s.vm.stack 1
+  let slot := focus p key s.world.slots
+  let hit := decide (key ∈ s.world.warm)
+  let q := slot.cell.quote value hit
+  simp only [storeSlot,VMCalls.checkStore]
+  split
+  · exact fun h => by contradiction
+  next charge quoted =>
+    have eq : charge = q := by
+      split at quoted
+      · contradiction
+      exact (Option.some.inj quoted).symm
+    have started : ¬s.gas ≤ VMCalls.sentry := by
+      split at quoted
+      · contradiction
+      assumption
+    subst charge
+    split
+    · exact fun h => by contradiction
+    next n updated =>
+      split
+      · exact fun h => by contradiction
+      next left paid =>
+        have funded : q.cost ≤ s.gas := (VMMemory.paid.mp paid).1
+        have done : VMCalls.failedWrite s.gas false slot.cell value hit = false := by
+          simp only [VMCalls.failedWrite,Bool.or_false]
+          exact decide_eq_false (Nat.not_lt.mpr funded)
+        change Mirrored p a base
+          (copyRun r (storeWork s.gas false slot.cell value s.world.counter a key hit)) _
+        rw [storeWork,if_neg started,done]
+        have width : (warm s.world key).counter < VMMemory.modulus := VMCalls.counterRoom ok.funded
+        apply mirrorAdvance
+        exact mirrorStore (mirrorPrice (mirrorWarm sync key) width updated) key value
+
+theorem mirrorMemory (sync : Mirror p a base s.world (view r)) (op : Mem) :
+    Mirrored p a base r (memory p s op) := by
+  simp only [memory]
+  split
+  · exact fun h => by contradiction
+  · exact fun h => by contradiction
+  · split
+    · exact fun _ => sync
+    · apply mirrorAdvance
+      exact sync
+
+theorem mirrorHandler (sync : Mirror p a base s.world (view r)) (ok : Valid p budget s)
+    (i : Instruction) :
+    Mirrored p a base (copyRun r (edits p a s i)) (execute p s i) := by
+  cases i with
+  | plain op cost => exact mirrorPlain sync op cost
+  | sized op => exact mirrorMemory sync op
+  | load => exact mirrorLoad sync
+  | store => exact mirrorWrite sync ok
+  | stop => exact fun _ => sync
+  | invalid | outside => exact fun h => by contradiction
+
+theorem mirrorStep (sync : Mirror p a base s.world (view r)) (ok : Valid p budget s) :
+    Mirrored p a base (copyRun r (actions p a s)) (step p s) := by
+  simp only [step,actions,opcode]
+  cases VMStack.nodeGate (row (VMStack.getOp p.code s.vm.pc)) {} s.vm.stack.length with
+  | execute => exact mirrorHandler sync ok _
+  | _ => exact fun h => by contradiction
+
+end Ghost.VMFlow
+
+#print axioms Ghost.VMFlow.mirrorAdvance
+#print axioms Ghost.VMFlow.mirrorPlain
+#print axioms Ghost.VMFlow.mirrorLoad
+#print axioms Ghost.VMFlow.mirrorWrite
+#print axioms Ghost.VMFlow.mirrorMemory
+#print axioms Ghost.VMFlow.mirrorHandler
+#print axioms Ghost.VMFlow.mirrorStep

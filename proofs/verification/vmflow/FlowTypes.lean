@@ -1,0 +1,109 @@
+import CallRefund
+import CallStack
+import Settlement
+
+namespace Ghost.VMFlow
+
+-- Frame-local bytecode, immutable input and committed storage. A missing
+-- initial slot has value zero. Slots are represented by equality labels.
+structure Program where
+  code : List UInt8
+  data : List UInt8 := []
+  value : Nat := 0
+  initial : List (Nat × Nat) := []
+  warm : List Nat := []
+
+inductive Flat where
+  | stack | jump | jumpi | pc | gas | msize | codeSize | callValue | inputSize | inputWord
+  | add | mul | sub | div | mod | lt | gt | eq | iszero | and | or | xor | not | byte | shl | shr
+  | tload | tstore
+  deriving DecidableEq, Repr
+
+inductive Mem where
+  | load | store | store8 | move | dataCopy | codeCopy | ret | revert
+  deriving DecidableEq, Repr
+
+inductive Instruction where
+  | plain (action : Flat) (cost : Nat)
+  | sized (action : Mem)
+  | load | store | stop | invalid | outside
+  deriving DecidableEq, Repr
+
+structure Slot where
+  key : Nat
+  cell : VMCalls.Cell
+
+structure Focus where
+  pre : List Slot
+  cell : VMCalls.Cell
+  post : List Slot
+
+structure World where
+  slots : List Slot := []
+  warm : List Nat := []
+  transient : List (Nat × Nat) := []
+  counter : Nat := 0
+
+structure Machine where
+  vm : VMStack.State := {}
+  gas : Nat
+  mem : VMMemory.Memory := {}
+  bytes : List UInt8 := []
+  world : World := {}
+
+inductive Reason where
+  | stop | returned | reverted
+  | underflow | overflow | invalid | badJump | noGas | gasOverflow
+  -- Explicit exclusions from receipt semantics.
+  | unsupported | counterGuard
+  deriving DecidableEq, Repr
+
+structure Halt where
+  why : Reason
+  gas : Nat
+  world : World
+  output : List UInt8 := []
+
+inductive Step where
+  | next (m : Machine)
+  | halt (h : Halt)
+
+structure Event where
+  pc : Nat
+  opcode : Nat
+  gas : Nat
+  depth : Nat
+  top : Nat
+  deriving DecidableEq, Repr
+
+structure Trace where
+  events : List Event
+  halt : Halt
+
+def start (p : Program) (gas : Nat) : Machine := {gas, world := {warm := p.warm}}
+
+def lookup (a : Nat) (xs : List (Nat × Nat)) := (xs.lookup a).getD 0
+
+def focus (p : Program) (key : Nat) (slots : List Slot) : Focus :=
+  let pre := slots.takeWhile (fun s => s.key != key)
+  match slots.dropWhile (fun s => s.key != key) with
+  | [] =>
+    let initial := lookup key p.initial
+    ⟨pre,⟨initial,initial⟩,[]⟩
+  | x :: post => ⟨pre,x.cell,post⟩
+
+def Focus.write (f : Focus) (key value : Nat) : List Slot :=
+  f.pre ++ ⟨key,f.cell.write value⟩ :: f.post
+
+def warm (s : World) (key : Nat) := {s with warm := key :: s.warm}
+
+def event (p : Program) (s : Machine) : Event :=
+  ⟨s.vm.pc, VMStack.getOp p.code s.vm.pc, s.gas, s.vm.stack.length, VMMemory.back s.vm.stack 0⟩
+
+def row (op : Nat) : VMStack.Row :=
+  (VMStack.table[op]?).getD ⟨0,⟨0,0⟩,.invalid,[],[],false,false,false⟩
+
+def endFrame (s : Machine) (why : Reason) (output : List UInt8 := []) : Step :=
+  .halt ⟨why,s.gas,s.world,output⟩
+
+end Ghost.VMFlow

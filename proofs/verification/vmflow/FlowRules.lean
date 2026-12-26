@@ -1,0 +1,147 @@
+import FlowTable
+
+namespace Ghost.VMFlow
+
+open Ghost.VMMemory (back low useGas)
+open Ghost.VMCalls (copyOut readIn)
+
+def modulus := 2^256
+
+-- Big-endian words and right-padded reads of calldata or code.
+def encode : Nat → Nat → List UInt8
+  | 0,_ => []
+  | n+1,x => encode n (x/256) ++ [UInt8.ofNat x]
+
+def padded (xs : List UInt8) (offset size : Nat) :=
+  let slice := (xs.drop offset).take size
+  slice ++ List.replicate (size - slice.length) 0
+
+def truth (b : Bool) : Nat := if b then 1 else 0
+
+-- PUSH, DUP, SWAP and PC use the results already calculated by VMStack.
+-- The remaining supplied word is computed from the actual operands.
+def flatWord (p : Program) (s : Machine) (left : Nat) (op : Flat) : Nat :=
+  let x := back s.vm.stack 0
+  let y := back s.vm.stack 1
+  match op with
+  | .stack | .jump | .jumpi | .pc | .tstore => 0
+  | .gas => left
+  | .msize => s.mem.bytes
+  | .codeSize => p.code.length
+  | .callValue => p.value
+  | .inputSize => p.data.length
+  | .inputWord => if x < 2^64 then VMStack.numeric (padded p.data x 32) else 0
+  | .tload => lookup x s.world.transient
+  | .add => (x+y) % modulus
+  | .mul => (x*y) % modulus
+  | .sub => (x+modulus-y) % modulus
+  | .div => x / y
+  | .mod => if y = 0 then 0 else x % y
+  | .lt => truth (decide (x < y))
+  | .gt => truth (decide (x > y))
+  | .eq => truth (decide (x = y))
+  | .iszero => truth (decide (x = 0))
+  | .and => x &&& y
+  | .or => x ||| y
+  | .xor => x ^^^ y
+  | .not => modulus - 1 - x
+  | .byte => if x < 32 then (y >>> (8*(31-x))) % 256 else 0
+  | .shl => if x < 256 then (y <<< x) % modulus else 0
+  | .shr => if x < 256 then y >>> x else 0
+
+def flatWorld (s : Machine) (op : Flat) : World :=
+  if op = .tstore then
+    {s.world with transient := (back s.vm.stack 0,back s.vm.stack 1) :: s.world.transient}
+  else s.world
+
+def advance (p : Program) (s : Machine) (value : Nat) : Step :=
+  match VMStack.resume p.code {} s.vm value with
+  | some vm => .next {s with vm}
+  | none => endFrame s .badJump
+
+def ordinary (p : Program) (s : Machine) (op : Flat) (fee : Nat) : Step :=
+  match useGas s.gas fee with
+  | none => endFrame s .noGas
+  | some left => advance p {s with gas := left, world := flatWorld s op} (flatWord p s left op)
+
+def loadSlot (p : Program) (s : Machine) : Step :=
+  let key := back s.vm.stack 0
+  let cost := if key ∈ s.world.warm then VMCalls.warmRead else VMCalls.coldLoad
+  match useGas s.gas cost with
+  | none => endFrame s .noGas
+  | some left =>
+    let slot := focus p key s.world.slots
+    advance p {s with gas := left, world := warm s.world key} slot.cell.current
+
+def storeSlot (p : Program) (s : Machine) : Step :=
+  let key := back s.vm.stack 0
+  let value := back s.vm.stack 1
+  let slot := focus p key s.world.slots
+  match VMCalls.checkStore s.gas slot.cell.original slot.cell.current value (decide (key ∈ s.world.warm)) with
+  | none => endFrame s .noGas
+  | some price =>
+    match price.update s.world.counter with
+    | none => endFrame s .counterGuard
+    | some counter =>
+      let temp := {warm s.world key with counter}
+      match useGas s.gas price.cost with
+      | none => endFrame {s with world := temp} .noGas
+      | some left =>
+        let world := {temp with slots := slot.write key value}
+        advance p {s with gas := left, world} 0
+
+def sourceOffset (n : Nat) := if n < 2^64 then n else 2^64-1
+
+def writeMem (p : Program) (op : Mem) (a : VMMemory.Args) (m : List UInt8) : List UInt8 :=
+  match op with
+  | .store => copyOut m (encode 32 (a 1)) (low (a 0)) 32
+  | .store8 => m.set (low (a 0)) (UInt8.ofNat (low (a 1)))
+  | .move => copyOut m (readIn m (low (a 1)) (low (a 2))) (low (a 0)) (low (a 2))
+  | .dataCopy | .codeCopy =>
+    let source := if op = .dataCopy then p.data else p.code
+    copyOut m (padded source (sourceOffset (a 1)) (low (a 2))) (low (a 0)) (low (a 2))
+  | _ => m
+
+def terminal (op : Mem) : Bool := op = .ret || op = .revert
+
+def memory (p : Program) (s : Machine) (op : Mem) : Step :=
+  let a := back s.vm.stack
+  let charged := VMMemory.charge (memoryOp op) a {} s.mem s.gas
+  match charged.status with
+  | .outOfGas => endFrame s .noGas
+  | .overflow => endFrame s .gasOverflow
+  | .enter =>
+    let bytes := VMMemory.resizeData s.bytes charged.mem.bytes
+    let ready := {s with bytes, gas := charged.gas, mem := charged.mem}
+    if terminal op then
+      endFrame ready (if op = .ret then .returned else .reverted) (readIn bytes (low (a 0)) (low (a 1)))
+    else
+      let result := if op = .load then VMStack.numeric (readIn bytes (low (a 0)) 32) else 0
+      advance p {ready with bytes := writeMem p op a bytes} result
+
+def execute (p : Program) (s : Machine) : Instruction → Step
+  | .plain op cost => ordinary p s op cost
+  | .load => loadSlot p s
+  | .store => storeSlot p s
+  | .sized op => memory p s op
+  | .stop => endFrame s .stop
+  | .invalid => endFrame s .invalid
+  | .outside => endFrame s .unsupported
+
+-- The ordinary profile has no frozen gate or early abort.
+def step (p : Program) (s : Machine) : Step :=
+  let opcode := VMStack.getOp p.code s.vm.pc
+  match VMStack.nodeGate (row opcode) {} s.vm.stack.length with
+  | .under .. => endFrame s .underflow
+  | .over .. => endFrame s .overflow
+  | .forbidden .. => endFrame s .unsupported
+  | .execute => execute p s (decode opcode)
+
+def run (p : Program) : Nat → Machine → Option Trace
+  | 0,_ => none
+  | fuel+1,s =>
+    match step p s with
+    | .halt h => some ⟨[event p s],h⟩
+    | .next t => (run p fuel t).map fun x => {x with events := event p s :: x.events}
+
+end Ghost.VMFlow
