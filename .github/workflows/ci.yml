@@ -205,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [network, vm, nested, clients, records]
+        suite: [network, vm, nested, clients, records, coins]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -240,7 +240,7 @@ jobs:
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
       - name: Fetch locked dependencies for offline client extractors
-        if: matrix.suite == 'clients' || matrix.suite == 'records'
+        if: matrix.suite == 'clients' || matrix.suite == 'records' || matrix.suite == 'coins'
         run: cargo fetch --locked --manifest-path client/Cargo.toml
       - name: Check the selected protocol or client proofs
         run: scripts/check-protocol.sh --${{ matrix.suite }}

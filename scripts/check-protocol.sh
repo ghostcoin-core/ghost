@@ -16,6 +16,7 @@ case ${1:-} in
   --nested) suite=nested; shift ;;
   --clients) suite=clients; shift ;;
   --records) suite=records; shift ;;
+  --coins) suite=coins; shift ;;
   --imports) suite=imports; shift ;;
   --execution) suite=execution; shift ;;
   --settlement) suite=settlement; shift ;;
@@ -29,7 +30,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 if (( $# > 1 )); then
-  echo "usage: $0 [--protocol | --network | --vm | --nested | --clients | --records | --imports | --execution | --archives | --settlement] [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --network | --vm | --nested | --clients | --records | --coins | --imports | --execution | --archives | --settlement] [local-node-repository]" >&2
   exit 2
 fi
 
@@ -74,6 +75,7 @@ fi
 if [[ $suite == all || $suite == protocol || $suite == nested ]]; then
   check_package vmstateful
   check_package vmshared
+  check_package vmrevisions
   echo "Checked nested VM calls against $pin."
 fi
 
@@ -105,6 +107,20 @@ if [[ $suite == all || $suite == protocol || $suite == records ]]; then
   check_client datavisitor
   check_client dataadmission
   echo "Checked cross-language records against $pin."
+fi
+
+if [[ $suite == all || $suite == protocol || $suite == coins ]]; then
+  # A standalone coin replay needs the receipt reader and the same checked
+  # native client objects that a full run produced earlier.
+  if [[ $suite == coins ]]; then
+    (cd "$node" && go list -mod=readonly -deps -test ./core >/dev/null)
+    check_package receiptread
+    check_client coinrecovery
+    check_client revealencoding
+    check_client coinadmission
+  fi
+  check_client coinvisitor
+  echo "Checked native coin payments from raw receipts against $pin."
 fi
 
 if [[ $suite == all || $suite == imports || $suite == execution ]]; then
