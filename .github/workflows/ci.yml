@@ -250,7 +250,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [execution, archives]
+        suite: [execution, archives, settlement]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:

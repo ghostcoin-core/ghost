@@ -18,6 +18,7 @@ case ${1:-} in
   --records) suite=records; shift ;;
   --imports) suite=imports; shift ;;
   --execution) suite=execution; shift ;;
+  --settlement) suite=settlement; shift ;;
   --archives) suite=archives; shift ;;
   --*) echo "Unknown protocol suite: $1" >&2; exit 2 ;;
 esac
@@ -28,7 +29,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 if (( $# > 1 )); then
-  echo "usage: $0 [--protocol | --network | --vm | --nested | --clients | --records | --imports | --execution | --archives] [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --network | --vm | --nested | --clients | --records | --imports | --execution | --archives | --settlement] [local-node-repository]" >&2
   exit 2
 fi
 
@@ -124,4 +125,9 @@ if [[ $suite == all || $suite == imports || $suite == archives ]]; then
   fi
   check_package historycallback
   echo "Checked receipt import and historical archives against $pin."
+fi
+
+if [[ $suite == all || $suite == imports || $suite == settlement ]]; then
+  check_package blocksettlement
+  echo "Checked public transfer settlement and canonical replacement against $pin."
 fi
