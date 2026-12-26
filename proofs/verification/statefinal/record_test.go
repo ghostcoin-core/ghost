@@ -346,10 +346,6 @@ func TestStateFinalTrace(t *testing.T) {
 // A copy is needed because Commit discards the origin maps on success.
 func (r *slotStore) originsAtCommit() {
 	s := r.state.Copy()
-	// Commit runs on the original StateDB. Match its exact incoming
-	// metadata independently of what Copy preserves on this node version.
-	s.accountsOrigin = copySet(r.state.accountsOrigin)
-	s.storagesOrigin = copy2DSet(r.state.storagesOrigin)
 	s.IntermediateRoot(false)
 	_, cleared := s.stateObjectsDestruct[slotOwner]
 	before := make([]string, 4)

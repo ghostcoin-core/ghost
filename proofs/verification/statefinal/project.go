@@ -208,6 +208,7 @@ func projectSlots() {
 }
 func projectAccount() {
 	const db = "StateDB."
+	ordered(db+"Copy", "accountsOrigin: copySet(s.accountsOrigin),", "storagesOrigin: copy2DSet(s.storagesOrigin),")
 	exact(db+"GetState", "stateObject := s.getStateObject(addr) if stateObject != nil { return stateObject.GetState(hash) } return common.Hash{}")
 	exact(db+"GetCommittedState", "stateObject := s.getStateObject(addr) if stateObject != nil { return stateObject.GetCommittedState(hash) } return common.Hash{}")
 	exact(db+"SetState", "stateObject := s.getOrNewStateObject(addr) if stateObject != nil { stateObject.SetState(key, value) }")

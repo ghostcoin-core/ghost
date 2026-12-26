@@ -10,7 +10,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "core/state/journal.go": "43efab8be85f1e21f1325a81041a6fa0ee171576a2a7259ec546753fa845822a",
-    "core/state/statedb.go": "b47ac31dc6cc43484ada78c052a8e2fe39531b74cc949ec6437de995271fa5a7",
+    "core/state/statedb.go": "9f1abd2db785386899d9cabbbd3d2bd4a51001d1d63ed4c6fff6fb09f04812c8",
     "core/state/state_object.go": "14dced452c9bbcdea8172acba4381a33b72c2be219d431c7dac51fd2e2b266e5",
     "core/state/database.go": "b824c69d162a505367fcfb5185ba498961b81ea3cf7f77f8cfb58e32d9847b57",
     "core/state/snapshot/snapshot.go": "627509425f93c6b4519b8be09868d0f78752b57ffc6cec92c4d7e06f51f5699b",
@@ -77,6 +77,8 @@ def controls(node, work, tool, baseline):
         (db, "obj := s.stateObjects[addr]; !obj.deleted", "obj := s.stateObjects[addr]; obj.deleted", None),
         (db, "if aborted {\n\t\t\tincomplete", "if !aborted {\n\t\t\tincomplete", None),
         (db, "s.storagesOrigin[addr][key] = val", "s.storagesOrigin[addr][key] = nil", "StateDB.handleDestruction"),
+        (db, "copySet(s.accountsOrigin)", "copySet(s.accounts)", "StateDB.Copy"),
+        (db, "copy2DSet(s.storagesOrigin)", "copy2DSet(s.storages)", "StateDB.Copy"),
         (db, "s.handleDestruction(nodes)", "s.handleDestruction(nil)", "StateDB.Commit"),
         (db, "s.db.TrieDB().Update(root, origin, block", "s.db.TrieDB().Update(origin, root, block", "StateDB.Commit"),
         ("core/state_processor.go", "config.GetEIP658Transition, blockNumber) {\n\t\tstatedb.Finalise(eip161d)",

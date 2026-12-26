@@ -50,14 +50,13 @@ GOMAXPROCS=2 python3 -B project.py "$NODE" "$WORK"
 python3 -B check.py "$WORK"
 ```
 
-`project.py` validates 26 source digests. They agree at node revisions
-`0f6d4b8ed1185862c95f4212327c1343ea497012` and
-`5865a7259d9e6f7690afcf28d0275d2c78d66db6`. `project.go` uses the Go AST
+`project.py` validates 26 source digests, including the StateDB copy
+of the account and storage origin maps. `project.go` uses the Go AST
 to extract cache order, branch conditions and byte constants. It checks
 surrounding data movement and call order against selected Go statements.
 It regenerates `SlotRules`, `StateRules` and `ByteRules` from reviewed
 templates. The runner compares these and all observation modules byte for
-byte, tests 34 isolated Go changes, checks the theorem inventory and
+byte, tests 36 isolated Go changes, checks the theorem inventory and
 axiom dependencies, and requires rejection of an inverted no-op guard
 and 20 false claims.
 
@@ -68,11 +67,9 @@ intermediate roots and four commits followed by database close and reopen.
 The fixtures compare four slots, both getters, actual trie contents,
 journal prevalues and staging maps. A second account has an unchanged
 sentinel. Getter observations use a copy to avoid warming the live caches.
-The supplemental `handleDestruction` probe explicitly duplicates the
-original's two origin maps before the probe. This isolates metadata
-processing from `StateDB.Copy` behavior. The live state performs the real
-commit and reopen. Additional fixtures compare the staged bytes and
-readback of nine words.
+The supplemental `handleDestruction` probe uses the original maps preserved
+by `StateDB.Copy`. The live state performs the real commit and reopen.
+Additional fixtures compare the staged bytes and readback of nine words.
 
 The second overlay runs six signed Ghost account calls through
 `applyTransaction`. Its opcode tracer captures 18 SSTOREs, both getters
