@@ -147,5 +147,6 @@ fi
 
 if [[ $suite == all || $suite == imports || $suite == settlement ]]; then
   check_package blocksettlement
-  echo "Checked public transfer settlement and canonical replacement against $pin."
+  check_package bindingflow
+  echo "Checked ordinary and grouped transfers and canonical replacement against $pin."
 fi
