@@ -773,7 +773,8 @@
         "coinadmission",
         "coinvisitor",
         "admissionfees",
-        "privatesettlement"
+        "privatesettlement",
+        "bundle"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -822,9 +823,14 @@
         "Ghost.PrivateSettlement.sameOpeningRefused",
         "Ghost.PrivateSettlement.markerAppend",
         "Ghost.PrivateSettlement.everyBlock",
-        "Ghost.PrivateSettlement.Sample.exactReadback"
+        "Ghost.PrivateSettlement.Sample.exactReadback",
+        "Ghost.Bundle.Ownership.callbackView",
+        "Ghost.Bundle.Ownership.returnedProof",
+        "Ghost.Bundle.Ownership.retainedAcrossCalls",
+        "Ghost.Bundle.Ownership.verifierEquivalent",
+        "Ghost.Bundle.Ownership.avoidedCopy"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness/ZK, and Go/Rust compiler correctness. The combined payment proof starts after admission and covers the combined release, credit and tip. The native payment projection assumes a checked history, opening and ownership, quote, witness and successful proof response consistent with the public fields. The native receipt profile takes hash, ownership and proof decisions as supplied. Only admitted single reveals in the private settlement profile."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness/ZK, and Go/Rust compiler correctness. The combined payment proof starts after admission and covers the combined release, credit and tip. The native payment projection assumes a checked history, opening and ownership, quote, witness and successful proof response consistent with the public fields. The native receipt profile takes hash, ownership and proof decisions as supplied. Only admitted single reveals in the private settlement profile. Proof handoff assumes disjoint copies, stable input bytes, settlement independent of the moved buffer and identical verifier behavior for equal inputs and capacity."
     },
     {
       "id": "tx-0x51",
@@ -845,7 +851,8 @@
         "valueflow",
         "datavisitor",
         "dataadmission",
-        "admissionfees"
+        "admissionfees",
+        "bundle"
       ],
       "theorems": [
         "Ghost.Spend.releaseExcludesRevoke",
@@ -883,9 +890,14 @@
         "Ghost.AdmissionFees.rawData",
         "Ghost.AdmissionFees.dataSubmission",
         "Ghost.AdmissionFees.dataRepricing",
-        "Ghost.AdmissionFees.notRecognized"
+        "Ghost.AdmissionFees.notRecognized",
+        "Ghost.Bundle.Ownership.callbackView",
+        "Ghost.Bundle.Ownership.returnedProof",
+        "Ghost.Bundle.Ownership.retainedAcrossCalls",
+        "Ghost.Bundle.Ownership.verifierEquivalent",
+        "Ghost.Bundle.Ownership.avoidedCopy"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness, and off-chain plaintext verification against content fingerprint. Counter effects apply to the data reserve path. The client view takes verified block data as input. The data debit assumes the admitted data reserve and fee split. Callback comparisons cover finite native traces. The comparison uses observed quotes, ownership, context, public record and prover results."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness, and off-chain plaintext verification against content fingerprint. Counter effects apply to the data reserve path. The client view takes verified block data as input. The data debit assumes the admitted data reserve and fee split. Callback comparisons cover finite native traces. The comparison uses observed quotes, ownership, context, public record and prover results. Proof handoff assumes disjoint copies, stable input bytes, settlement independent of the moved buffer and identical verifier behavior for equal inputs and capacity."
     },
     {
       "id": "tx-0x52",
@@ -1001,7 +1013,8 @@
         "circuits",
         "processor",
         "totalwords",
-        "valueflow"
+        "valueflow",
+        "bundle"
       ],
       "theorems": [
         "Ghost.Variants.policyEmpty",
@@ -1024,9 +1037,14 @@
         "Ghost.ValueFlow.policyRecommit",
         "Ghost.ValueFlow.policyClose",
         "Ghost.ValueFlow.openingPost",
-        "Ghost.ValueFlow.slotPost"
+        "Ghost.ValueFlow.slotPost",
+        "Ghost.Bundle.Ownership.callbackView",
+        "Ghost.Bundle.Ownership.returnedProof",
+        "Ghost.Bundle.Ownership.retainedAcrossCalls",
+        "Ghost.Bundle.Ownership.verifierEquivalent",
+        "Ghost.Bundle.Ownership.avoidedCopy"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM/StateDB execution outside extracted pure Go transitions. For positive openings, the stored totals use the caller guards, accepted slot operations and modeled fee posting. The escrow postings use the admitted slot, policy effects and fee allocation."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM/StateDB execution outside extracted pure Go transitions. For positive openings, the stored totals use the caller guards, accepted slot operations and modeled fee posting. The escrow postings use the admitted slot, policy effects and fee allocation. Proof handoff assumes disjoint copies, stable input bytes, settlement independent of the moved buffer and identical verifier behavior for equal inputs and capacity."
     },
     {
       "id": "tx-0x54",
@@ -1096,9 +1114,14 @@
         "Ghost.Circuits.poseidon2_air_sound",
         "Ghost.Circuits.recursive_chain_sound",
         "Ghost.Circuits.logup_wire_bus_sound",
-        "Ghost.Processor.dispatchExact"
+        "Ghost.Processor.dispatchExact",
+        "Ghost.Bundle.Ownership.callbackView",
+        "Ghost.Bundle.Ownership.returnedProof",
+        "Ghost.Bundle.Ownership.retainedAcrossCalls",
+        "Ghost.Bundle.Ownership.verifierEquivalent",
+        "Ghost.Bundle.Ownership.avoidedCopy"
       ],
-      "assumptions": "Explicit R2 bundle cutoff charges recExtract + poseidon2Coll; all 5 recursive STARK obligations in docs/scale/bundle-security.md remain open."
+      "assumptions": "Explicit R2 bundle cutoff charges recExtract + poseidon2Coll; all 5 recursive STARK obligations in docs/scale/bundle-security.md remain open. Proof handoff assumes disjoint copies, stable input bytes, settlement independent of the moved buffer and identical verifier behavior for equal inputs and capacity."
     },
     {
       "id": "tx-0x56",
