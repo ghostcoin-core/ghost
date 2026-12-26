@@ -22,7 +22,7 @@ PINS = {
     "core/ghostpir/database.go": "f7ca86e585814fe1ab9c3fa1f3ee0d1172e6c2f11a713251fdbeb357b55c2b6a",
     "eth/backend.go": "716b4f66c5451112c2bbbc66457f4b4278bd8ddfe1289c18833d7729e82a17fa",
     "eth/ghostrestore.go": "6b92171ae6871814159b8bd3826b17e56bbca706c5522730a8a5fa3100b140b8",
-    "core/ghosttree/serve.go": "09c83a22f5991fc542664ddf81316c3c8c71aadc220644af479f8e25faa797df",
+    "core/ghosttree/serve.go": "4e951c0e4dfc392264eaf74ecb5cdeda7e896db85da2c6938665eccac24e7604",
     "core/ghosttree/sync.go": "40ac59b28d51b1b89ab694f5ce3d4038284d747a7013e2f9da16b68cf5c53cb4",
     "core/ghosttree/sync_window_test.go": "b6d196b4c7d2ca8be80397ffe14cca16bd8f3796c2a4fe264ba255557ca9e03d",
     "core/ghosttree/history.go": "04dbb2eb83c23183d7c07b0eed2f89155d252d648b9e60dfaaa3a399b9d1986a",

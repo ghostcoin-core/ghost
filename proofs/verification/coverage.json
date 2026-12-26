@@ -1,5 +1,5 @@
 {
-  "node_commit": "b46923660006c86a917598556c7c9f375875b323",
+  "node_commit": "3152f1fe0f0204c6192992b38693ed21fa22fc3f",
   "packages": [
     {
       "name": "(root)",
@@ -1888,9 +1888,17 @@
         "Ghost.RestorePlan.searchSafe",
         "Ghost.RestorePlan.spareProbe",
         "Ghost.RestorePlan.followLinked",
-        "Ghost.RestorePlan.defaultBudget"
+        "Ghost.RestorePlan.defaultBudget",
+        "Ghost.SnapshotPages.rangeEquivalent",
+        "Ghost.SnapshotPages.orderedDiskPage",
+        "Ghost.SnapshotPages.samePageObservation",
+        "Ghost.SnapshotPages.gapAfterPrefix",
+        "Ghost.SnapshotPages.stopAfterPrefix",
+        "Ghost.SnapshotPages.allReleases",
+        "Ghost.SnapshotPages.allReadsBound",
+        "Ghost.SnapshotPages.orderedSnapshot"
       ],
-      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count."
+      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count. Ordered reads need a stable canonical view, successful iterator acquisition and matching observations on reads that stay on the ordered path."
     },
     {
       "id": "C42",
