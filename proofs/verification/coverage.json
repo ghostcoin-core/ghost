@@ -8,6 +8,12 @@
       "summary": "Ordinary coin/data conservation, one-use markers, openings, rule switch, framing, journal, frontier, roots, receipts, and deposit-to-spend funding"
     },
     {
+      "name": "accountjournal",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Reversible account updates, nested snapshots, fee settlement and dirty counts"
+    },
+    {
       "name": "activation",
       "level": "L1",
       "ci_job": "protocol-verification",
@@ -1420,7 +1426,8 @@
         "blockgas",
         "gasfees",
         "intrinsic",
-        "receiptfields"
+        "receiptfields",
+        "accountjournal"
       ],
       "theorems": [
         "Ghost.Supply.completeSupply",
@@ -1451,9 +1458,17 @@
         "Ghost.ReceiptFields.receiptReplay",
         "Ghost.ReceiptFields.readBack",
         "Ghost.ReceiptFields.lookupLog",
-        "Ghost.ReceiptFields.publishedLogs"
+        "Ghost.ReceiptFields.publishedLogs",
+        "Ghost.AccountJournal.programExact",
+        "Ghost.AccountJournal.history",
+        "Ghost.AccountJournal.accountIsolation",
+        "Ghost.AccountJournal.dirtyHistory",
+        "Ghost.AccountJournal.transactionAccounts",
+        "Ghost.AccountJournal.failureState",
+        "Ghost.AccountJournal.callApplied",
+        "Ghost.AccountJournal.transactionNonce"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes."
     },
     {
       "id": "C31",

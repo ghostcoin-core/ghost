@@ -114,6 +114,11 @@ PY
     cp "$supply"/*.olean "$work/gasfees/"
     python3 -B "$verify/check.py" "$work/gasfees"
 
+    # Follow the same fee computation through snapshots and account writes.
+    verify=proofs/verification/accountjournal
+    python3 -B "$verify/project.py" "$node" "$work/accountjournal"
+    python3 -B "$verify/check.py" "$work/accountjournal"
+
     # Tie the receipt budget to the exact intrinsic charge for decoded inputs.
     verify=proofs/verification/intrinsic
     python3 -B "$verify/project.py" "$node" "$work/intrinsic"
