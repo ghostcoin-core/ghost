@@ -88,9 +88,10 @@ fi
 
 check_client() {
   local pkg=$1
+  shift
   echo "== Checking proofs/verification/$pkg =="
   python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
-  python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"
+  python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg" "$@"
 }
 
 if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
@@ -129,6 +130,14 @@ if [[ $suite == all || $suite == protocol || $suite == coins ]]; then
   check_client coinvisitor
   echo "Checked native coin payments from raw receipts against $pin."
 fi
+
+# Both payment classes use the same parser and fee calculations. The full
+# run already has all checked parents. Each split job checks its own rows.
+case $suite in
+  all|protocol) check_client admissionfees ;;
+  coins) check_client headerparse; check_client admissionfees coin ;;
+  records) check_client headerparse; check_client admissionfees data ;;
+esac
 
 if [[ $suite == all || $suite == imports || $suite == execution ]]; then
   # The composed import proof uses the objects freshly checked above it.
