@@ -78,7 +78,7 @@ fi
 
 if [[ $suite == all || $suite == imports || $suite == execution ]]; then
   # The composed import proof uses the objects freshly checked above it.
-  for pkg in processor validation iteration publication importer history storage routing blockgas receiptfields ancestors forkchoice headpublication reorganization; do
+  for pkg in processor validation iteration publication importer history markersearch storage routing blockgas receiptfields ancestors forkchoice headpublication reorganization; do
     check_package "$pkg"
   done
   echo "Checked block execution and canonical publication against $pin."

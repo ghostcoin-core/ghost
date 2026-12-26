@@ -10,8 +10,8 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "core/ghosttree/history.go": "2dcf5a73757507ac952b01764d0e26a52fe9704c4288fae86018116680c731ae",
-    "core/ghosttree/sync.go": "f833d9cd4edc38043c71d619727793f208372b7e7715e3ef3dfb65246cff002d",
+    "core/ghosttree/history.go": "a217b0c55b4ea96863a2faa21e6d569ba7f164185f0a9814f56d16c82368702a",
+    "core/ghosttree/sync.go": "5b10694b762480a84850afd04d67850103f52c47a7afd21428faea7a1c06cf03",
     "core/ghosttree/history_frame_test.go": "450d35da59ec431f967c256dd08e0aa514e0d37fe5abec5a4960f607f226e62e",
     "core/rawdb/accessors_ghosttree_history.go": "43609016c99e521812c3e6b6726545861b24e08c7ca9234faaa294e562827fac",
     "core/rawdb/accessors_chain.go": "28faf7c12e687ca73e1f9f4da9561fbfb4c53b0dd85a954420fb29021d7a7e01",

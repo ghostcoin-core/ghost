@@ -11,7 +11,7 @@ import (
 func projectDeposit(b *strings.Builder, dir string, p, c, l *ast.File) {
 	tr := read(dir, "core/state_transition.go", "6255657bf74863885670a4217d1cd266d642a20076c617f056f6ff77cf707032")
 	entries := read(dir, "params/ghost/privaccounts.go", "cb2ebd85515b943d94d279374967e9681bd7201eb6fc810dc60e2bbf5132f9f7")
-	history := read(dir, "core/ghosttree/history.go", "2dcf5a73757507ac952b01764d0e26a52fe9704c4288fae86018116680c731ae")
+	history := read(dir, "core/ghosttree/history.go", "a217b0c55b4ea96863a2faa21e6d569ba7f164185f0a9814f56d16c82368702a")
 	function(entries, "IsCommitEntry").exact("return addr == CommitEntryAddress || addr == DataCommitEntryAddress")
 	method(tr, "*StateTransition", "preCheck").contains(
 		"if msg.To != nil && ghost.IsCommitEntry(*msg.To) { if err := st.checkCommit(); err != nil { return err } }")
