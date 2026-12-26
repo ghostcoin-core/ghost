@@ -30,10 +30,12 @@ REQUIRED = {"Ghost.VMRevisions." + name for name in (
 ).split()}
 
 
-def prerequisites(work):
-    shared["prerequisites"](work)
+def prerequisites(work, checked=None):
+    shared["prerequisites"](work, checked)
     for package, modules in PREREQUISITES.items():
         root = work.parent / package
+        if checked is not None and not root.is_dir():
+            root = checked
         reuse = all((root / f"{name}.olean").is_file() and (root / f"{name}.lean").is_file()
                     for name in modules)
         print(f"{'Reusing' if reuse else 'Rebuilding'} {len(modules)} {package} prerequisites.")

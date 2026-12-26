@@ -36,8 +36,10 @@ REQUIRED = {"Ghost.VMSiblings." + name for name in (
 
 
 def prerequisites(work):
-    prior["prerequisites"](work)
+    # The standalone journal job already rebuilt the missing ancestors
+    # in vmrevisions. Check every source before reusing an object there.
     root = work.parent / "vmrevisions"
+    prior["prerequisites"](work, root)
     reuse = all((root / f"{name}.olean").is_file() and (root / f"{name}.lean").is_file()
                 for name in prior["MODULES"])
     print(f"{'Reusing' if reuse else 'Rebuilding'} {len(prior['MODULES'])} journal prerequisites.")
