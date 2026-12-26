@@ -596,6 +596,12 @@
       "summary": "Ordered block writes, backend-specific retention and clean reopen observations"
     },
     {
+      "name": "streampaths",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Streaming sibling paths, freeze, root caching and replay after restoring one selected coin."
+    },
+    {
       "name": "tailread",
       "level": "L1",
       "ci_job": "protocol-verification",
@@ -1602,7 +1608,8 @@
         "rootbatch",
         "validation",
         "importer",
-        "blocksettlement"
+        "blocksettlement",
+        "streampaths"
       ],
       "theorems": [
         "Ghost.Opening.Frontier.authenticated",
@@ -1623,9 +1630,11 @@
         "Ghost.Import.noEarlyTrees",
         "Ghost.BlockSettlement.storedFields",
         "Ghost.BlockSettlement.readAll",
-        "Ghost.BlockSettlement.allReads"
+        "Ghost.BlockSettlement.allReads",
+        "Ghost.StreamPaths.finishSpec",
+        "Ghost.StreamPaths.rootRead"
       ],
-      "assumptions": "Authentic header chain and marker root inclusion for non-membership. Restore assumes local path binding, the verified prefix and ordered records in one tree. Validator checks use the observed execution and trie outputs and the selected header rules. Public transfer imports bind validation to observed tree fields and acknowledged writes."
+      "assumptions": "Authentic header chain and marker root inclusion for non-membership. Restore assumes local path binding, the verified prefix and ordered records in one tree. Validator checks use the observed execution and trie outputs and the selected header rules. Public transfer imports bind validation to observed tree fields and acknowledged writes. The stream model uses a fixed ordered parent function and supplied leaves. Header selection is separate."
     },
     {
       "id": "C14",
@@ -1714,7 +1723,8 @@
         "witness",
         "revealencoding",
         "coinadmission",
-        "coinvisitor"
+        "coinvisitor",
+        "streampaths"
       ],
       "theorems": [
         "Ghost.Opening.Frontier.authenticated",
@@ -1724,9 +1734,11 @@
         "Ghost.RevealEncoding.differentCoinRoot",
         "Ghost.RevealEncoding.differentDataRoot",
         "Ghost.CoinAdmission.selectedRoot",
-        "Ghost.CoinVisitor.authorizedAtTip"
+        "Ghost.CoinVisitor.authorizedAtTip",
+        "Ghost.StreamPaths.freezeResult",
+        "Ghost.StreamPaths.finishPath"
       ],
-      "assumptions": "Crowd size and timing anonymity remain user/network dependent (A10). Encoding uses a supplied chain and selected ancestor observation. The recovery view supplies the checked roots and tip. Other request checks and root observations are supplied."
+      "assumptions": "Crowd size and timing anonymity remain user/network dependent (A10). Encoding uses a supplied chain and selected ancestor observation. The recovery view supplies the checked roots and tip. Other request checks and root observations are supplied. The path theorem starts with a valid stream and establishes membership in its own root. Chain settlement is a separate check."
     },
     {
       "id": "C18",
@@ -1791,7 +1803,8 @@
         "pir",
         "clientcrypto",
         "writes",
-        "restoreplan"
+        "restoreplan",
+        "streampaths"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -1818,9 +1831,11 @@
         "Ghost.RestorePlan.complete",
         "Ghost.RestorePlan.highest",
         "Ghost.RestorePlan.selectedInSession",
-        "Ghost.RestorePlan.verifiedOrigin"
+        "Ghost.RestorePlan.verifiedOrigin",
+        "Ghost.StreamPaths.resumeReplay",
+        "Ghost.StreamPaths.resumeSaved"
       ],
-      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. The slot tables assume stable address derivation, initialized tables and ordinary Go map and slice behavior. Predecessor and insertion proofs assume a valid ordered tree, linked occupied positions, fresh bounded inputs and stable reads. Readback assumes completed writes and distinct addresses for the finite coordinates in use. Finding the last eligible position needs contiguous eligible histories and completed source calls."
+      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. The slot tables assume stable address derivation, initialized tables and ordinary Go map and slice behavior. Predecessor and insertion proofs assume a valid ordered tree, linked occupied positions, fresh bounded inputs and stable reads. Readback assumes completed writes and distinct addresses for the finite coordinates in use. Finding the last eligible position needs contiguous eligible histories and completed source calls. Replay uses the leaf and the exact saved path for a single selection on the same frontier."
     },
     {
       "id": "C22",
@@ -2561,7 +2576,8 @@
         "headerparse",
         "headerstep",
         "receiptread",
-        "coinvisitor"
+        "coinvisitor",
+        "streampaths"
       ],
       "theorems": [
         "Ghost.Clock.clientArithmetic",
@@ -2604,9 +2620,12 @@
         "Ghost.CoinVisitor.exactOccurrence",
         "Ghost.CoinVisitor.wirePosition",
         "Ghost.CoinVisitor.allRoots",
-        "Ghost.CoinVisitor.noPartial"
+        "Ghost.CoinVisitor.noPartial",
+        "Ghost.StreamPaths.resumeDecision",
+        "Ghost.StreamPaths.pushRefusal",
+        "Ghost.StreamPaths.fullRefusal"
       ],
-      "assumptions": "Uncompromised web host or self-verified static build (A8, A13) and pinned start header. Receipt trie equivalence uses one shared digest and captured input bytes, with explicit 64-bit length and frame bounds. Confirmation assumes matching scheme and digest observations, decoded receipts, trusted branch reads and the fixed field widths. The parser result covers the native client functions and their shared byte format. Browser calls are outside this correspondence. The native batch model assumes consistent branch keys and stable indexing of worker results. The native receipt reader takes observed root and topic digest results. Decoding and field checks do not establish execution validity or compiler correctness. The native receipt reader takes the checked header, block ordering and root comparisons as inputs."
+      "assumptions": "Uncompromised web host or self-verified static build (A8, A13) and pinned start header. Receipt trie equivalence uses one shared digest and captured input bytes, with explicit 64-bit length and frame bounds. Confirmation assumes matching scheme and digest observations, decoded receipts, trusted branch reads and the fixed field widths. The parser result covers the native client functions and their shared byte format. Browser calls are outside this correspondence. The native batch model assumes consistent branch keys and stable indexing of worker results. The native receipt reader takes observed root and topic digest results. Decoding and field checks do not establish execution validity or compiler correctness. The native receipt reader takes the checked header, block ordering and root comparisons as inputs. These stream checks concern local append and resume decisions only."
     },
     {
       "id": "C41",
@@ -2633,7 +2652,8 @@
         "datavisitor",
         "historycallback",
         "freezerrange",
-        "coinvisitor"
+        "coinvisitor",
+        "streampaths"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -2757,9 +2777,12 @@
         "Ghost.CoinVisitor.retainedOrRaw",
         "Ghost.CoinVisitor.rawOpening",
         "Ghost.CoinVisitor.validSpend",
-        "Ghost.CoinVisitor.seenAtTip"
+        "Ghost.CoinVisitor.seenAtTip",
+        "Ghost.StreamPaths.fromEmpty",
+        "Ghost.StreamPaths.lastPush",
+        "Ghost.StreamPaths.sameObservation"
       ],
-      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count. Ordered reads need a stable canonical view, successful iterator acquisition and matching observations on reads that stay on the ordered path. Ordered bucket reads assume a successful tag scan, stable requested leaves and equivalent point and iterator values. The anchor result concerns the logical leaf trace. The completion proof assumes the history lock, a common validated pending set, successful iterator acquisition for read equivalence, and matching non-gap observations on the same disk state. Hashes and the common writer are opaque. Coverage assumes stable raw database replies under the history lock, representable Go slices and the recorded byte order. Ordered history reads assume a stable locked view, page-aligned capacity, successful eligible acquisitions and matching non-gap observations. Header, root and frontier calculations are deterministic inputs. The data scan starts from an aligned saved index and uses symbolic digest and root comparisons. Native branch replacement assumes coherent checked headers, matched digest and frontier observations and the supplied snapshot answers. Root reuse assumes the coin root depends only on the coin frontier. History record sizing assumes stable inputs, representable lengths, successful fresh allocation, normal copy and growth semantics and the stated event classifications. The data visitor assumes independent note and marker decisions on a fixed network and key. Stored history uses a validated body, a stable byte snapshot, fresh allocations and common RLP framing. The local archive path assumes coherent index entries, bounded machine arithmetic and Go slice semantics. It makes no separate privacy guarantee. Coin histories assume observed openings and a supplied path. Endpoint privacy is separate."
+      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count. Ordered reads need a stable canonical view, successful iterator acquisition and matching observations on reads that stay on the ordered path. Ordered bucket reads assume a successful tag scan, stable requested leaves and equivalent point and iterator values. The anchor result concerns the logical leaf trace. The completion proof assumes the history lock, a common validated pending set, successful iterator acquisition for read equivalence, and matching non-gap observations on the same disk state. Hashes and the common writer are opaque. Coverage assumes stable raw database replies under the history lock, representable Go slices and the recorded byte order. Ordered history reads assume a stable locked view, page-aligned capacity, successful eligible acquisitions and matching non-gap observations. Header, root and frontier calculations are deterministic inputs. The data scan starts from an aligned saved index and uses symbolic digest and root comparisons. Native branch replacement assumes coherent checked headers, matched digest and frontier observations and the supplied snapshot answers. Root reuse assumes the coin root depends only on the coin frontier. History record sizing assumes stable inputs, representable lengths, successful fresh allocation, normal copy and growth semantics and the stated event classifications. The data visitor assumes independent note and marker decisions on a fixed network and key. Stored history uses a validated body, a stable byte snapshot, fresh allocations and common RLP framing. The local archive path assumes coherent index entries, bounded machine arithmetic and Go slice semantics. It makes no separate privacy guarantee. Coin histories assume observed openings and a supplied path. Endpoint privacy is separate. The stream model does not claim network privacy or persistence of an external backup."
     },
     {
       "id": "C42",

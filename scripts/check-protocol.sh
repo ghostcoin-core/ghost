@@ -102,7 +102,7 @@ check_client() {
 }
 
 if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
-  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding coinadmission cachecut funding restoreplan headerparse headerstep datarecovery canonicaltrees; do
+  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding coinadmission cachecut funding restoreplan headerparse headerstep datarecovery canonicaltrees streampaths; do
     check_client "$pkg"
   done
   echo "Checked the native client verification packages."
