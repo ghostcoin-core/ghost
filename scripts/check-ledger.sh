@@ -125,6 +125,11 @@ PY
     python3 -B "$verify/project.py" "$node" "$work/accountjournal"
     python3 -B "$verify/check.py" "$work/accountjournal"
 
+    # Replay the ordered postings against both checked stores from this run.
+    verify=proofs/verification/valueflow
+    python3 -B "$verify/project.py" "$node" "$work/valueflow"
+    python3 -B "$verify/check.py" "$work/valueflow"
+
     # Tie the receipt budget to the exact intrinsic charge for decoded inputs.
     verify=proofs/verification/intrinsic
     python3 -B "$verify/project.py" "$node" "$work/intrinsic"

@@ -554,6 +554,12 @@
       "summary": "Block body, post-state, seven header fields and first rejection order in the selected validator"
     },
     {
+      "name": "valueflow",
+      "level": "L1",
+      "ci_job": "escrow-ledger",
+      "summary": "Relate ordered account and counter writes, branch supply and rollback to the retained balances."
+    },
+    {
       "name": "vmcalls",
       "level": "L1",
       "ci_job": "protocol-verification",
@@ -642,7 +648,8 @@
         "codeproofs",
         "circuits",
         "processor",
-        "totalwords"
+        "totalwords",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -670,9 +677,12 @@
         "Ghost.Processor.dispatchExact",
         "Ghost.TotalWords.goAccepted",
         "Ghost.TotalWords.acceptedCost",
-        "Ghost.TotalWords.storedCoin"
+        "Ghost.TotalWords.storedCoin",
+        "Ghost.ValueFlow.coinPayment",
+        "Ghost.ValueFlow.twoCredits",
+        "Ghost.ValueFlow.bothPayments"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness/ZK, and Go/Rust compiler correctness."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness/ZK, and Go/Rust compiler correctness. The combined payment proof starts after admission and covers the combined release, credit and tip."
     },
     {
       "id": "tx-0x51",
@@ -689,7 +699,8 @@
         "circuits",
         "processor",
         "totalwords",
-        "datarecovery"
+        "datarecovery",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.Spend.releaseExcludesRevoke",
@@ -712,9 +723,11 @@
         "Ghost.TotalWords.storedData",
         "Ghost.DataRecovery.decodedSpendIff",
         "Ghost.DataRecovery.derivesLocation",
-        "Ghost.DataRecovery.atReceipt"
+        "Ghost.DataRecovery.atReceipt",
+        "Ghost.ValueFlow.dataPayment",
+        "Ghost.ValueFlow.revealPosting"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness, and off-chain plaintext verification against content fingerprint. Counter effects apply to the data reserve path. The client view takes verified block data as input."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, STARK PCS/FRI soundness, and off-chain plaintext verification against content fingerprint. Counter effects apply to the data reserve path. The client view takes verified block data as input. The data debit assumes the admitted data reserve and fee split."
     },
     {
       "id": "tx-0x52",
@@ -731,7 +744,8 @@
         "security",
         "processor",
         "vmcalls",
-        "vmflow"
+        "vmflow",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
@@ -750,9 +764,13 @@
         "Ghost.VMCalls.failedSettlement",
         "Ghost.VMCalls.settledRefund",
         "Ghost.VMFlow.accountRun",
-        "Ghost.VMFlow.realFrames"
+        "Ghost.VMFlow.realFrames",
+        "Ghost.ValueFlow.gasPurchase",
+        "Ghost.ValueFlow.gasRefund",
+        "Ghost.ValueFlow.publicBlock",
+        "Ghost.ValueFlow.accountFrame"
       ],
-      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63. Public entry assumes two distinct existing accounts and the post-purchase, post-nonce journal."
+      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63. Public entry assumes two distinct existing accounts and the post-purchase, post-nonce journal. Account posting checks assume the supplied execution result and remaining gas."
     },
     {
       "id": "tx-0x53",
@@ -767,7 +785,8 @@
         "codeproofs",
         "circuits",
         "processor",
-        "totalwords"
+        "totalwords",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.Variants.policyEmpty",
@@ -783,9 +802,16 @@
         "Ghost.Processor.dispatchExact",
         "Ghost.TotalWords.policyGate",
         "Ghost.TotalWords.storedPolicy",
-        "Ghost.TotalWords.routeBalance"
+        "Ghost.TotalWords.routeBalance",
+        "Ghost.ValueFlow.policyOpen",
+        "Ghost.ValueFlow.policyCharge",
+        "Ghost.ValueFlow.policyPay",
+        "Ghost.ValueFlow.policyRecommit",
+        "Ghost.ValueFlow.policyClose",
+        "Ghost.ValueFlow.openingPost",
+        "Ghost.ValueFlow.slotPost"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM/StateDB execution outside extracted pure Go transitions. For positive openings, the stored totals use the caller guards, accepted slot operations and modeled fee posting."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, policy registration integrity, and EVM/StateDB execution outside extracted pure Go transitions. For positive openings, the stored totals use the caller guards, accepted slot operations and modeled fee posting. The escrow postings use the admitted slot, policy effects and fee allocation."
     },
     {
       "id": "tx-0x54",
@@ -800,7 +826,8 @@
         "codeproofs",
         "circuits",
         "processor",
-        "totalwords"
+        "totalwords",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.Escrow.actionTrace",
@@ -817,9 +844,14 @@
         "Ghost.Circuits.knowAction_C1_complete",
         "Ghost.Processor.dispatchExact",
         "Ghost.TotalWords.fieldsTrace",
-        "Ghost.TotalWords.routeNonce"
+        "Ghost.TotalWords.routeNonce",
+        "Ghost.ValueFlow.policyDebit",
+        "Ghost.ValueFlow.feePosted",
+        "Ghost.ValueFlow.restored",
+        "Ghost.ValueFlow.resumed",
+        "Ghost.ValueFlow.afterFailure"
       ],
-      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, stop-root secrecy, and EVM/StateDB execution outside extracted pure Go transitions. The caller supplies the nonce and expected remaining amount."
+      "assumptions": "Primitive cryptographic hardness in CryptoAssumptions, stop-root secrecy, and EVM/StateDB execution outside extracted pure Go transitions. The caller supplies the nonce and expected remaining amount. The action is conditional on the authorized debit and selected disposition of the enclosing snapshot."
     },
     {
       "id": "tx-0x55",
@@ -1473,7 +1505,8 @@
         "stock",
         "security",
         "circuits",
-        "funding"
+        "funding",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.conservation",
@@ -1492,9 +1525,14 @@
         "Ghost.Funding.dataAmount",
         "Ghost.Funding.publicCoin",
         "Ghost.Funding.fileAndPayment",
-        "Ghost.Funding.streamAndPayment"
+        "Ghost.Funding.streamAndPayment",
+        "Ghost.ValueFlow.coinDeposit",
+        "Ghost.ValueFlow.dataDeposit",
+        "Ghost.ValueFlow.policyRecommit",
+        "Ghost.ValueFlow.program",
+        "Ghost.ValueFlow.supplyFromWrites"
       ],
-      "assumptions": "Primitive hardness in CryptoAssumptions (A1, A2); applied recursive bundles explicitly charge recExtract + poseidon2Coll. The native funding decision ends at the retained payment. Backup and proof outputs are inputs."
+      "assumptions": "Primitive hardness in CryptoAssumptions (A1, A2); applied recursive bundles explicitly charge recExtract + poseidon2Coll. The native funding decision ends at the retained payment. Backup and proof outputs are inputs. This projection starts at admitted monetary effects. The existence and authorization of an opening are supplied by the applicable admission rule."
     },
     {
       "id": "C23",
@@ -1503,16 +1541,23 @@
       "packages": [
         "(root)",
         "chain",
-        "totalwords"
+        "totalwords",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
         "Ghost.Opening.sharedBalance",
         "Ghost.Supply.completeSupply",
         "Ghost.TotalWords.retainedHidden",
-        "Ghost.TotalWords.sameHeight"
+        "Ghost.TotalWords.sameHeight",
+        "Ghost.ValueFlow.twoCredits",
+        "Ghost.ValueFlow.coinPayment",
+        "Ghost.ValueFlow.dataPayment",
+        "Ghost.ValueFlow.everyAccount",
+        "Ghost.ValueFlow.everyTotal",
+        "Ghost.ValueFlow.noOtherFunds"
       ],
-      "assumptions": "Go state transition correspondence (A5) and STARK soundness (A2)."
+      "assumptions": "Go state transition correspondence (A5) and STARK soundness (A2). Every balance and counter write must be represented by its matching operation. The balance projection treats the journal and the counter store as distinct fields."
     },
     {
       "id": "C24",
@@ -1559,7 +1604,8 @@
         "claim",
         "codeproofs",
         "circuits",
-        "totalwords"
+        "totalwords",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.sequenceConservation",
@@ -1577,9 +1623,13 @@
         "Ghost.Circuits.honestTrace_C1_complete",
         "Ghost.TotalWords.extractedRust",
         "Ghost.TotalWords.extractedGo",
-        "Ghost.TotalWords.exactBudget"
+        "Ghost.TotalWords.exactBudget",
+        "Ghost.ValueFlow.revealPosting",
+        "Ghost.ValueFlow.onePosting",
+        "Ghost.ValueFlow.program",
+        "Ghost.ValueFlow.traceExecution"
       ],
-      "assumptions": "Fresh random salt/blinding per remainder (A6), STARK PCS/FRI soundness (A2), and Rust/Go compiler correctness. The counter budget proof concerns consecutive reveals with valid widths and no other postings."
+      "assumptions": "Fresh random salt/blinding per remainder (A6), STARK PCS/FRI soundness (A2), and Rust/Go compiler correctness. The counter budget proof concerns consecutive reveals with valid widths and no other postings. Ordinary payments assume the checked spend and fee results and the stated coverage of participating addresses."
     },
     {
       "id": "C27",
@@ -1589,7 +1639,8 @@
         "(root)",
         "chain",
         "stock",
-        "totalwords"
+        "totalwords",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.Opening.sharedBalance",
@@ -1598,9 +1649,15 @@
         "Ghost.TotalWords.hiddenCovered",
         "Ghost.TotalWords.retainedBudget",
         "Ghost.TotalWords.exactRemaining",
-        "Ghost.TotalWords.exhausted"
+        "Ghost.TotalWords.exhausted",
+        "Ghost.ValueFlow.hiddenWords",
+        "Ghost.ValueFlow.visible",
+        "Ghost.ValueFlow.exactSupply",
+        "Ghost.ValueFlow.totalSupply",
+        "Ghost.ValueFlow.anyCover",
+        "Ghost.ValueFlow.returned"
       ],
-      "assumptions": "Go counter arithmetic correspondence (A5). The model checks limb arithmetic and the three storage slots. It trusts source projection, compiler and state semantics. The budget applies to counter checks in a reveal-only suffix of a modeled branch."
+      "assumptions": "Go counter arithmetic correspondence (A5). The model checks limb arithmetic and the three storage slots. It trusts source projection, compiler and state semantics. The budget applies to counter checks in a reveal-only suffix of a modeled branch. The counter and account observations use successful state reads, a distinct covering set of addresses, and the modeled postings from genesis. Retired units are tracked by the trace."
     },
     {
       "id": "C28",
@@ -1675,7 +1732,8 @@
         "vmstack",
         "vmmemory",
         "vmcalls",
-        "vmflow"
+        "vmflow",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.Supply.completeSupply",
@@ -1762,9 +1820,14 @@
         "Ghost.VMFlow.telescope",
         "Ghost.VMFlow.publicRun",
         "Ghost.VMFlow.journalResult",
-        "Ghost.VMFlow.accountJournal"
+        "Ghost.VMFlow.accountJournal",
+        "Ghost.ValueFlow.plainCall",
+        "Ghost.ValueFlow.gasOrder",
+        "Ghost.ValueFlow.accountFrame",
+        "Ghost.ValueFlow.actualReceipt",
+        "Ghost.ValueFlow.outerRollback"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap. This step covers 133 defined instructions and 110 invalid bytes on the selected table. It assumes no nested dispatch in the metered frame, representable code and gas, and the stated prepared journal, a fresh transaction log label and supplied block metadata. Non-gas admission and excluded instructions remain outside this result."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap. This step covers 133 defined instructions and 110 invalid bytes on the selected table. It assumes no nested dispatch in the metered frame, representable code and gas, and the stated prepared journal, a fresh transaction log label and supplied block metadata. Non-gas admission and excluded instructions remain outside this result. The account call uses the posted fee offer and usage, admitted value transfer and specified halt. Its successful extra journal operations are restricted to refund changes."
     },
     {
       "id": "C31",
@@ -1930,7 +1993,8 @@
       "packages": [
         "emission",
         "chain",
-        "codeproofs"
+        "codeproofs",
+        "valueflow"
       ],
       "theorems": [
         "Ghost.Emission.genesisAndFirst",
@@ -1949,9 +2013,15 @@
         "Ghost.CodeProofs.Go.go_BlockReward_monotone",
         "Ghost.CodeProofs.Go.go_BlockReward_tail_floor",
         "Ghost.CodeProofs.Go.go_BlockReward_upper_bound",
-        "Ghost.CodeProofs.Differential.diff_go_block_reward"
+        "Ghost.CodeProofs.Differential.diff_go_block_reward",
+        "Ghost.ValueFlow.lastCredit",
+        "Ghost.ValueFlow.invariant",
+        "Ghost.ValueFlow.fromGenesis",
+        "Ghost.ValueFlow.sameIssuance",
+        "Ghost.ValueFlow.branchDifference",
+        "Ghost.ValueFlow.compiledChain"
       ],
-      "assumptions": "Go reward extraction and the retained branch model use the public test profile. The compiled node supplies genesis observations. Trust the projection, storage and completeness of the modeled postings. No future launch genesis is implied."
+      "assumptions": "Go reward extraction and the retained branch model use the public test profile. The compiled node supplies genesis observations. Trust the projection, storage and completeness of the modeled postings. No future launch genesis is implied. The supply theorem assumes a consecutive admitted history, one application of the selected reward at each height and no unmodeled balance changes."
     },
     {
       "id": "C40",
