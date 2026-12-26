@@ -125,6 +125,7 @@ if [[ $suite == all || $suite == imports || $suite == archives ]]; then
     check_package receiptfields
   fi
   check_package historycallback
+  check_package freezerrange
   echo "Checked receipt import and historical archives against $pin."
 fi
 
