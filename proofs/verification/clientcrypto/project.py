@@ -26,7 +26,7 @@ PINS = {
     "client/src/commit.rs": "c991cec46833ec008739aa9ff03dc1fed3eb96e994723f87ea95a7e12447bb6b",
     "client/src/reveal.rs": "d0a575148e414d17bb7938e463deff884a9e2dfef5c22df9515eaa0f471a00bb",
     "client/src/header_sample.rs": "b2d0dd0bf94d5d18b45aa3d0582bf623727d79e20b1aaae306a7b244d75c3ced",
-    "client/src/receipts.rs": "31bf83c9b897cf9d98b532cf271d56b4415ce7c0223c54c22916f450c034a0d8",
+    "client/src/receipts.rs": "91c49c9facb1a751f2ab6dacaf9a3ce35d575265e8330fc17fcdbb70efb49a27",
     "client/src/data/copy.rs": "66f305710a91e6a15dfde5603c3ee701570c00b2cdd9eb982f5b7a0c5e01f4c0",
     "proofs/src/hash.rs": "54f60c45a3afb8b2ff672b5933c4225afebcf75eccd33aaac06f14f45c61975a",
 }
