@@ -172,5 +172,6 @@ if [[ $suite == all || $suite == imports || $suite == settlement ]]; then
   check_package blocksettlement
   check_package bindingflow
   check_package privatesettlement
-  echo "Checked ordinary, grouped and private coin transfers and canonical replacement against $pin."
+  check_package dataflow
+  echo "Checked coin and data settlement, grouped transfers and canonical replacement against $pin."
 fi

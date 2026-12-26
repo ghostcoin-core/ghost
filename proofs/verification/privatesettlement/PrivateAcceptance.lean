@@ -82,7 +82,7 @@ theorem commitAction {payer : Holder} {nonce label : Nat} {o : GasFees.Offer} {u
   exact .paid src producer (GasFees.accepted.mp yes) room prog
 
 theorem recognized (yes : step xs q r = some u) (sound : NoteStock.Sound q.book)
-    (funds : q.state.pool.incoming = q.state.pool.outgoing + NoteStock.balance q.book.live) :
+    (funds : q.state.pool.outgoing + NoteStock.balance q.book.live ≤ q.state.pool.incoming) :
     Block xs q.state (writes r.miner r.base r.job) (applyJob r.miner r.base q.state r.job) := by
   obtain ⟨⟨producer,_,_,_,ok⟩,visit,_⟩ := admitted yes
   generalize r.job = j at ok visit ⊢
