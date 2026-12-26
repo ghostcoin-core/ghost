@@ -10,8 +10,8 @@ import sys
 HERE = Path(__file__).resolve().parent
 PINS = {
     "core/ghosttree/sync.go": "40ac59b28d51b1b89ab694f5ce3d4038284d747a7013e2f9da16b68cf5c53cb4",
-    "core/ghosttree/history.go": "70d26fb8b0c77aec68cfd6ed829905524917c2db1bcfd3457177d52f25c2d84b",
-    "core/ghosttree/serve.go": "74c4d8f76b071721828ea3ac8e089285b733c9c57b4c4f005f9539016a4d770b",
+    "core/ghosttree/history.go": "04dbb2eb83c23183d7c07b0eed2f89155d252d648b9e60dfaaa3a399b9d1986a",
+    "core/ghosttree/serve.go": "09c83a22f5991fc542664ddf81316c3c8c71aadc220644af479f8e25faa797df",
     "core/ghosttree/sync_test.go": "644486851d3ae3e3a94ee7f4d1cb98029664612ba649b4cadf64745ffc2b04ff",
     "core/ghosttree/history_test.go": "f66b5edab249b0d4c391de62383db9c1c7bf24ad407c94df861360e1ca1e53c7",
     "core/ghosttree/sync_window_test.go": "b6d196b4c7d2ca8be80397ffe14cca16bd8f3796c2a4fe264ba255557ca9e03d",
