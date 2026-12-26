@@ -9,11 +9,11 @@ check in one command with `scripts/verify-release.sh`.
 
 | Metric | Value |
 | --- | --- |
-| Pinned node commit | `b238ae7fa20ea7b15912fabebacb2ef4c4e5a16a` |
+| Pinned node commit | `8bb5c9264632e5207af9c805504a4cfaca308ee7` |
 | Lean verification packages | 119 |
-| Lean source files | 1451 |
-| Lean lines | 176167 |
-| Checked theorems and lemmas | 10358 |
+| Lean source files | 1456 |
+| Lean lines | 176732 |
+| Checked theorems and lemmas | 10398 |
 | Forbidden constructs (`sorry`, `admit`, custom `axiom`, `native_decide`) | 0 |
 | Threat-model claims with Lean proofs (`L1`–`L4`) | 38 / 48 |
 | Chain entry points and precompiles with Lean proofs (`L1`–`L4`) | 15 / 15 |
@@ -125,7 +125,7 @@ check in one command with `scripts/verify-release.sh`.
 | [`routing`](../proofs/verification/routing/README.md) | `L1` | `import-verification` | 9 | 990 | 54 | Known, future and pruned block routing, skip conditions, queue order and refusal boundaries |
 | [`security`](../proofs/verification/security/README.md) | `L4` | `security-verification` | 8 | 2631 | 147 | Mechanized cryptographic game-hopping reductions and exact rational advantage bounds for S1-S6, S6r, A1-A2, B0a-B3, Z1-Z2, and R1-R4 |
 | [`signed`](../proofs/verification/signed/README.md) | `L1` | `reveal-conservation` | 7 | 451 | 37 | Four-layer public-root signature grouping up to 7,424 active payments |
-| [`snapshotpages`](../proofs/verification/snapshotpages/README.md) | `L1` | `protocol-verification` | 23 | 2590 | 170 | Snapshot page coverage, packed records, shared witnesses, ordered reads and anchored note buckets |
+| [`snapshotpages`](../proofs/verification/snapshotpages/README.md) | `L1` | `protocol-verification` | 28 | 3096 | 201 | Snapshot page coverage, packed records, shared witnesses, ordered reads and anchored note buckets |
 | [`sortedwitness`](../proofs/verification/sortedwitness/README.md) | `L1` | `import-verification` | 9 | 676 | 53 | Contiguous and sparse witness layout, ordered keys, paths, root checks and row bounds |
 | [`starkmath`](../proofs/verification/starkmath/README.md) | `L1` | `security-verification` | 7 | 3237 | 362 | BabyBear prime and degree-8 extension algebra, DEEP quotient and arity-2 FRI folding identities, standalone 128/64 STARK gates, and recursive bundle obligation gating |
 | [`statecopy`](../proofs/verification/statecopy/README.md) | `L1` | `escrow-ledger` | 8 | 564 | 48 | Preservation of original and staged account and storage values across state copies |
@@ -145,11 +145,11 @@ check in one command with `scripts/verify-release.sh`.
 | [`vmfinal`](../proofs/verification/vmfinal/README.md) | `L1` | `protocol-verification` | 15 | 1660 | 73 | Ordered public VM messages, rollback, slot finalization, fee settlement and committed reads across transactions. |
 | [`vmflow`](../proofs/verification/vmflow/README.md) | `L1` | `protocol-verification` | 20 | 5849 | 274 | Relate selected bytecode execution, meter and journal effects to the public receipt. |
 | [`vmmemory`](../proofs/verification/vmmemory/README.md) | `L1` | `protocol-verification` | 18 | 1832 | 112 | VM memory spans, expansion cost, charged entry, forwarding, zero-fill and high-water accounting. |
-| [`vmrevisions`](../proofs/verification/vmrevisions/README.md) | `L1` | `protocol-verification` | 10 | 1151 | 73 | Ordered account journal, live revisions and dirty counts from the processor through nested rollback. |
+| [`vmrevisions`](../proofs/verification/vmrevisions/README.md) | `L1` | `protocol-verification` | 10 | 1205 | 82 | Ordered account journal, live revisions and dirty counts from the processor through nested rollback. |
 | [`vmshared`](../proofs/verification/vmshared/README.md) | `L1` | `protocol-verification` | 15 | 1621 | 87 | Nested CALLCODE and DELEGATECALL including shared storage, logs, gas and retention of snapshot revisions. |
 | [`vmsiblings`](../proofs/verification/vmsiblings/README.md) | `L1` | `protocol-verification` | 17 | 1833 | 91 | Ordered sibling calls, storage rollback, warmth, gas and state readback. |
 | [`vmstack`](../proofs/verification/vmstack/README.md) | `L1` | `protocol-verification` | 18 | 2383 | 122 | Interpreter dispatch, stack effects, bytecode progression, packed data bits and jump boundaries. |
-| [`vmstateful`](../proofs/verification/vmstateful/README.md) | `L1` | `protocol-verification` | 22 | 2512 | 119 | Track one stateful child call through parent resumption, rollback, logs, storage and receipt settlement. |
+| [`vmstateful`](../proofs/verification/vmstateful/README.md) | `L1` | `protocol-verification` | 22 | 2517 | 119 | Track one stateful child call through parent resumption, rollback, logs, storage and receipt settlement. |
 | [`witness`](../proofs/verification/witness/README.md) | `L1` | `escrow-ledger` | 13 | 1043 | 73 | Public payment confirmation depth, checkpoint age, and dual-source branch agreement |
 | [`writes`](../proofs/verification/writes/README.md) | `L1` | `escrow-ledger` | 29 | 3337 | 213 | Storage writes, EVM frame isolation, paired index paths, fixed slot addresses, predecessor search and full insertion order |
 
