@@ -34,8 +34,10 @@ REQUIRED = {"Ghost.VMShared." + name for name in (
 
 
 def prerequisites(work):
-    stateful["prerequisites"](work)
+    # Standalone nested runs already compiled the frame and call modules
+    # in vmstateful. Check their sources again before copying any objects.
     root = work.parent / "vmstateful"
+    stateful["prerequisites"](work, root)
     reuse = all((root / f"{name}.olean").is_file() and (root / f"{name}.lean").is_file()
                 for name in PREREQUISITES)
     print(f"{'Reusing' if reuse else 'Rebuilding'} {len(PREREQUISITES)} stateful call prerequisites.")

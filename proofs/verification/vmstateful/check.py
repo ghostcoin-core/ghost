@@ -37,9 +37,11 @@ REQUIRED = {"Ghost.VMStateful." + name for name in (
 ).split()}
 
 
-def prerequisites(work):
-    flow["prerequisites"](work)
+def prerequisites(work, checked=None):
+    flow["prerequisites"](work, checked)
     root = work.parent / "vmflow"
+    if checked is not None and not root.is_dir():
+        root = checked
     reuse = all((root / f"{name}.olean").is_file() and (root / f"{name}.lean").is_file()
                 for name in PREREQUISITES)
     print(f"{'Reusing' if reuse else 'Rebuilding'} {len(PREREQUISITES)} frame prerequisites.")

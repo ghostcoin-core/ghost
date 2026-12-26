@@ -64,11 +64,13 @@ REQUIRED = {"Ghost.VMFlow." + name for name in (
 ).split()}
 
 
-def prerequisites(work):
-    calls["prerequisites"](work)
+def prerequisites(work, checked=None):
+    calls["prerequisites"](work, checked)
     # A trusted fresh sibling stage can supply matching checked objects.
     for package, modules in PREREQUISITES.items():
         root = work.parent / package
+        if checked is not None and not root.is_dir():
+            root = checked
         reuse = all((root / f"{name}.olean").is_file() and (root / f"{name}.lean").is_file()
                     for name in modules)
         print(f"{'Reusing' if reuse else 'Rebuilding'} {len(modules)} {package} prerequisites.")
