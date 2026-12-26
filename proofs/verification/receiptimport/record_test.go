@@ -351,6 +351,14 @@ func (s *receiptStore) outcome(err error) string {
 		return "some (.other 1)"
 	case err == receiptWrapped:
 		return "some .wrapped"
+	case err.Error() == "missing receipts for block at index 2":
+		return "some .short"
+	case err.Error() == "missing block at index 2":
+		return "some .absentBlock"
+	case err.Error() == "missing transaction at block index 2, transaction index 1":
+		return "some (.absentTx 1)"
+	case err.Error() == "missing total difficulty for first ancient block #1":
+		return "some .noTotal"
 	case err == errSideChainReceipts:
 		return "some .side"
 	}
@@ -454,8 +462,21 @@ func receiptRun(t *testing.T, c receiptScenario) string {
 	if c.extra {
 		groups = append(groups, types.Receipts{{CumulativeGasUsed: 123}})
 	}
+	input := slices.Clone(chain[1:])
+	switch c.fault {
+	case "empty":
+		input, groups = nil, nil
+	case "short":
+		groups = groups[:2]
+	case "nilBlock":
+		input[2] = nil
+	case "nilTx":
+		input[2] = types.NewBlockWithHeader(input[2].Header()).WithBody(types.Transactions{input[2].Transactions()[0], nil}, nil)
+	case "noTotal":
+		rawdb.DeleteTd(s, input[0].Hash(), 1)
+	}
 	s.armed = true
-	index, err := bc.InsertReceiptChain(chain[1:], groups, c.limit)
+	index, err := bc.InsertReceiptChain(input, groups, c.limit)
 	s.armed = false
 	bc.wg.Wait()
 	if s.last != bc.CurrentSnapBlock().Hash() || s.last != rawdb.ReadHeadFastBlockHash(s) ||
@@ -498,6 +519,9 @@ func TestReceiptImportProjection(t *testing.T) {
 		{limit: 2, stop: 1}, {stop: 3}, {stop: 3, sizes: []int{102400, 1, 1, 1}},
 		{closed: true}, {limit: 2, closed: true}, {limit: 3, rewind: 1}, {limit: 2, rewind: 3},
 		{limit: 3, snap: 1, reject: 3}, {limit: 2, undecided: 2}, {limit: 1, reject: 4}, {undecided: 4},
+		{limit: 2, fault: "empty"}, {limit: 2, fault: "short"}, {limit: 2, fault: "nilBlock"},
+		{limit: 2, fault: "nilTx"}, {limit: 2, fault: "noTotal"}, {limit: 2, missing: 3},
+		{limit: 3, missing: 3}, {limit: 3, missing: 4},
 		{limit: 2, fault: "genesis"}, {limit: 2, fault: "append"}, {limit: 2, fault: "sync"},
 		{limit: 2, fault: "coldStop"}, {limit: 2, closed: true, fault: "truncate"}, {limit: 2, fault: "cleanup"},
 		{fault: "live"}, {fault: "sentinel"}, {fault: "wrapped"}, {limit: 2, fault: "live"},

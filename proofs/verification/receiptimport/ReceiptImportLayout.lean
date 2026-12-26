@@ -8,20 +8,34 @@ def limitBytes : Nat := 102400
 def successor (n : Nat) := (n + 1) % 2^64
 
 def linked (prev p : Block) : Bool :=
-  p.key.number == successor prev.key.number && p.parent == prev.key.hash
+  prev.key.number + 1 < 2^64 && p.key.number == successor prev.key.number &&
+    p.parent == prev.key.hash
 
 def unexpected (tx : Tx) : Bool := tx.kind == 3 && tx.sidecar
 
-def validate (prev : Option Block) (i : Nat) : List Pair → Option Fault
+def invalid (tx : Tx) : Bool := !tx.present || unexpected tx
+
+def validate (prev : Option Block) (i : Nat) : List Pair → Option (Nat × Fault)
   | [] => none
   | p :: rest =>
-    if (prev.map (fun last => !linked last p.1)).getD false then some (.discontinuity i)
-    else match p.1.transactions.findIdx? unexpected with
-      | some j => some (.sidecar p.1.key j)
+    if !p.1.present then some (i, .absentBlock)
+    else if (prev.map (fun last => !linked last p.1)).getD false then some (i, .discontinuity i)
+    else match p.1.transactions.findIdx? invalid with
+      | some j =>
+        let found := (p.1.transactions[j]?.map Tx.present).getD false
+        some (i, if found then .sidecar p.1.key j else .absentTx j)
       | none => validate (some p.1) (i+1) rest
 
 def cold (limit : Nat) (p : Pair) := decide (p.1.key.number ≤ limit)
 
+-- After each qualifying block the bound is its position plus one.
+def scan (limit : Nat) : List Pair → Nat → Nat → Nat
+  | [], _, cut => cut
+  | p :: ps, i, cut => scan limit ps (i+1) (if cold limit p then i+1 else cut)
+
+def splitAtLimit (limit : Nat) (xs : List Pair) := scan limit xs 0 0
+
+-- Independent specification of the two slices.
 def ancientPart (limit : Nat) (xs : List Pair) := xs.filter (cold limit)
 def livePart (limit : Nat) (xs : List Pair) := xs.filter (fun p => !cold limit p)
 
@@ -67,7 +81,8 @@ def afterSync (c : Ancient) (xs : List Pair) (tip : Key) : Result :=
     else attempt (.cleanup (cleanup xs c.hashes)) c.cleanupError (ok [])
 
 def appendAncient (c : Ancient) (p : Pair) (ps : List Pair) (last : Pair) : Result :=
-  if !last.1.access.header then fail (.missing last.1.key)
+  if !last.1.access.header then fail (.missing last.1.key) ps.length
+  else if !c.hasTotal then fail .noTotal
   else attempt (.freeze (rows p ps c.firstTD)) c.appendError <|
     attempt .sync c.syncError <| afterSync c (p :: ps) last.1.key
 
@@ -118,9 +133,9 @@ def liveLoop (c : Live) (tip : Key) (i : Nat) (skip : Bool) (batch : Buffer) : L
       before [.ignore p] (liveLoop c tip (i+1) false batch ps)
     else stage skip batch p (liveLoop c tip (i+1) true (nextBuffer (add batch p)) ps)
 
-def writeLive (c : Live) : List Pair → Result
+def writeLive (c : Live) (start : Nat) : List Pair → Result
   | [] => ok []
-  | p :: ps => liveLoop c (ps.getLast?.getD p).1.key 0 false {} (p :: ps)
+  | p :: ps => liveLoop c (ps.getLast?.getD p).1.key start false {} (p :: ps)
 
 -- The caller tests direct error equality and returns immediately on the
 -- sentinel, including when it occurs in the ancient phase.
@@ -131,17 +146,18 @@ def handle (r : Result) (next : Result) : Result :=
 
 def run (c : Calls) (xs : List Pair) : Result :=
   match validate none 0 xs with
-  | some e => fail e
+  | some (i,e) => fail e i
   | none =>
-    handle (writeAncient c.ancient (ancientPart c.limit xs))
-      (handle (writeLive c.live (livePart c.limit xs)) (ok []))
+    let cut := splitAtLimit c.limit xs
+    handle (writeAncient c.ancient (xs.take cut))
+      (handle (writeLive c.live cut (xs.drop cut)) (ok []))
 
 def guarded (r : Result) : Result :=
   { r with actions := .enter :: (r.actions ++ [.leave]) }
 
--- The domain describes the slice accesses of the Go method. None is
--- outside this model. The node does not return this option type.
-def call (c : Calls) (bs : List Block) (rs : List Group) : Option Result :=
-  if bs ≠ [] ∧ bs.length ≤ rs.length then some (guarded (run c (bs.zip rs))) else none
+def call (c : Calls) (bs : List Block) (rs : List Group) : Result :=
+  guarded (if bs = [] then ok []
+           else if rs.length < bs.length then fail .short rs.length
+           else run c (bs.zip rs))
 
 end Ghost.ReceiptImport

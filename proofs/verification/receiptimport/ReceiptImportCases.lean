@@ -2,7 +2,7 @@ import ReceiptImportRows
 
 namespace Ghost.ReceiptImport
 
-theorem observedCount : observations.length = 56 := by decide +kernel
+theorem observedCount : observations.length = 64 := by decide +kernel
 
 theorem observedResults : observations.all checkReturn = true := by decide +kernel
 

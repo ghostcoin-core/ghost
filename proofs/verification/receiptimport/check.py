@@ -12,23 +12,26 @@ HERE = Path(__file__).resolve().parent
 bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 MODULES = (
-    "ReceiptImportSpec ReceiptImportLayout ReceiptImportInput ReceiptImportHead ReceiptImportCold "
+    "ReceiptImportSpec ReceiptImportLayout ReceiptImportInput ReceiptImportSplit ReceiptImportHead ReceiptImportCold "
     "ReceiptImportAncient ReceiptImportBatch ReceiptImportLive ReceiptImportOutcome "
     "ReceiptImportComplete ReceiptImportFixtures ReceiptImportRows ReceiptImportCases"
 ).split()
 REQUIRED = {"Ghost.ReceiptImport." + name for name in (
-    "callShape pairedAt fetchedExactly downloaderCall badLinkFirst sidecarFirst checkedStep "
-    "noSidecars later increasing ancientIff liveIff allPairs splitOrdered cutover closed rewound "
-    "stayed advanced publishIff updateEffects snapshotOnly released freezerColumns remainingPairs "
-    "frozenPairs initialTD runningTD laterTD keepGenesis dropContents keepHash otherHeader "
-    "retainedNumbers deletedNumbers truncateBound retainedThrough attemptIndex genesisIff "
-    "failedGenesis afterGenesis missingAncient appendFailure syncFailure refusedHead acceptedHead "
-    "cleanupAfterHead ancientSuccessIff ancientIndex threshold resetAt firstCrossing failedBatch "
-    "flushed finalPartial noEmptyWrite finalFailure writeOrder skippedReport failedReport stageReport "
-    "updateBodies doneReport carryOrigin halted finished skippedOne nowActive stoppedBatch extended "
-    "allLive stoppedFirst missingLive noMoreSkips liveFacts prefixes completeLive liveHead localIndex "
-    "earlyValidation interruption otherError ancientStops liveFollows bothDone resultOrigin "
-    "nonzeroIndex extraGroups extraCall indexBound ancientTrace headArchive liveArchive liveTrace "
+    "callShape emptyCall shortCall pairedAt fetchedExactly downloaderCall absentFirst badLinkFirst "
+    "linkedIff transactionFirst checkedStep noSidecars later increasing ancientIff liveIff allPairs "
+    "splitOrdered cutover scanAppend scanPrefix scanSuffix splitCount splitSlices slicePairs "
+    "pairedSlices validationIndex rejectWrap closed rewound stayed advanced publishIff "
+    "updateEffects snapshotOnly released freezerColumns remainingPairs frozenPairs initialTD "
+    "runningTD laterTD keepGenesis dropContents keepHash otherHeader retainedNumbers deletedNumbers "
+    "truncateBound retainedThrough genesisIff failedGenesis afterGenesis missingAncient "
+    "missingTotal appendFailure syncFailure refusedHead acceptedHead cleanupAfterHead "
+    "ancientSuccessIff attemptIndex lastPosition ancientIndex threshold resetAt firstCrossing "
+    "failedBatch flushed finalPartial noEmptyWrite finalFailure writeOrder skippedReport "
+    "failedReport stageReport updateBodies doneReport carryOrigin halted finished skippedOne "
+    "nowActive stoppedBatch extended allLive stoppedFirst missingLive noMoreSkips liveFacts "
+    "prefixes completeLive liveHead localIndex earlyValidation interruption otherError validRun "
+    "ancientStops liveFollows bothDone locatedPrefix locatedLive resultOrigin nonzeroIndex "
+    "extraGroups extraCall indexBound callBound ancientTrace headArchive liveArchive liveTrace "
     "joinedTrace completeImport observedCount observedResults observedState observedGroups "
     "observedCalls"
 ).split()}
@@ -61,7 +64,7 @@ def missing := alter sampleB {header := false, known := true}
 def cached := alter sampleA {known := true}
 def active := alter sampleA {bytes := 102400}
 def paused := alter sampleB {stopped := true, header := false}
-def blob : Pair := ({sampleA.1 with transactions := [⟨0,false⟩,⟨3,true⟩]}, [])
+def blob : Pair := ({sampleA.1 with transactions := [⟨0,false,true⟩,⟨3,true,true⟩]}, [])
 def pick : Choice := {headerHeight := 1, snap := ⟨0,5⟩}
 def bridgeVote : Choice := {pick with headerHeight := 3}
 def coldStore : Ancient := {
@@ -73,7 +76,7 @@ def trial : Calls := ⟨1, coldStore, warmStore⟩
 def coldRun (a : Ancient) := writeAncient a [sampleA]
 def successful := run trial [sampleA, sampleB, sampleC]
 def miss := run trial [sampleA, sampleB, alter sampleC {header := false}]
-def closedVote := writeLive {choice := {pick with lock := false}} [sampleA]
+def closedVote := writeLive {choice := {pick with lock := false}} 0 [sampleA]
 def badWrite := alter sampleA {bytes := 102400, flushError := some (.other 1)}
 def broken := run {trial with ancient := {coldStore with cleanupError := some (.other 1)}} [sampleA, sampleB]
 """
@@ -81,12 +84,21 @@ def broken := run {trial with ancient := {coldStore with cleanupError := some (.
 
 def false_claims(work):
     claims = [
-        "(call trial [] []).isSome",
-        "(call trial [sampleA.1, sampleB.1] [sampleA.2]).isSome",
+        "(call trial [] []).error = some .short",
+        "(call trial [sampleA.1] []).index = 1",
+        "(call trial [sampleA.1,sampleB.1] [sampleA.2]).index = 0",
+        "(call trial [{sampleA.1 with present := false}] [sampleA.2]).error = none",
+        "(run trial [sampleA, missing]).index = 0",
+        "(writeAncient coldStore [sampleA, missing]).index = 0",
+        "(coldRun {coldStore with hasTotal := false}).error = none",
+        "splitAtLimit 1 [sampleA,sampleB] = 0",
+        "invalid ⟨2,false,false⟩ = false",
+        "linked {sampleA.1 with key := ⟨2^64-1,7⟩} {sampleB.1 with key := ⟨0,8⟩} = true",
+        "(call trial [sampleA.1, sampleB.1] [sampleA.2]).error = none",
         "validate none 0 [sampleA, sampleC] = none",
-        "validate none 0 [blob, sampleA] = some (.discontinuity 1)",
-        "validate none 0 [sampleA, blob] = some (.sidecar sampleA.1.key 1)",
-        "unexpected ⟨2,true⟩",
+        "validate none 0 [blob, sampleA] = some (1,.discontinuity 1)",
+        "validate none 0 [sampleA, blob] = some (1,.sidecar sampleA.1.key 1)",
+        "unexpected ⟨2,true,true⟩",
         "successor (2^64-1) = 2^64",
         "ancientPart 1 [sampleA] = []",
         "livePart 1 [sampleA, sampleB] = [sampleA]",
@@ -107,14 +119,14 @@ def false_claims(work):
         ".body sampleB.1.key ∈ cleanup [sampleA] [sampleB.1.key]",
         "(rows sampleA [sampleB] 7).map Frozen.td = [10,15]",
         "full ⟨[],102399⟩",
-        "committed (writeLive warmStore [badWrite]).actions = [badWrite]",
-        ".reset ∈ (writeLive warmStore [sampleA]).actions",
-        "ignored (writeLive warmStore [sampleB, cached]).actions = [cached]",
-        "committed (writeLive warmStore [cached, sampleB]).actions = [cached,sampleB]",
-        "(writeLive warmStore [cached,missing]).error = none",
-        "miss.index = 2",
-        "(writeLive warmStore [paused]).error = some (.missing sampleB.1.key)",
-        "committed (writeLive warmStore [active, paused]).actions = []",
+        "committed (writeLive warmStore 0 [badWrite]).actions = [badWrite]",
+        ".reset ∈ (writeLive warmStore 0 [sampleA]).actions",
+        "ignored (writeLive warmStore 0 [sampleB, cached]).actions = [cached]",
+        "committed (writeLive warmStore 0 [cached, sampleB]).actions = [cached,sampleB]",
+        "(writeLive warmStore 0 [cached,missing]).error = none",
+        "miss.index = 1",
+        "(writeLive warmStore 0 [paused]).error = some (.missing sampleB.1.key)",
+        "committed (writeLive warmStore 0 [active, paused]).actions = []",
         "closedVote.error = some .side",
         "published closedVote.actions = [sampleA.1.key]",
         "(handle (fail .wrapped) (ok [])).error = none",
@@ -141,7 +153,7 @@ def changed_sources(work):
         ("cut", "p.1.key.number ≤ limit", "p.1.key.number < limit",
          "Input", "ancientIff", "ancientPart 1 [sampleA] = [sampleA]"),
         ("blob", "tx.kind == 3", "tx.kind == 4",
-         "Input", "checkedStep", "unexpected ⟨3,true⟩ = true"),
+         "Input", "checkedStep", "unexpected ⟨3,true,true⟩ = true"),
         ("height", "c.headerHeight ≥ tip.number", "c.headerHeight > tip.number",
          "Head", "advanced", "(updateHead pick sampleA.1.key).published = true"),
         ("rollback", ".truncate (successor c.previousSnap)", ".truncate (c.previousSnap)",
@@ -150,20 +162,21 @@ def changed_sources(work):
          "Cold", "freezerColumns", "columns[1]? = some .header"),
         ("cleanup", ".receipts k, .header k", ".header k, .receipts k",
          "Cold", "dropContents", "(removeBlock sampleA)[1]? = some (.receipts sampleA.1.key)"),
-        ("index", "fail (.missing p.1.key) i", "fail (.missing p.1.key) (i+1)",
-         "Live", "allLive", "miss.index = 1"),
+        ("index", "writeLive c.live cut (xs.drop cut)", "writeLive c.live 0 (xs.drop cut)",
+         "Outcome", "validRun", "miss.index = 2"),
         ("threshold", "batch.bytes ≥ limitBytes", "batch.bytes > limitBytes",
          "Batch", "threshold", "full ⟨[],102400⟩ = true"),
         ("limit", "limitBytes : Nat := 102400", "limitBytes : Nat := 103424",
          "Batch", "threshold", "full ⟨[],102400⟩ = true"),
         ("final", "batch.bytes > 0 then flush", "batch.bytes ≥ 0 then flush",
-         "Batch", "noEmptyWrite", ".write [] 0 ∉ (writeLive warmStore [cached]).actions"),
+         "Batch", "noEmptyWrite", ".write [] 0 ∉ (writeLive warmStore 0 [cached]).actions"),
     )
     tests = [f"example : {case[-1]} := by decide\n" for case in changes]
     (work / "Witness.lean").write_text("import ReceiptImportLayout\n" + EXAMPLES + "".join(tests))
     invoke(work, "Witness.lean")
     original = (work / "ReceiptImportLayout.lean").read_text()
-    extra = {"Ancient": ("Head", "Cold"), "Batch": ("Head",), "Live": ("Head", "Batch")}
+    extra = {"Ancient": ("Head", "Cold"), "Batch": ("Head",), "Live": ("Head", "Batch"),
+             "Outcome": ("Input", "Split", "Cold", "Head", "Ancient", "Batch", "Live")}
     for (label, before, after, suffix, theorem, _), test in zip(changes, tests):
         changed = work / label
         require(original.count(before) == 1 and
@@ -194,6 +207,8 @@ def main(work):
         path = work / file
         require(path.is_file() and path.read_bytes() == (HERE / file).read_bytes(),
                 f"Run the receipt import projector and review {file}")
+    require(set(MODULES) == {src.stem for src in HERE.glob("*.lean")},
+            "Review the receipt import modules")
     seen = set()
     for name in MODULES:
         seen.update(compile_module(work, name))

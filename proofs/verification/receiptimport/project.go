@@ -121,22 +121,27 @@ var relation = map[string]string{"<": "<", "<=": "≤", ">": ">", ">=": "≥"}
 const bodySig = "func(blockChain types.Blocks, receiptChain []types.Receipts) (int, error)"
 
 func (s source) input(body []ast.Stmt) string {
-	exact(body[:3], "bc.wg.Add(1)", "defer bc.wg.Done()",
-		"var ( ancientBlocks, liveBlocks types.Blocks ancientReceipts, liveReceipts []types.Receipts )")
-	loop := each(body[3], "i", "block", "blockChain", 3)
-	exact(loop[:1], "if i != 0 { prev := blockChain[i-1] "+
-		"if block.NumberU64() != prev.NumberU64()+1 || block.ParentHash() != prev.Hash() { "+
+	exact(body[:5], "bc.wg.Add(1)", "defer bc.wg.Done()",
+		"if len(blockChain) == 0 { return 0, nil }",
+		`if len(receiptChain) < len(blockChain) { return len(receiptChain), fmt.Errorf("missing receipts for block at index %d", len(receiptChain)) }`,
+		"split := 0")
+	loop := each(body[5], "i", "block", "blockChain", 4)
+	exact(loop[:1], `if block == nil { return i, fmt.Errorf("missing block at index %d", i) }`)
+	exact(loop[1:2], "if i != 0 { prev := blockChain[i-1] "+
+		"if prev.NumberU64() == math.MaxUint64 || block.NumberU64() != prev.NumberU64()+1 || block.ParentHash() != prev.Hash() { "+
 		"log.Error(\"Non contiguous receipt insert\", \"number\", block.Number(), \"hash\", block.Hash(), \"parent\", block.ParentHash(), \"prevnumber\", prev.Number(), \"prevhash\", prev.Hash()) "+
-		"return 0, fmt.Errorf(\"non contiguous insert: item %d is #%d [%x..], item %d is #%d [%x..] (parent [%x..])\", "+
+		"return i, fmt.Errorf(\"non contiguous insert: item %d is #%d [%x..], item %d is #%d [%x..] (parent [%x..])\", "+
 		"i-1, prev.NumberU64(), prev.Hash().Bytes()[:4], i, block.NumberU64(), block.Hash().Bytes()[:4], block.ParentHash().Bytes()[:4]) } }")
-	cutover := choice(loop[1], "if block.NumberU64() @ ancientLimit { "+
-		"ancientBlocks, ancientReceipts = append(ancientBlocks, block), append(ancientReceipts, receiptChain[i]) } else { "+
-		"liveBlocks, liveReceipts = append(liveBlocks, block), append(liveReceipts, receiptChain[i]) }", relation)
-	exact(each(loop[2], "txIndex", "tx", "block.Transactions()", 1),
+	cutover := choice(loop[2], "if block.NumberU64() @ ancientLimit { split = i + 1 }", relation)
+	exact(each(loop[3], "txIndex", "tx", "block.Transactions()", 2),
+		`if tx == nil { return i, fmt.Errorf("missing transaction at block index %d, transaction index %d", i, txIndex) }`,
 		"if tx.Type() == types.BlobTxType && tx.BlobTxSidecar() != nil { "+
-			"return 0, fmt.Errorf(\"block #%d contains unexpected blob sidecar in tx at index %d\", block.NumberU64(), txIndex) }")
+			"return i, fmt.Errorf(\"block #%d contains unexpected blob sidecar in tx at index %d\", block.NumberU64(), txIndex) }")
 	s.check("*Transaction.BlobTxSidecar", "if blobtx, ok := tx.inner.(*BlobTx); ok { return blobtx.Sidecar }", "return nil")
-	exact(body[4:5], "var ( stats = struct{ processed, ignored int32 }{} start = time.Now() size = int64(0) )")
+	exact(body[6:9],
+		"ancientBlocks, liveBlocks := blockChain[:split:split], blockChain[split:]",
+		"ancientReceipts, liveReceipts := receiptChain[:split:split], receiptChain[split:len(blockChain):len(blockChain)]",
+		"var ( stats = struct{ processed, ignored int32 }{} start = time.Now() size = int64(0) )")
 	return cutover
 }
 
@@ -154,22 +159,23 @@ func (s source) head(stmt ast.Stmt) string {
 }
 
 func (s source) ancient(stmt ast.Stmt) string {
-	f := closure(stmt, "writeAncient", bodySig, 17)
-	exact(f[:10], "first := blockChain[0]", "last := blockChain[len(blockChain)-1]",
+	f := closure(stmt, "writeAncient", bodySig, 18)
+	exact(f[:11], "first := blockChain[0]", "last := blockChain[len(blockChain)-1]",
 		"if first.NumberU64() == 1 { if frozen, _ := bc.db.Ancients(); frozen == 0 { "+
 			"td := bc.genesisBlock.Difficulty() writeSize, err := rawdb.WriteAncientBlocks(bc.db, []*types.Block{bc.genesisBlock}, []types.Receipts{nil}, td) "+
 			"if err != nil { log.Error(\"Error writing genesis to ancients\", \"err\", err) return 0, err } size += writeSize log.Info(\"Wrote genesis to ancients\") } }",
-		"if !bc.HasHeader(last.Hash(), last.NumberU64()) { return 0, fmt.Errorf(\"containing header #%d [%x..] unknown\", last.Number(), last.Hash().Bytes()[:4]) }",
+		"if !bc.HasHeader(last.Hash(), last.NumberU64()) { return len(blockChain) - 1, fmt.Errorf(\"containing header #%d [%x..] unknown\", last.Number(), last.Hash().Bytes()[:4]) }",
 		"td := bc.GetTd(first.Hash(), first.NumberU64())",
+		`if td == nil { return 0, fmt.Errorf("missing total difficulty for first ancient block #%d", first.NumberU64()) }`,
 		"writeSize, err := rawdb.WriteAncientBlocks(bc.db, blockChain, receiptChain, td)",
 		"if err != nil { log.Error(\"Error importing chain data to ancients\", \"err\", err) return 0, err }",
 		"size += writeSize", "if err := bc.db.Sync(); err != nil { return 0, err }",
 		"previousSnapBlock := bc.CurrentSnapBlock().Number.Uint64()")
-	rollback := choice(f[10], "if !updateHead(blockChain[len(blockChain)-1]) { "+
+	rollback := choice(f[11], "if !updateHead(blockChain[len(blockChain)-1]) { "+
 		"if _, err := bc.db.TruncateHead(@); err != nil { "+
 		"log.Error(\"Can't truncate ancient store after failed insert\", \"err\", err) } return 0, errSideChainReceipts }",
 		map[string]string{"previousSnapBlock + 1": "successor c.previousSnap", "previousSnapBlock": "c.previousSnap"})
-	exact(f[11:],
+	exact(f[12:],
 		"var ( batch = bc.db.NewBatch() canonHashes = make(map[common.Hash]struct{}) )",
 		"for _, block := range blockChain { canonHashes[block.Hash()] = struct{}{} if block.NumberU64() == 0 { continue } "+
 			"rawdb.DeleteCanonicalHash(batch, block.NumberU64()) rawdb.DeleteBlockWithoutNumber(batch, block.Hash(), block.NumberU64()) }",
@@ -240,7 +246,7 @@ func (s source) live(stmt ast.Stmt) (string, string, string) {
 	s.check("*BlockChain.insertStopped", "return bc.procInterrupt.Load()")
 	index := choice(loop[1], "if !bc.HasHeader(block.Hash(), block.NumberU64()) { "+
 		"return @, fmt.Errorf(\"containing header #%d [%x..] unknown\", block.Number(), block.Hash().Bytes()[:4]) }",
-		map[string]string{"i": "i", "0": "0", "i + 1": "(i+1)"})
+		map[string]string{"split + i": "cut", "i": "0"})
 	exact(loop[2:5], "if !skipPresenceCheck { if bc.HasBlock(block.Hash(), block.NumberU64()) { "+
 		"stats.ignored++ continue } else { skipPresenceCheck = true } }",
 		"rawdb.WriteBody(batch, block.Hash(), block.NumberU64(), block.Body())",
@@ -291,14 +297,14 @@ func (s source) downloader() {
 func main() {
 	s := parse(os.Args[1])
 	const name = "*BlockChain.InsertReceiptChain"
-	body := s.body(name, 14)
+	body := s.body(name, 18)
 	require(show(s.fn[name].Type) == "func(blockChain types.Blocks, receiptChain []types.Receipts, ancientLimit uint64) (int, error)", name)
 	s.downloader()
 	cut := s.input(body)
-	height := s.head(body[5])
-	rollback := s.ancient(body[6])
-	index, threshold, final := s.live(body[7])
-	dispatch(body[8:])
+	height := s.head(body[9])
+	rollback := s.ancient(body[10])
+	index, threshold, final := s.live(body[11])
+	dispatch(body[12:])
 	fmt.Print(strings.NewReplacer("@limit", s.nat("IdealBatchSize"), "@blob", s.nat("BlobTxType"),
 		"@cut", cut, "@height", height, "@rollback", rollback, "@index", index, "@threshold", threshold,
 		"@final", final, "@columns", s.freezer(), "@erase", s.erase()).Replace(layout))
@@ -314,20 +320,34 @@ def limitBytes : Nat := @limit
 def successor (n : Nat) := (n + 1) % 2^64
 
 def linked (prev p : Block) : Bool :=
-  p.key.number == successor prev.key.number && p.parent == prev.key.hash
+  prev.key.number + 1 < 2^64 && p.key.number == successor prev.key.number &&
+    p.parent == prev.key.hash
 
 def unexpected (tx : Tx) : Bool := tx.kind == @blob && tx.sidecar
 
-def validate (prev : Option Block) (i : Nat) : List Pair → Option Fault
+def invalid (tx : Tx) : Bool := !tx.present || unexpected tx
+
+def validate (prev : Option Block) (i : Nat) : List Pair → Option (Nat × Fault)
   | [] => none
   | p :: rest =>
-    if (prev.map (fun last => !linked last p.1)).getD false then some (.discontinuity i)
-    else match p.1.transactions.findIdx? unexpected with
-      | some j => some (.sidecar p.1.key j)
+    if !p.1.present then some (i, .absentBlock)
+    else if (prev.map (fun last => !linked last p.1)).getD false then some (i, .discontinuity i)
+    else match p.1.transactions.findIdx? invalid with
+      | some j =>
+        let found := (p.1.transactions[j]?.map Tx.present).getD false
+        some (i, if found then .sidecar p.1.key j else .absentTx j)
       | none => validate (some p.1) (i+1) rest
 
 def cold (limit : Nat) (p : Pair) := decide (p.1.key.number @cut limit)
 
+-- After each qualifying block the bound is its position plus one.
+def scan (limit : Nat) : List Pair → Nat → Nat → Nat
+  | [], _, cut => cut
+  | p :: ps, i, cut => scan limit ps (i+1) (if cold limit p then i+1 else cut)
+
+def splitAtLimit (limit : Nat) (xs : List Pair) := scan limit xs 0 0
+
+-- Independent specification of the two slices.
 def ancientPart (limit : Nat) (xs : List Pair) := xs.filter (cold limit)
 def livePart (limit : Nat) (xs : List Pair) := xs.filter (fun p => !cold limit p)
 
@@ -373,7 +393,8 @@ def afterSync (c : Ancient) (xs : List Pair) (tip : Key) : Result :=
     else attempt (.cleanup (cleanup xs c.hashes)) c.cleanupError (ok [])
 
 def appendAncient (c : Ancient) (p : Pair) (ps : List Pair) (last : Pair) : Result :=
-  if !last.1.access.header then fail (.missing last.1.key)
+  if !last.1.access.header then fail (.missing last.1.key) ps.length
+  else if !c.hasTotal then fail .noTotal
   else attempt (.freeze (rows p ps c.firstTD)) c.appendError <|
     attempt .sync c.syncError <| afterSync c (p :: ps) last.1.key
 
@@ -419,14 +440,14 @@ def liveLoop (c : Live) (tip : Key) (i : Nat) (skip : Bool) (batch : Buffer) : L
   | [] => finish c tip batch
   | p :: ps =>
     if p.1.access.stopped then fail .interrupted
-    else if !p.1.access.header then fail (.missing p.1.key) @index
+    else if !p.1.access.header then fail (.missing p.1.key) i
     else if !skip && p.1.access.known then
       before [.ignore p] (liveLoop c tip (i+1) false batch ps)
     else stage skip batch p (liveLoop c tip (i+1) true (nextBuffer (add batch p)) ps)
 
-def writeLive (c : Live) : List Pair → Result
+def writeLive (c : Live) (start : Nat) : List Pair → Result
   | [] => ok []
-  | p :: ps => liveLoop c (ps.getLast?.getD p).1.key 0 false {} (p :: ps)
+  | p :: ps => liveLoop c (ps.getLast?.getD p).1.key start false {} (p :: ps)
 
 -- The caller tests direct error equality and returns immediately on the
 -- sentinel, including when it occurs in the ancient phase.
@@ -437,18 +458,19 @@ def handle (r : Result) (next : Result) : Result :=
 
 def run (c : Calls) (xs : List Pair) : Result :=
   match validate none 0 xs with
-  | some e => fail e
+  | some (i,e) => fail e i
   | none =>
-    handle (writeAncient c.ancient (ancientPart c.limit xs))
-      (handle (writeLive c.live (livePart c.limit xs)) (ok []))
+    let cut := splitAtLimit c.limit xs
+    handle (writeAncient c.ancient (xs.take cut))
+      (handle (writeLive c.live @index (xs.drop cut)) (ok []))
 
 def guarded (r : Result) : Result :=
   { r with actions := .enter :: (r.actions ++ [.leave]) }
 
--- The domain describes the slice accesses of the Go method. None is
--- outside this model. The node does not return this option type.
-def call (c : Calls) (bs : List Block) (rs : List Group) : Option Result :=
-  if bs ≠ [] ∧ bs.length ≤ rs.length then some (guarded (run c (bs.zip rs))) else none
+def call (c : Calls) (bs : List Block) (rs : List Group) : Result :=
+  guarded (if bs = [] then ok []
+           else if rs.length < bs.length then fail .short rs.length
+           else run c (bs.zip rs))
 
 end Ghost.ReceiptImport
 `

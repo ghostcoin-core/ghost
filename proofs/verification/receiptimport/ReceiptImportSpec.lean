@@ -10,10 +10,12 @@ structure Key where
 structure Tx where
   kind : Nat
   sidecar : Bool
+  present : Bool := true
   deriving DecidableEq
 
 -- A wrapped interruption is a different error identity from the sentinel.
 inductive Fault where
+  | short | absentBlock | absentTx (j : Nat) | noTotal
   | discontinuity (i : Nat)
   | sidecar (block : Key) (tx : Nat)
   | missing (block : Key)
@@ -37,6 +39,7 @@ structure Block where
   difficulty : Nat
   transactions : List Tx := []
   access : Access := {}
+  present : Bool := true
   deriving DecidableEq
 
 abbrev Group := List Nat
@@ -55,6 +58,7 @@ structure Ancient where
   frozen : Nat := 0
   genesisError : Option Fault := none
   firstTD : Nat
+  hasTotal : Bool := true
   appendError : Option Fault := none
   syncError : Option Fault := none
   previousSnap : Nat

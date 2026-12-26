@@ -39,38 +39,43 @@ theorem afterGenesis (c : Ancient) (p : Pair) (ps : List Pair) (ready : seeded c
 
 theorem missingAncient (c : Ancient) (p : Pair) (ps : List Pair) (ready : seeded c p)
     (last : Pair) (tip : ps.getLast?.getD p = last) (no : last.1.access.header = false) :
-    writeAncient c (p :: ps) = ⟨0, some (.missing last.1.key), seedActions c p⟩ := by
+    writeAncient c (p :: ps) = ⟨ps.length, some (.missing last.1.key), seedActions c p⟩ := by
   simp [afterGenesis c p ps ready, tip, appendAncient, no, fail, before]
 
+theorem missingTotal (c : Ancient) (p : Pair) (ps : List Pair) (last : Pair)
+    (known : last.1.access.header = true) (absent : c.hasTotal = false) :
+    appendAncient c p ps last = fail .noTotal := by
+  simp [appendAncient, known, absent]
+
 theorem appendFailure (c : Ancient) (p : Pair) (ps : List Pair) (last : Pair)
-    (known : last.1.access.header = true) (e : Fault) (err : c.appendError = some e) :
+    (known : last.1.access.header = true) (total : c.hasTotal = true) (e : Fault) (err : c.appendError = some e) :
     appendAncient c p ps last = ⟨0, some e, [.freeze (rows p ps c.firstTD)]⟩ := by
-  simp [appendAncient, known, attempt, err]
+  simp [appendAncient, known, total, attempt, err]
 
 theorem syncFailure (c : Ancient) (p : Pair) (ps : List Pair) (last : Pair)
-    (known : last.1.access.header = true) (written : c.appendError = none)
+    (known : last.1.access.header = true) (total : c.hasTotal = true) (written : c.appendError = none)
     (e : Fault) (err : c.syncError = some e) :
     appendAncient c p ps last = ⟨0, some e, [.freeze (rows p ps c.firstTD), .sync]⟩ := by
-  simp [appendAncient, known, written, err, attempt, before]
+  simp [appendAncient, known, total, written, err, attempt, before]
 
 def checkpoint (c : Ancient) (p : Pair) (ps : List Pair) (tip : Key) :=
   seedActions c p ++ [Event.freeze (rows p ps c.firstTD), .sync, .previous c.previousSnap] ++
     (updateHead c.choice tip).actions
 
 def synced (c : Ancient) (p last : Pair) :=
-  seeded c p ∧ last.1.access.header = true ∧ c.appendError = none ∧ c.syncError = none
+  seeded c p ∧ last.1.access.header = true ∧ c.hasTotal = true ∧ c.appendError = none ∧ c.syncError = none
 
 theorem refusedHead (c : Ancient) (p : Pair) (ps : List Pair) (last : Pair)
     (tip : ps.getLast?.getD p = last) (ready : synced c p last)
     (no : ¬canAdvance c.choice last.1.key) :
     writeAncient c (p :: ps) = ⟨0, some .side,
       checkpoint c p ps last.1.key ++ [.truncate (successor c.previousSnap) c.truncateError]⟩ := by
-  obtain ⟨gen, known, written, synced⟩ := ready
+  obtain ⟨gen, known, total, written, synced⟩ := ready
   have rejected : (updateHead c.choice last.1.key).published = false := by
     cases e : (updateHead c.choice last.1.key).published
     · rfl
     · exact False.elim (no ((publishIff _ _).mp e))
-  simp [afterGenesis c p ps gen, tip, appendAncient, known, written, synced, attempt,
+  simp [afterGenesis c p ps gen, tip, appendAncient, known, total, written, synced, attempt,
     before, afterSync, rejected, checkpoint]
 
 theorem acceptedHead (c : Ancient) (p : Pair) (ps : List Pair) (last : Pair)
@@ -78,10 +83,10 @@ theorem acceptedHead (c : Ancient) (p : Pair) (ps : List Pair) (last : Pair)
     (advance : canAdvance c.choice last.1.key) :
     writeAncient c (p :: ps) = ⟨0, c.cleanupError,
       checkpoint c p ps last.1.key ++ [.cleanup (cleanup (p :: ps) c.hashes)]⟩ := by
-  obtain ⟨gen, known, written, synced⟩ := ready
+  obtain ⟨gen, known, total, written, synced⟩ := ready
   have yes := (publishIff _ _).mpr advance
   cases err : c.cleanupError <;>
-    simp [afterGenesis c p ps gen, tip, appendAncient, known, written, synced, attempt,
+    simp [afterGenesis c p ps gen, tip, appendAncient, known, total, written, synced, attempt,
       before, afterSync, yes, checkpoint, err, ok]
 
 -- A cleanup error is returned after publication, with no truncation request.
@@ -102,20 +107,24 @@ theorem ancientSuccessIff (c : Ancient) (p : Pair) (ps : List Pair) (last : Pair
     | false =>
       simp [missingAncient c p ps start last tip known, synced, known]
     | true =>
-      cases written : c.appendError with
-      | some e =>
-        simp [afterGenesis c p ps start, tip, appendFailure c p ps last known e written,
-          before, synced, written]
-      | none =>
-        cases done : c.syncError with
+      cases total : c.hasTotal with
+      | false => simp [afterGenesis c p ps start, tip, missingTotal c p ps last known total,
+          before, fail, synced, total]
+      | true =>
+        cases written : c.appendError with
         | some e =>
-          simp [afterGenesis c p ps start, tip, syncFailure c p ps last known written e done,
-            before, synced, done]
+          simp [afterGenesis c p ps start, tip, appendFailure c p ps last known total e written,
+            before, synced, written]
         | none =>
-          have ready : synced c p last := ⟨start, known, written, done⟩
-          by_cases advance : canAdvance c.choice last.1.key
-          · simp [acceptedHead c p ps last tip ready advance, ready, advance]
-          · simp [refusedHead c p ps last tip ready advance, advance]
+          cases done : c.syncError with
+          | some e =>
+            simp [afterGenesis c p ps start, tip, syncFailure c p ps last known total written e done,
+              before, synced, done]
+          | none =>
+            have ready : synced c p last := ⟨start, known, total, written, done⟩
+            by_cases advance : canAdvance c.choice last.1.key
+            · simp [acceptedHead c p ps last tip ready advance, ready, advance]
+            · simp [refusedHead c p ps last tip ready advance, advance]
   · have bad := start
     simp only [seeded, not_imp] at bad
     obtain ⟨e, err⟩ := Option.ne_none_iff_exists'.mp bad.2
@@ -125,25 +134,49 @@ theorem attemptIndex (op : Event) (err : Option Fault) (r : Result) (h : r.index
     (attempt op err r).index = 0 := by
   cases err <;> simp [attempt, before, h]
 
-theorem ancientIndex (c : Ancient) (xs : List Pair) : (writeAncient c xs).index = 0 := by
+-- If a nonzero index escapes the archive writer it must name the last
+-- header in that prefix. Batch-wide errors still report zero.
+def located (xs : List Pair) (r : Result) :=
+  r.index = 0 ∨ ∃ p, xs[r.index]? = some p ∧ p.1.access.header = false ∧
+    r.error = some (.missing p.1.key)
+
+theorem lastPosition (p : Pair) (ps : List Pair) :
+    (p :: ps)[ps.length]? = some (ps.getLast?.getD p) := by
+  have len : (p :: ps).length - 1 = ps.length := by simp
+  rw [← len, ← List.getLast?_eq_getElem?]
+  cases ps <;> simp
+  rw [List.getLast?_eq_some_getLast (List.cons_ne_nil _ _)]
+  rfl
+
+theorem ancientIndex (c : Ancient) (xs : List Pair) :
+    located xs (writeAncient c xs) := by
   cases xs with
-  | nil => rfl
+  | nil => exact .inl rfl
   | cons p ps =>
-    have next (last : Pair) : (appendAncient c p ps last).index = 0 := by
-      unfold appendAncient
-      split
-      · rfl
-      · apply attemptIndex
-        apply attemptIndex
-        simp only [afterSync, before]
+    by_cases gen : seeded c p
+    · let last := ps.getLast?.getD p
+      cases h : last.1.access.header with
+      | false =>
+        rw [missingAncient c p ps gen last rfl h]
+        exact .inr ⟨last, lastPosition p ps, h, rfl⟩
+      | true =>
+        left
+        rw [afterGenesis c p ps gen]
+        change (appendAncient c p ps last).index = 0
+        simp only [appendAncient, h, Bool.not_true, Bool.false_eq_true, if_false]
         split
         · rfl
         · apply attemptIndex
-          rfl
-    rw [writeAncient]
-    split
-    · exact attemptIndex _ _ _ (next _)
-    · exact next _
+          apply attemptIndex
+          simp only [afterSync, before]
+          split
+          · rfl
+          · apply attemptIndex
+            rfl
+    · simp only [seeded, not_imp] at gen
+      obtain ⟨e, err⟩ := Option.ne_none_iff_exists'.mp gen.2
+      rw [failedGenesis c p ps e gen.1 err]
+      exact .inl rfl
 
 #print axioms attemptIndex
 #print axioms genesisIff
@@ -157,5 +190,8 @@ theorem ancientIndex (c : Ancient) (xs : List Pair) : (writeAncient c xs).index 
 #print axioms cleanupAfterHead
 #print axioms ancientSuccessIff
 #print axioms ancientIndex
+
+#print axioms missingTotal
+#print axioms lastPosition
 
 end Ghost.ReceiptImport
