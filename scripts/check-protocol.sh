@@ -12,6 +12,9 @@ suite=all
 case ${1:-} in
   --protocol) suite=protocol; shift ;;
   --imports) suite=imports; shift ;;
+  --execution) suite=execution; shift ;;
+  --archives) suite=archives; shift ;;
+  --*) echo "Unknown protocol suite: $1" >&2; exit 2 ;;
 esac
 pin=$(<webapp/test/e2e/NODE_COMMIT)
 [[ "$pin" =~ ^[0-9a-f]{40}$ ]]
@@ -30,7 +33,7 @@ if (( $# == 0 )); then
 elif (( $# == 1 )); then
   repo=$1
 else
-  echo "usage: $0 [--protocol | --imports] [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --imports | --execution | --archives] [local-node-repository]" >&2
   exit 2
 fi
 
@@ -44,7 +47,7 @@ check_package() {
   python3 -B "$verify/check.py" "$work/$pkg"
 }
 
-if [[ $suite != imports ]]; then
+if [[ $suite == all || $suite == protocol ]]; then
   for pkg in txgate txpool randomx p2p miner pir activation rollback ffibounds snapshotpages; do
     check_package "$pkg"
   done
@@ -54,10 +57,18 @@ if [[ $suite != imports ]]; then
   echo "Checked all 11 protocol verification packages against $pin."
 fi
 
-if [[ $suite != protocol ]]; then
+if [[ $suite == all || $suite == imports || $suite == execution ]]; then
   # The composed import proof uses the objects freshly checked above it.
-  for pkg in processor validation iteration publication importer history storage routing blockgas receiptfields ancestors forkchoice headpublication reorganization receiptimport; do
+  for pkg in processor validation iteration publication importer history storage routing blockgas receiptfields ancestors forkchoice headpublication reorganization; do
     check_package "$pkg"
   done
-  echo "Checked the block import verification packages against $pin."
+  echo "Checked block execution and canonical publication against $pin."
+fi
+
+if [[ $suite == all || $suite == imports || $suite == archives ]]; then
+  # Archive replay consumes the freshly checked receipt importer.
+  for pkg in receiptimport eracodec eraarchive sortedwitness; do
+    check_package "$pkg"
+  done
+  echo "Checked receipt import and historical archives against $pin."
 fi

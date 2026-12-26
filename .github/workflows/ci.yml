@@ -231,7 +231,11 @@ jobs:
         run: scripts/check-protocol.sh --protocol
 
   import-verification:
-    name: import-verification
+    name: import-verification (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [execution, archives]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -261,8 +265,10 @@ jobs:
         with:
           go-version: 1.26.9
           cache-dependency-path: webapp/test/e2e/NODE_COMMIT
-      - name: Check block iteration, execution, validation and publication together
-        run: scripts/check-protocol.sh --imports
+      - name: Check the import suite against the selected node
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: scripts/check-protocol.sh "--$SUITE"
 
   security-verification:
     name: security-verification

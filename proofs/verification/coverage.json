@@ -1,5 +1,5 @@
 {
-  "node_commit": "dc199747ba9a5d315cec686b55abba179e7e9417",
+  "node_commit": "b46923660006c86a917598556c7c9f375875b323",
   "packages": [
     {
       "name": "(root)",
@@ -120,6 +120,18 @@
       "level": "L1",
       "ci_job": "escrow-ledger",
       "summary": "Block reward schedule monotonicity, bounds, and tail emission on both chains"
+    },
+    {
+      "name": "eraarchive",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Archive order, batch budgets, inclusive export and receipt storage through the snap head"
+    },
+    {
+      "name": "eracodec",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Archive metadata, interval and offset bounds, complete final height, file ownership, section order and decoder reuse"
     },
     {
       "name": "expand",
@@ -384,6 +396,12 @@
       "level": "L1",
       "ci_job": "protocol-verification",
       "summary": "Exact page coverage, packed record and hint order, and shared witness suffixes during snapshot construction."
+    },
+    {
+      "name": "sortedwitness",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Contiguous and sparse witness layout, ordered keys, paths, root checks and row bounds"
     },
     {
       "name": "starkmath",
@@ -1729,7 +1747,8 @@
         "display",
         "datareturn",
         "pir",
-        "snapshotpages"
+        "snapshotpages",
+        "sortedwitness"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -1744,9 +1763,21 @@
         "Ghost.SnapshotPages.storedRoundTrip",
         "Ghost.SnapshotPages.sameTables",
         "Ghost.SnapshotPages.sameWitnesses",
-        "Ghost.SnapshotPages.snapshotEquivalent"
+        "Ghost.SnapshotPages.snapshotEquivalent",
+        "Ghost.SortedWitness.exactOutput",
+        "Ghost.SortedWitness.allReads",
+        "Ghost.SortedWitness.readsByOrder",
+        "Ghost.SortedWitness.anyOrder",
+        "Ghost.SortedWitness.fallback",
+        "Ghost.SortedWitness.covers",
+        "Ghost.SortedWitness.baseAgreement",
+        "Ghost.SortedWitness.everySibling",
+        "Ghost.SortedWitness.refusesRoot",
+        "Ghost.SortedWitness.acceptsRoot",
+        "Ghost.SortedWitness.cellBound",
+        "Ghost.SortedWitness.machineBounds"
       ],
-      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host."
+      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation."
     },
     {
       "id": "C42",
@@ -1772,7 +1803,9 @@
         "receiptimport",
         "statecopy",
         "pathrecovery",
-        "recoveryroundtrip"
+        "recoveryroundtrip",
+        "eraarchive",
+        "eracodec"
       ],
       "theorems": [
         "Ghost.Spend.recordedOnce",
@@ -1857,9 +1890,46 @@
         "Ghost.RecoveryRoundtrip.storedHistory",
         "Ghost.RecoveryRoundtrip.recoveredRead",
         "Ghost.RecoveryRoundtrip.roundTrip",
-        "Ghost.RecoveryRoundtrip.pairTrip"
+        "Ghost.RecoveryRoundtrip.pairTrip",
+        "Ghost.EraArchive.putReady",
+        "Ghost.EraArchive.beforeOverflow",
+        "Ghost.EraArchive.filesExact",
+        "Ghost.EraArchive.ascending",
+        "Ghost.EraArchive.fullWidth",
+        "Ghost.EraArchive.cutAll",
+        "Ghost.EraArchive.restore",
+        "Ghost.EraArchive.exactSyncCount",
+        "Ghost.EraArchive.stopAtReceipt",
+        "Ghost.EraArchive.failedSync",
+        "Ghost.EraArchive.inclusiveRange",
+        "Ghost.EraArchive.uniqueHeight",
+        "Ghost.EraArchive.observedUnique",
+        "Ghost.EraCodec.sameSections",
+        "Ghost.EraCodec.sameTrace",
+        "Ghost.EraCodec.exactlyOneStop",
+        "Ghost.EraCodec.samePairedRows",
+        "Ghost.EraCodec.rowValue",
+        "Ghost.EraArchive.readerEquivalent",
+        "Ghost.EraArchive.sequenceCost",
+        "Ghost.EraArchive.decodedReplay",
+        "Ghost.EraArchive.noExtraReads",
+        "Ghost.EraArchive.readsFailTogether",
+        "Ghost.EraArchive.exampleReplay",
+        "Ghost.EraCodec.metadataSuccess",
+        "Ghost.EraCodec.closesOwned",
+        "Ghost.EraCodec.indexBounds",
+        "Ghost.EraCodec.lastLookup",
+        "Ghost.EraCodec.terminalMax",
+        "Ghost.EraCodec.archiveHeights",
+        "Ghost.EraCodec.exactRows",
+        "Ghost.EraCodec.ordinaryRun",
+        "Ghost.EraArchive.indexedReplay",
+        "Ghost.EraArchive.indexedHeights",
+        "Ghost.EraArchive.lastIndex",
+        "Ghost.EraArchive.finalRow",
+        "Ghost.EraArchive.exampleFinalRead"
       ],
-      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence. Receipt import assumes stable inputs, normally returning helpers, additive batch sizes, and observed header, storage and fork choice responses. Ordered complete accounting requires both writers to succeed. The copied-origin model assumes ordinary updates with distinct address keys, complete iteration and fresh allocations. Recovery assumes correctly bounded encodings, matching history metadata, complete reverse deltas and successful sequential storage operations. The storage round trip uses bounded key labels, a valid retained parent trie, intermediate roots between ordinary transactions and successful reads and writes."
+      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence. Receipt import assumes stable inputs, normally returning helpers, additive batch sizes, and observed header, storage and fork choice responses. Ordered complete accounting requires both writers to succeed. The copied-origin model assumes ordinary updates with distinct address keys, complete iteration and fresh allocations. Recovery assumes correctly bounded encodings, matching history metadata, complete reverse deltas and successful sequential storage operations. The storage round trip uses bounded key labels, a valid retained parent trie, intermediate roots between ordinary transactions and successful reads and writes. Historical replay assumes stable files, valid decoded entries, matching digest and root observations, and reliable sequential reads. Interrupted writes must leave a distinct snap hash. This model checks import and export order without executing the historical transactions. Archive decoding assumes representable offsets, stable section reads per call, exclusive typed readers, deterministic field decoders, owned outputs and successful allocation. Complete archive iteration assumes readable indexed sections and successful, stable decoder responses. Closing an owned file proves the attempt only."
     },
     {
       "id": "C43",
