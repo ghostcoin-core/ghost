@@ -56,7 +56,7 @@ fi
 
 if [[ $suite != protocol ]]; then
   # The composed import proof uses the objects freshly checked above it.
-  for pkg in processor validation iteration publication importer history storage routing blockgas receiptfields ancestors forkchoice headpublication reorganization; do
+  for pkg in processor validation iteration publication importer history storage routing blockgas receiptfields ancestors forkchoice headpublication reorganization receiptimport; do
     check_package "$pkg"
   done
   echo "Checked the block import verification packages against $pin."

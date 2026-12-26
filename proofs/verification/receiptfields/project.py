@@ -27,7 +27,7 @@ PINS = {
     "core/types/tx_ghost_direct_reveal.go": "aa7647f11587e676adebafb3b15df0ae435bc7718a61f00f8888f65e55c06642",
     "core/rawdb/accessors_chain.go": "28faf7c12e687ca73e1f9f4da9561fbfb4c53b0dd85a954420fb29021d7a7e01",
     "core/rawdb/accessors_indexes.go": "f9406af7f00f9e92fc01f8d30e4442a48d9215f609d646715c7756134f18ade2",
-    "core/blockchain.go": "80f6000c62a2ec5eaa3e74f3371d57e07f40f07bc65d6d3b0ebe3176709b2636",
+    "core/blockchain.go": "4bc72e1ca822e66aaa32751521d91be3426e6808adc24c0d7f0b81e763e8ebd1",
     "params/ghost/testnet.go": "dac348cfb964872a8dc7d06ecb41575e46bfb86016e404db931f4d3214e16ef8",
     "params/ghost/internalnet.go": "dd60ebf403086820fbe6f6fd5cb9c76841882a27916151033af0de83b6fa732f",
     "core/ghost_account_tx_test.go": "b50731e38885d0848e823d750fab3badfe5e5810cb2173cea415345f342401e0",

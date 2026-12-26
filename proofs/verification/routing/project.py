@@ -11,7 +11,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 CHAIN = "core/blockchain.go"
 PINS = {
-    CHAIN: "80f6000c62a2ec5eaa3e74f3371d57e07f40f07bc65d6d3b0ebe3176709b2636",
+    CHAIN: "4bc72e1ca822e66aaa32751521d91be3426e6808adc24c0d7f0b81e763e8ebd1",
     "core/blockchain_insert.go": "3ec0c43b0655a8c90beb3f89184dcc40801dabf5f1461eec30aaf938c37c5681",
     "core/error.go": "f20849a3221516dd55237824c0ca3e072ff7f7af49e05d21a0464fedecebba70",
     "consensus/errors.go": "5ce4872a10c80442e2c8c56d51257cf609573f97d72186d36072ab46c1b9c42b",

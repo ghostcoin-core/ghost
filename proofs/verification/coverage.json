@@ -1,5 +1,5 @@
 {
-  "node_commit": "0f6d4b8ed1185862c95f4212327c1343ea497012",
+  "node_commit": "7ec745fc932d7232a446afe19d92a99d3fdf8a85",
   "packages": [
     {
       "name": "(root)",
@@ -296,6 +296,12 @@
       "summary": "Metadata and log positions rebuilt from stored receipts, cumulative gas and ordered transactions"
     },
     {
+      "name": "receiptimport",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Receipt validation, ancient and live cutover, freezer writes, batch acknowledgements and original block positions"
+    },
+    {
       "name": "registry",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -419,7 +425,7 @@
       "name": "writes",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Storage write inventory, nested EVM frame isolation and ordered equivalence of paired lookup and marker index paths"
+      "summary": "Storage write inventory, EVM frame isolation, paired index paths, fixed slot addresses and full insertion order"
     }
   ],
   "entrypoints": [
@@ -1220,9 +1226,16 @@
         "Ghost.PIRProtocol.distinctTargetSameObservation",
         "Ghost.ClientCrypto.distinct_roles_disjoint_preimage",
         "Ghost.Writes.Paired.pathEquivalence",
-        "Ghost.Writes.Paired.branchCapacity"
+        "Ghost.Writes.Paired.branchCapacity",
+        "Ghost.Writes.IndexSlots.hitOrFallback",
+        "Ghost.Writes.IndexSlots.sameAddress",
+        "Ghost.Writes.IndexSlots.fixedBudget",
+        "Ghost.Writes.IndexSlots.samePath",
+        "Ghost.Writes.IndexSlots.allAccesses",
+        "Ghost.Writes.IndexSlots.writeCapacity",
+        "Ghost.Writes.IndexSlots.fullInsert"
       ],
-      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads."
+      "assumptions": "History availability (A9) and Ring-LWE ciphertext indistinguishability. The paired index calculation assumes distinct storage keys for different node slots and stable sibling reads. The slot tables assume stable address derivation, initialized tables and ordinary Go map and slice behavior."
     },
     {
       "id": "C22",
@@ -1691,7 +1704,8 @@
         "ancestors",
         "forkchoice",
         "headpublication",
-        "reorganization"
+        "reorganization",
+        "receiptimport"
       ],
       "theorems": [
         "Ghost.Spend.recordedOnce",
@@ -1754,9 +1768,16 @@
         "Ghost.Reorganization.archiveStable",
         "Ghost.Reorganization.beyondGap",
         "Ghost.Reorganization.earlierWrite",
-        "Ghost.Reorganization.atTip"
+        "Ghost.Reorganization.atTip",
+        "Ghost.ReceiptImport.splitSlices",
+        "Ghost.ReceiptImport.pairedSlices",
+        "Ghost.ReceiptImport.rejectWrap",
+        "Ghost.ReceiptImport.missingTotal",
+        "Ghost.ReceiptImport.completeImport",
+        "Ghost.ReceiptImport.callBound",
+        "Ghost.ReceiptImport.nonzeroIndex"
       ],
-      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence."
+      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence. Receipt import assumes stable inputs, normally returning helpers, additive batch sizes, and observed header, storage and fork choice responses. Ordered complete accounting requires both writers to succeed."
     },
     {
       "id": "C43",
