@@ -189,7 +189,7 @@ func main() {
 
 	if len(os.Args) == 8 {
 		projectFrontier(tree, os.Args[7])
-		projectRestore(read(dir, "core/ghosttree/restore.go", "cd137568b5c3a7578158a90dbbb209150f8ac46c562476e8778d40441245d88a"))
+		projectRestore(read(dir, "core/ghosttree/restore.go", "51be2fbc764def7b5d99c968d00006d278fa55f242a49488db9e7c873abfd5e7"))
 	}
 	coin, data := projectReveal(reveal)
 	projectWire(dir, reveal, tree, markers, os.Args[3])
