@@ -51,7 +51,7 @@ if [[ $suite == all || $suite == protocol ]]; then
   for pkg in txgate txpool randomx p2p miner pir activation rollback ffibounds snapshotpages; do
     check_package "$pkg"
   done
-  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut; do
+  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut funding; do
     echo "== Checking proofs/verification/$pkg =="
     python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
     python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"
