@@ -146,8 +146,13 @@ jobs:
       - name: Check the Lean verification coverage matrix and hygiene
         run: python3 -B proofs/verification/check-coverage.py
 
+  # The required rust-proofs job checks the result of the entire matrix.
   escrow-ledger:
-    name: escrow-ledger
+    name: escrow-ledger (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [accounts, views]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -183,8 +188,10 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-      - name: Check the ledgers and header arithmetic against the implementations
-        run: scripts/check-ledger.sh
+      - name: Check the ledger suite against the implementations
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: scripts/check-ledger.sh "--$SUITE"
 
   protocol-verification:
     name: protocol-verification
