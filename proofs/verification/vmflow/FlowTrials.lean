@@ -1,0 +1,111 @@
+import FlowJournal
+
+namespace Ghost.VMFlow
+
+structure Observation where
+  why : Reason
+  left : Nat
+  counter : Nat
+  out : List UInt8
+  status : Bool
+  gas : Nat
+  cumulative : Nat
+  remaining : Nat
+  pool : Nat
+  balances : List Nat
+  storage : List Nat
+  logs : List Log
+  deriving Repr, DecidableEq
+
+-- Isolate the return-copy operation when a nested call supplied bytes.
+-- The outer execution in these extra observations is outside Covered.
+structure CopySample where
+  reverted : Bool
+  buf : List UInt8
+  mem : List UInt8
+  dst : Nat
+  src : Nat
+  count : Nat
+  after : Option (List UInt8)
+  deriving Repr
+
+def copyAgrees (t : CopySample) : Bool :=
+  decide (copyReturn t.buf t.mem t.dst t.src t.count = t.after)
+
+structure Trial where
+  name : String
+  code : List UInt8
+  input : List UInt8
+  initial : List (Nat × Nat)
+  warm : List Nat
+  gas : Nat
+  intrinsic : Nat
+  events : List Event
+  observed : Observation
+  deriving Repr
+
+def addressLabel (firstByte : Nat) := firstByte * 2^152
+
+def Trial.access (t : Trial) : List Intrinsic.Access :=
+  if t.warm = [] then [] else [⟨addressLabel 22,t.warm⟩]
+
+def Trial.offer (t : Trial) : GasFees.Offer := ⟨t.intrinsic+t.gas,20,4,7,101⟩
+
+def Trial.program (t : Trial) : Program :=
+  let block : Context :=
+    { coinbase := addressLabel 23, timestamp := 1797256830, number := 257,
+      difficulty := 37, chainID := 6777972, history := (List.range 256).map (288-·),
+      transaction := 1, txIndex := 1, firstLog := 1, blockHash := 73 }
+  let frame := {code := t.code, data := t.input, initial := t.initial, context := block : Program}
+  publicFrame frame t.offer (addressLabel 21) (addressLabel 22) 19 817000 t.access
+
+def summary (p : Program) (o : GasFees.Offer) (h : Halt) : Observation :=
+  let u := usage h
+  let recpt := receipt o 17000 h
+  let pool := GasFees.returnGas o u (GasFees.buy o 4000101 800000).pool
+  let balances := [4000101 - GasFees.net o u - transfer p h, 19 + transfer p h,
+    29 + GasFees.reward o u]
+  ⟨h.why,u.left,u.counter,recpt.output,recpt.status,recpt.gas,recpt.cumulative,
+    GasFees.remaining o u,pool,balances,(List.range 7).map (finalSlot p h),receiptLogs p h⟩
+
+def Trial.accepts (t : Trial) : Bool :=
+  let entry := accountEntry t.program t.access 62744 t.offer 4000101 800000
+  decide (t.program.code.length + 32 < 2^63) && supported t.program &&
+  decide (t.gas < 2^63) && decide (t.events.length ≤ t.gas + 1) &&
+  decide (t.warm = prewarmed (addressLabel 22) t.access) &&
+  decide (Intrinsic.payload (Intrinsic.measure t.input t.access) ≤ Intrinsic.accountLimit) &&
+  decide (t.intrinsic = initialCost t.program t.access 62744) &&
+  decide (GasFees.gate t.offer 4000101 800000 = .ok) &&
+  decide (entry.verdict = .ready) && decide (entry.purchase.left = t.gas)
+
+def matchesTrace (t : Trial) (tr : Trace) :=
+  decide (tr.events = t.events) && decide (summary t.program t.offer tr.halt = t.observed)
+
+def check (t : Trial) :=
+  t.accepts && match run t.program t.events.length (start t.program t.gas) with
+    | none => false
+    | some tr => matchesTrace t tr
+
+theorem fixtureFee : Intrinsic.extra .account 1 = some 62744 := by decide
+
+theorem canonical {t : Trial} (checked : check t) :
+    ∃ tr qs, run t.program (t.gas+1) (start t.program t.gas) = some tr ∧
+      Result t.program t.gas (start t.program t.gas) tr ∧
+      tr.events = t.events ∧ summary t.program t.offer tr.halt = t.observed ∧
+      Settled t.program t.offer t.gas t.intrinsic 17000 800000 4000101 817000 tr qs := by
+  simp only [check,Trial.accepts,Bool.and_eq_true,decide_eq_true_eq] at checked
+  obtain ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨wide,profile⟩,small⟩,enough⟩,_⟩,_⟩,_⟩,gate⟩,_⟩,_⟩,test⟩ := checked
+  cases short : run t.program t.events.length (start t.program t.gas) with
+  | none => simp [short] at test
+  | some tr =>
+    simp only [short,matchesTrace,Bool.and_eq_true,decide_eq_true_eq] at test
+    obtain ⟨path,len⟩ := sound short
+    have outcome := executed wide ((supportExact t.program).mp profile) (beginFrame t.program t.gas small) path
+    obtain ⟨qs,budget⟩ := settle (intrinsic := t.intrinsic) (before := 17000) (limit := 817000)
+      wide profile small (GasFees.accepted.mp gate) rfl rfl rfl (by decide) path
+    exact ⟨tr,qs,complete path (Nat.le_trans len enough),outcome,test.1,test.2,budget⟩
+
+end Ghost.VMFlow
+
+#print axioms Ghost.VMFlow.fixtureFee
+#print axioms Ghost.VMFlow.canonical

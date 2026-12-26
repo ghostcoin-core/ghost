@@ -53,7 +53,7 @@ check_package() {
 }
 
 if [[ $suite == all || $suite == protocol || $suite == network ]]; then
-  for pkg in txgate txpool randomx p2p miner pir ffibounds snapshotpages; do
+  for pkg in txgate txpool randomx p2p miner pir ffibounds snapshotpages pagecommit historyframe tailread; do
     check_package "$pkg"
   done
   echo "Checked network and transaction processing against $pin."
@@ -61,14 +61,14 @@ fi
 
 if [[ $suite == all || $suite == protocol || $suite == vm ]]; then
   # The memory proof imports the checked opcode table and access bounds.
-  for pkg in activation rollback vmstack vmmemory vmcalls; do
+  for pkg in activation rollback vmstack vmmemory vmcalls vmflow; do
     check_package "$pkg"
   done
   echo "Checked fork activation, rollback and VM execution against $pin."
 fi
 
 if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
-  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut funding restoreplan headerparse headerstep; do
+  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding cachecut funding restoreplan headerparse headerstep datarecovery canonicaltrees; do
     echo "== Checking proofs/verification/$pkg =="
     python3 -B "proofs/verification/$pkg/project.py" "$work/$pkg"
     python3 -B "proofs/verification/$pkg/check.py" "$work/$pkg"

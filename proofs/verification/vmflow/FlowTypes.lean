@@ -1,0 +1,160 @@
+import CallRefund
+import CallStack
+import Settlement
+
+namespace Ghost.VMFlow
+
+-- Inputs visible to a top-level public CALL. Addresses denote their
+-- numeric values. The history starts at the parent of the current block.
+structure Context where
+  address : Nat := 0
+  sender : Nat := 0
+  balance : Nat := 0
+  gasPrice : Nat := 0
+  coinbase : Nat := 0
+  timestamp : Nat := 0
+  number : Nat := 0
+  difficulty : Nat := 0
+  gasLimit : Nat := 0
+  chainID : Nat := 0
+  baseFee : Nat := 0
+  history : List Nat := []
+  transaction : Nat := 0
+  txIndex : Nat := 0
+  firstLog : Nat := 0
+  blockHash : Nat := 0
+
+inductive Scalar where
+  | sdiv | smod | addmod | mulmod | signExtend | slt | sgt | sar
+  deriving DecidableEq, Repr
+
+inductive Source where
+  | address | origin | caller | gasPrice | returnSize | blockHash | coinbase | timestamp
+  | number | difficulty | gasLimit | chainID | selfBalance | baseFee
+  deriving DecidableEq, Repr
+
+-- Frame-local bytecode, immutable input and committed storage. A missing
+-- initial slot has value zero. Slots are represented by equality labels.
+structure Program where
+  code : List UInt8
+  data : List UInt8 := []
+  value : Nat := 0
+  initial : List (Nat × Nat) := []
+  warm : List Nat := []
+  context : Context := {}
+
+inductive Flat where
+  | stack | jump | jumpi | pc | gas | msize | codeSize | callValue | inputSize | inputWord
+  | add | mul | sub | div | mod | lt | gt | eq | iszero | and | or | xor | not | byte | shl | shr
+  | tload | tstore
+  | scalar (op : Scalar)
+  | source (op : Source)
+  deriving DecidableEq, Repr
+
+inductive Mem where
+  | load | store | store8 | move | dataCopy | codeCopy | ret | revert
+  | returnCopy | log0 | log1 | log2 | log3 | log4
+  deriving DecidableEq, Repr
+
+inductive Instruction where
+  | plain (action : Flat) (cost : Nat)
+  | sized (action : Mem)
+  | load | store | stop | invalid | outside
+  deriving DecidableEq, Repr
+
+structure Slot where
+  key : Nat
+  cell : VMCalls.Cell
+
+structure Focus where
+  pre : List Slot
+  cell : VMCalls.Cell
+  post : List Slot
+
+-- Payloads survive memory overwrites. Identifiers are opaque equality
+-- labels, including the current transaction and block hashes.
+structure Payload where
+  topics : List Nat
+  data : List UInt8
+  deriving DecidableEq, Repr
+
+structure Log where
+  address : Nat
+  payload : Payload
+  blockNumber : Nat
+  transaction : Nat
+  txIndex : Nat
+  blockHash : Nat
+  index : Nat
+  deriving DecidableEq, Repr
+
+structure World where
+  slots : List Slot := []
+  warm : List Nat := []
+  transient : List (Nat × Nat) := []
+  counter : Nat := 0
+  logs : List Payload := []
+
+structure Machine where
+  vm : VMStack.State := {}
+  gas : Nat
+  mem : VMMemory.Memory := {}
+  bytes : List UInt8 := []
+  world : World := {}
+
+inductive Reason where
+  | stop | returned | reverted
+  | underflow | overflow | invalid | badJump | noGas | gasOverflow | returnBounds
+  -- Explicit exclusions from receipt semantics.
+  | unsupported | counterGuard
+  deriving DecidableEq, Repr
+
+structure Halt where
+  why : Reason
+  gas : Nat
+  world : World
+  output : List UInt8 := []
+
+inductive Step where
+  | next (m : Machine)
+  | halt (h : Halt)
+
+structure Event where
+  pc : Nat
+  opcode : Nat
+  gas : Nat
+  depth : Nat
+  top : Nat
+  deriving DecidableEq, Repr
+
+structure Trace where
+  events : List Event
+  halt : Halt
+
+def start (p : Program) (gas : Nat) : Machine := {gas, world := {warm := p.warm}}
+
+def lookup (a : Nat) (xs : List (Nat × Nat)) := (xs.lookup a).getD 0
+
+def focus (p : Program) (key : Nat) (slots : List Slot) : Focus :=
+  let pre := slots.takeWhile (fun s => s.key != key)
+  match slots.dropWhile (fun s => s.key != key) with
+  | [] =>
+    let initial := lookup key p.initial
+    ⟨pre,⟨initial,initial⟩,[]⟩
+  | x :: post => ⟨pre,x.cell,post⟩
+
+def Focus.write (f : Focus) (key value : Nat) : List Slot :=
+  f.pre ++ ⟨key,f.cell.write value⟩ :: f.post
+
+def warm (s : World) (key : Nat) := {s with warm := key :: s.warm}
+
+def event (p : Program) (s : Machine) : Event :=
+  ⟨s.vm.pc, VMStack.getOp p.code s.vm.pc, s.gas, s.vm.stack.length, VMMemory.back s.vm.stack 0⟩
+
+def row (op : Nat) : VMStack.Row :=
+  (VMStack.table[op]?).getD ⟨0,⟨0,0⟩,.invalid,[],[],false,false,false⟩
+
+def endFrame (s : Machine) (why : Reason) (output : List UInt8 := []) : Step :=
+  .halt ⟨why,s.gas,s.world,output⟩
+
+end Ghost.VMFlow

@@ -1,0 +1,260 @@
+import FlowWorld
+
+namespace Ghost.VMFlow
+
+def opcode (p : Program) (s : Machine) := VMStack.getOp p.code s.vm.pc
+
+def admitted (p : Program) (s : Machine) :=
+  VMStack.nodeGate (row (opcode p s)) {} s.vm.stack.length = .execute
+
+def branches (p : Program) (s : Machine) :=
+  let h := (row (opcode p s)).handler
+  h = .jump ∨ (h = .jumpi ∧ VMMemory.back s.vm.stack 1 ≠ 0)
+
+def destination (p : Program) (d : Nat) :=
+  d < 2^64 ∧ d < p.code.length ∧ VMStack.getOp p.code d = 91 ∧ VMStack.Boundary p.code 0 d
+
+def badTarget (p : Program) (s : Machine) :=
+  branches p s ∧ ¬destination p (VMMemory.back s.vm.stack 0)
+
+variable {p : Program} {s : Machine} {value : Nat}
+
+theorem index (p : Program) (s : Machine) : opcode p s < 256 :=
+  VMStack.byteFetched p.code s.vm.pc
+
+theorem resumed (inside : s.vm.pc < p.code.length) (gate : admitted p s) (v : Nat) :
+    VMStack.resume p.code {} s.vm v =
+      (VMStack.nextPC (row (opcode p s)) p.code s.vm.pc s.vm.stack).map fun pc =>
+        ⟨pc,VMStack.execute s.vm.stack (VMStack.word (row (opcode p s)) p.code s.vm v)
+          (row (opcode p s)).accesses⟩ := by
+  have found := (handler (index p s)).2
+  unfold admitted opcode at *
+  simp [VMStack.resume,Nat.not_le_of_gt inside,found,gate]
+
+theorem taken (inside : s.vm.pc < p.code.length) (gate : admitted p s)
+    (branch : branches p s) (v : Nat) :
+    let d := VMMemory.back s.vm.stack 0
+    let r := row (opcode p s)
+    VMStack.resume p.code {} s.vm v =
+      if VMStack.validDest p.code (VMStack.isInstruction p.code) d then
+        some ⟨d,VMStack.execute s.vm.stack (VMStack.word r p.code s.vm v) r.accesses⟩ else none := by
+  rw [resumed inside gate]
+  rcases branch with jump | ⟨jump,nonzero⟩
+  · simp only [VMStack.nextPC,jump,VMStack.packedBranch,VMStack.jumpTaken,VMMemory.back,Nat.sub_zero]
+    split <;> rfl
+  · simp only [VMMemory.back,show s.vm.stack.length-1-1 = s.vm.stack.length-2 by omega] at nonzero
+    simp only [VMStack.nextPC,jump,decide_eq_true nonzero,
+      VMStack.packedBranch,VMStack.jumpTaken,VMMemory.back,Nat.sub_zero]
+    split <;> rfl
+
+theorem rejectedJump (inside : s.vm.pc < p.code.length) (gate : admitted p s)
+    (normal : proceeds (row (opcode p s)).handler) (v : Nat) :
+    VMStack.resume p.code {} s.vm v = none ↔ badTarget p s := by
+  by_cases branch : branches p s
+  · rw [taken inside gate branch]
+    rw [badTarget,and_iff_right branch,destination,← VMStack.destination]
+    split <;> simp_all
+  · simp only [badTarget,branch,false_and,iff_false]
+    rw [resumed inside gate]
+    unfold branches at branch
+    cases h : (row (opcode p s)).handler <;> simp [proceeds,linear,h] at normal branch <;>
+      simp [VMStack.nextPC,h]
+    simp only [VMMemory.back,show s.vm.stack.length-1-1 = s.vm.stack.length-2 by omega] at branch
+    simp [VMStack.branch,branch]
+
+theorem targetExact (inside : s.vm.pc < p.code.length) (gate : admitted p s)
+    (branch : branches p s) {next : VMStack.State}
+    (progress : VMStack.resume p.code {} s.vm value = some next) :
+    next.pc = VMMemory.back s.vm.stack 0 ∧ destination p next.pc := by
+  rw [taken inside gate branch] at progress
+  split at progress
+  next ok =>
+    cases Option.some.inj progress
+    exact ⟨rfl,(VMStack.destination _ _).mp ok⟩
+  · contradiction
+
+theorem skipTarget (inside : s.vm.pc < p.code.length) (gate : admitted p s)
+    (size : p.code.length+32 < 2^63) (op : opcode p s = 87)
+    (zero : VMMemory.back s.vm.stack 1 = 0) (v : Nat) :
+    VMStack.resume p.code {} s.vm v =
+      some ⟨s.vm.pc+1,s.vm.stack.take (s.vm.stack.length-2)⟩ := by
+  have kind := jumps.2.2.2.2.1
+  have access := jumps.2.2.2.2.2.1
+  simp only [VMMemory.back,show s.vm.stack.length-1-1 = s.vm.stack.length-2 by omega] at zero
+  rw [resumed inside gate]
+  simp [VMStack.nextPC,op,kind,zero,VMStack.packedBranch,
+    VMStack.notTaken p.code s.vm.pc _ (show s.vm.pc+1 < 2^64 by omega),
+    access,VMStack.execute,VMStack.nodeAccess,List.take_take]
+  congr 1 <;> omega
+
+theorem jumpPayload {pos : Nat} (start : VMStack.Boundary p.code 0 pos)
+    (later : pos < VMMemory.back s.vm.stack 0)
+    (payload : VMMemory.back s.vm.stack 0 < VMStack.advance p.code pos)
+    (inside : s.vm.pc < p.code.length) (gate : admitted p s)
+    (branch : branches p s) (v : Nat) :
+    VMStack.resume p.code {} s.vm v = none := by
+  rw [taken inside gate branch]
+  simp [VMStack.noPayload start later payload]
+
+-- List the operands with the top first. The VM stores the reversed
+-- operand segment above the unchanged lower part of the stack.
+def accesses (n : Nat) : List VMStack.Access :=
+  if n = 0 then [.push] else List.replicate (n-1) .pop ++ [.peek]
+
+theorem popOne (tail : List Nat) (x v : Nat) :
+    VMStack.nodeAccess (tail ++ [x]) v .pop = tail := by
+  simp [VMStack.nodeAccess]
+
+theorem peekOne (tail : List Nat) (x v : Nat) :
+    VMStack.nodeAccess (tail ++ [x]) v .peek = tail ++ [v] := by
+  simp [VMStack.nodeAccess,List.set_append_right]
+
+theorem replaceArgs (args tail : List Nat) (v : Nat) :
+    VMStack.execute (tail ++ args.reverse) v (accesses args.length) = tail ++ [v] := by
+  induction args with
+  | nil => simp [VMStack.execute,accesses,VMStack.nodeAccess]
+  | cons x xs ih =>
+    rw [List.reverse_cons,← List.append_assoc]
+    cases xs with
+    | nil =>
+      rw [List.reverse_nil,List.append_nil]
+      exact peekOne tail x v
+    | cons y ys =>
+      have next : accesses (x::y::ys).length = .pop :: accesses (y::ys).length := by
+        simp [accesses,List.replicate_succ]
+      rw [next,VMStack.execute,List.foldl_cons,popOne]
+      exact ih
+
+theorem argument (args tail : List Nat) {i : Nat} (hit : i < args.length) :
+    VMMemory.back (tail ++ args.reverse) i = args[i] := by
+  simp only [VMMemory.back,List.length_append,List.length_reverse]
+  rw [List.getElem?_append_right (by omega),List.getElem?_eq_getElem (by rw [List.length_reverse]; omega)]
+  simp only [Option.getD_some,List.getElem_reverse]
+  congr 1
+  omega
+
+def fixedEnd (s : Machine) (fee : Nat) (tail : List Nat) (v : Nat) :=
+  if s.gas < fee then endFrame s .noGas
+  else Step.next {s with gas := s.gas-fee, vm := ⟨s.vm.pc+1,tail++[v]⟩}
+
+theorem fixedStep {n count fee : Nat} {op : Flat} (rule : fixedRow n count fee op)
+    (stateless : op ≠ .tstore) (inside : s.vm.pc < p.code.length) (width : s.vm.pc+1 < 2^64)
+    (found : opcode p s = n) (args tail : List Nat) (arity : args.length = count)
+    (shape : s.vm.stack = tail ++ args.reverse) (room : tail.length < 1024) :
+    step p s = fixedEnd s fee tail (flatWord p s (s.gas-fee) op) := by
+  obtain ⟨decoded,_,code,notPC,next,declared,actions⟩ := rule
+  have gate : admitted p s := by
+    rw [admitted,found]
+    simp only [VMStack.nodeGate,VMStack.blocked,Bool.false_and,Bool.false_eq_true,↓reduceIte,
+      declared,VMStack.maximum,VMStack.limit,shape,List.length_append,List.length_reverse,arity]
+    split
+    · omega
+    split
+    · omega
+    rfl
+  have selected : step p s = ordinary p s op fee := by
+    have equal : VMStack.nodeGate (row (opcode p s)) {} s.vm.stack.length = .execute := gate
+    simp only [step,← show opcode p s = VMStack.getOp p.code s.vm.pc from rfl,equal]
+    rw [found,decoded]
+    rfl
+  rw [selected,ordinary,VMMemory.useGas,fixedEnd]
+  by_cases short : s.gas < fee
+  · simp only [if_pos short]
+  · simp only [if_neg short]
+    have advancePC : VMStack.nextPC (row n) p.code s.vm.pc s.vm.stack = some (s.vm.pc+1) := by
+      simp [VMStack.nextPC,next,VMStack.widthOf,Nat.mod_eq_of_lt width]
+    let v := flatWord p s (s.gas-fee) op
+    have fresh : VMStack.word (row n) p.code s.vm v = v := by
+      simp [VMStack.word,next,code,notPC]
+    have progress : VMStack.resume p.code {} s.vm v =
+        some ⟨s.vm.pc+1,tail++[v]⟩ := by
+      rw [resumed inside gate,found,advancePC,fresh,actions,shape,← arity]
+      exact congrArg (fun d => some (VMStack.State.mk (s.vm.pc+1) d)) (replaceArgs args tail v)
+    unfold v at progress
+    simp only [advance,flatWorld,if_neg stateless,progress]
+
+theorem readOperand (args tail : List Nat) (shape : s.vm.stack = tail ++ args.reverse)
+    {i : Nat} (hit : i < args.length) : VMMemory.back s.vm.stack i = args[i]?.getD 0 := by
+  rw [shape,argument args tail hit,List.getElem?_eq_getElem hit]
+  rfl
+
+theorem scalarStep (op : Scalar) (inside : s.vm.pc < p.code.length) (width : s.vm.pc+1 < 2^64)
+    (found : opcode p s = op.code) (args tail : List Nat) (arity : args.length = op.arity)
+    (shape : s.vm.stack = tail ++ args.reverse) (room : tail.length < 1024) :
+    step p s = fixedEnd s op.gas tail
+      (scalarWord op (args[0]?.getD 0) (args[1]?.getD 0) (args[2]?.getD 0)) := by
+  rw [fixedStep (scalarRows op) (by simp) inside width found args tail arity shape room]
+  have two : 2 ≤ args.length := by rw [arity]; cases op <;> decide
+  rw [flatWord,readOperand args tail shape (show 0 < args.length by omega),
+    readOperand args tail shape (show 1 < args.length by omega)]
+  by_cases third : 2 < args.length
+  · simp only [readOperand args tail shape third]
+  cases op <;> simp [Scalar.arity] at arity <;> first | rfl | omega
+
+theorem sourceStep (field : Source) (inside : s.vm.pc < p.code.length) (width : s.vm.pc+1 < 2^64)
+    (found : opcode p s = field.code) (args tail : List Nat) (arity : args.length = field.arity)
+    (shape : s.vm.stack = tail ++ args.reverse) (room : tail.length < 1024) :
+    step p s = fixedEnd s field.gas tail (sourceWord p (args[0]?.getD 0) field) := by
+  rw [fixedStep (sourceRows field) (by simp) inside width found args tail arity shape room]
+  by_cases first : 0 < args.length
+  · simp only [flatWord,readOperand args tail shape first]
+  cases field <;> simp [Source.arity] at arity <;> first | rfl | omega
+
+-- The block context supplies previous header values, nearest parent first.
+-- No hash computation or chain lookup is part of these arithmetic claims.
+theorem requestedRange {height : Nat} (small : height < 2^64) (index : Nat) :
+    requested height index ↔ index < height ∧ height-index ≤ 256 := by
+  rw [requested]
+  split <;> simp only [decide_eq_true_eq] <;> omega
+
+theorem previousWindow (c : Context) (index : Nat) :
+    previous c index =
+      (if index < VMMemory.low c.number ∧ VMMemory.low c.number-index ≤ 256
+       then c.history[VMMemory.low c.number-index-1]?.getD 0 else 0) := by
+  simp only [previous,requestedRange (VMMemory.lowBound c.number)]
+
+theorem previousIndex (c : Context) {index : Nat} (read : previous c index ≠ 0) :
+    index < VMMemory.low c.number ∧ VMMemory.low c.number - index - 1 < 256 ∧
+    VMMemory.low c.number - index - 1 < c.history.length := by
+  rw [previousWindow] at read
+  split at read
+  next inside =>
+    by_cases enough : VMMemory.low c.number - index - 1 < c.history.length
+    · exact ⟨inside.1,by omega,enough⟩
+    rw [List.getElem?_eq_none (by omega)] at read
+    contradiction
+  · contradiction
+
+theorem previousParent {c : Context} {parent : Nat} {tail : List Nat}
+    (positive : 0 < c.number) (small : c.number < 2^64) (history : c.history = parent::tail) :
+    previous c (c.number-1) = parent := by
+  rw [previousWindow,VMMemory.lowSmall small,if_pos (by omega),history,
+    show c.number - (c.number-1) - 1 = 0 by omega]
+  rfl
+
+theorem windowEdges :
+    requested 256 0 = true ∧ requested 257 0 = false ∧ requested 257 1 = true ∧
+    requested 257 257 = false ∧ requested 257 (2^64 + 1) = false := by decide
+
+end Ghost.VMFlow
+
+#print axioms Ghost.VMFlow.index
+#print axioms Ghost.VMFlow.resumed
+#print axioms Ghost.VMFlow.taken
+#print axioms Ghost.VMFlow.rejectedJump
+#print axioms Ghost.VMFlow.targetExact
+#print axioms Ghost.VMFlow.skipTarget
+#print axioms Ghost.VMFlow.jumpPayload
+#print axioms Ghost.VMFlow.popOne
+#print axioms Ghost.VMFlow.peekOne
+#print axioms Ghost.VMFlow.replaceArgs
+#print axioms Ghost.VMFlow.argument
+#print axioms Ghost.VMFlow.fixedStep
+#print axioms Ghost.VMFlow.readOperand
+#print axioms Ghost.VMFlow.scalarStep
+#print axioms Ghost.VMFlow.sourceStep
+#print axioms Ghost.VMFlow.requestedRange
+#print axioms Ghost.VMFlow.previousWindow
+#print axioms Ghost.VMFlow.previousIndex
+#print axioms Ghost.VMFlow.previousParent
+#print axioms Ghost.VMFlow.windowEdges

@@ -1,0 +1,225 @@
+import FlowEdits
+
+namespace Ghost.VMFlow
+
+open Ghost.Rollback (Reference Account project Database change applyEdit accountEdit put record)
+open Ghost.VMCalls (Work copyRun save nestedScopes)
+
+-- No user supplied journal trace. Derive the edits from the actual
+-- dispatch states in the same order used for pricing.
+def journal (p : Program) (a : Nat) : Nat → Machine → Work
+  | 0,_ => .skip
+  | fuel+1,s =>
+    let head := actions p a s
+    match step p s with
+    | .next t => .pair head (journal p a fuel t)
+    | .halt _ => head
+
+variable {p : Program} {a : Nat} {base : Account} {s : Machine} {r : Reference} {budget fuel : Nat}
+  {tr : Trace}
+
+theorem mirrorRun (width : p.code.length+32 < 2^63) (profile : Covered p)
+    (sync : Mirror p a base s.world (view r)) (ok : Valid p budget s)
+    (done : run p fuel s = some tr) (success : tr.halt.why.success) :
+    Mirror p a base tr.halt.world (view (copyRun r (journal p a fuel s))) := by
+  induction fuel generalizing r s tr with
+  | zero => contradiction
+  | succ n ih =>
+    have effect := mirrorStep sync ok
+    have progress := stepExact width profile ok
+    cases result : step p s with
+    | halt h =>
+      simp only [run,result,Option.some.injEq] at done
+      subst tr
+      rw [result] at effect
+      simp only [journal,result]
+      exact effect success
+    | next t =>
+      rw [result] at progress effect
+      simp only [run,result] at done
+      obtain ⟨tail,rest,rfl⟩ := Option.map_eq_some_iff.mp done
+      simp only [journal,result,copyRun]
+      exact ih effect progress.1 rest success
+
+-- Prepaid public CALL. Both accounts exist and have distinct addresses.
+-- The surrounding transaction has already bought gas and set the nonce.
+def send (sender target balance previous value : Nat) : Work :=
+  .pair (.edit (.balance sender (balance-value))) (.edit (.balance target (previous+value)))
+
+def received (base : Account) (value : Nat) := {base with balance := base.balance + value}
+
+theorem receiveMirror {sender : Nat} {payer : Account} {w : World} (different : sender ≠ a)
+    (funded : (view r).objects sender = some payer) (sync : Mirror p a base w (view r))
+    (value : Nat) :
+    Mirror p a (received base value) w
+      (view (copyRun (save r) (send sender a payer.balance base.balance value))) := by
+  have old := sync.storage
+  unfold view at funded old
+  simp only [send,view,copyRun,save,applyEdit,change,accountEdit,funded,Option.map_some,record,
+    Rollback.View.set,put,if_neg (Ne.symm different),old]
+  exact ⟨by simp [put,contract,received],sync.warm,sync.transit,sync.counter,sync.logs,sync.size⟩
+
+def frameWork (p : Program) (a sender : Nat) (base payer : Account) (gas fuel : Nat) (tr : Trace) :=
+  Work.scope (!tr.halt.why.success)
+    (.pair (send sender a payer.balance base.balance p.value)
+      (journal p a fuel (start p gas)))
+
+structure Readback (p : Program) (a : Nat) (base : Account) (r : Reference)
+    (tr : Trace) (after : Database) : Prop where
+  recipient : ∃ obj, after.journal.ledger.view.objects a = some obj ∧
+    obj.balance = base.balance + transfer p tr.halt ∧
+    ∀ key, obj.storage key = finalSlot p tr.halt key
+  refund : after.journal.ledger.view.refund = (usage tr.halt).counter
+  revert : tr.halt.why.success = false →
+    after.journal = r.current ∧ after.validRevisions = (project r).validRevisions
+  success : tr.halt.why.success →
+    Mirror p a (received base p.value) tr.halt.world after.journal.ledger.view
+  logs : after.journal.ledger.view.logs p.context.transaction = logRefs p (retained tr.halt).length
+  size : after.journal.ledger.view.logSize = p.context.firstLog+(retained tr.halt).length
+
+theorem readLogs {after : Database} (held : Readback p a base r tr after) :
+    (after.journal.ledger.view.logs p.context.transaction).map (resolve p tr.halt) =
+      (receiptLogs p tr.halt).map some ∧
+    after.journal.ledger.view.logSize = p.context.firstLog+(receiptLogs p tr.halt).length := by
+  rw [held.logs,held.size,(publishedPayloads p tr.halt).2]
+  exact ⟨resolveLogs _ _,rfl⟩
+
+theorem journalResult {gas sender : Nat} {payer : Account}
+    (width : p.code.length+32 < 2^63) (profile : supported p) (small : gas < 2^63)
+    (valid : Rollback.Valid r) (different : sender ≠ a) (funded : (view r).objects sender = some payer)
+    (sync : Mirror p a base (start p gas).world (view r)) (done : run p fuel (start p gas) = some tr) :
+    ∃ after, VMCalls.execute (project r) (frameWork p a sender base payer gas fuel tr) = some after ∧
+      Readback p a base r tr after := by
+  let body := Work.pair (send sender a payer.balance base.balance p.value)
+    (journal p a fuel (start p gas))
+  cases success : tr.halt.why.success with
+  | false =>
+    obtain ⟨after,ran,same,old,_⟩ := VMCalls.restoreParent r valid body
+    refine ⟨after,by simp only [frameWork,success,Bool.not_false]; exact ran,
+      ⟨⟨contract p base (start p gas).world,?_,?_,?_⟩,?_,fun _ => ⟨same,old⟩,(fun h => by simp [success] at h),?_,?_⟩⟩
+    · rw [same]; exact sync.storage
+    · simp [contract,transfer,success]
+    · intro k
+      rw [finalSlot,if_neg (by simp [success])]
+      rfl
+    · rw [same]
+      simp only [usage,success,Bool.false_eq_true,↓reduceIte]
+      exact sync.counter
+    · rw [same,retained,if_neg (by simp [success])]
+      exact sync.logs
+    · rw [same,retained,if_neg (by simp [success])]
+      exact sync.size
+  | true =>
+    have before := receiveMirror different funded sync p.value
+    have after := mirrorRun width ((supportExact p).mp profile) before (beginFrame p gas small) done success
+    have finished := nestedScopes r valid (.scope false body)
+    refine ⟨_,by simp only [frameWork,success,Bool.not_true]; exact finished.run,
+      ⟨⟨contract p (received base p.value) tr.halt.world,after.storage,?_,?_⟩,?_,
+        fun h => by simp [success] at h,(fun _ => after),?_,?_⟩⟩
+    · simp [contract,received,transfer,success]
+    · intro k
+      rw [finalSlot,if_pos success]
+      rfl
+    · simp only [usage,success,↓reduceIte]
+      exact after.counter
+    · rw [retained,if_pos success]
+      exact after.logs
+    · rw [retained,if_pos success]
+      exact after.size
+
+-- Link the actual purchased gas, frame trace, per-opcode journal and
+-- receipt. The initial view models the post-purchase, post-nonce state.
+theorem accountJournal {sender scheme fee balance pool before limit : Nat}
+    {payer : Account} {access : List Intrinsic.Access} {o : GasFees.Offer}
+    (width : p.code.length+32 < 2^63) (profile : supported p)
+    (room : Intrinsic.payload (Intrinsic.measure p.data access) ≤ Intrinsic.accountLimit)
+    (amount : Intrinsic.extra .account scheme = some fee)
+    (admission : GasFees.gate o balance pool = .ok) (value : o.value = p.value)
+    (ready : initialCost p access fee ≤ o.limit)
+    (block : before + pool = limit) (bounded : limit < 2^63)
+    (valid : Rollback.Valid r) (different : sender ≠ a)
+    (funded : (view r).objects sender = some payer) (purchased : payer.balance = balance - GasFees.prepay o)
+    (space : base.balance + p.value < 2^256)
+    (sync : Mirror p a base {warm := prewarmed a access} (view r))
+    (warmth : p.warm = prewarmed a access) :
+    let entry := accountEntry p access fee o balance pool
+    let gas := entry.purchase.left
+    entry.verdict = .ready ∧ gas + initialCost p access fee = o.limit ∧ p.value ≤ payer.balance ∧
+    ∃ tr qs after, run p (gas+1) (start p gas) = some tr ∧ Result p gas (start p gas) tr ∧
+      VMCalls.execute (project r) (frameWork p a sender base payer gas (gas+1) tr) = some after ∧
+      Readback p a base r tr after ∧ base.balance + transfer p tr.halt < 2^256 ∧
+      Settled p o gas (initialCost p access fee) before pool balance limit tr qs ∧
+      (receipt o before tr.halt).gas +
+        min after.journal.ledger.view.refund ((initialCost p access fee + qs.sum)/5) =
+        initialCost p access fee + qs.sum := by
+  obtain ⟨entry,gas,tr,qs,done,result,charges,_⟩ :=
+    accountRun width profile room amount admission value ready block bounded
+  have available := GasFees.accepted.mp admission
+  have money := (GasFees.prepaidWithRoom available).1
+  have fits := available.gasRoom
+  rw [← warmth] at sync
+  obtain ⟨after,applied,same⟩ := journalResult width profile (by omega) valid different funded sync done
+  refine ⟨entry,gas,by omega,tr,qs,after,done,result,applied,same,?_,charges,?_⟩
+  · unfold transfer
+    split <;> omega
+  · rw [same.refund,← charges.cap]
+    exact charges.gasUsed
+
+-- Construct rather than assume all transaction-specific fields. The
+-- rest of the block context is supplied by the caller's header view.
+def publicFrame (p : Program) (o : GasFees.Offer) (sender address balance limit : Nat)
+    (access : List Intrinsic.Access) : Program :=
+  let c := {p.context with sender, address, balance, gasLimit := limit, gasPrice := GasFees.price o, baseFee := o.base}
+  {p with value := o.value, warm := prewarmed address access, context := c}
+
+theorem entryFields (p : Program) (o : GasFees.Offer) (sender address balance limit : Nat)
+    (access : List Intrinsic.Access) (i : Nat) :
+    let q := publicFrame p o sender address balance limit access
+    sourceWord q i .origin = sender ∧ sourceWord q i .caller = sender ∧
+    sourceWord q i .address = address ∧ sourceWord q i .gasPrice = GasFees.price o ∧
+    sourceWord q i .selfBalance = balance + o.value ∧ sourceWord q i .gasLimit = limit ∧
+    sourceWord q i .baseFee = o.base ∧ sourceWord q i .coinbase = p.context.coinbase ∧
+    sourceWord q i .timestamp = p.context.timestamp ∧ sourceWord q i .number = p.context.number ∧
+    sourceWord q i .difficulty = p.context.difficulty ∧ sourceWord q i .chainID = p.context.chainID ∧
+    sourceWord q i .returnSize = 0 ∧ sourceWord q i .blockHash = previous p.context i := by
+  simp [sourceWord,publicFrame,previous]
+
+theorem frameReadback {sender scheme fee balance pool before limit : Nat}
+    {payer : Account} {access : List Intrinsic.Access} {o : GasFees.Offer}
+    (width : p.code.length+32 < 2^63) (profile : supported p)
+    (room : Intrinsic.payload (Intrinsic.measure p.data access) ≤ Intrinsic.accountLimit)
+    (amount : Intrinsic.extra .account scheme = some fee)
+    (admission : GasFees.gate o balance pool = .ok)
+    (ready : initialCost p access fee ≤ o.limit)
+    (block : before + pool = limit) (bounded : limit < 2^63)
+    (valid : Rollback.Valid r) (different : sender ≠ a)
+    (funded : (view r).objects sender = some payer) (purchased : payer.balance = balance - GasFees.prepay o)
+    (space : base.balance + o.value < 2^256)
+    (sync : Mirror p a base {warm := prewarmed a access} (view r)) :
+    let q := publicFrame p o sender a base.balance limit access
+    let gas := (accountEntry q access fee o balance pool).purchase.left
+    ∃ tr qs after obj, run q (gas+1) (start q gas) = some tr ∧
+      VMCalls.execute (project r) (frameWork q a sender base payer gas (gas+1) tr) = some after ∧
+      Readback q a base r tr after ∧ Settled q o gas (initialCost q access fee) before pool balance limit tr qs ∧
+      after.journal.ledger.view.objects a = some obj ∧
+      obj.balance = (if tr.halt.why.success then sourceWord q 0 .selfBalance else base.balance) := by
+  let q := publicFrame p o sender a base.balance limit access
+  have startState : Mirror q a base {warm := prewarmed a access} (view r) :=
+    ⟨sync.storage,sync.warm,sync.transit,sync.counter,sync.logs,sync.size⟩
+  obtain ⟨_,_,_,tr,qs,after,done,_,applied,visible,_,account,_⟩ :=
+    accountJournal (p := q) width profile room amount admission rfl ready block bounded
+      valid different funded purchased space startState rfl
+  obtain ⟨obj,read,same,_⟩ := visible.recipient
+  refine ⟨tr,qs,after,obj,done,applied,visible,account,read,?_⟩
+  rw [same,transfer]
+  split <;> rfl
+
+end Ghost.VMFlow
+
+#print axioms Ghost.VMFlow.mirrorRun
+#print axioms Ghost.VMFlow.receiveMirror
+#print axioms Ghost.VMFlow.readLogs
+#print axioms Ghost.VMFlow.journalResult
+#print axioms Ghost.VMFlow.accountJournal
+#print axioms Ghost.VMFlow.entryFields
+#print axioms Ghost.VMFlow.frameReadback
