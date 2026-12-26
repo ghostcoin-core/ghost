@@ -232,6 +232,9 @@ jobs:
           cache-dependency-path: webapp/test/e2e/NODE_COMMIT
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Fetch locked dependencies for the offline header extractors
+        if: matrix.suite == 'clients'
+        run: cargo fetch --locked --manifest-path client/Cargo.toml
       - name: Check the selected protocol or client proofs
         run: scripts/check-protocol.sh --${{ matrix.suite }}
 

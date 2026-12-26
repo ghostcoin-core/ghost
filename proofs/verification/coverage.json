@@ -194,6 +194,18 @@
       "summary": "Bytecode-level interpreter proof of the 348-byte frozen Guard runtime (hold floors, release, cancel)"
     },
     {
+      "name": "headerparse",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Native RLP header decoding, canonical byte spans, field lengths, receipt roots and fee bounds"
+    },
+    {
+      "name": "headerstep",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Native header admission, checked branch updates, accepted prefixes and ordered batch equivalence"
+    },
+    {
       "name": "headpublication",
       "level": "L1",
       "ci_job": "import-verification",
@@ -1176,7 +1188,9 @@
         "clock",
         "best",
         "range",
-        "codeproofs"
+        "codeproofs",
+        "headerparse",
+        "headerstep"
       ],
       "theorems": [
         "Ghost.HoldCheck.usedBeforeExpiry",
@@ -1185,9 +1199,18 @@
         "Ghost.Range.authenticPosition",
         "Ghost.CodeProofs.Go.go_CheckTimestamp_iff",
         "Ghost.CodeProofs.Go.timestamp_guard_rust_go_equiv",
-        "Ghost.CodeProofs.Differential.diff_go_check_timestamp"
+        "Ghost.CodeProofs.Differential.diff_go_check_timestamp",
+        "Ghost.HeaderParse.read_exact",
+        "Ghost.HeaderParse.canonical_unique",
+        "Ghost.HeaderParse.parse_exact",
+        "Ghost.HeaderParse.input_preserved",
+        "Ghost.HeaderStep.raw_exact",
+        "Ghost.HeaderStep.parsed_parent",
+        "Ghost.HeaderStep.extension_exact",
+        "Ghost.HeaderStep.extension_limb",
+        "Ghost.HeaderStep.prefix_exact"
       ],
-      "assumptions": "Verifier sees heaviest honest header chain (not eclipsed, A4, A9, A11) and Rust/Go compiler correctness."
+      "assumptions": "Verifier sees heaviest honest header chain (not eclipsed, A4, A9, A11) and Rust/Go compiler correctness. Native parser results assume successful allocation, representable input size and a supplied digest. Admission uses supplied digest labels, difficulty and validation results. Route consistency needs positive increments."
     },
     {
       "id": "C12",
@@ -1889,7 +1912,9 @@
         "witness",
         "retry",
         "receipttrie",
-        "confirmation"
+        "confirmation",
+        "headerparse",
+        "headerstep"
       ],
       "theorems": [
         "Ghost.Clock.clientArithmetic",
@@ -1912,9 +1937,18 @@
         "Ghost.Confirmation.settledPayment",
         "Ghost.Confirmation.inclusionEvidence",
         "Ghost.Confirmation.depthBridge",
-        "Ghost.Confirmation.settlementBridge"
+        "Ghost.Confirmation.settlementBridge",
+        "Ghost.HeaderParse.machine_decode",
+        "Ghost.HeaderParse.word_independent",
+        "Ghost.HeaderParse.same_receipt",
+        "Ghost.HeaderParse.fee_bounds",
+        "Ghost.HeaderStep.held_after",
+        "Ghost.HeaderStep.tip_progress",
+        "Ghost.HeaderStep.reachable",
+        "Ghost.HeaderStep.grouped_serial",
+        "Ghost.HeaderStep.batch_consistent"
       ],
-      "assumptions": "Uncompromised web host or self-verified static build (A8, A13) and pinned start header. Receipt trie equivalence uses one shared digest and captured input bytes, with explicit 64-bit length and frame bounds. Confirmation assumes matching scheme and digest observations, decoded receipts, trusted branch reads and the fixed field widths."
+      "assumptions": "Uncompromised web host or self-verified static build (A8, A13) and pinned start header. Receipt trie equivalence uses one shared digest and captured input bytes, with explicit 64-bit length and frame bounds. Confirmation assumes matching scheme and digest observations, decoded receipts, trusted branch reads and the fixed field widths. The parser result covers the native client functions and their shared byte format. Browser calls are outside this correspondence. The native batch model assumes consistent branch keys and stable indexing of worker results."
     },
     {
       "id": "C41",
