@@ -1,6 +1,6 @@
 import RevisionExecution
 import RevisionChecks
-import StatefulEvidence
+import StatefulInspect
 
 namespace Ghost.VMRevisions
 
@@ -18,7 +18,8 @@ structure Paired (t : Trial) (tr : Run) (j : Series) : Prop where
 theorem paired {i : Nat} (seen : VMStateful.observed[i]? = some t) :
     ∃ j tr, samples[i]? = some (t.name,j) ∧ Paired t tr j := by
   obtain ⟨⟨name,j⟩,sample,check⟩ := (compared compiled).2 i t seen
-  obtain ⟨tr,execution⟩ := VMStateful.correspondence (List.mem_of_getElem? seen)
+  have accepted := List.all_eq_true.mp executions t (List.mem_of_getElem? seen)
+  obtain ⟨tr,execution⟩ := VMStateful.canonical accepted
   simp only [agrees,execution.ran,Bool.and_eq_true,beq_iff_eq,decide_eq_true_eq] at check
   rw [← check.1] at sample
   exact ⟨j,tr,sample,execution,check.2⟩

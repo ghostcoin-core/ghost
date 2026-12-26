@@ -21,13 +21,15 @@ PINS = {
     "core/ghosttree/depth_32.go": "80164ffcb9ea6706ca824b8076880f712d4f060ed01c29c3f8aeba5879f8bde5",
     "core/ghosttree/history.go": "a217b0c55b4ea96863a2faa21e6d569ba7f164185f0a9814f56d16c82368702a",
     "core/ghosttree/pages.go": "6547095630617eb764ae6636eaf749ac3e1bf8cb5444ceffd8b33c77f6d48f2d",
-    "core/ghosttree/serve.go": "4e951c0e4dfc392264eaf74ecb5cdeda7e896db85da2c6938665eccac24e7604",
+    "core/ghosttree/page_root_range_test.go": "f7b8d89a615cc6db308574045740f5a7e22b1ed42ae3306468955e79c3bc9d6d",
+    "core/ghosttree/serve.go": "bc44c5c9277ed5ebfeffcab14c5bd17841f2bbedadee5d95d9a02eab3542245d",
     "core/ghosttree/tree.go": "378aa64a3844e5730b9a62ad2e16511d0e52baa16a98add1e23f2e2c4f4965ae",
     "core/rawdb/accessors_ghosttree_history.go": "43609016c99e521812c3e6b6726545861b24e08c7ca9234faaa294e562827fac",
     "core/rawdb/schema.go": "a078919b75e8b0679e5b329650d2e9a9c4fdd3f137df204aba33053a8deca193",
     "core/ghosttree/leaf_range.go": "31e1cb0c042591e0011d9139bc0ce05418bb97ae7047d5dfffc570152baa3141",
     "core/ghosttree/leaf_range_test.go": "dc5fef9256a6705ac6e78f9189d5273f9ee34a7c5a9003a8ff966225ba5fbac9",
-    "core/rawdb/ghosttree_leaves.go": "fed7061e94e8ade59825bdb4180a79d1f556d468f8db3eed4eae33a627cf5386",
+    "core/rawdb/ghosttree_leaves.go": "e306f27c7b24cb939a7462fa0aa01e3375a4d77f322179598e3fae14d031009d",
+    "core/rawdb/ghosttree_page_roots_test.go": "18a8a82796352f6d6c20165772813dac406618f11c1c5cf070df914dc2c799c7",
     "core/rawdb/ghosttree_leaves_test.go": "3b8818c1de4cfcdd9230e1dae7ecf1c69c9d8ad5645316c4ea40973012cd930e",
     "ethdb/pebble/read_iterator.go": "38ce9c7d5f9b2612765b7d3caa4d45b979f5b0a8d500c05d7656a9c79e0c88e3",
     "ethdb/pebble/read_iterator_test.go": "ba9096135f10f5b09c631949d757af5f94260afe6efad2fa8dcde1ded454986c",
@@ -37,6 +39,9 @@ PINS = {
 TESTS = (
     "SnapshotPageProjection",
     "OrderedLeafProjection",
+    "OrderedRootProjection",
+    "HistoryPageRootPrefix",
+    "GhostTreePageRootCopy",
     "OrderedBucketProjection",
     "BucketScanBounds",
     "BucketOrderedReads",
@@ -71,6 +76,7 @@ def project(node, work):
             node / "core/ghosttree/zz_bucket_trace_test.go": bucket_loop,
             node / "core/ghosttree/zz_bucket_rows_test.go": HERE / "bucket_test.go",
             node / "core/rawdb/zz_leaf_projection_test.go": HERE / "range_test.go",
+            node / "core/rawdb/zz_root_projection_test.go": HERE / "root_test.go",
             package / "snapshot_loop_test.go": loop,
             package / "snapshot_projection_test.go": HERE / "record_test.go",
         }
@@ -80,20 +86,21 @@ def project(node, work):
         overlay.write_text(json.dumps({"Replace": {str(k): str(v) for k, v in replacements.items()}}))
         rows = root / "PageRows.lean"
         ordered = root / "PageReadRows.lean"
+        roots = root / "PageRootRows.lean"
         buckets = root / "PageBucketRows.lean"
         result = subprocess.run([
             "go", "test", "-mod=readonly", "-count=1", "-p", "1", "-v", "-overlay", overlay,
             "-run", "^Test(" + "|".join(TESTS) + ")$", "-timeout", "90s",
             "./core/ghostpir", "./core/ghosttree", "./core/rawdb", "./ethdb/pebble",
         ], cwd=node, env={**os.environ, "GHOST_PAGE_ROWS": str(rows), "GHOST_LEAF_ROWS": str(ordered),
-                          "GHOST_BUCKET_ROWS": str(buckets)},
+                          "GHOST_BUCKET_ROWS": str(buckets), "GHOST_ROOT_ROWS": str(roots)},
             stdout=subprocess.PIPE, text=True, check=False)
         print(result.stdout, end="", flush=True)
         result.check_returncode()
         for test in TESTS:
             if result.stdout.count(f"--- PASS: Test{test} (") != 1:
                 raise SystemExit(f"Expected exactly one successful Test{test}")
-        for observed in (rows, ordered, buckets):
+        for observed in (rows, ordered, roots, buckets):
             if observed.read_bytes() != (HERE / observed.name).read_bytes():
                 raise SystemExit(f"Compiled observations changed in {observed.name}")
             (work / observed.name).write_bytes(observed.read_bytes())

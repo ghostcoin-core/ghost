@@ -11,7 +11,7 @@ shared = runpy.run_path(str(HERE.parent / "vmshared/check.py"))
 bridge, examples = shared["bridge"], shared["examples"]
 require, compile_module = shared["require"], shared["compile_module"]
 PREREQUISITES = {
-    "vmstateful": ("StatefulObserved", "StatefulChecks", "StatefulEvidence"),
+    "vmstateful": ("StatefulObserved",),
     "vmshared": shared["MODULES"][:shared["MODULES"].index("SharedObserved")],
 }
 MODULES = (
@@ -23,7 +23,9 @@ REQUIRED = {"Ghost.VMRevisions." + name for name in (
     "final cursors identifiers seedValid prefixEntries preserved initialParent initialChild targetAddress "
     "prepare prepared access chargedAccounts transferEntries transferOffset childSuffix parentSuffix "
     "retainedPrefix undo validCharge validEntry undoChild undoParent executeTrace bothRestored "
-    "append counts journals ordinaryCalls storage childFailure parentFailure reads protection control compiled "
+    "append checkedSegments counts journals ordinaryCallsPair storagePair childFailurePair "
+    "parentFailurePair readsPair protectionPair controlPair executions "
+    "ordinaryCalls storage childFailure parentFailure reads protection control compiled "
     "paired indexed readback correspondence entryCost childFailed parentFailed childSuccess receiptSuccess "
     "massAppend massOne recorded edited unrecorded reversed rewound rolledBack counted retained seedCounts "
     "checkpoints recount checkPoint knownEntries observedDirties"

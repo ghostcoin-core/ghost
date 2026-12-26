@@ -102,7 +102,7 @@ check_client() {
 }
 
 if [[ $suite == all || $suite == protocol || $suite == clients ]]; then
-  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding coinadmission cachecut funding restoreplan headerparse headerstep datarecovery canonicaltrees; do
+  for pkg in clientcrypto receipttrie coinrecovery confirmation revealencoding coinadmission cachecut funding restoreplan headerparse headerstep datarecovery canonicaltrees streampaths; do
     check_client "$pkg"
   done
   echo "Checked the native client verification packages."
@@ -172,5 +172,6 @@ if [[ $suite == all || $suite == imports || $suite == settlement ]]; then
   check_package blocksettlement
   check_package bindingflow
   check_package privatesettlement
-  echo "Checked ordinary, grouped and private coin transfers and canonical replacement against $pin."
+  check_package dataflow
+  echo "Checked coin and data settlement, grouped transfers and canonical replacement against $pin."
 fi

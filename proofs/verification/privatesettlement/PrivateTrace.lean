@@ -64,7 +64,7 @@ theorem movements (m : Holder) (base : Nat) (s : State) (j : Job) :
 theorem Trace.append (path : Trace xs rs q) (yes : step xs q r = some u) :
     Trace xs (rs ++ [r]) u := by
   obtain ⟨⟨inside,width,_⟩,picked,eq⟩ := admitted yes
-  have block := recognized yes path.sound path.funds
+  have block := recognized yes path.sound (Nat.le_of_eq path.funds.symm)
   have len := path.length
   rw [len] at width
   obtain ⟨gain,cost,burn,slots⟩ := movements r.miner r.base q.state r.job
