@@ -16,6 +16,13 @@ def saltedSize : Nat := 436
 def noteSize : Nat := 429
 def hintSlots : Nat := 16
 def maxNotes : Nat := 4294967296
+def scanThreshold : Nat := 8
+def suffixBytes : Nat := 4
+
+def scanEligible (n : Nat) (disk : Bool) := decide (n ≥ scanThreshold) && disk
+
+def scanKey (length base : Nat) (samePrefix : Bool) (position requested : Nat) :=
+  !(length != base+suffixBytes || !samePrefix || position != requested)
 
 def request (start left : Nat) : Request :=
   let size := min width left

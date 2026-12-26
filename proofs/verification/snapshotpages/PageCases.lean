@@ -1,3 +1,5 @@
+import PageReadRows
+import PageRanges
 import PageRows
 import PageReplies
 
@@ -73,6 +75,29 @@ theorem spillDifferential :
     bucketRows.map Prod.fst = [32769,4097] := by
   decide +kernel
 
+-- The compiled single-step trace also records value reads and physical
+-- releases. A nil borrowed value differs from a present zero-length record.
+def scanObservation (t : ReadTrial) :=
+  let s : LeafSource := ⟨[65,66], fun _ => .absent, fun _ => t.probe⟩
+  let reads := match t.probe with
+    | .key n stem pos _ => if scanKey n 2 (stem == s.stem) pos t.i then 1 else 0
+    | _ => 0
+  (nextWord s t.i, reads, (walk s true [t.i]).actions.count .release)
+
+theorem scanDifferential :
+    readTrials.map scanObservation =
+      readTrials.map (fun t => (t.answer,t.reads,t.releases)) := by
+  decide +kernel
+
+theorem scanCoverage :
+    readTrials.length = 18 ∧ (readTrials.map ReadTrial.reads).sum = 8 ∧
+    (readTrials.map ReadTrial.answer).count .absent = 9 ∧
+    (readTrials.map ReadTrial.answer).count (.failed 1) = 2 ∧
+    (readTrials.map ReadTrial.answer).count (.failed 2) = 1 := by
+  decide +kernel
+
+#print axioms scanDifferential
+#print axioms scanCoverage
 #print axioms planCoverage
 #print axioms planDifferential
 #print axioms boundarySaving

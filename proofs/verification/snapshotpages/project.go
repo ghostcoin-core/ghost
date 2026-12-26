@@ -58,10 +58,12 @@ func function(pkg *packages.Package, filename, name, receiver string) *ast.FuncD
 				continue
 			}
 			sig := pkg.TypesInfo.Defs[f.Name].Type().(*types.Signature)
-			if receiver == "" {
-				require(sig.Recv() == nil, name)
-			} else {
-				require(sig.Recv() != nil && sig.Recv().Type().String() == receiver, name)
+			got := ""
+			if sig.Recv() != nil {
+				got = sig.Recv().Type().String()
+			}
+			if got != receiver {
+				continue // Multiple receiver types can have a Release method.
 			}
 			ast.Inspect(f.Body, func(n ast.Node) bool {
 				switch e := n.(type) {
@@ -84,7 +86,7 @@ func function(pkg *packages.Package, filename, name, receiver string) *ast.FuncD
 			return f
 		}
 	}
-	panic("missing " + name)
+	panic("missing " + receiver + " " + name)
 }
 
 func value(v constant.Value) uint64 {
@@ -173,6 +175,32 @@ func reject(f *ast.FuncDecl, match func(*ast.FuncDecl), expression string, chang
 	match(f)
 }
 
+// Probe whether removing a cleanup or handoff step changes the projection.
+func rejectOmission(f *ast.FuncDecl, match func(*ast.FuncDecl), statement string) {
+	var target *ast.BlockStmt
+	var at int
+	ast.Inspect(f.Body, func(n ast.Node) bool {
+		if block, ok := n.(*ast.BlockStmt); ok {
+			for i, stmt := range block.List {
+				if compact(show(stmt)) == compact(statement) {
+					require(target == nil, "ambiguous statement control")
+					target, at = block, i
+				}
+			}
+		}
+		return true
+	})
+	require(target != nil, statement)
+	saved := target.List
+	defer func() {
+		target.List = saved
+		detail := fmt.Sprint(recover())
+		require(strings.HasPrefix(detail, "review snapshot page projection: "+f.Name.Name+" missing or reordered "), "accepted omission "+statement)
+	}()
+	target.List = append(saved[:at:at], saved[at+1:]...)
+	match(f)
+}
+
 func traceCopy(f *ast.FuncDecl, target string) {
 	sig := "func readTree(h *ghosttree.History,"
 	decl := show(f)
@@ -196,6 +224,9 @@ func checkHistory(tree *packages.Package) {
 	history := func(name string) *ast.FuncDecl {
 		return function(tree, "serve.go", name, "*"+module+"core/ghosttree.History")
 	}
+	for _, name := range []string{"Page", "PageSet", "PageRoots", "PageRootTail"} {
+		ordered(history(name), "h.lock.RLock()", "defer h.lock.RUnlock()", "v, err := h.view(kind, treeIndex, anchor)")
+	}
 	ordered(history("PageSet"), "if len(pages) == 0 || len(pages) > PageSetPages",
 		"if uint64(p) >= h.p.pagesPerTree() || (i > 0 && p <= pages[i-1])",
 		"v, err := h.view(kind, treeIndex, anchor)", "if count == 0", "if count <= PageSetPages",
@@ -214,24 +245,145 @@ func checkHistory(tree *packages.Package) {
 		"if err != nil { return nil, err }", "return slices.Clone(v.roots), nil")
 	ordered(history("readPage"), "if uint64(page) >= uint64(len(v.roots))",
 		"first := uint64(page) * PageLeaves", "end := min(v.count, first+PageLeaves)",
-		"out.Entries = make([]PageEntry, 0, end-first)", "for pos := first; pos < end; pos++",
-		"rec, err := h.mustRead(slot{kind, treeIndex, uint32(pos)})",
-		"out.Entries = append(out.Entries, PageEntry{Leaf: rec.leaf, Note: rec.note, Salt: rec.salt})",
-		"leaves = append(leaves, rec.leaf)", "if PageRoot(kind, leaves) != v.roots[page]",
+		"out.Entries = make([]PageEntry, end-first)", "leaves := make([]common.Hash, end-first)",
+		"if err := h.readLeaves(kind, treeIndex, first, leaves, out.Entries); err != nil { return nil, err }",
+		"if PageRoot(kind, leaves) != v.roots[page]",
 		"out.Filled = uint32(len(out.Entries))")
-	ordered(history("MarkerPage"), "number, _, err := h.canonicalHeader(anchor)",
+	ordered(history("MarkerPage"), "h.lock.RLock()", "defer h.lock.RUnlock()", "number, _, err := h.canonicalHeader(anchor)",
 		"if err := h.covers(anchor, number); err != nil", "count, err := h.countAt(kind, index, number)",
 		"first := uint64(page) * PageLeaves", "if first >= count { return out, nil }",
-		"end := min(count, first+PageLeaves)", "out.Markers = make([]common.Hash, 0, end-first)",
-		"for pos := first; pos < end; pos++", "rec, err := h.mustRead(slot{kind, index, uint32(pos)})",
-		"out.Markers = append(out.Markers, rec.leaf)")
-	ordered(history("mustRead"), "enc, err := h.encoded(s)", "if err != nil", "if enc == nil",
+		"end := min(count, first+PageLeaves)", "out.Markers = make([]common.Hash, end-first)",
+		"if err := h.readLeaves(kind, index, first, out.Markers, nil); err != nil { return nil, err }",
+		"return out, nil")
+	ordered(history("pageRoots"), "for pg := uint64(0); pg < pages; pg++",
+		"first := pg * PageLeaves", "end := min(count, first+PageLeaves)",
+		"if end-first == PageLeaves", "rawdb.ReadGhostTreePageRoot(h.db, uint8(kind), treeIndex, uint32(pg))",
+		"if err != nil { return nil, err }", "if ok { roots = append(roots, root) continue }",
+		"leaves := make([]common.Hash, end-first)",
+		"if err := h.readLeaves(kind, treeIndex, first, leaves, nil); err != nil { return nil, err }",
+		"roots = append(roots, PageRoot(kind, leaves))")
+	ordered(history("mustRead"), "enc, err := h.encoded(s)", "if err != nil { return stored{}, err }",
+		"if enc == nil { return stored{}, fmt.Errorf(", "ErrCorruptHistory, s.kind, s.treeIndex, s.position)",
 		"return storedValue(enc)")
+	ordered(function(tree, "history.go", "encoded", "*"+module+"core/ghosttree.History"),
+		"return rawdb.ReadGhostTreeLeaf(h.db, uint8(s.kind), s.treeIndex, s.position)")
 	ordered(function(tree, "history.go", "storedValue", ""),
 		"if len(enc) != storedSize && len(enc) != storedSaltedSize",
 		"number: binary.BigEndian.Uint64(enc)", "copy(s.leaf[:], enc[8:])",
 		"copy(s.note[:], enc[8+common.HashLength:storedSize])", "if len(enc) == storedSaltedSize",
 		"s.salt = new([SaltBytes]byte)", "copy(s.salt[:], enc[storedSize:])", "return s, nil")
+}
+
+func checkLeaves(f *ast.FuncDecl) {
+	require(len(f.Body.List) == 4, "ordered read body")
+	ordered(f,
+		"var reader *rawdb.GhostTreeLeafRange",
+		"if len(leaves) >= minLeafScan { var err error",
+		"reader, err = rawdb.OpenGhostTreeLeafRange(h.db, uint8(kind), index, uint32(first))",
+		"if err != nil { return err } if reader != nil { defer reader.Release() } }",
+		"for i := range leaves { position := uint32(first + uint64(i))",
+		"var rec stored var err error if reader != nil { var enc []byte",
+		"enc, err = reader.Next(position) if err != nil { return err }",
+		"if enc == nil { reader.Release() reader = nil } else { rec, err = storedValue(enc) } }",
+		"if reader == nil { rec, err = h.mustRead(slot{kind, index, position}) }",
+		"if err != nil { return err } leaves[i] = rec.leaf",
+		"if entries != nil { entries[i] = PageEntry{Leaf: rec.leaf, Note: rec.note, Salt: rec.salt} } }",
+		"return nil")
+}
+
+func checkNext(f *ast.FuncDecl) {
+	require(len(f.Body.List) == 7, "leaf range body")
+	ordered(f,
+		"if !r.it.Next() { return nil, r.it.Error() }",
+		"if err := r.it.Error(); err != nil { return nil, err }",
+		"k := r.it.Key() n := len(r.prefix)",
+		"if len(k) != n+4 || !bytes.Equal(k[:n], r.prefix) || binary.BigEndian.Uint32(k[n:]) != position { return nil, r.it.Error() }",
+		"value := r.it.Value() return value, r.it.Error()")
+}
+
+func checkAcquire(f *ast.FuncDecl) {
+	ordered(f, "d.quitLock.RLock()", "if d.closed { d.quitLock.RUnlock() return nil, pebble.ErrClosed }",
+		"return &readIterator{d.NewIterator(prefix, start), d}, nil")
+}
+
+func checkRelease(f *ast.FuncDecl) {
+	ordered(f, "if r.it != nil { r.it.Release() r.it = nil }")
+}
+
+func checkUnlock(f *ast.FuncDecl) {
+	ordered(f, "if it.db != nil { it.Iterator.Release() it.db.quitLock.RUnlock() it.db = nil }")
+}
+
+func checkOrderedReads(tree, raw, peb *packages.Package) uint64 {
+	leaves := function(tree, "leaf_range.go", "readLeaves", "*"+module+"core/ghosttree.History")
+	checkLeaves(leaves)
+	loop := leaves.Body.List[2].(*ast.RangeStmt)
+	pos := loop.Body.List[0].(*ast.AssignStmt).Rhs[0]
+	require(tree.TypesInfo.TypeOf(pos) == types.Typ[types.Uint32], "leaf position type")
+	reject(leaves, checkLeaves, "len(leaves) >= minLeafScan", token.GTR)
+	reject(leaves, checkLeaves, "first + uint64(i)", token.SUB)
+	reject(leaves, checkLeaves, "enc == nil", token.NEQ)
+	reject(leaves, checkLeaves, "entries != nil", token.EQL)
+	for _, stmt := range []string{"defer reader.Release()", "reader.Release()", "reader = nil"} {
+		rejectOmission(leaves, checkLeaves, stmt)
+	}
+
+	open := function(raw, "ghosttree_leaves.go", "OpenGhostTreeLeafRange", "")
+	ordered(open, "switch d := db.(type) { case *freezerdb: kv = d.KeyValueStore case *nofreezedb: kv = d.KeyValueStore default: return nil, nil }",
+		"switch kv.(type) { case *pebble.Database, *leveldb.Database: default: return nil, nil }",
+		"key := ghostTreeLeafKey(kind, treeIndex, first)", "offset := len(key) - 4",
+		"prefix, start := key[:offset:offset], key[offset:]",
+		"if d, ok := kv.(*pebble.Database); ok { var err error it, err = d.AcquireReadIterator(prefix, start)",
+		"if err != nil { return nil, err } } else { it = kv.NewIterator(prefix, start) }",
+		"return &GhostTreeLeafRange{it, prefix}, nil")
+	offset := open.Body.List[4].(*ast.AssignStmt).Rhs[0].(*ast.BinaryExpr)
+	suffix := value(raw.TypesInfo.Types[offset.Y].Value)
+	ordered(function(raw, "accessors_ghosttree_history.go", "ReadGhostTreeLeaf", ""),
+		"return readOptional(db, ghostTreeLeafKey(kind, treeIndex, position))")
+	ordered(function(raw, "accessors_ghosttree_history.go", "readOptional", ""),
+		"ok, err := db.Has(key)", "if err != nil || !ok { return nil, err }", "return db.Get(key)")
+	ordered(function(raw, "schema.go", "ghostTreeLeafKey", ""),
+		"return ghostTreeKey(ghostTreeLeafPrefix, kind, treeIndex, position)")
+	ordered(function(raw, "schema.go", "ghostTreeKey", ""),
+		"key := make([]byte, len(prefix)+1+8+4)", "copy(key, prefix)", "key[len(prefix)] = kind", "binary.BigEndian.PutUint64(key[len(prefix)+1:], treeIndex)",
+		"binary.BigEndian.PutUint32(key[len(prefix)+9:], n)", "return key")
+	next := function(raw, "ghosttree_leaves.go", "Next", "*"+module+"core/rawdb.GhostTreeLeafRange")
+	checkNext(next)
+	reject(next, checkNext, "len(k) != n+4", token.EQL)
+	reject(next, checkNext, "binary.BigEndian.Uint32(k[n:]) != position", token.EQL)
+	release := function(raw, "ghosttree_leaves.go", "Release", "*"+module+"core/rawdb.GhostTreeLeafRange")
+	checkRelease(release)
+	rejectOmission(release, checkRelease, "r.it.Release()")
+	rejectOmission(release, checkRelease, "r.it = nil")
+	acquire := function(peb, "read_iterator.go", "AcquireReadIterator", "*"+module+"ethdb/pebble.Database")
+	checkAcquire(acquire)
+	rejectOmission(acquire, checkAcquire, "d.quitLock.RLock()")
+	rejectOmission(acquire, checkAcquire, "d.quitLock.RUnlock()")
+	unlock := function(peb, "read_iterator.go", "Release", "*"+module+"ethdb/pebble.readIterator")
+	checkUnlock(unlock)
+	rejectOmission(unlock, checkUnlock, "it.db.quitLock.RUnlock()")
+	rejectOmission(unlock, checkUnlock, "it.Iterator.Release()")
+	return suffix
+}
+
+func checkBackends(peb, level *packages.Package) {
+	database := "*" + module + "ethdb/pebble.Database"
+	iterator := "*" + module + "ethdb/pebble.pebbleIterator"
+	ordered(function(peb, "pebble.go", "Close", database), "d.quitLock.Lock()", "defer d.quitLock.Unlock()",
+		"if d.closed { return nil }", "d.closed = true", "return d.db.Close()")
+	ordered(function(peb, "pebble.go", "NewIterator", database),
+		"iter, _ := d.db.NewIter(&pebble.IterOptions{", "LowerBound: append(prefix, start...)",
+		"UpperBound: upperBound(prefix)", "iter.First()", "return &pebbleIterator{iter: iter, moved: true, released: false}")
+	ordered(function(peb, "pebble.go", "Next", iterator),
+		"if iter.moved { iter.moved = false return iter.iter.Valid() }", "return iter.iter.Next()")
+	for _, name := range []string{"Value", "Key", "Error"} {
+		ordered(function(peb, "pebble.go", name, iterator), "return iter.iter."+name+"()")
+	}
+	ordered(function(peb, "pebble.go", "Release", iterator), "if !iter.released { iter.iter.Close() iter.released = true }")
+	ordered(function(level, "leveldb.go", "NewIterator", "*"+module+"ethdb/leveldb.Database"),
+		"return db.db.NewIterator(bytesPrefixRange(prefix, start), nil)")
+	ordered(function(level, "leveldb.go", "bytesPrefixRange", ""),
+		"r := util.BytesPrefix(prefix)", "r.Start = append(r.Start, start...)", "return r")
 }
 
 func main() {
@@ -241,14 +393,19 @@ func main() {
 			return parser.ParseFile(fs, path, src, parser.SkipObjectResolution)
 		},
 	}
-	pkgs, err := packages.Load(&cfg, "./core/ghostpir", "./core/ghosttree", "./common")
-	require(err == nil && len(pkgs) == 3 && packages.PrintErrors(pkgs) == 0, fmt.Sprint(err))
+	pkgs, err := packages.Load(&cfg, "./core/ghostpir", "./core/ghosttree", "./common", "./core/rawdb", "./ethdb/pebble", "./ethdb/leveldb")
+	require(err == nil && len(pkgs) == 6 && packages.PrintErrors(pkgs) == 0, fmt.Sprint(err))
 	byPath := map[string]*packages.Package{}
 	for _, pkg := range pkgs {
 		byPath[pkg.PkgPath] = pkg
 	}
 	pir, tree, common := byPath[module+"core/ghostpir"], byPath[module+"core/ghosttree"], byPath[module+"common"]
 	require(tree != nil && pir != nil && common != nil, "node packages")
+	raw, peb := byPath[module+"core/rawdb"], byPath[module+"ethdb/pebble"]
+	level := byPath[module+"ethdb/leveldb"]
+	require(raw != nil && peb != nil && level != nil, "ordered read packages")
+	checkBackends(peb, level)
+	suffix := checkOrderedReads(tree, raw, peb)
 	checkHistory(tree)
 	loop := function(pir, "databases.go", "readTree", "")
 	checkLoop(loop)
@@ -314,6 +471,13 @@ def saltedSize : Nat := %d
 def noteSize : Nat := %d
 def hintSlots : Nat := %d
 def maxNotes : Nat := %d
+def scanThreshold : Nat := %d
+def suffixBytes : Nat := %d
+
+def scanEligible (n : Nat) (disk : Bool) := decide (n ≥ scanThreshold) && disk
+
+def scanKey (length base : Nat) (samePrefix : Bool) (position requested : Nat) :=
+  !(length != base+suffixBytes || !samePrefix || position != requested)
 
 def request (start left : Nat) : Request :=
   let size := min width left
@@ -363,5 +527,5 @@ end Ghost.SnapshotPages
 `, number(tree, "PageSetPages"), number(tree, "PageLeaves"), number(tree, "PageLevels"), number(tree, "releaseDepth"),
 		number(common, "HashLength"), number(tree, "TagBytes"), number(tree, "NoteBytes"), number(tree, "SaltBytes"),
 		number(tree, "storedSize"), number(tree, "storedSaltedSize"), number(pir, "NoteRecordSize"), number(pir, "HintSlots"),
-		value(pir.TypesInfo.Types[maxCount].Value))
+		value(pir.TypesInfo.Types[maxCount].Value), number(tree, "minLeafScan"), suffix)
 }

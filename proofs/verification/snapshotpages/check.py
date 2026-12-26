@@ -19,18 +19,41 @@ REQUIRED = {"Ghost.SnapshotPages." + name for name in (
     "witnessCount pathWidth sharedTailWidth recordWidth sharedWidth pageAllocation sameSuffix "
     "stableHistory stablePrevious shiftFits sameRows snapshotEquivalent planCoverage "
     "planDifferential boundarySaving replyDifferential replyBatchDifferential noteDifferential "
-    "pathDifferential recordCoverage spillOffset spillDifferential"
+    "pathDifferential recordCoverage spillOffset spillDifferential scanDifferential scanCoverage "
+    "successfulPrefix gapAfterPrefix stopAfterPrefix walkBound allReadsBound allReleases "
+    "exactScanKey scanRoute decodeValidLeaf decodeInvalidLeaf unexpectedKey exactKey sameFetch "
+    "sameLeafReads failedScan fallbackRead balancedFinish balancedFetch releasedBeforeReturn "
+    "oneRelease scanReleaseCount onlyPointReads pointPrefix failedAtFront firstLeafFailure "
+    "refusedAcquisition shortOrWrapped emptyRead orderedRange orderedDiskPage boundedScan "
+    "rangeEquivalent samePageObservation pointValues samePageGroup readAllPages orderedSnapshot"
 ).split()}
+
+
+def reject_changes(work):
+    # Change only a projected constant. Keep the Go files and the reviewed
+    # definitions untouched. The corresponding boundary must become false.
+    layout = (work / "PageLayout.lean").read_text()
+    for name, old, new, claim in [
+        ("Threshold", "scanThreshold : Nat := 8", "scanThreshold : Nat := 9",
+         "scanEligible 8 true = true"),
+        ("Suffix", "suffixBytes : Nat := 4", "suffixBytes : Nat := 5",
+         "scanKey 6 2 true 77 77 = true"),
+    ]:
+        require(layout.count(old) == 1, f"Missing projected constant {old}")
+        test = f"ChangedPage{name}.lean"
+        (work / test).write_text(layout.replace(old, new) +
+                                 f"\nopen Ghost.SnapshotPages\nexample : {claim} := by decide\n")
+        bridge["must_reject"](work, test, f"changing {old} to {new}")
 
 
 def main(work):
     seen = set()
     for name in ("PageTypes", "PageLayout", "PagePartition", "PageHistory", "PageReplies",
-                 "PageNotes",
-                 "PageHints", "PageWitness", "PageEquivalence", "PageRows", "PageCases"):
+                 "PageNotes", "PageHints", "PageWitness", "PageEquivalence", "PageRead",
+                 "PageLease", "PageRanges", "PageReadRows", "PageRows", "PageCases"):
         path = work / f"{name}.lean"
         source = HERE / path.name
-        if name not in {"PageLayout", "PageRows"}:
+        if name not in {"PageLayout", "PageRows", "PageReadRows"}:
             shutil.copyfile(source, path)
         require(path.read_bytes() == source.read_bytes(), f"Review {name} against the node")
         result = bridge["run"]([*bridge["LEAN"], "-o", f"{name}.olean", path.name],
@@ -39,6 +62,18 @@ def main(work):
     require(seen == REQUIRED, f"Changed snapshot page results {sorted(seen ^ REQUIRED)}")
 
     for name, claim in [
+        ("Short", "scanEligible 7 true = true"),
+        ("Threshold", "scanEligible 8 true = false"),
+        ("Wrapped", "scanEligible 4096 false = true"),
+        ("Stem", "scanKey 6 2 false 12 12 = true"),
+        ("Gap", "scanKey 6 2 true 9 10 = true"),
+        ("Suffix", "scanKey 7 2 true 2 2 = true"),
+        ("Cleanup", "(walk ⟨[], fun _ => .absent, fun _ => .exhausted⟩ true [2,3]).actions = "
+                    "[.advance 2, .point 2, .release]"),
+        ("Stop", "(walk ⟨[], fun _ => .absent, fun _ => .failed 1⟩ true [2,3]).actions = "
+                 "[.advance 2, .release, .point 2]"),
+        ("Double", "(walk ⟨[], fun _ => .absent, fun _ => .exhausted⟩ true [2]).actions.count "
+                   ".release = 2"),
         ("Small", "(calls 1).map Request.method = [.single]"),
         ("Tail", "(calls 9).map Request.size = [8, 8]"),
         ("Overlap", "(oldVisits 9).length = (visits 9).length"),
@@ -62,6 +97,7 @@ def main(work):
             "  | .ok _ => true\n  | .error _ => false\n"
             f"example : {claim} := by decide\n")
         bridge["must_reject"](work, test, claim)
+    reject_changes(work)
     print(f"Checked {len(seen)} results for restore snapshot pages.")
 
 
