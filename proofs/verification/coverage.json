@@ -284,6 +284,12 @@
       "summary": "Public-root key registry binding, cursor consumption, and rescue sunset check"
     },
     {
+      "name": "reorganization",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Common ancestor, ordered branch replacement, cache refill and index readback"
+    },
+    {
       "name": "restore",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -1635,7 +1641,8 @@
         "routing",
         "ancestors",
         "forkchoice",
-        "headpublication"
+        "headpublication",
+        "reorganization"
       ],
       "theorems": [
         "Ghost.Spend.recordedOnce",
@@ -1684,9 +1691,23 @@
         "Ghost.HeadPublication.acknowledgedOrder",
         "Ghost.HeadPublication.publishedReadback",
         "Ghost.HeadPublication.readWritten",
-        "Ghost.HeadPublication.cacheFillIff"
+        "Ghost.HeadPublication.cacheFillIff",
+        "Ghost.Reorganization.common",
+        "Ghost.Reorganization.distances",
+        "Ghost.Reorganization.droppedOnly",
+        "Ghost.Reorganization.headCalls",
+        "Ghost.Reorganization.forkIff",
+        "Ghost.Reorganization.forkStops",
+        "Ghost.Reorganization.deleteExactly",
+        "Ghost.Reorganization.liveSuffix",
+        "Ghost.Reorganization.liveVacated",
+        "Ghost.Reorganization.priorPrefix",
+        "Ghost.Reorganization.archiveStable",
+        "Ghost.Reorganization.beyondGap",
+        "Ghost.Reorganization.earlierWrite",
+        "Ghost.Reorganization.atTip"
       ],
-      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads."
+      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes. Fork choice assumes a proof-of-work profile, nonnegative scores, aligned current and candidate observations, and observed callback and tie outcomes. Selection concerns completed comparisons only. Head readback assumes the same locked candidate, successful batch visibility, faithful decoders and observed cache, index and ancient reads. Branch replacement assumes faithful parent reads, a bounded scan to the first gap, sequential readers and successful writes. Archived values take precedence."
     },
     {
       "id": "C43",
