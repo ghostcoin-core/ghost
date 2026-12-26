@@ -93,6 +93,48 @@ storage encoding keeps different slots distinct, the underlying reads
 are stable and the implementation runs the projected statements.
 It does not prove the Go compiler, the storage trie or crash recovery.
 
+## Fixed slot addresses and insertion buffers
+
+[The slot projector](slots/project.go) reads the table dimensions, key
+and field bytes, comparison operators and buffer sizes from the indexed
+tree Go syntax. It checks the fill loops, return branches, path guards,
+allocation and ordering, child references and final index update. The
+ledger projection checks the key derivations, plan and commit loops.
+
+- [SlotTables](SlotTables.lean) compares the projected byte slices with
+  the direct five-byte position encoding. For each set, 132 addresses
+  cover the count, root reference, two columns over 41 path levels and
+  three fields for each of 16 index nodes. Every table hit is in bounds.
+  Every miss derives the original address. The tables store no values.
+- [SlotBuffers](SlotBuffers.lean) proves that appending to an initially
+  empty local slice preserves every step and prefix. The first 16 steps
+  fit the initial buffer. Both walks retain the length check at 256.
+  For any finite routine that can branch on its reads, lazy allocation
+  and fixed addresses preserve the observed reads, planned writes,
+  return value and ordered commit or discard.
+- [SlotInsert](SlotInsert.lean) combines the new leaf, predecessor,
+  optional count, both paths and four ordered index edits. At in-range
+  positions there are at most 92 planned operations. A coin marker
+  with fork level 40 reaches this bound. Repeated physical keys keep
+  their first position and last value. The final list has no duplicate
+  keys, every entry has a value and the reserved order capacity suffices.
+
+The compiled tests reconstruct slot bytes for all four sets, observe a
+commit and rollback and exercise long lookup paths for coins and data.
+The checks reject 16 unsupported Go edits and 12 false Lean claims. For
+eight further Go edits the changed projection must invalidate both the
+named theorem and a concrete example that passed on the original.
+
+The model takes a successful predecessor search and its chosen reference
+as inputs to the full insert. Earlier failures are covered by the general
+finite routine comparison when the projected operations run. Words are
+labels for the same encoded values on both sides. Address equality uses
+only deterministic derivation. The separate comparison of paired and
+sequential paths retains the logical slot assumptions above. These results
+assume faithful projection, stable state during each plan and ordinary
+Go map, slice and integer semantics on the represented inputs. They do
+not bound allocator overhead, prove the compiler or establish throughput.
+
 ## What remains assumed
 
 The model requires that live storage contexts do not start at either
