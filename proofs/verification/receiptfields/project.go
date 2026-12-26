@@ -226,9 +226,13 @@ func checkCodecs() {
 	ordered("ReceiptForStorage.EncodeRLP", "outerList := w.List()", "w.WriteBytes((*Receipt)(r).statusEncoding())",
 		"w.WriteUint64(r.CumulativeGasUsed)", "logList := w.List()", "for _, log := range r.Logs", "log.EncodeRLP(w)",
 		"w.ListEnd(logList)", "w.ListEnd(outerList)", "return w.Flush()")
-	ordered("ReceiptForStorage.DecodeRLP", "var stored storedReceiptRLP", "s.Decode(&stored)", "return err",
+	ordered("ReceiptForStorage.DecodeRLP", "(*ReceiptForHistory)(r).DecodeRLP(s)", "return err",
+		"r.Bloom = CreateBloom(Receipts{(*Receipt)(r)})", "return nil")
+	ordered("ReceiptForHistory.DecodeRLP", "var stored storedReceiptRLP", "s.Decode(&stored)", "return err",
 		"(*Receipt)(r).setStatus(stored.PostStateOrStatus)", "return err", "r.CumulativeGasUsed = stored.CumulativeGasUsed",
-		"r.Logs = stored.Logs", "r.Bloom = CreateBloom(Receipts{(*Receipt)(r)})")
+		"r.Logs = stored.Logs", "return nil")
+	require(len(methods["ReceiptForStorage.DecodeRLP"].List) == 3 && len(methods["ReceiptForHistory.DecodeRLP"].List) == 6,
+		"stored receipt decode structure")
 	ordered("Log.EncodeRLP", "w.WriteBytes(obj.Address[:])", "_tmp1 := w.List()", "range obj.Topics",
 		"w.WriteBytes(_tmp2[:])", "w.ListEnd(_tmp1)", "w.WriteBytes(obj.Data)", "w.ListEnd(_tmp0)")
 	ordered("Receipt.UnmarshalBinary", "if len(b) > 0 && b[0] > 0x7f", "return r.decodeTyped(b)")
@@ -247,7 +251,8 @@ func checkCodecs() {
 func checkReads() {
 	ordered("WriteReceipts", "make([]*types.ReceiptForStorage, len(receipts))", "storageReceipts[i] = (*types.ReceiptForStorage)(receipt)",
 		"rlp.EncodeToBytes(storageReceipts)", "db.Put(blockReceiptsKey(number, hash), bytes)")
-	ordered("ReadRawReceipts", "ReadReceiptsRLP(db, hash, number)", "if len(data) == 0", "return nil",
+	ordered("ReadRawReceipts", "ReadReceiptsRLP(db, hash, number)", "return decodeRawReceipts(data, hash)")
+	ordered("decodeRawReceipts", "if len(data) == 0", "return nil",
 		"rlp.DecodeBytes(data, &storageReceipts)", "return nil", "receipts[i] = (*types.Receipt)(storageReceipt)", "return receipts")
 	ordered("ReadReceipts", "ReadRawReceipts(db, hash, number)", "if receipts == nil", "return nil",
 		"ReadBody(db, hash, number)", "if body == nil", "return nil", "ReadHeader(db, hash, number)",
