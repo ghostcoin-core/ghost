@@ -62,7 +62,7 @@ need_tool() {
   fi
 }
 
-for tool in lean python3 git go cargo node tar awk; do
+for tool in lean python3 git go cargo node tar awk cmp; do
   need_tool "$tool"
 done
 
@@ -80,6 +80,19 @@ if [ -z "${RUSTUP_HOME:-}" ] && [ -d /usr/local/rustup ]; then
 fi
 export GOTOOLCHAIN=local
 
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+work=$(CDPATH='' cd -- "$work" && pwd -P)
+
+# Resolve the source once, before reading either pin or running a suite.
+# A clean checkout is never read again after the export.
+ghost_rev=$(scripts/stage-release-source.sh "$work/source")
+if [[ -d "$work/source" ]]; then
+  repo_root="$work/source"
+  cd "$repo_root"
+fi
+echo "== Verification source: $ghost_rev =="
+
 pin=$(<webapp/test/e2e/NODE_COMMIT)
 if [[ ! "$pin" =~ ^[0-9a-f]{40}$ ]]; then
   echo "verify-release: invalid revision in webapp/test/e2e/NODE_COMMIT: $pin" >&2
@@ -92,9 +105,6 @@ if [[ ! "$library_rev" =~ ^[0-9a-f]{40}$ ]]; then
   exit 1
 fi
 
-work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
-work=$(CDPATH='' cd -- "$work" && pwd -P)
 node_dir="$work/node"
 mkdir "$node_dir"
 
@@ -105,10 +115,15 @@ if "$offline"; then
     echo "verify-release: local node repository does not contain pinned commit $pin: $node_repo" >&2
     exit 1
   fi
-  if [ ! -f "$library_dir/Cargo.toml" ] || [ ! -d "$library_dir/src" ] || [ ! -d "$library_dir/keys" ]; then
-    echo "verify-release: pinned proofs directory must contain Cargo.toml, src/, and keys/: $library_dir" >&2
+  if [[ ! -f "$library_dir/Cargo.toml" || ! -f "$library_dir/Cargo.lock" ||
+        ! -d "$library_dir/src" || ! -d "$library_dir/keys" ]]; then
+    echo "verify-release: pinned proofs directory must contain Cargo.toml, Cargo.lock, src/, and keys/: $library_dir" >&2
     exit 1
   fi
+  # Use the same local library inputs in both the opening and key checks.
+  mkdir "$work/proofs"
+  cp -R "$library_dir"/{Cargo.toml,Cargo.lock,src,keys} "$work/proofs/"
+  library_dir="$work/proofs"
 else
   echo "== Staging pinned ghost-node ($pin) and proof library ($library_rev) =="
   node_repo="$work/node.git"
@@ -367,15 +382,6 @@ PY
 
 scripts/check-production-root-keys-job.sh
 
-if ghost_rev=$(git rev-parse HEAD 2>/dev/null); then
-  if ! tree_status=$(git status --porcelain --untracked-files=normal 2>/dev/null); then
-    ghost_rev="$ghost_rev (working tree status unknown)"
-  elif [ -n "$tree_status" ]; then
-    ghost_rev="$ghost_rev (dirty working tree)"
-  fi
-else
-  ghost_rev="non-git-checkout"
-fi
 bundle_sha=$(tr -d '\n' < proofs/keys/bundle-root-key.sha256)
 public_sha=$(tr -d '\n' < proofs/keys/public-root-key.sha256)
 
