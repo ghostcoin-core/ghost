@@ -222,7 +222,7 @@ python3 -B "$verify/project.py" "$node" "$writes"
 python3 -B "$verify/check.py" "$writes"
 
 # Compare finalization, copied origins and path history with the same state implementation.
-for pkg in statefinal statecopy pathrecovery; do
+for pkg in statefinal statecopy pathrecovery recoveryroundtrip; do
     verify="proofs/verification/$pkg"
     python3 -B "$verify/project.py" "$node" "$work/$pkg"
     python3 -B "$verify/check.py" "$work/$pkg"
