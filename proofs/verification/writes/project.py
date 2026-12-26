@@ -36,23 +36,79 @@ PINS = {
 }
 
 
+def search_controls(work, extract):
+    result = extract(search=True)
+    result.check_returncode()
+    if result.stdout != (HERE / "SearchLayout.lean").read_bytes():
+        raise SystemExit("Ordered search projection changed")
+    (work / "SearchLayout.lean").write_bytes(result.stdout)
+
+    unsupported = (
+        ("if s.sp.sequential {\n\t\treturn s.count()", "if !s.sp.sequential {\n\t\treturn s.count()"),
+        ("refAt := s.indexRootKey()", "refAt := s.countKey()", 2),
+        ("id := ref >> 1", "id := ref >> 2", 3),
+        ("id >= limit", "id > limit", 3),
+        ("len(path) == 256", "len(path) > 256", 2),
+        ("crit <= path[len(path)-1].crit", "crit < path[len(path)-1].crit"),
+        ("refAt = s.indexNodeKey(id, critChild+byte(dir))",
+         "refAt = s.indexNodeKey(id, critChild+byte(1-dir))"),
+        ("best := ref >> 1", "best := ref >> 2"),
+        ("best >= limit", "best > limit"),
+        ("s.leafKey(best, leafValue)", "s.leafKey(best, leafNextValue)"),
+        ("subAt = path[k].at", "subAt = path[0].at"),
+        ("s.leftOfLastRight(path[:k]", "s.leftOfLastRight(path[:0]"),
+        ("s.maxLeaf(sub, limit)", "s.maxLeaf(ref, limit)"),
+        ("word(nodeRef(at))", "word(leafRef(at))"),
+        ("j := len(path) - 1", "j := len(path) - 2"),
+        ("s.maxLeaf(left, limit)", "s.maxLeaf(left, 1)"),
+        ("s.lowLeaf(key, limit, 0)", "s.lowLeaf(key, limit, 1)"),
+        ("return s.leftOfLastRight(path, limit, key)", "return s.leftOfLastRight(path[:0], limit, key)"),
+        ("steps == 256", "steps == 255"),
+        ("if ref>>1 >= limit", "if ref>>1 > limit"),
+    )
+    for edit in unsupported:
+        bad = extract(*edit, search=True)
+        if bad.returncode != 1 or not bad.stderr.startswith(b"unsupported slot AST:"):
+            raise SystemExit(f"Expected search rejection for {edit}: {bad.stderr}")
+    print(f"Rejected {len(unsupported)} unsupported search source changes.")
+
+    translated = (
+        ("bits", "(7-k%8)", "(k%8)"),
+        ("scan", "bitAt(value, d) == bitAt(key, d)", "bitAt(value, d) != bitAt(key, d)"),
+        ("split", "path[k].crit < d", "path[k].crit <= d"),
+        ("subtree", "if bitAt(key, d) == 1", "if bitAt(key, d) == 0"),
+        ("latest", "path[j].dir == 0", "path[j].dir == 1"),
+        ("spent", "if value == key", "if value != key"),
+        ("again", "err != ErrMarkerSpent", "err == ErrMarkerSpent"),
+        ("right", "s.indexNodeKey(id, critChild+1)", "s.indexNodeKey(id, critChild)"),
+        ("earlier", "s.indexNodeKey(path[j].id, critChild)", "s.indexNodeKey(path[j].id, critChild+1)"),
+    )
+    for name, *edit in translated:
+        changed = extract(*edit, search=True)
+        changed.check_returncode()
+        (work / name).mkdir()
+        (work / name / "SearchLayout.lean").write_bytes(changed.stdout)
+
+
 def project_slots(node, work):
     original = (node / "core/ghosttree/indexedset.go").read_text()
     with TemporaryDirectory(dir=work) as tmp:
         tool = Path(tmp) / "slots"
         copy = Path(tmp) / "indexedset.go"
-        subprocess.run(["go", "build", "-o", tool, HERE / "slots/project.go"], check=True,
+        subprocess.run(["go", "build", "-o", tool, HERE / "slots/project.go", HERE / "slots/search.go"], check=True,
                        env={**os.environ, "GO111MODULE": "off", "GOPROXY": "off"})
 
-        def extract(before=None, after=None, count=1):
+        def extract(before=None, after=None, count=1, *, search=False):
             source = original
             if before is not None:
                 if original.count(before) != count:
                     raise SystemExit(f"Stale slot control {before!r}")
                 source = original.replace(before, after)
             copy.write_text(source)
-            return subprocess.run([tool, copy], capture_output=True, check=False)
+            command = [tool, copy, "search"] if search else [tool, copy]
+            return subprocess.run(command, capture_output=True, check=False)
 
+        search_controls(work, extract)
         result = extract()
         result.check_returncode()
         if result.stdout != (HERE / "SlotLayout.lean").read_bytes():
@@ -120,17 +176,25 @@ def project(node, work):
         raise SystemExit("Storage inventory or address layout changed")
     # Compare the compiled pair with the single-path reference at every
     # possible fork, including all four set layouts.
+    search_rows = work / "SearchRows.lean"
+    tree_overlay = work / "search.json"
+    src = node / "core/ghosttree/ordered_compare_test.go"
+    tree_overlay.write_text(json.dumps({"Replace": {str(src): str(HERE / "search_test.go")}}))
     tests = ("TestIndexedPathOrder", "TestIndexedPathPositionBound", "TestIndexedSlotBytes",
-             "TestIndexedSlotValuesFollowState", "TestIndexedLongLookupPath")
+             "TestIndexedSlotValuesFollowState", "TestIndexedLongLookupPath", "TestOrderedSearch",
+             "TestOrderedDepth", "TestOrderedRows")
     checked = subprocess.run([
-        "go", "test", "-mod=readonly", "-count=1", "-v",
+        "go", "test", "-mod=readonly", "-count=1", "-overlay", tree_overlay, "-v",
         "-run", "^(" + "|".join(tests) + ")$", "./core/ghosttree"
-    ], cwd=node, stdout=subprocess.PIPE, text=True, check=False)
+    ], cwd=node, env={**os.environ, "GHOST_SEARCH_ROWS": str(search_rows)},
+        stdout=subprocess.PIPE, text=True, check=False)
     print(checked.stdout, end="", flush=True)
     checked.check_returncode()
     for name in tests:
         if checked.stdout.count(f"--- PASS: {name} (") != 1:
             raise SystemExit(f"Expected exactly one {name} test")
+    if search_rows.read_bytes() != (HERE / search_rows.name).read_bytes():
+        raise SystemExit("Ordered search observations changed")
     overlay = work / "overlay.json"
     dst = node / "core/vm/writes_record_test.go"
     overlay.write_text(json.dumps({"Replace": {str(dst): str(HERE / "record_test.go")}}))

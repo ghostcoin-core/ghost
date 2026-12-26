@@ -105,7 +105,6 @@ func checkLinks(fn map[string]*ast.FuncDecl) {
 	for name, expected := range map[string]string{
 		"leafRef": "return pos << 1",
 		"nodeRef": "return id<<1 | 1",
-		"bitAt":   "return uint64(v[k/8]>>(7-k%8)) & 1",
 	} {
 		b := fn[name].Body.List
 		require(len(b) == 1 && text(b[0]) == expected, name)
@@ -162,6 +161,12 @@ func main() {
 		require(fn[name] != nil && fn[name].Body != nil, name)
 	}
 	checkLinks(fn)
+	if len(os.Args) == 3 && os.Args[2] == "search" {
+		projectSearch(fn)
+		return
+	}
+	bit := fn["bitAt"].Body.List
+	require(len(bit) == 1 && text(bit[0]) == "return uint64(v[k/8]>>(7-k%8)) & 1", "bitAt")
 	v["levelCmp"] = table(fn["nodeKey"], "if i < uint64(len(s.sp.firstNodes[0])) && uint(level) ? MarkerSetDepth { return s.sp.firstNodes[level][i] }", "return s.sp.nodeSlot(level, i)")
 	v["branchCmp"] = table(fn["indexNodeKey"], "if id ? uint64(len(s.sp.firstBranches)) && field < byte(len(s.sp.firstBranches[0])) { return s.sp.firstBranches[id][field] }", "return s.sp.branchSlot(id, field)")
 	v.path(fn["lowLeaf"], 3)
