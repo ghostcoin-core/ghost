@@ -20,6 +20,12 @@
       "summary": "Exact forward and reverse 96-bit amount witness existence for ordinary v2 reveal"
     },
     {
+      "name": "ancestors",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Parent search, oldest-first replay and side-chain import batch limits."
+    },
+    {
       "name": "best",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -1614,7 +1620,8 @@
         "importer",
         "history",
         "storage",
-        "routing"
+        "routing",
+        "ancestors"
       ],
       "theorems": [
         "Ghost.Spend.recordedOnce",
@@ -1637,9 +1644,17 @@
         "Ghost.Storage.retainedValue",
         "Ghost.Routing.skipIff",
         "Ghost.Routing.writtenPrefix",
-        "Ghost.Routing.additionsOrdered"
+        "Ghost.Routing.additionsOrdered",
+        "Ghost.Ancestors.nearest",
+        "Ghost.Ancestors.anchoredReplay",
+        "Ghost.Ancestors.everySegment",
+        "Ghost.Ancestors.submittedKeys",
+        "Ghost.Ancestors.anchoredBatches",
+        "Ghost.Ancestors.routedSide",
+        "Ghost.Ancestors.routedRecovery",
+        "Ghost.Ancestors.routedReplay"
       ],
-      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results."
+      "assumptions": "Probabilistic PoW finality (A4) and storage persistence. Import assumes a fresh batch, observed fork choice and helper outcomes. A failed writer may have persisted block data. History assumes correct record updates and durable, atomic batches. Readback assumes ordered visible writes, with trie availability separate from block persistence. Exceptional routes use observed header, snapshot, clock and queue results. Ancestor walks use finite consistent paths, observed recovery results, interrupts, fork decisions and recursive import outcomes."
     },
     {
       "id": "C43",
