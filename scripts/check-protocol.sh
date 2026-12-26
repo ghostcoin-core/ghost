@@ -61,7 +61,7 @@ fi
 
 if [[ $suite == all || $suite == protocol || $suite == vm ]]; then
   # The memory proof imports the checked opcode table and access bounds.
-  for pkg in activation rollback vmstack vmmemory vmcalls; do
+  for pkg in activation rollback vmstack vmmemory vmcalls vmflow; do
     check_package "$pkg"
   done
   echo "Checked fork activation, rollback and VM execution against $pin."
