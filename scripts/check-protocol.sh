@@ -15,6 +15,7 @@ case ${1:-} in
   --vm) suite=vm; shift ;;
   --nested) suite=nested; shift ;;
   --journals) suite=journals; shift ;;
+  --final) suite=final; shift ;;
   --clients) suite=clients; shift ;;
   --records) suite=records; shift ;;
   --coins) suite=coins; shift ;;
@@ -31,7 +32,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 work=$(cd "$work" && pwd -P)
 if (( $# > 1 )); then
-  echo "usage: $0 [--protocol | --network | --vm | --nested | --journals | --clients | --records | --coins | --imports | --execution | --archives | --settlement] [local-node-repository]" >&2
+  echo "usage: $0 [--protocol | --network | --vm | --nested | --journals | --final | --clients | --records | --coins | --imports | --execution | --archives | --settlement] [local-node-repository]" >&2
   exit 2
 fi
 
@@ -84,6 +85,12 @@ if [[ $suite == all || $suite == protocol || $suite == journals ]]; then
   check_package vmrevisions
   check_package vmsiblings
   echo "Checked VM journal and sibling call history against $pin."
+fi
+
+# Public VM replay verifies the storage and journal boundary between messages.
+if [[ $suite == all || $suite == protocol || $suite == final ]]; then
+  check_package vmfinal
+  echo "Checked public VM messages through state finalization against $pin."
 fi
 
 check_client() {

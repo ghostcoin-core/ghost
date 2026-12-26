@@ -656,6 +656,12 @@
       "summary": "Check single CREATE and CREATE2 execution, initialization, code deposit, rollback and settlement."
     },
     {
+      "name": "vmfinal",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Ordered public VM messages, rollback, slot finalization, fee settlement and committed reads across transactions."
+    },
+    {
       "name": "vmflow",
       "level": "L1",
       "ci_job": "protocol-verification",
@@ -905,7 +911,8 @@
         "vmshared",
         "vmrevisions",
         "vmsiblings",
-        "privatesettlement"
+        "privatesettlement",
+        "vmfinal"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
@@ -967,9 +974,18 @@
         "Ghost.PrivateSettlement.commitAction",
         "Ghost.PrivateSettlement.boundedCommit",
         "Ghost.PrivateSettlement.Trace.storedSupply",
-        "Ghost.PrivateSettlement.Sample.selectedMoney"
+        "Ghost.PrivateSettlement.Sample.selectedMoney",
+        "Ghost.VMFinal.admitted",
+        "Ghost.VMFinal.chargedOnce",
+        "Ghost.VMFinal.Follows.finished",
+        "Ghost.VMFinal.Follows.readback",
+        "Ghost.VMFinal.Replay.totals",
+        "Ghost.VMFinal.receiptLists",
+        "Ghost.VMFinal.correspondence",
+        "Ghost.VMFinal.checkpoint",
+        "Ghost.VMFinal.balances"
       ],
-      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63. Public entry assumes two distinct existing accounts and the post-purchase, post-nonce journal. Account posting checks assume the supplied execution result and remaining gas. The salted entry comparison uses a successfully signed transaction with the specified destination, body, value and available intrinsic gas. Constructor programs, their parent and deployment inputs are restricted to the checked profile. The child and parent use distinct existing accounts and the checked instruction subset. The capacity bound uses the ordinary empty-data account profile with no access list or additional code execution. The shared-call profile assumes ordinary funded distinct accounts, one child, consistent code and state observations, no cancellation and successful database operations. The ordinary call samples compare live journal entries and IDs under a supplied initial state and authentication, without crash or concurrency claims."
+      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63. Public entry assumes two distinct existing accounts and the post-purchase, post-nonce journal. Account posting checks assume the supplied execution result and remaining gas. The salted entry comparison uses a successfully signed transaction with the specified destination, body, value and available intrinsic gas. Constructor programs, their parent and deployment inputs are restricted to the checked profile. The child and parent use distinct existing accounts and the checked instruction subset. The capacity bound uses the ordinary empty-data account profile with no access list or additional code execution. The shared-call profile assumes ordinary funded distinct accounts, one child, consistent code and state observations, no cancellation and successful database operations. The ordinary call samples compare live journal entries and IDs under a supplied initial state and authentication, without crash or concurrency claims. Storage comparisons assume successful persistence and reopens. The VM messages send no value and the profile excludes external abort."
     },
     {
       "id": "tx-0x53",
@@ -2093,7 +2109,8 @@
         "vmshared",
         "vmrevisions",
         "bindingflow",
-        "vmsiblings"
+        "vmsiblings",
+        "vmfinal"
       ],
       "theorems": [
         "Ghost.Supply.completeSupply",
@@ -2275,9 +2292,16 @@
         "Ghost.VMSiblings.Readback.lastSuccess",
         "Ghost.VMSiblings.Agrees.database",
         "Ghost.VMSiblings.Agrees.fee",
-        "Ghost.VMSiblings.Agrees.lastSuccess"
+        "Ghost.VMSiblings.Agrees.lastSuccess",
+        "Ghost.VMFinal.execute",
+        "Ghost.VMFinal.Follows.neighbors",
+        "Ghost.VMFinal.Follows.pool",
+        "Ghost.VMFinal.Follows.payments",
+        "Ghost.VMFinal.Replay.determined",
+        "Ghost.VMFinal.Replay.conservation",
+        "Ghost.VMFinal.canonical"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap. This step covers 144 defined instructions and 110 invalid bytes on the selected table. It assumes no nested dispatch in the metered frame, representable code and gas, and the stated prepared journal, a fresh transaction log label and supplied block metadata. Account reads assume launch access rules, supplied precompile membership and stable code bytes, sizes and identities. KECCAK256 uses a supplied digest observation for each exact byte string with preimage recording off. A cancellation signal has a supplied first visible dispatch and remains set. Thread scheduling and interruption inside host calls are excluded. SELFDESTRUCT covers an existing caller under EIP-6780 with supplied registry membership and representable beneficiary and fee credits. Child execution is supplied as ordered observations. This profile excludes retained child state beyond target access and successful nonzero value transfers. Non-gas admission and excluded instructions remain outside this result. The account call uses the posted fee offer and usage, admitted value transfer and specified halt. Its successful extra journal operations are restricted to refund changes. The creation profile uses one creation, zero outer value, observed addresses and opaque code identities. The stateful profile follows one ordinary child call from a zero-value outer call with no cancellation or further host operations. The public branch proof assumes the admitted transfer profile, faithful per-account readback, supplied handler outcomes and observed header labels. The shared-account result models one ordinary nested CALLCODE or DELEGATECALL with distinct sender, caller, code account and beneficiary. Live revisions start after gas purchase and nonce update. The journal model covers one ordinary CALL or STATICCALL child, no out-of-band dirtiness or native execution, consistent initial entries and reliable state operations. The grouped transfer model assumes a complete account set and supplied authentication, header, digest and reward observations. Verification of the generated internal-network fixture covers a finite set of successful blocks. The sibling profile assumes entered zero-value calls, a fixed distinct peer, no nested child calls and no external cancellation."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap. This step covers 144 defined instructions and 110 invalid bytes on the selected table. It assumes no nested dispatch in the metered frame, representable code and gas, and the stated prepared journal, a fresh transaction log label and supplied block metadata. Account reads assume launch access rules, supplied precompile membership and stable code bytes, sizes and identities. KECCAK256 uses a supplied digest observation for each exact byte string with preimage recording off. A cancellation signal has a supplied first visible dispatch and remains set. Thread scheduling and interruption inside host calls are excluded. SELFDESTRUCT covers an existing caller under EIP-6780 with supplied registry membership and representable beneficiary and fee credits. Child execution is supplied as ordered observations. This profile excludes retained child state beyond target access and successful nonzero value transfers. Non-gas admission and excluded instructions remain outside this result. The account call uses the posted fee offer and usage, admitted value transfer and specified halt. Its successful extra journal operations are restricted to refund changes. The creation profile uses one creation, zero outer value, observed addresses and opaque code identities. The stateful profile follows one ordinary child call from a zero-value outer call with no cancellation or further host operations. The public branch proof assumes the admitted transfer profile, faithful per-account readback, supplied handler outcomes and observed header labels. The shared-account result models one ordinary nested CALLCODE or DELEGATECALL with distinct sender, caller, code account and beneficiary. Live revisions start after gas purchase and nonce update. The journal model covers one ordinary CALL or STATICCALL child, no out-of-band dirtiness or native execution, consistent initial entries and reliable state operations. The grouped transfer model assumes a complete account set and supplied authentication, header, digest and reward observations. Verification of the generated internal-network fixture covers a finite set of successful blocks. The sibling profile assumes entered zero-value calls, a fixed distinct peer, no nested child calls and no external cancellation. Message replay covers the supported sequential public frames with a distinct payer and beneficiary, two contracts and supplied message conversion."
     },
     {
       "id": "C31",
