@@ -26,6 +26,8 @@ def edits (p : Program) (a : Nat) (s : Machine) : Instruction → Work
     let key := back s.vm.stack 0
     let cell := (focus p key s.world.slots).cell
     storeWork s.gas false cell (back s.vm.stack 1) s.world.counter a key (decide (key ∈ s.world.warm))
+  | .release =>
+    if s.gas < releaseBase then .skip else .edit (.address (owner s))
   | .inspect _ =>
     if warmPrice ≤ s.gas then .edit (.address (owner s)) else .skip
   | .sized op =>
@@ -212,6 +214,15 @@ theorem mirrorHandler (sync : Mirror p a base s.world (view r)) (ok : Valid p bu
     · exact fun h => by contradiction
     · apply mirrorAdvance
       exact sync
+  | release =>
+    simp only [execute,releaseFunds,edits]
+    split
+    · exact fun h => by contradiction
+    split
+    · exact fun h => by contradiction
+    split
+    · exact fun h => by contradiction
+    · exact fun _ => mirrorAddress sync _
   | inspect q => exact mirrorInspect sync q
   | sized op => exact mirrorMemory sync op
   | load => exact mirrorLoad sync

@@ -53,7 +53,10 @@ REQUIRED = {"Ghost.VMFlow." + name for name in (
     "compiledDynamic dynamicObserved ordinaryUnchanged interruptedJump noJumpAfter sameFlag "
     "Valid.sameCode activeSignal cutoffBound noLaterJump scheduledRun timedTotal interruptedEffects "
     "trialSchedule compiledCancellation cancelObserved realSchedules pollBytes nonPolling "
-    "unchangedSuffix terminalBranch"
+    "unchangedSuffix terminalBranch releaseRow releaseQuote releaseDebit releaseDispatch releaseExact "
+    "zeroRelease releaseProgress policyDenial creditView debitView distribution balanceKept "
+    "balanceMoved mirrorDelivery deliveredColumns routedAmount enteredAmount addressSettlement "
+    "compiledReleases releaseObserved"
 ).split()}
 
 
@@ -90,6 +93,8 @@ def changed_sources(work):
         "signed": ("(.scalar .sdiv) 5", "(.scalar .smod) 5", "decode 5 = .plain (.scalar .sdiv) 5"),
         "wide": ("(.scalar .addmod) 8", "(.scalar .mulmod) 8", "decode 8 = .plain (.scalar .addmod) 8"),
         "origin": ("(.source .origin) 2", "(.source .caller) 2", "decode 50 = .plain (.source .origin) 2"),
+        "release": ("def releaseBase : Nat := 5000", "def releaseBase : Nat := 5001", "releaseBase = 5000"),
+        "empty": ("def releaseCreate : Nat := 25000", "def releaseCreate : Nat := 24999", "releaseCreate = 25000"),
         "exp": ("def expByte : Nat := 50", "def expByte : Nat := 51", "expByte = 50"),
         "account": (".inspect .size", ".inspect .hash", "decode 59 = .inspect .size"),
         "window": ("(.source .blockHash) 20", "(.source .blockHash) 21",
@@ -143,6 +148,12 @@ def book : Program :=
   {code := [0], value := 3, context := {address:=12, sender:=13, balance:=7, emptyCode:=37},
    peers := [(11,{balance:=2,label:=37}), (13,{balance:=42,nonce:=1,label:=37}),
      (14,{nonce:=1,label:=37}), (15,{code:=[97,72,33],label:=77})]}
+def releaseAt (b : Nat) (warm : List Nat := []) : Machine :=
+  {gas:=40000, vm:={stack:=[b]}, world:={addresses:=warm}}
+def emptyBook := {book with value:=0, context:={book.context with balance:=0}, policies:=[11]}
+def releaseExit (b gas : Nat) :=
+  let p := {book with code:=[255], policies:=[11]}
+  (run p 2 {(releaseAt b) with gas}).map fun t => t.halt.why
 def checkCopy (gas dst : Nat) : Machine := {gas, vm:={stack:=[1,0,dst,15]}}
 def observedGas (why : Reason) := (receipt offer 17 (outcome why)).gas
 def shown (why : Reason) := receipt offer 17 (outcome why)
@@ -283,6 +294,28 @@ def charged (code : List UInt8) (gas : Nat) :=
         "cancelLeft [91,95,86] 100 6 = some 78",
         "cancelLeft [95,86] 10 0 = some 8",
         "cancelLeft [95,95,87] 14 2 = some 10",
+        "supported (program [255]) = false",
+        "exitWhy [255] 100 = some .noGas",
+        "releasePrice book (releaseAt 11) = 5000",
+        "releasePrice book (releaseAt 11 [11]) = 5100",
+        "releasePrice book (releaseAt 14) = 32600",
+        "releasePrice book (releaseAt 16 [16]) = 5000",
+        "releasePrice book (releaseAt (2^160+11)) = 32600",
+        "releasePrice emptyBook (releaseAt 16) = 32600",
+        "blockedRelease emptyBook 11 = true",
+        "releaseExit 11 7600 = some (.released 11)",
+        "releaseExit 11 7599 = some .policy",
+        "releaseExit 16 32599 = some (.released 16)",
+        "releaseExit 16 32600 = some .noGas",
+        "routed 12 10 (.released 12) 12 10 = 0",
+        "routed 12 10 (.released 11) 12 10 = 10",
+        "routed 12 10 (.released 11) 11 2 = 10",
+        "routed 12 10 (.released 11) 11 (modulus-10) = modulus",
+        "routed 12 10 (.released 11) 14 2 = 12",
+        "observedGas .policy = 920",
+        "storage .policy = 0",
+        "events (.released 11) = []",
+        "share 11 11 17 + share 11 11 3 = 17",
     )
     # Prove each negation in the kernel. Printing failed reductions of entire
     # VM traces uses much more memory than checking the negated statements.

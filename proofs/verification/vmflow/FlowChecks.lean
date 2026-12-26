@@ -2,7 +2,7 @@ import FlowObserved
 
 namespace Ghost.VMFlow
 
-theorem fixtures : observed.length = 140 ∧ (observed.map (fun t => t.events.length)).sum = 831 ∧
+theorem fixtures : observed.length = 160 ∧ (observed.map (fun t => t.events.length)).sum = 895 ∧
     (observed.map Trial.name).Nodup := by decide +kernel
 
 -- Separate reductions keep the checker memory bounded per group.
@@ -10,7 +10,9 @@ def stateRows := observed.drop 40
 def logRows := stateRows.drop 29
 def accountRows := logRows.drop 20
 def dynamicRows := accountRows.drop 20
-def cancelRows := dynamicRows.drop 19
+def cancelTail := dynamicRows.drop 19
+def cancelRows := cancelTail.take 12
+def releaseRows := cancelTail.drop 12
 
 set_option maxHeartbeats 2500000 in
 theorem compiledWords : (observed.take 40).all check := by decide +kernel
@@ -30,6 +32,9 @@ theorem compiledDynamic : (dynamicRows.take 19).all check := by decide +kernel
 set_option maxHeartbeats 2500000 in
 theorem compiledCancellation : cancelRows.all check := by decide +kernel
 
+set_option maxHeartbeats 2500000 in
+theorem compiledReleases : releaseRows.all check := by decide +kernel
+
 theorem joinChecked (rows : List Trial) (n : Nat)
     (left : (rows.take n).all check) (right : (rows.drop n).all check) :
     rows.all check := by
@@ -41,7 +46,8 @@ theorem compiled : observed.all check :=
     (joinChecked stateRows 29 compiledState
       (joinChecked logRows 20 compiledLogs
         (joinChecked accountRows 20 compiledAccounts
-          (joinChecked dynamicRows 19 compiledDynamic compiledCancellation))))
+          (joinChecked dynamicRows 19 compiledDynamic
+            (joinChecked cancelTail 12 compiledCancellation compiledReleases)))))
 
 theorem realFrames {t : Trial} (recorded : t ∈ observed) :
     ∃ tr qs, run t.program (t.gas+1) (start t.program t.gas) = some tr ∧
@@ -59,7 +65,7 @@ theorem sourceObserved (field : Source) : exercised field.code := by cases field
 
 theorem logObserved :
     exercised 160 ∧ exercised 161 ∧ exercised 162 ∧ exercised 163 ∧ exercised 164 ∧
-    (observed.map fun t => t.observed.logs.length).sum = 10 := by decide +kernel
+    (observed.map fun t => t.observed.logs.length).sum = 11 := by decide +kernel
 
 theorem copyObserved :
     exercised 62 ∧ observedCopies.length = 12 ∧ observedCopies.all copyAgrees ∧
@@ -67,8 +73,8 @@ theorem copyObserved :
     (observedCopies.filter (fun t => !t.reverted && t.after.isSome)).length = 4 := by decide +kernel
 
 theorem accountsObserved : exercised 49 ∧ exercised 59 ∧ exercised 60 ∧ exercised 63 ∧
-    (observed.filter (fun t => t.peers.isSome)).length = 20 ∧
-    (observed.filter (fun t => (t.peers.getD {}).prewarm && t.observed.status)).length = 2 := by
+    (observed.filter (fun t => t.peers.isSome)).length = 40 ∧
+    (observed.filter (fun t => (t.peers.getD {}).prewarm && t.observed.status)).length = 3 := by
   decide +kernel
 
 theorem dynamicObserved : exercised 10 ∧ exercised 32 ∧
@@ -90,6 +96,16 @@ theorem realSchedules {t : Trial} {index : Nat} (recorded : t ∈ observed)
       Settled t.program t.offer t.gas t.intrinsic 17000 800000 4000101 817000 tr qs :=
   trialSchedule (List.all_eq_true.mp compiled _ recorded) selected
 
+theorem releaseObserved :
+    exercised 255 ∧ releaseRows.length = 20 ∧
+    (releaseRows.all fun t => t.events.any (fun e => e.opcode == 255)) ∧
+    (releaseRows.filter fun t => t.observed.status).length = 13 ∧
+    (releaseRows.filter fun t => t.observed.why == .noGas).length = 5 ∧
+    (releaseRows.filter fun t => t.observed.why == .policy).length = 1 ∧
+    (releaseRows.filter fun t => t.observed.why == .underflow).length = 1 ∧
+    (releaseRows.filter fun t => t.observed.counter == 4800 && t.observed.status).length = 1 ∧
+    (releaseRows.filter fun t => t.observed.status && (t.peers.getD {}).policy).length = 1 := by decide +kernel
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.fixtures
@@ -99,6 +115,7 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.compiledAccounts
 #print axioms Ghost.VMFlow.compiledDynamic
 #print axioms Ghost.VMFlow.compiledCancellation
+#print axioms Ghost.VMFlow.compiledReleases
 #print axioms Ghost.VMFlow.joinChecked
 #print axioms Ghost.VMFlow.compiled
 #print axioms Ghost.VMFlow.realFrames
@@ -110,3 +127,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.dynamicObserved
 #print axioms Ghost.VMFlow.cancelObserved
 #print axioms Ghost.VMFlow.realSchedules
+#print axioms Ghost.VMFlow.releaseObserved

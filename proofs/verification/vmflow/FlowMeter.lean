@@ -8,6 +8,7 @@ open Ghost.VMMemory (back required useGas)
 -- instructions do not forward gas to a child in this profile.
 def tariff (p : Program) (s : Machine) : Instruction → Nat
   | .plain _ cost => cost
+  | .release => releasePrice p s
   | .exponent => expPrice (back s.vm.stack 1)
   | .inspect _ => addressPrice s.world (owner s)
   | .sized op => required (memoryOp op) (back s.vm.stack) (accessContext s) s.mem
@@ -88,6 +89,14 @@ theorem paidHandler (ok : Valid p budget s) (i : Instruction) :
     split
     · exact fun h => by contradiction
     next left used => exact paidAdvance p _ (payment used) _
+  | release =>
+    simp only [execute,releaseFunds,tariff]
+    split
+    · exact fun h => by contradiction
+    split
+    · exact fun h => by contradiction
+    next left used =>
+      split <;> exact fun _ => payment used
   | inspect q =>
     simp only [execute,inspectAccount,tariff]
     split

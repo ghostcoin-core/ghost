@@ -182,6 +182,30 @@ def inspectAccount (p : Program) (s : Machine) (q : Query) : Step :=
   | some gas =>
     advance p {s with gas, world := mark s.world address} (queryValue p address q)
 
+-- EIP-6780 applied to an existing contract. No later opcode can read
+-- the balances after a successful release. The terminal journal applies
+-- the debit and credit at the beneficiary carried by the stop result.
+def releasePrice (p : Program) (s : Machine) :=
+  let b := owner s
+  let access := if b ∈ s.world.addresses then 0 else coldPrice
+  let create := if (visible p b).empty p.context.emptyCode ∧ p.context.balance+p.value ≠ 0
+    then releaseCreate else 0
+  releaseBase + (access + create)
+
+def blockedRelease (p : Program) (b : Nat) :=
+  decide (p.context.balance+p.value ≠ 0 ∧ b ∈ p.policies)
+
+def releaseFunds (p : Program) (s : Machine) : Step :=
+  if s.gas < releaseBase then endFrame s .noGas
+  else
+    let b := owner s
+    let probed := {s with world := mark s.world b}
+    match useGas s.gas (releasePrice p s) with
+    | none => endFrame probed .noGas
+    | some gas =>
+      if blockedRelease p b then endFrame {probed with gas} .policy
+      else endFrame {probed with gas} (.released b)
+
 -- The memory schedule consults this bit only on EXTCODECOPY.
 def accessContext (s : Machine) : VMMemory.Context :=
   {warm := decide (owner s ∈ s.world.addresses)}
@@ -287,6 +311,7 @@ def execute (p : Program) (s : Machine) : Instruction → Step
   | .plain op cost => ordinary p s op cost
   | .inspect q => inspectAccount p s q
   | .exponent => exponentiate p s
+  | .release => releaseFunds p s
   | .load => loadSlot p s
   | .store => storeSlot p s
   | .sized op => memory p s op

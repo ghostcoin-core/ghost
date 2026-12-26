@@ -35,10 +35,14 @@ def instructions : List Instruction := [
   .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
   .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
   .outside, .outside, .outside, .sized .ret, .outside, .outside, .invalid, .invalid,
-  .invalid, .invalid, .outside, .invalid, .invalid, .sized .revert, .invalid, .outside
+  .invalid, .invalid, .outside, .invalid, .invalid, .sized .revert, .invalid, .release
 ]
 
 def decode (op : Nat) : Instruction := instructions[op]?.getD .outside
+
+def releaseBase : Nat := 5000
+
+def releaseCreate : Nat := 25000
 
 def expBase : Nat := 10
 

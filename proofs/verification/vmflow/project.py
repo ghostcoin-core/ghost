@@ -14,6 +14,7 @@ calls = runpy.run_path(str(HERE.parent / "vmcalls/project.py"))
 gas = runpy.run_path(str(HERE.parent / "gasfees/project.py"))
 intrinsic = runpy.run_path(str(HERE.parent / "intrinsic/project.py"))
 PINS = {
+    "params/ghost/policy.go": "04c49d7dd0ec2dfd82eb4f0c818ae761353ffa787b7147852a6aeed7a34ca334",
     "core/vm/logger.go": "2329786af402f64373f841dbad0f927b195a9a9322c4e8ccd08b3c8551bd8e34",
     "core/types/log.go": "66814e96d565f73b4dd5b59b13b3e73a38a7f944833f0d2ccbd2efcc2fcb4105",
     "core/types/receipt.go": "9d9c64c7ea7417038b92cffc98527780e0749a7000475730436f889e006ad0a8",
@@ -73,6 +74,8 @@ def controls(node, work, tool):
         (rates, "GasMidStep     uint64 = 8", "GasMidStep     uint64 = 9", "jump"),
         (rates, "GasSlowStep    uint64 = 10", "GasSlowStep    uint64 = 11", "branch"),
         (params, "ExpByteEIP158   uint64 = 50", "ExpByteEIP158   uint64 = 51", "exp"),
+        (params, "SelfdestructGasEIP150        uint64 = 5000", "SelfdestructGasEIP150        uint64 = 5001", "release"),
+        (params, "CreateBySelfdestructGas uint64 = 25000", "CreateBySelfdestructGas uint64 = 24999", "empty"),
         (params, "JumpdestGas   uint64 = 1", "JumpdestGas   uint64 = 2", "target"),
         (table, "execute:     opAdd,", "execute:     opSub,", "add"),
         (table, "execute:     opLt,", "execute:     opGt,", "less"),
@@ -83,6 +86,21 @@ def controls(node, work, tool):
         (rates, "GasExtStep     uint64 = 20", "GasExtStep     uint64 = 21", "window"),
     )
     guards = (
+        (acl, "makeSelfdestructGasFn(false)", "makeSelfdestructGasFn(true)", "SELFDESTRUCT refund"),
+        (acl, "evm.StateDB.Empty(address) &&", "!evm.StateDB.Empty(address) &&", "makeSelfdestructGasFn"),
+        (acl, "gas += vars.CreateBySelfdestructGas", "gas += 0", "makeSelfdestructGasFn"),
+        (op, "interpreter.evm.StateDB.SubBalance(scope.Contract.Address(), balance)",
+         "interpreter.evm.StateDB.SubBalance(beneficiary.Bytes20(), balance)", "opSelfdestruct6780"),
+        (op, "interpreter.evm.StateDB.AddBalance(beneficiary.Bytes20(), balance)",
+         "interpreter.evm.StateDB.AddBalance(scope.Contract.Address(), balance)", "opSelfdestruct6780"),
+        ("core/vm/frozen_policy.go", "!balance.IsZero() && ghost.IsRegisteredPolicy",
+         "balance.IsZero() && ghost.IsRegisteredPolicy", "checkPolicyBeneficiary"),
+        (db, "if stateObject.created {", "if !stateObject.created {", "StateDB.Selfdestruct6780"),
+        (db, "stateObject.AddBalance(amount)", "stateObject.SubBalance(amount)", "StateDB.AddBalance"),
+        ("core/state/state_object.go", "new(uint256.Int).Add(s.Balance(), amount)",
+         "new(uint256.Int).Sub(s.Balance(), amount)", "stateObject.AddBalance"),
+        ("core/state/state_object.go", "new(uint256.Int).Sub(s.Balance(), amount)",
+         "new(uint256.Int).Add(s.Balance(), amount)", "stateObject.SubBalance"),
         (op, "exponent.Exp(&base, exponent)", "exponent.Exp(exponent, &base)", "opExp"),
         ("core/vm/gas_table.go", "stack.len()-2", "stack.len()-1", "gasExpEIP158"),
         ("core/vm/gas_table.go", "BitLen() + 7", "BitLen() + 6", "gasExpEIP158"),
