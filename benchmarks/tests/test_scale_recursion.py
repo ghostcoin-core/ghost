@@ -57,7 +57,9 @@ class Arithmetic(unittest.TestCase):
     def test_merge_budget_at_the_ceiling(self):
         self.assertEqual(budget.machine_seconds(3_499, "0.3"), 1049.7)
         self.assertEqual(budget.min_wall_seconds(3_499, "0.3", 40), 26.2425)
-        self.assertEqual(budget.merges_per_block({"private_per_block": rc.INPUTS["reveals_per_block"]}), 3_499)
+        self.assertEqual(budget.merges_per_block({"private_per_block": rc.INPUTS["reveals_per_block"]}), 349)
+        self.assertEqual(budget.machine_seconds(349, "0.3"), 104.7)
+        self.assertEqual(budget.min_wall_seconds(349, "0.3", 40), 2.6175)
 
     def test_a_merge_at_the_ceiling_on_the_fleet(self):
         # 9.6 s on one thread of a 32-core machine is 0.3 s on the machine, at best.
@@ -82,7 +84,7 @@ class Arithmetic(unittest.TestCase):
         self.assertIn("| Time for one merge | 0.3 s |", text)
         self.assertEqual((rc.INPUTS["machines"], rc.INPUTS["cores_per_machine"]), (40, 32))
         self.assertEqual((rc.INPUTS["memory_per_machine_gib"], rc.INPUTS["merge_seconds_ceiling"]), (128, "0.3"))
-        self.assertEqual(rc.INPUTS["reveals_per_block"], 3_500)
+        self.assertEqual(rc.INPUTS["reveals_per_block"], 350)
 
 
 class Validate(unittest.TestCase):
@@ -180,6 +182,13 @@ class Verdict(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "line 2: unknown architecture"):
                 rc.load(path)
 
+    def test_layers_share_one_fleet_deadline(self):
+        # Two 16-second jobs on the same fleet cannot fit the 30-second window.
+        layer = dict(label="measured", trace_lde_bytes=1024, single_proof_seconds=0.3,
+                     machine_seconds=640, min_wall_seconds=16, assumed_scaling=False)
+        self.assertEqual(rc.verdict(layer, layer), rc.MISSED)
+        self.assertEqual(rc.verdict(layer, dict(layer, machine_seconds=560, min_wall_seconds=14)), rc.MET)
+
     def test_only_a_real_measurement_can_meet(self):
         real = sample(label="measured", parameters="keccak-256 recursive verifier (synthetic test record)",
                       prover_threads=32, median_seconds=0.25, slowest_seconds=0.28)
@@ -236,7 +245,9 @@ class CommittedRecords(unittest.TestCase):
 
     def test_document_quotes_the_computed_fleet(self):
         text = (REPO / "docs" / "scale" / "recursion.md").read_text(encoding="utf-8")
-        for line in rc.render(rc.fleet(rc.load(rc.RECORDS))).splitlines():
+        records = rc.load(rc.RECORDS)
+        stress = dict(rc.INPUTS, reveals_per_block=budget.HISTORICAL["private_per_block"])
+        for line in (rc.render(rc.fleet(records)) + "\n" + rc.render(rc.fleet(records, stress))).splitlines():
             if line.startswith("| (") or line.startswith("("):
                 with self.subTest(line=line):
                     self.assertIn(line, text)
@@ -249,6 +260,12 @@ class CommittedRecords(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             self.assertEqual(rc.main([str(rc.RECORDS)]), 0)
         self.assertIn("(a) Keccak leaves, Keccak aggregation", out.getvalue())
+        self.assertIn("5,039.13 for 349", out.getvalue())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(rc.main(["--historical", str(rc.RECORDS)]), 0)
+        self.assertIn("historical stress workload", out.getvalue())
+        self.assertIn("50,521.28 for 3,499", out.getvalue())
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "bad.jsonl"
             path.write_text("{not json\n", encoding="utf-8")

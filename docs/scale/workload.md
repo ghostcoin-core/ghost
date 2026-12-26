@@ -1,6 +1,6 @@
 # Workload, resource ceilings and budgets at the launch target
 
-This page states what the launch target means as a workload, the resource ceilings later work is judged against, and the byte, gas, storage and restore budgets the target implies with today's encodings. It is the first of five pieces of the first stage (feasibility and security) of the scale work; later pieces measure and judge against what it defines. Whether the target is reachable is for those pieces to report, not this one.
+The launch workload is **1,000,000 transactions per day in total** (modeled). Current ordinary private reveals fall short. At the modeled block gas ceiling, even a full block dedicated to one bundle can reserve gas for only **31 bodies**. That gives an upper bound of **89,280 per day** at the modeled mean block interval, before proof verification and execution. Actual throughput remains unmeasured.
 
 Every figure carries one label:
 
@@ -8,18 +8,23 @@ Every figure carries one label:
 - **modeled**: computed from a formula or from stated inputs, or quoted from a spec that computes it.
 - **not yet established**: nobody has produced it yet; the entry names the command, hardware or decision that would.
 
-Every ceiling and the public mix are inputs the founder may change. The arithmetic is in benchmarks/scale/budget.py, whose `INPUTS` dict at the top of the file holds the model's inputs; `python3 benchmarks/scale/budget.py` prints every modeled budget below, and benchmarks/tests/test_scale_budget.py checks each one.
+Run `scripts/ci-gate.sh benchmark-models` to check the figures. The following commands use the launch workload by default. Add `--historical` to replay the stage-one stress workload of 10,000,000 private **and** 10,000,000 public transactions per day (modeled), with its original draft wire sizes and gas. The [stage-one verdict](stage1-verdict.md) applies to that earlier experiment.
 
-Hash constructions. The repository has two Keccak constructions, and neither is NIST SHA3-256: <!-- no-figure -->
+```sh
+python3 benchmarks/scale/budget.py
+python3 benchmarks/scale/public_encoding.py
+python3 benchmarks/scale/restore_sim.py
+python3 benchmarks/scale/recursion_costs.py
+python3 benchmarks/scale/throughput.py
+```
 
-- The real reveal prover in proofs/ (used by benchmarks/reveal/) commits with the Keccak-f\[1600\] padding-free sponge of proofs/src/stark.rs, at Keccak-256's rate, and runs its transcript on Keccak-256 with its original padding. Every reveal figure on this page (proof size, gas, phone time and memory) comes from this construction. <!-- no-figure -->
-- The benchmark statement in benchmarks/prover/ uses padded Keccak-256 (benchmarks/prover/src/keccak.rs checks it equals the library's Keccak-256). No figure on this page comes from it. <!-- no-figure -->
+The [current spec table](../spec/10-private-reveal-policies.md), [client](../../client/src/spend.rs) and [pinned node schedule](../../proofs/verification/bundle/Schedule.lean) supply ordinary reveal costs. The phone measurements and the [early recursion proxy](recursion.md) retain their original hardware, parameters and dates. For later measured batch and root costs, see [the production shape](layers-results.md#current-production-shape).
 
 ## Workload
 
-The target is 1 million transactions a day in total (modeled: a model input, the founder's decision of 2026-11-08; Ethereum does about 2 million a day and Bitcoin about 500,000). It replaces the earlier target of 10 million of each kind, which the founder called an optimistic reach. Capacity can be raised later by a network upgrade (see Raising capacity later); the target is not weakened because a measurement is hard.
+The launch target was set on 2026-11-08 (modeled). Size each path for the full daily total so the two workload rows below represent alternative extremes.
 
-The 1 million is a total, not a pair of streams. The private path is sized for the worst case of all of them being private reveals, and the public path for the same 1 million total, so any mix between the two fits. The two rows below are alternatives for the same transactions and are not added together.
+The calculations cover ordinary private coin reveals and plain public account transactions. Data and policy transactions have different costs. The proposed public mix below also needs gas for commits and contract calls.
 
 | Input | Value | Label |
 |---|---|---|
@@ -30,7 +35,7 @@ The 1 million is a total, not a pair of streams. The private path is sized for t
 | Private reveals per block | about 350 | modeled: 1,000,000 / 2,880 = 347.2, taken as 350 |
 | Public transactions per block | about 350 | modeled: 1,000,000 / 2,880 = 347.2, taken as 350 |
 
-Per block, the private reveals and the public transactions together never exceed about 350 (modeled). Every budget below takes the worst case of each stream alone, and the byte budget also adds the two, which is a bound no real mix reaches (modeled).
+The model rounds the average to 350 total arrivals per block (modeled). Actual block intervals and counts vary. For a conservative byte estimate we also add both extremes. No launch traffic simulation offers both full streams at once.
 
 ### Public mix
 
@@ -44,16 +49,17 @@ The founder states the public mix. Nothing in the repository sets it yet, so eac
 
 Every kind is signed by an account. The signature budget below takes every public transaction as ML-DSA-44, the smaller of the two schemes of spec 09, section 8 (modeled: the cheapest case; SLH-DSA-SHAKE-128s carries 7,890 bytes, modeled in spec 09). Contract call bodies and their gas are not yet established: they depend on which contracts launch, which the founder would state.
 
-### Where the chain stands today
+### Ordinary v2 costs at the pinned node
 
 | Item | Value | Label |
 |---|---|---|
-| Private reveal envelope | 1,311,067 bytes | modeled: spec 07, section 2 |
-| Proof field of a reveal | 1,310,720 bytes | modeled: spec 07, section 2 |
-| Non-proof part of a reveal | 347 bytes | modeled: 1,311,067 - 1,310,720 (spec 07, section 3) |
-| Gas of a reveal | 21,090,372 | modeled: spec 07, section 2 |
-| Proposed block gas limit | 30,000,000 | modeled: the default of spec 05, question one |
-| Reveals per block today | 1, about 2,880 a day | modeled: 30,000,000 // 21,090,372 = 1 |
+| Private reveal envelope | 1,638,987 bytes | modeled from the current ordinary row of spec 10 including the type byte |
+| Proof field of a reveal | 1,638,400 bytes | modeled from `proofs/src/stark.rs` |
+| Non-proof part of a reveal | 587 bytes | modeled from 1,638,987 − 1,638,400 for a standalone reveal |
+| Gas of a reveal | 26,614,792 | modeled from 16 × 1,638,987 + 21,000 + 370,000 |
+| Maximum block gas limit | 30,000,000 | modeled from the pinned node schedule |
+| Standalone reveals per block | 1, about 2,880 a day | modeled from 30,000,000 // 26,614,792 |
+| Bundled reveals per block | at most 31, about 89,280 a day | modeled at 26,614,792 gas for the first body and 109,376 for each additional body |
 | Aggregator payment field | none; the fixed tip goes to the block finder | modeled: spec 07 has no such field (no figure to measure) |
 | Public scheme, key and signature, ML-DSA-44 | 3,734 bytes | modeled: 2 + 1,312 + 2,420 (spec 09, section 8) |
 | Message cap of the base client's eth protocol | 10 MiB, 10,485,760 bytes | modeled: spec 09, section 8.4 |
@@ -126,47 +132,60 @@ A 30 s block time is an average, not a proving window. Sustained throughput and 
 
 Against the figures on this page (modeled, each from benchmarks/scale/budget.py):
 
-| Ceiling | At 1 million a day | Label |
+| Ceiling | At modeled launch demand | Label |
 |---|---|---|
-| Block gas limit of 30,000,000 | not met under today's rule: 350 reveals cost 7,381,630,200 gas, 246.05434 times the limit; only 1 reveal fits | modeled; gas for aggregated proofs is for the aggregation design to set |
-| Message cap of 10,485,760 bytes | met: public signatures plus private non-proof bytes come to 1,428,350 bytes, under the cap by 9,057,410 | modeled: a bound that adds both worst cases |
+| Block gas limit of 30,000,000 | 350 standalone reveals need 9,315,177,200 gas, about 310.506 times the limit | modeled for ordinary v2 |
+| Message cap of 10,485,760 bytes | raw public signatures plus standalone private non-proof parts use 1,512,350 bytes, under the cap by 8,973,410 | modeled before bodies, framing and proofs |
 | Merge time on 40 machines | met: 4.8 s level by level, against a 30 s block | modeled from the unestablished 0.3 s merge |
 | Tree capacity | met: one tree of 2^32 leaves lasts 4,294.967296 days, about 11.8 years | modeled |
 | Restore volume | 150,380,000,000 bytes (about 150 GB) a year of leaves and notes; the restore, phone and storage ceilings stay as proposed | modeled; judged against the phone ceilings by the restore pieces |
 
-The proof bytes per block (458,752,000, about 459 MB) are still far over the message cap, so private proofs must still be aggregated before they reach a block; this is unchanged by the lower target (modeled).
+With the current ordinary bundle schedule, 31 bodies reserve 29,896,072 gas and 32 need 30,005,448 (modeled). Two bundles each pay the full first-body charge and cannot share that block. A wire limit of 1,408 bodies and 232 root slots are separate constraints (modeled from the [bundle checks](../../proofs/verification/bundle/README.md)). Gas is reserved even for bodies that are skipped. The [public byte comparison](public-encoding.md) and the [fleet simulation](throughput.md) isolate costs and cannot establish a sustainable rate.
 
 ## Raising capacity later
 
-The 1 million target is not a limit of the design. A later network upgrade that adds a larger aggregation bundle shape raises capacity without removing the old one: the new shape carries its own verifier key under a new statement or protocol version, and both shapes are accepted during the change, so bundles built for the old shape stay valid until the founder retires it. The constants that change are the reveals per bundle and bundles per root of the shape, the per-block counts above, and the verifier keys pinned for the bundle and root proofs; the reveal statement itself does not change. The shape for 1 million a day, with each layer's prover memory, machine count, cost and delay, and the same figures at 10,000 and 100,000 a day, are not yet established here: they are the next slice of this work, and the production keys wait on that shape.
+A larger bundle shape alone cannot meet the modeled target while the same gas schedule and block cap apply. Any increase in capacity would need a separate network decision and new measurements.
 
 ## Storage and sync
 
-Modeled from benchmarks/scale/budget.py at the target, with today's encodings:
+These figures model unaggregated ordinary reveals and raw public signatures at the launch workload.
 
 | Figure | Value | Label |
 |---|---|---|
-| Private proof bytes per block | 458,752,000 (about 459 MB) | modeled: 350 x 1,310,720 |
-| Private proof bytes per day | 1,310,720,000,000 (about 1.31 TB) | modeled: 1,000,000 x 1,310,720 |
-| Private envelopes per day, today's encoding | 1,311,067,000,000 | modeled: 1,000,000 x 1,311,067 |
-| Private non-proof bytes per block | 121,450 | modeled: 350 x 347 |
+| Private proof bytes per block | 573,440,000 (about 573 MB) | modeled from 350 × 1,638,400 |
+| Private proof bytes per day | 1,638,400,000,000 (about 1.64 TB) | modeled from 1,000,000 × 1,638,400 |
+| Private envelopes per day, ordinary v2 | 1,638,987,000,000 | modeled from 1,000,000 × 1,638,987 |
+| Private non-proof bytes per block | 205,450 | modeled from 350 × 587 |
 | Public scheme, key and signature bytes per block | 1,306,900 | modeled: 350 x 3,734 |
-| Both together, before bodies, aggregate proofs or headers | 1,428,350 | modeled: 1,306,900 + 121,450 |
-| Under the 10,485,760-byte message cap by | 9,057,410 | modeled |
-| Gas per block under today's rule | 7,381,630,200 | modeled: 350 x 21,090,372 |
-| Multiple of the 30,000,000 gas limit | 246.05434 | modeled |
+| Both together, before bodies, aggregate proofs or headers | 1,512,350 | modeled from 1,306,900 + 205,450 |
+| Under the 10,485,760-byte message cap by | 8,973,410 | modeled |
+| Gas per block for standalone reveals | 9,315,177,200 | modeled from 350 × 26,614,792 |
+| Multiple of the 30,000,000 gas limit | about 310.506 | modeled |
 | Leaves and notes a wallet downloads per day | 412,000,000 (412 MB) | modeled: 1,000,000 x 412 |
 | Per year | 150,380,000,000 (150.4 GB) | modeled: x 365, before receipts, markers and public commits |
 | Spent markers kept per year | 11,680,000,000 (11.7 GB) | modeled: 1,000,000 x 32 bytes x 365, kept forever (spec 05, "Who keeps what") |
 | Days until a coin tree fills at 1,000,000 new leaves a day | 4,294.967296 | modeled: 2^32 / 1,000,000 |
 
-Raising the gas limit alone still cannot carry the private proofs: they are about 459 MB a block against the message cap (modeled above), so the private path needs aggregation. The public signatures now fit under the cap.
+Private proofs alone occupy about 573 MB per block at launch demand (modeled). Their unaggregated size exceeds the message cap.
 
 | Input | Proposed value | Label and what would set it |
 |---|---|---|
 | Sustained storage growth of a full node | at most 2 TB a year | not yet established: proposal for the founder; checked against the modeled growth of the chosen designs |
 | Fresh-node sync time | at most 24 hours to a node that follows the tip, on the ordinary full node above | not yet established: proposal; measured by syncing a node from a peer on a chain of the target size |
 | Wallet restore volume on the phone | the phone's restore download ceiling above | not yet established: see Reference phone |
+
+## Restore at launch demand
+
+These modeled downloads assume a one-year-old key with 52 active pages, 1,000,000 leaves and spends per day, and the [restore experiment's assumptions](phone-results.md#restore-and-catch-up). The download includes page roots and spent markers. Header sync is separate. Even the smallest one-year download exceeds the proposed 500 MB ceiling (modeled).
+
+| Chain age and design | Leaf and note bytes | Download bytes |
+|---|---|---|
+| Baseline, 1y (modeled) | 150,380,000,000 | 162,062,851,584 |
+| Buckets, 1y (modeled) | 14,446,001,408 | 26,128,852,992 |
+| Checkpoint, 1y (modeled) | 150,380,000,000 | 162,062,851,584 |
+| Baseline, 5y (modeled) | 751,900,000,000 | 810,314,257,824 |
+| Buckets, 5y (modeled) | 67,006,001,408 | 125,420,259,232 |
+| Checkpoint, 5y (modeled) | 158,620,843,776 | 170,955,167,136 |
 
 ## Cost
 

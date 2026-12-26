@@ -1,5 +1,7 @@
 # Stage 1 verdict: feasibility and security of the scale target
 
+**Historical workload.** The stage-one stress case modeled 10,000,000 transactions per day of each kind. The [launch workload](workload.md) is 1,000,000 total per day (modeled). The historical figures retain the original draft costs.
+
 This page is the verdict of the first stage (feasibility and security) of the scale work. It is drawn from what the five pieces of the stage produced: workload.md (the target, ceilings and budgets), designs.md (the rules and design requirements), security.md (the proven-security argument), phone-protocol.md and phone-results.md (the phone reveal and wallet restore), recursion.md with docs/scale/recursion-proxy.jsonl (one reveal proof entering recursion), and throughput.md and public-encoding.md (fleet throughput, inclusion delay and the public encoding). The target does not change: 10 million private reveals and 10 million public transactions a day, about 3,500 of each per 30 s block (modeled: the founder's target, workload.md).
 
 Every figure carries one of the labels of workload.md: **measured** (actually run, the machine named), **modeled** (a formula or stated inputs) or **not yet established** (with the command or hardware that would produce it). Every physical-phone figure and every real-recursion figure is not yet established: the sandbox the pieces were written in could reach no physical phone and build no recursive verifier, and no proxy stands in for either below.
@@ -91,12 +93,12 @@ Every figure above comes from these scripts and records (the scripts print their
 - `docs/scale/workload.md`, `docs/scale/designs.md`, `docs/scale/security.md`, `docs/scale/phone-protocol.md`, `docs/scale/phone-results.md`, `docs/scale/recursion.md`, `docs/scale/throughput.md` and `docs/scale/public-encoding.md`: the pieces this verdict reads.
 
 ```sh
-python3 benchmarks/scale/budget.py
+python3 benchmarks/scale/budget.py --historical
 python3 benchmarks/scale/security_budget.py
-python3 benchmarks/scale/recursion_costs.py
-python3 benchmarks/scale/restore_sim.py
-python3 benchmarks/scale/throughput.py
-python3 benchmarks/scale/public_encoding.py
+python3 benchmarks/scale/recursion_costs.py --historical
+python3 benchmarks/scale/restore_sim.py --historical
+python3 benchmarks/scale/throughput.py --historical
+python3 benchmarks/scale/public_encoding.py --historical
 python3 benchmarks/tests/test_scale_verdict.py
 python3 benchmarks/scale/labels.py docs/scale/throughput.md docs/scale/public-encoding.md docs/scale/stage1-verdict.md
 ```

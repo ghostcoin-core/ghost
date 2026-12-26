@@ -1,5 +1,7 @@
 # Rules and design requirements for the scale work
 
+**Historical workload.** The stage-one stress case modeled 10,000,000 transactions per day of each kind. The [launch workload](workload.md) is 1,000,000 total per day (modeled). The historical figures retain the original draft costs.
+
 This page holds the rules every part of the scale work follows and the requirements four designs must meet before any of them is chosen: the private bundle, public transactions, wallet restore at scale, and markers and state. It is part of the first stage (feasibility and security) of that work. No design is chosen here; each section lists what a design must satisfy, in terms a later piece can check.
 
 The workload, ceilings and budgets these requirements refer to are in workload.md, and the arithmetic in benchmarks/scale/budget.py. Every figure on this page carries one of the labels measured, modeled or not yet established, as on that page. The approach is recursive proof bundling with no elliptic-curve wrap anywhere. Keccak-256 is the provisional hash baseline, not locked, and there is no automatic Poseidon2 fallback. <!-- no-figure -->

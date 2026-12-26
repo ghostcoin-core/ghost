@@ -27,10 +27,9 @@ The simulation's hashes (SHA-256 and HMAC-SHA-256) are stand-ins that make
 notes, tags and markers deterministic. They are not the wallet's primitives and
 no figure here is evidence about any hash.
 
-Usage: python3 benchmarks/scale/restore_sim.py [--leaves N] [--seed S]
+Usage: python3 benchmarks/scale/restore_sim.py [--leaves N] [--seed S] [--historical]
 """
 
-import argparse
 import hashlib
 import hmac
 import math
@@ -470,7 +469,7 @@ def audit(result):
 
 # Analytic mode: the same counts without building the chain.
 
-def analytic(design, leaves, owned_pages, key_birth=0, *, owned_notes=None):
+def analytic(design, leaves, owned_pages, key_birth=0, *, owned_notes=None, workload=budget.INPUTS):
     """Modeled costs of a restore over `leaves` leaves, the key's coins on `owned_pages` pages.
 
     Assume one note per owned page unless given the note count. Each expected
@@ -506,7 +505,7 @@ def analytic(design, leaves, owned_pages, key_birth=0, *, owned_notes=None):
         )
     else:
         raise ValueError(f"unknown design {design.key}")
-    markers = (leaves - start) * SPENDS_PER_DAY // NEW_LEAVES_PER_DAY
+    markers = (leaves - start) * workload["private_per_day"] // workload["new_leaves_per_day"]
     return costs(Counts(
         total_leaves=leaves,
         page_root_bytes=total_pages * PAGE_ROOT_BYTES,
@@ -516,8 +515,13 @@ def analytic(design, leaves, owned_pages, key_birth=0, *, owned_notes=None):
     ))
 
 
-def leaves_after(days):
-    return days * NEW_LEAVES_PER_DAY
+def leaves_after(days, workload=budget.INPUTS):
+    return days * workload["new_leaves_per_day"]
+
+
+def checkpoint_for(workload):
+    """Thirty days of leaves under the selected workload."""
+    return replace(CHECKPOINT, epoch_leaves=leaves_after(DAYS_PER_MONTH, workload))
 
 
 def header_bytes(days):
@@ -525,16 +529,16 @@ def header_bytes(days):
     return days * BLOCKS_PER_DAY * HEADER_BYTES
 
 
-def catch_up_bytes(design, days, owned_pages):
+def catch_up_bytes(design, days, owned_pages, *, workload=budget.INPUTS):
     """Leaf-and-note bytes and marker bytes to keep up for `days` days, modeled."""
-    leaves = leaves_after(days)
+    leaves = leaves_after(days, workload)
     if design.key == "buckets":
         pages = max(design.min_pages, owned_pages * (1 + design.decoys_per_hit))
         tree = leaves * (LEAF_BYTES + TAG_BYTES) + min(leaves, pages * PAGE_LEAVES) * NOTE_REST_BYTES
     else:
         tree = leaves * LEAF_AND_NOTE_BYTES
     return {"label": MODELED, "leaf_and_note_bytes": tree,
-            "marker_bytes": leaves * SPENDS_PER_DAY // NEW_LEAVES_PER_DAY * MARKER_BYTES}
+            "marker_bytes": days * workload["private_per_day"] * MARKER_BYTES}
 
 
 def ceilings(result):
@@ -552,23 +556,26 @@ def ceilings(result):
 NOTES_PER_YEAR = 52
 
 
-def scenarios():
+def scenarios(workload=budget.INPUTS):
     """(name, design, modeled costs) for the simulated size, one year and five years."""
     out = []
     sim_checkpoint = replace(CHECKPOINT, epoch_leaves=TEST_EPOCH_LEAVES)
     for design in (BASELINE, BUCKETS, sim_checkpoint):
-        out.append(("simulated chain", design, analytic(design, TEST_LEAVES, len(TEST_OWNED), TEST_KEY_BIRTH)))
+        out.append((f"reference {TEST_LEAVES:,} leaves", design,
+                    analytic(design, TEST_LEAVES, len(TEST_OWNED), TEST_KEY_BIRTH, workload=workload)))
     for years in (1, 5):
-        leaves = leaves_after(years * DAYS_PER_YEAR)
-        birth = leaves_after((years - 1) * DAYS_PER_YEAR)
-        for design in DESIGNS:
-            out.append((f"{years} year(s) at the target", design, analytic(design, leaves, NOTES_PER_YEAR, birth)))
+        leaves = leaves_after(years * DAYS_PER_YEAR, workload)
+        birth = leaves_after((years - 1) * DAYS_PER_YEAR, workload)
+        for design in (BASELINE, BUCKETS, checkpoint_for(workload)):
+            age = "one year" if years == 1 else f"{years} years"
+            out.append((f"{age} of chain", design,
+                        analytic(design, leaves, NOTES_PER_YEAR, birth, workload=workload)))
     return out
 
 
-def report(leaves, seed):
-    lines = ["Modeled from the inputs at the top of benchmarks/scale/restore_sim.py"]
-    for name, design, c in scenarios():
+def report(leaves, seed, workload=budget.INPUTS):
+    lines = [budget.workload_label(workload)]
+    for name, design, c in scenarios(workload):
         met = ", ".join(f"{k} {'met' if v else 'missed'}" for k, v in ceilings(c).items())
         lines.append(
             f"{name:28} {design.key:10} download {c['download_bytes']:,} B, "
@@ -590,11 +597,11 @@ def report(leaves, seed):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap = budget.workload_args(__doc__.splitlines()[0])
     ap.add_argument("--leaves", type=int, default=TEST_LEAVES)
     ap.add_argument("--seed", type=int, default=SEED)
     args = ap.parse_args(argv)
-    print(report(args.leaves, args.seed))
+    print(report(args.leaves, args.seed, args.workload))
     return 0
 
 

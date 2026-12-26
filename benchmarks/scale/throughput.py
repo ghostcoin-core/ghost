@@ -23,7 +23,7 @@ workload.md stands in, an illustrative input whose figure for Ghost is not yet e
 
 Every figure is modeled. The random generator is seeded; one seed gives one result.
 
-Usage: python3 benchmarks/scale/throughput.py
+Usage: python3 benchmarks/scale/throughput.py [--quick] [--historical]
 """
 
 import heapq
@@ -45,9 +45,10 @@ ARCHITECTURE = "keccak-leaves-keccak-aggregation"
 ILLUSTRATIVE = "not yet established (illustrative input)"
 
 INPUTS = {
-    # The target per block (workload.md); never changed by the model.
+    # Size the launch fleet for all-private arrivals. Run the all-public
+    # alternative separately so their combined rate never doubles the target.
     "reveals_per_block": budget.INPUTS["private_per_block"],
-    "public_per_block": budget.INPUTS["public_per_block"],
+    "public_per_block": 0,
     # The public mix of workload.md, a proposal for the founder.
     "public_mix": {"plain transfer": 0.7, "commit": 0.2, "contract call": 0.1},
     # Public transactions a block can carry: "raw" or "proof" (public_encoding.py).
@@ -305,7 +306,18 @@ class Simulation:
         self.queue_dropped = {"honest": 0, "invalid": 0}
         self.work = {"honest": 0.0, "invalid": 0.0, "late": 0.0, "wasted": 0.0}
         self.public = {"arrivals": [], "index": 0, "queue": deque(), "delays": [], "included": [], "backlog": []}
-        self.public_capacity = public_encoding.public_capacity(self.p["public_encoding"])
+        # Reserve the private bytes of this scenario, including one bundle
+        # per active aggregator, instead of using a global traffic assumption.
+        reserve = self.p.get("reserved_reveals", self.p["reveals_per_block"])
+        workload = budget.HISTORICAL if self.p.get("historical") else budget.INPUTS
+        encoding = dict(public_encoding.for_workload(workload), private_per_block=reserve,
+                        private_bundles_per_block=min(reserve, len(shares)))
+        self.public_capacity = public_encoding.public_capacity(self.p["public_encoding"], encoding)
+        if reserve == 0 and not self.p.get("historical"):
+            # Only the separate all-public run dedicates every gas unit to
+            # public transfers. Calls and commits may consume more.
+            gas = public_encoding.transfer_gas(self.p["public_encoding"])
+            self.public_capacity = min(self.public_capacity, workload["block_gas_limit"] // gas)
 
     # Events.
 
@@ -622,6 +634,8 @@ class Simulation:
             "public_p50_delay": percentile(pub_delays, 50),
             "public_p99_delay": percentile(pub_delays, 99),
             "public_backlog_at_window_end": public_arrived - sum(pub["included"][:len(window)]),
+            "public_backlog_at_last_block": pub["backlog"][len(window) - 1] if window else 0,
+            "public_not_included": len(pub["arrivals"]) - len(pub_delays),
         }
 
 
@@ -713,21 +727,33 @@ HEADER = [
 ]
 
 
-def report(quick=False):
+def report(quick=False, workload=budget.INPUTS):
     base = resolved()
+    loads = (workload["private_per_block"],)
+    if workload.get("historical"):
+        # The archived tables hold public arrivals and the private byte
+        # reservation fixed while comparing two private arrival rates.
+        base.update(historical=True, public_per_block=workload["public_per_block"], reserved_reveals=loads[0])
+        loads = (500, loads[0])
     costs = base["cost_labels"]
     lines = [
+        budget.workload_label(workload),
+        "The historical recursion proxy models fleet work and delay without block gas limits.",
         f"Conversion {base['conversion_seconds']:.4f} s a machine ({costs['conversion']})",
         f"Merge {base['merge_seconds']:.4f} s a machine ({costs['merge']})",
         f"Check {base['check_seconds']:.6f} s a machine (modeled from spec 07)",
         "",
     ]
+    if not workload.get("historical"):
+        limit = budget.bundle_capacity(workload["block_gas_limit"])
+        lines.insert(2, f"Ordinary v2 gas admits at most {limit} bundled bodies per empty block "
+                        f"({limit * budget.blocks_per_day(workload):,} per day at the mean interval).")
     blocks = 30 if quick else 80
     span = base["block_seconds"]
     end = blocks * span
     price = base["price_per_machine_hour"]
-    rows, notes = [], []
-    for per_block in (500, 3_500):
+    rows, notes, public_runs = [], [], []
+    for per_block in loads:
         common = dict(reveals_per_block=per_block, blocks=blocks)
         sized = dict(base, **common)
         fleet = fleet_needed(base, **common)
@@ -758,7 +784,10 @@ def report(quick=False):
         at = dict(common, machines=held)
         largest = split_machines(held, base["aggregator_shares"])[0]
         rows.append((f"{per_block:,}: the 40 machines of workload.md", simulate(base, **common, drain_limit_blocks=20)))
-        rows.append((f"{per_block:,}: steady, {held:,} machines", dict(fleet["tried"])[held]))
+        steady = dict(fleet["tried"])[held]
+        rows.append((f"{per_block:,}: steady, {held:,} machines", steady))
+        if workload.get("historical"):
+            public_runs.append(steady)
         rows.append((f"{per_block:,}: twice the target for 10 blocks", simulate(base, **dict(at, blocks=blocks + 20, burst_factor=2.0, burst_start_block=10, burst_blocks=10))))
         rows.append((f"{per_block:,}: half the largest aggregator's machines fail at 600 s", simulate(base, **dict(at, machine_failures=((600.0, 0, largest // 2),)))))
         rows.append((f"{per_block:,}: the largest aggregator disappears at 600 s", simulate(base, **dict(at, disappear=(600.0, 0)))))
@@ -779,12 +808,20 @@ def report(quick=False):
             )
         if "fail at" in name:
             notes.append(f"{name}: {w['wasted']:,.1f} machine-seconds lost to the failure (modeled)")
-    r = dict(fleet["tried"])[held]  # Steady run at the target rate.
-    notes.append(
-        f"Public transactions a block under the {base['public_encoding']} encoding: capacity {r['public_capacity']:,}, "
-        f"offered {base['public_per_block']:,}, included {r['public_sustained_per_block']:,.1f} a block, "
-        f"backlog {r['public_backlog_at_window_end']:,} at the end of arrivals, p99 delay {_s(r['public_p99_delay'])} (modeled)"
-    )
+    if not workload.get("historical"):
+        public_runs.append(simulate(base, reveals_per_block=0, public_per_block=workload["public_per_block"], blocks=blocks))
+        notes.append("The public-only run limits inclusion by plain transfer gas and bytes. "
+                     "Commits and calls can cost more.")
+    for r in public_runs:
+        inputs = r["inputs"]
+        notes.append(
+            f"Public {inputs['public_encoding']} with {inputs['reveals_per_block']:,} private per block: "
+            f"capacity {r['public_capacity']:,}, offered {inputs['public_per_block']:,}, "
+            f"included {r['public_sustained_per_block']:,.1f} per observed block, "
+            f"backlog {r['public_backlog_at_window_end']:,} at the end of arrivals, "
+            f"{r['public_backlog_at_last_block']:,} after the last block in that window, "
+            f"{r['public_not_included']:,} undrained, p99 delay of inclusions {_s(r['public_p99_delay'])} (modeled)"
+        )
     lines.append("")
     lines += notes
     return "\n".join(lines)
@@ -795,9 +832,10 @@ def _cents(r):
 
 
 def main(argv=None):
-    args = sys.argv[1:] if argv is None else argv
-    print("Modeled from the inputs at the top of benchmarks/scale/throughput.py and docs/scale/recursion-proxy.jsonl")
-    print(report(quick="--quick" in args))
+    parser = budget.workload_args(__doc__.splitlines()[0])
+    parser.add_argument("--quick", action="store_true", help="use a shorter simulation window")
+    args = parser.parse_args(argv)
+    print(report(quick=args.quick, workload=args.workload))
     return 0
 
 

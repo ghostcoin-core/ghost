@@ -76,15 +76,27 @@ class BatchArithmetic(unittest.TestCase):
 class Window(unittest.TestCase):
     def test_public_only_backlog_drains_after_arrivals(self):
         result = run(blocks=1, reveals_per_block=0, public_per_block=3500, arrival_window_seconds=0,
-                     random_block_times=False, drain_limit_blocks=5)
+                     random_block_times=False, drain_limit_blocks=10)
+        self.assertEqual(result["public_capacity"], 358)
+        self.assertEqual(result["public_not_included"], 0)
         self.assertEqual(result["public_backlog_at_window_end"], 3500 - result["public_capacity"])
-        self.assertEqual(result["blocks"], 3)
-        self.assertEqual(result["public_p99_delay"], 3 * BASE["block_seconds"])
+        self.assertEqual(result["blocks"], 10)
+        self.assertEqual(result["public_p99_delay"], 10 * BASE["block_seconds"])
+
+    def test_report_unfinished_public_queue(self):
+        result = run(blocks=1, reveals_per_block=0, public_per_block=3500, arrival_window_seconds=0,
+                     random_block_times=False, drain_limit_blocks=5)
+        self.assertEqual(result["blocks"], 6)
+        self.assertEqual(result["public_not_included"], 3500 - 6 * 358)
 
     def test_raw_public_drain_does_not_extend_private_billing(self):
         inputs = dict(blocks=1, reveals_per_block=1, arrival_window_seconds=0, random_block_times=False)
         private = run(**inputs)
-        mixed = run(**inputs, public_per_block=3500)
+        # At one private body, 2,369 raw transactions fit the remaining
+        # byte budget. The public tail needs a third block.
+        mixed = run(**inputs, public_per_block=5000)
+        self.assertEqual(mixed["public_capacity"], 2369)
+        self.assertEqual(mixed["public_not_included"], 0)
         self.assertEqual(mixed["p99_delay"], 60)
         self.assertEqual(mixed["fleet_seconds"], 60)
         self.assertEqual(mixed["elapsed_seconds"], 90)
@@ -229,6 +241,14 @@ class Fleet(unittest.TestCase):
         self.assertIsNone(none["delay"])
         self.assertEqual(len(none["tried"]), 2)
 
+    def test_dropped_reveals_cannot_count_as_keeping_up(self):
+        result = run(machines=40)
+        self.assertTrue(tp.keeps_up(result))
+        # A dropped reveal is absent from the waiting queue, too.
+        result["included"] -= 1
+        result["queue_dropped"]["honest"] += 1
+        self.assertFalse(tp.keeps_up(result))
+
     def test_delay_floor_and_cost(self):
         inputs = tp.resolved(BASE)
         # The largest aggregator holds 40 percent: 200 reveals, 8 levels.
@@ -265,13 +285,37 @@ class Inputs(unittest.TestCase):
             self.assertIn("not yet established", costs[layer]["label"])
 
     def test_the_target_is_the_default(self):
-        self.assertEqual(tp.INPUTS["reveals_per_block"], 3_500)
-        self.assertEqual(tp.INPUTS["public_per_block"], 3_500)
+        self.assertEqual(tp.INPUTS["reveals_per_block"], 350)
+        self.assertEqual(tp.INPUTS["public_per_block"], 0)
         self.assertEqual(tp.INPUTS["delay_ceiling_seconds"], 300)
 
-    def test_public_capacity_follows_the_encoding(self):
-        raw = run(machines=40, public_per_block=3_500, blocks=10)
-        proof = run(machines=40, public_per_block=3_500, blocks=10, public_encoding="proof")
+    def test_launch_alternatives_do_not_double_the_offered_load(self):
+        private = run(reveals_per_block=350, machines=40, blocks=10)
+        self.assertEqual(private["arrived"], 3_500)
+        self.assertEqual(private["public_capacity"], 1_436)
+        for name, ceiling in (("raw", 358), ("proof", 713)):
+            public = run(reveals_per_block=0, public_per_block=350, machines=40,
+                         public_encoding=name, blocks=10)
+            self.assertEqual(public["arrived"], 0)
+            self.assertEqual(public["public_capacity"], ceiling)
+            self.assertGreater(public["public_sustained_per_block"], 0)
+            self.assertEqual(public["public_not_included"], 0)
+
+    def test_public_delay_includes_late_inclusions(self):
+        # Two regular slots, 400 arrivals each. With 358 transfers per
+        # block a third slot is required for the last 84.
+        r = run(reveals_per_block=0, public_per_block=400, blocks=2, machines=40,
+                random_block_times=False, arrival_window_seconds=0)
+        self.assertEqual(r["blocks"], 3)
+        self.assertEqual(r["public_backlog_at_window_end"], 84)
+        self.assertEqual(r["public_not_included"], 0)
+        self.assertEqual(r["public_p99_delay"], 60)
+
+    def test_historical_public_capacity_follows_the_encoding(self):
+        # As in the archive, even the 500-reveal run reserved 3,500 bodies.
+        common = dict(machines=40, historical=True, public_per_block=3_500, reserved_reveals=3_500, blocks=10)
+        raw = run(**common)
+        proof = run(**common, public_encoding="proof")
         self.assertEqual(raw["public_capacity"], 1_429)
         self.assertLess(raw["public_sustained_per_block"], 3_500)
         self.assertGreater(raw["public_backlog_at_window_end"], 3_500)
@@ -291,12 +335,16 @@ class Document(unittest.TestCase):
         # The simulated tables take about a minute to print; these figures need no run.
         text = DOC.read_text(encoding="utf-8")
         inputs = tp.resolved()
-        for per_block, floor, delay in ((500, "361", "122.7"), (3_500, "2,527", "166.0")):
+        for per_block, floor, delay in ((350, "253", "122.7"), (500, "361", "122.7"), (3_500, "2,527", "166.0")):
             sized = dict(inputs, reveals_per_block=per_block)
             self.assertEqual(f"{tp.work_bound_machines(sized):,}", floor)
             self.assertEqual(f"{tp.delay_floor_seconds(sized):,.1f}", delay)
-            self.assertIn(f"- work bound: {floor} machines (modeled)", text)
-            self.assertIn(f"before the waits for blocks: {delay} s (modeled", text)
+            if per_block == 350:
+                self.assertIn(f"| Machines by total work (modeled) | {floor} |", text)
+                self.assertIn(f"| Delay before waiting for blocks (modeled) | {delay} s |", text)
+            else:
+                self.assertIn(f"- work bound: {floor} machines (modeled)", text)
+                self.assertIn(f"before the waits for blocks: {delay} s (modeled", text)
         self.assertEqual(f"{tp.machine_seconds_per_reveal(inputs):.4f}", "21.6585")
         self.assertEqual(f"{tp.break_even_price(inputs):.4f}", "0.1662")
         self.assertEqual(f"{inputs['conversion_seconds']:.4f}", "7.2194")

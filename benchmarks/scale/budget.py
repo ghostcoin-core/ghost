@@ -4,18 +4,18 @@ A pure model: every figure it returns is arithmetic on INPUTS, which quote the
 repository's own numbers (the specs named beside each one). Pass a changed copy
 of INPUTS to any function to see the effect of a different input.
 
-Usage: python3 benchmarks/scale/budget.py
+Usage: python3 benchmarks/scale/budget.py [--historical]
 """
 
+import argparse
 import math
 from fractions import Fraction
 
 INPUTS = {
     # The target: 1 million transactions a day in total (the founder's decision
     # of 2026-11-08; the old target was 10 million of each kind). The private
-    # path is sized for the worst case of all of them being private reveals, and
-    # the public path for the same total, so any mix fits. The two are
-    # alternatives for the same transactions, not a sum. About 350 per 30 s block.
+    # path is evaluated at the all-private extreme and the public path at
+    # the all-public extreme. About 350 arrivals per average 30 s block.
     "private_per_day": 1_000_000,
     "public_per_day": 1_000_000,
     "private_per_block": 350,
@@ -23,10 +23,10 @@ INPUTS = {
     "block_seconds": 30,
     "seconds_per_day": 86_400,
     "days_per_year": 365,
-    # Private reveal today (spec 07, section 2 and 3).
-    "private_envelope_bytes": 1_311_067,
-    "private_proof_field_bytes": 1_310_720,
-    "private_gas": 21_090_372,
+    # Ordinary v2 in client/src/spend.rs and the current table of spec 10.
+    "private_envelope_bytes": 1_638_987,
+    "private_proof_field_bytes": 1_638_400,
+    "private_gas": 26_614_792,
     "block_gas_limit": 30_000_000,
     # Public transaction: ML-DSA-44 scheme, key and signature (spec 09, section 8).
     "public_auth_bytes": 3_734,
@@ -43,6 +43,50 @@ INPUTS = {
     "merge_seconds": "0.3",
     "machines": 40,
 }
+
+
+# Replay the original stage-one stress case without changing the launch model.
+# These arrivals were simultaneous. The two launch counts above are alternatives.
+HISTORICAL = dict(INPUTS, historical=True, private_per_day=10_000_000, public_per_day=10_000_000,
+                  new_leaves_per_day=10_000_000, private_per_block=3_500, public_per_block=3_500,
+                  private_envelope_bytes=1_311_067, private_proof_field_bytes=1_310_720,
+                  private_gas=21_090_372)
+
+# Current ordinary bundle only. See proofs/verification/bundle/Schedule.lean,
+# generated from the pinned node. The fixed envelope includes the type byte.
+BUNDLE_HEADER_BYTES = 1 + 2 + 8 + 2
+BUNDLE_BODY_BYTES = 586
+BUNDLE_EXTRA_GAS = 16 * BUNDLE_BODY_BYTES + 100_000
+BUNDLE_WIRE_LIMIT = 44 * 32
+
+
+def bundle_gas(count):
+    """Gas reserved for the declared count, even when some bodies are skipped."""
+    if count < 0 or count > BUNDLE_WIRE_LIMIT:
+        raise ValueError("count outside the bundle wire limit")
+    return 0 if count == 0 else INPUTS["private_gas"] + (count - 1) * BUNDLE_EXTRA_GAS
+
+
+def bundle_capacity(gas):
+    """Upper bound from the current gas and wire limits alone."""
+    if gas < INPUTS["private_gas"]:
+        return 0
+    return min(1 + (gas - INPUTS["private_gas"]) // BUNDLE_EXTRA_GAS, BUNDLE_WIRE_LIMIT)
+
+
+def workload_args(description):
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("--historical", dest="workload", action="store_const", const=HISTORICAL,
+                        default=INPUTS, help="replay the original stage-one stress workload")
+    return parser
+
+
+def workload_label(inputs):
+    if inputs.get("historical"):
+        return (f"Modeled historical stress workload of {inputs['private_per_day']:,} per day "
+                f"of each kind ({inputs['private_per_block']:,} of each per block)")
+    return (f"Modeled launch workload of {inputs['private_per_day']:,} total per day "
+            f"({inputs['private_per_block']:,} total per block, rounded)")
 
 
 def _get(inputs, key):
@@ -66,7 +110,7 @@ def blocks_per_day(inputs=None):
 # Private reveals.
 
 def private_non_proof_bytes(inputs=None):
-    """Bytes of one reveal outside its proof field: 347 today."""
+    """Bytes of one standalone reveal outside the proof field."""
     return _get(inputs, "private_envelope_bytes") - _get(inputs, "private_proof_field_bytes")
 
 
@@ -87,7 +131,7 @@ def private_envelope_bytes_per_day(inputs=None):
 
 
 def gas_per_block_today(inputs=None):
-    """Gas of a block of private reveals under today's rule, one full charge each."""
+    """Gas for one full charge per standalone private reveal."""
     return _get(inputs, "private_per_block") * _get(inputs, "private_gas")
 
 
@@ -97,7 +141,7 @@ def gas_limit_multiple(inputs=None):
 
 
 def private_per_block_today(inputs=None):
-    """Private reveals that fit under the block gas limit today."""
+    """Standalone reveals that fit under the block gas limit."""
     return _get(inputs, "block_gas_limit") // _get(inputs, "private_gas")
 
 
@@ -196,11 +240,11 @@ def report(inputs=None):
         ("Private proof bytes per day", private_proof_bytes_per_day(inputs)),
         ("Private non-proof bytes per block", private_non_proof_bytes_per_block(inputs)),
         ("Private envelope bytes per day", private_envelope_bytes_per_day(inputs)),
-        ("Gas per block under today's rule", gas_per_block_today(inputs)),
+        ("Gas per block for standalone reveals", gas_per_block_today(inputs)),
         ("Multiple of the block gas limit", gas_limit_multiple(inputs)),
-        ("Private reveals per block under the gas limit today", private_per_block_today(inputs)),
+        ("Standalone reveals per block under the gas limit", private_per_block_today(inputs)),
         ("Public signature bytes per block", public_signature_bytes_per_block(inputs)),
-        ("Public plus private non-proof bytes per block", public_and_private_non_proof_bytes_per_block(inputs)),
+        ("Combined public and private non-proof byte bound per block", public_and_private_non_proof_bytes_per_block(inputs)),
         ("Message cap bytes", _get(inputs, "message_cap_bytes")),
         ("Bytes over the message cap", bytes_over_message_cap(inputs)),
         ("Restore bytes per day", restore_bytes_per_day(inputs)),
@@ -208,11 +252,23 @@ def report(inputs=None):
         ("Marker bytes per year", marker_bytes_per_year(inputs)),
         ("Days to fill one tree", days_to_fill_tree(inputs)),
     ]
-    rows += [(f"Merge {key.replace('_', ' ')}", value) for key, value in block_merge_budget(inputs).items()]
+    rows += [(key.replace("_", " ").capitalize(), value) for key, value in block_merge_budget(inputs).items()]
     width = max(len(name) for name, _ in rows)
     return "\n".join(f"{name.ljust(width)}  {value:,}" for name, value in rows)
 
 
+def main(argv=None):
+    inputs = workload_args(__doc__.splitlines()[0]).parse_args(argv).workload
+    print(workload_label(inputs))
+    if inputs.get("historical"):
+        print("The historical comparison uses the original spec 07 draft sizes and gas.")
+    else:
+        print("Standalone reveal bytes and gas use ordinary v2.")
+        limit = bundle_capacity(inputs["block_gas_limit"])
+        print(f"One bundle in an empty block can reserve gas for at most {limit} bodies "
+              f"({bundle_gas(limit):,} gas). This is a ceiling before execution.")
+    print(report(inputs))
+
+
 if __name__ == "__main__":
-    print("Modeled from the inputs at the top of benchmarks/scale/budget.py")
-    print(report())
+    main()

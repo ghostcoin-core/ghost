@@ -2,7 +2,7 @@
 # Runs the shared CI steps, one step or all of them.
 #
 # Usage: scripts/ci-gate.sh [step]
-#   step: required-files, markdown-lint, shell-lint, rust-proofs, rust-client
+#   step: benchmark-models, required-files, markdown-lint, shell-lint, rust-proofs, rust-client
 #         or all. With no step, every step runs. rust-proofs runs the proofs
 #         crate's fast default tests. Run scripts/check-proof-interfaces.sh
 #         separately for the markers and roots jobs.
@@ -29,6 +29,18 @@ need_tool() {
     exit 1
   fi
 }
+
+# Launch estimates, the historical stress reports and their consistency checks.
+step_benchmark_models() (
+  need_tool python3 benchmark-models
+  cd benchmarks/tests
+  python3 -B -m unittest \
+    test_scale_budget test_scale_note_length test_scale_public_encoding \
+    test_scale_recursion test_scale_restore test_scale_throughput \
+    test_scale_labels test_scale_verdict test_scale_layer_witness \
+    test_scale_phone_records test_serve test_summarize \
+    test_scale_stage2.Restore test_scale_stage2.Aggregation test_scale_stage2.StageTwoVolumes
+)
 
 step_required_files() {
   local status=0
@@ -151,6 +163,7 @@ rust_proofs_fast() {
 run_step() {
   echo "== ci-gate: $1"
   case "$1" in
+    benchmark-models) step_benchmark_models ;;
     required-files) step_required_files ;;
     markdown-lint) step_markdown_lint ;;
     shell-lint) step_shell_lint ;;
@@ -162,7 +175,7 @@ run_step() {
     list-proofs-tests) proofs_fast_tests ;;
     *)
       echo "ci-gate: unknown step: $1" >&2
-      echo "steps: required-files markdown-lint shell-lint rust-proofs rust-client rust-client-headers rust-client-samples rust-client-commitments all" >&2
+      echo "steps: benchmark-models required-files markdown-lint shell-lint rust-proofs rust-client rust-client-headers rust-client-samples rust-client-commitments all" >&2
       exit 2
       ;;
   esac
@@ -175,7 +188,7 @@ fi
 
 step="${1:-all}"
 if [ "$step" = "all" ]; then
-  for s in required-files markdown-lint shell-lint rust-proofs rust-client; do
+  for s in benchmark-models required-files markdown-lint shell-lint rust-proofs rust-client; do
     run_step "$s"
   done
   echo "ci-gate: all steps passed"

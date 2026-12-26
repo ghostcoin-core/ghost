@@ -65,6 +65,8 @@ jobs:
 
   required-files:
     name: required-files
+    needs: benchmark-models
+    if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -72,6 +74,20 @@ jobs:
         with:
           persist-credentials: false
       - run: scripts/ci-gate.sh required-files
+      - name: Require passing benchmark models
+        env:
+          RESULT: ${{ needs.benchmark-models.result }}
+        run: test "$RESULT" = success
+
+  benchmark-models:
+    name: benchmark-models
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: scripts/ci-gate.sh benchmark-models
 
   markdown-lint:
     name: markdown-lint

@@ -1,5 +1,7 @@
 # Phone results: the reveal on a physical phone, and wallet restore at scale
 
+**Historical workload.** The restore tables use 10,000,000 new leaves per day (modeled). See [restore at launch demand](workload.md#restore-at-launch-demand) for the modeled 1,000,000 per day. The phone records retain their original dates and configurations.
+
 This page holds the phone side of the feasibility work of the first stage of the scale work: the private reveal on named physical phones, and wallet restore and catch-up of an old key against a simulated mature chain. It follows the rules of designs.md and judges against the reference phone ceilings of workload.md, which do not change here.
 
 Every figure carries one of the labels of workload.md: **measured** (actually run, the machine named), **modeled** (a formula or stated inputs) or **not yet established** (with the command or hardware that would produce it). No physical phone was reachable where this page was written: every physical-phone figure is not yet established, and the emulated figures below stay labelled emulated. The restore side is a tested model, benchmarks/scale/restore_sim.py, tested by benchmarks/tests/test_scale_restore.py; none of its figures was run on a phone.
@@ -52,7 +54,7 @@ Spent status: every design reads every canonical spent marker from its scan star
 |---|---|---|
 | Leaf and note | 32 + 380 = 412 bytes | modeled: the leaf of spec 05, section 8, and the note of spec 10, section 3.2 (156 bytes before it) |
 | Page and page root | 4,096 leaves, 32 bytes | modeled: spec 05, section 8 |
-| New leaves and spends a day | 10,000,000 each | modeled: the target, workload.md |
+| New leaves and spends a day | 10,000,000 each | modeled for the historical stress case |
 | Phone link | 5,000,000 bytes a second (50 Mbit/s at 80 percent) | not yet established: workload.md states no phone link speed; the assumption of recovery-cost.md |
 | Trial decryption of one note on the phone | 1,148 ns | not yet established on a phone: 287 ns measured on the build machine (the slowest of three runs of the client crate's real `restore_coins`, an aarch64 Linux virtual machine on the Mac Studio, 2026-10-20, recovery-cost.md) times its assumed phone slowdown of 4; that run used 156-byte notes, and the cost at 380 bytes is kept unchanged as the input, not yet established |
 | One hash a leaf (page root, tag check) on the phone | 680 ns | not yet established on a phone: 170 ns a leaf measured on the same machine for the page root (the client's tagged Keccak-256), times 4 |
@@ -117,7 +119,7 @@ The modeled restore figures are the output of benchmarks/scale/restore_sim.py (`
 
 ```sh
 python3 benchmarks/tests/test_scale_restore.py
-python3 benchmarks/scale/restore_sim.py
+python3 benchmarks/scale/restore_sim.py --historical
 python3 benchmarks/tests/test_scale_phone_records.py
 ```
 
