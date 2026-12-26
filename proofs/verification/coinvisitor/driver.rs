@@ -96,6 +96,7 @@ fn coin_log(logs: &mut Vec<u8>, code: u8, position: u8, issue: u8) {
             vec![word(12), word(marker)]
         }
     };
+    assert!(coin_record(&topics, &data).is_ok());
     if issue == 23 {
         topics[0] = word(66);
     }

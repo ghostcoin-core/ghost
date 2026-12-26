@@ -5,6 +5,9 @@ This package connects [receipt decoding](../receiptread) to
 and their [tracked encoding](../revealencoding). The input to each block is
 an ordered list of raw consensus receipts. The output is the client's history
 or first failure, plus the saved session for a later refresh.
+The reader's [deferredFold](../receiptread/ReadBlock.lean) theorem
+connects the recovery iterator to the same ordered records as the
+public block reader, including when an append fails.
 
 ## Results
 

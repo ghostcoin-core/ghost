@@ -36,6 +36,10 @@ CHANGES = (
      "commitTopics 1 = true"),
     ("Marker", R, "Marker::from_bytes(topics[1])", "Marker::from_bytes(topics[0])",
      "markerSlot : Nat := 1", "markerSlot : Nat := 0", "markerSlot = 1"),
+    ("LogWidth", R, "Commit(&'a [u8; SALTED_COMMIT_LOG_BYTES])", "Commit(&'a [u8; SALTED_COMMIT_LOG_BYTES + 1])",
+     "commitBytes : Nat := 468", "commitBytes : Nat := 469", "commitBytes = 468"),
+    ("DeferredOrder", R, "logs.into_iter().map(CoinLog::record)", "logs.into_iter().rev().map(CoinLog::record)",
+     "(xs : List α) := xs", "(xs : List α) := xs.reverse", "heldOrder [11,12] = [11,12]"),
     ("Paid", R, "if !succeeded {", "if succeeded {", "Bool) := succeeded", "Bool) := !succeeded",
      "paid false = false"),
     ("Root", R, "&receipts_root(&bytes) != expected", "&receipts_root(&bytes) == expected",
@@ -44,8 +48,8 @@ CHANGES = (
      "position: u32::from_be_bytes(self.take()),\n            tree_index: u32::from_be_bytes(self.take()),",
      "integer (part bs 0 4),integer (part bs 4 4)", "integer (part bs 4 4),integer (part bs 0 4)",
      "(head ([0,0,0,1,0,0,0,7] ++ List.replicate 32 0) [] none).position = 7"),
-    ("Amount", F, "let v = data.take();\n        let note = data.take();",
-     "let note = data.take();\n        let v = data.take();",
+    ("Amount", F, "let v = data.take();\n                let note = data.take();",
+     "let note = data.take();\n                let v = data.take();",
      "(part d 72 noteBytes) (some (part d 452 saltBytes))) (part d 40 32)",
      "(part d 40 noteBytes) (some (part d 452 saltBytes))) (part d 420 32)",
      "(match decode .commit [[1]] (List.replicate 40 0 ++ [3] ++ List.replicate 427 0) with "
@@ -62,15 +66,20 @@ RESIDUAL = (
     ("Slice", "self.0 = rest;", "self.0 = head;"),
     ("Source", "receipts.iter().map(AsRef::as_ref)", "receipts.iter().rev().map(AsRef::as_ref)"),
     ("TopicGuard", "if *first == k(TAG_COMMIT_RECEIPT", "if *first != k(TAG_COMMIT_RECEIPT"),
-    ("CommitWidth", "data.len() != SALTED_COMMIT_LOG_BYTES", "data.len() < SALTED_COMMIT_LOG_BYTES"),
+    ("CommitWidth", "let data = data.try_into().map_err(|_| \"a commit log's",
+     "let data = data.get(1..).unwrap_or(&[]).try_into().map_err(|_| \"a commit log's"),
     ("ReaderTake", "self.rest.len() < n", "self.rest.len() <= n"),
-    ("ShortBranch", "REVEAL_LOG_BYTES => false", "REVEAL_LOG_BYTES => true"),
+    ("ShortBranch", "Ok(Self::ShortReveal(data, marker))", "Ok(Self::ShortReveal(data, Marker::from_bytes([0; 32])))"),
 )
 
 # Run only changes with ordinary typed outputs on the same fixture set.
 COMPILED = {"Type", "Gas", "Stride", "Marker", "Head", "Amount", "Spill"}
 
 FALSE_CLAIMS = (
+    ("PartialBlock", "(holdBlock id (fun _ => [1]) [1] coinAccount knownTags [wire7,wire12]).isSome = true",
+     "releasing checked rows before a malformed later receipt"),
+    ("HeldMarker", "(match Held.record ⟨.reveal,List.replicate 472 0,[3]⟩ with "
+     "| .reveal _ m _ _ => m | _ => []) = []", "losing the copied reveal marker"),
     ("TypeZero", "strip [0,192] = some [192]", "a zero transaction type prefix"),
     ("StatusZero", "status [0] = some false", "a literal zero status"),
     ("Whole", "readHead wire26 ≠ none", "bytes following the outer receipt"),
