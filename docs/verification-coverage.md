@@ -9,11 +9,11 @@ check in one command with `scripts/verify-release.sh`.
 
 | Metric | Value |
 | --- | --- |
-| Pinned node commit | `fc4f3ebeea6189febe76162ff64391ece3374fa8` |
+| Pinned node commit | `ea9114e96796523c091832ed48d0504ce16c0474` |
 | Lean verification packages | 118 |
-| Lean source files | 1435 |
-| Lean lines | 174245 |
-| Checked theorems and lemmas | 10269 |
+| Lean source files | 1436 |
+| Lean lines | 174409 |
+| Checked theorems and lemmas | 10278 |
 | Forbidden constructs (`sorry`, `admit`, custom `axiom`, `native_decide`) | 0 |
 | Threat-model claims with Lean proofs (`L1`–`L4`) | 38 / 48 |
 | Chain entry points and precompiles with Lean proofs (`L1`–`L4`) | 15 / 15 |
@@ -44,7 +44,7 @@ check in one command with `scripts/verify-release.sh`.
 | [`bits`](../proofs/verification/bits/README.md) | `L1` | `reveal-conservation` | 8 | 491 | 49 | Canonical bit decomposition in recursive verification |
 | [`blockgas`](../proofs/verification/blockgas/README.md) | `L1` | `import-verification` | 8 | 679 | 37 | Full reservation before refund, cumulative receipt bounds and exact gas totals in accepted headers |
 | [`blocksettlement`](../proofs/verification/blocksettlement/README.md) | `L1` | `import-verification` | 13 | 1341 | 99 | Follow ordinary public transfers through admission, receipt storage, fork choice, a replacement path and reopened balance reads. |
-| [`bundle`](../proofs/verification/bundle/README.md) | `L1` | `escrow-ledger` | 13 | 884 | 72 | Private bundle gas reservation, fee windows, skipped entries, and local vs historical replay |
+| [`bundle`](../proofs/verification/bundle/README.md) | `L1` | `escrow-ledger` | 14 | 1048 | 81 | Private bundle gas reservation, fee windows, skipped entries, and local vs historical replay |
 | [`bundlelink`](../proofs/verification/bundlelink/README.md) | `L1` | `reveal-conservation` | 8 | 567 | 47 | Byte-order correspondence from grouped reveal wire bodies to proof inputs and receipts |
 | [`cachecut`](../proofs/verification/cachecut/README.md) | `L1` | `protocol-verification` | 8 | 672 | 52 | Lookup cache invalidation, parent-first cloning, row visits and equivalence after rewinds |
 | [`canonicaltrees`](../proofs/verification/canonicaltrees/README.md) | `L1` | `protocol-verification` | 11 | 1742 | 99 | Connect native tree updates, retained checkpoints, branch replacement and spend observations. |

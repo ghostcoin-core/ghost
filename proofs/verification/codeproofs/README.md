@@ -31,7 +31,7 @@ production source files and compared byte-for-byte by `project.py`:
 `project.py` verifies SHA-256 digests of 7 Rust files in this repository
 (`proofs/src/{amount,binding,bounded,hash,reveal_v2,stark}.rs` and
 `client/src/header_chain.rs`) and 7 Go files from `ghost-node` commit
-`fc4f3ebeea6189febe76162ff64391ece3374fa8`
+`ea9114e96796523c091832ed48d0504ce16c0474`
 (`consensus/ghostrules/{params,reward,timestamp}.go`,
 `core/types/tx_ghost_private.go`, and
 `core/ghostpriv/{ghostpriv,reveal,escrow}.go`). Any edit to those files fails
@@ -94,7 +94,7 @@ the generated Lean definitions against real Rust, Plonky3, and Go execution.
 ## Reproduction
 
 Requires Lean 4.24.0, Rust 1.99.1, Go 1.26.9, Python 3, and a checkout of
-`ghost-node` at commit `fc4f3ebeea6189febe76162ff64391ece3374fa8`.
+`ghost-node` at commit `ea9114e96796523c091832ed48d0504ce16c0474`.
 
 From the repository root:
 
