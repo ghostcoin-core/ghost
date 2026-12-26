@@ -68,6 +68,12 @@
       "summary": "Lookup cache invalidation, parent-first cloning, row visits and equivalence after rewinds"
     },
     {
+      "name": "canonicaltrees",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Connect native tree updates, retained checkpoints, branch replacement and spend observations."
+    },
+    {
       "name": "chain",
       "level": "L1",
       "ci_job": "escrow-ledger",
@@ -2018,7 +2024,8 @@
         "pagecommit",
         "historyframe",
         "tailread",
-        "datarecovery"
+        "datarecovery",
+        "canonicaltrees"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -2101,9 +2108,17 @@
         "Ghost.TailRead.samePublication",
         "Ghost.TailRead.fromFrame",
         "Ghost.DataRecovery.exactRecovery",
-        "Ghost.DataRecovery.failureRetainsEverything"
+        "Ghost.DataRecovery.failureRetainsEverything",
+        "Ghost.CanonicalTrees.refusedUnchanged",
+        "Ghost.CanonicalTrees.eachBlock",
+        "Ghost.CanonicalTrees.publishesTip",
+        "Ghost.CanonicalTrees.maintained",
+        "Ghost.CanonicalTrees.retainedDepth",
+        "Ghost.CanonicalTrees.laterListsFirst",
+        "Ghost.CanonicalTrees.statusForIff",
+        "Ghost.CanonicalTrees.extendsStale"
       ],
-      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count. Ordered reads need a stable canonical view, successful iterator acquisition and matching observations on reads that stay on the ordered path. Ordered bucket reads assume a successful tag scan, stable requested leaves and equivalent point and iterator values. The anchor result concerns the logical leaf trace. The completion proof assumes the history lock, a common validated pending set, successful iterator acquisition for read equivalence, and matching non-gap observations on the same disk state. Hashes and the common writer are opaque. Coverage assumes stable raw database replies under the history lock, representable Go slices and the recorded byte order. Ordered history reads assume a stable locked view, page-aligned capacity, successful eligible acquisitions and matching non-gap observations. Header, root and frontier calculations are deterministic inputs. The data scan starts from an aligned saved index and uses symbolic digest and root comparisons."
+      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count. Ordered reads need a stable canonical view, successful iterator acquisition and matching observations on reads that stay on the ordered path. Ordered bucket reads assume a successful tag scan, stable requested leaves and equivalent point and iterator values. The anchor result concerns the logical leaf trace. The completion proof assumes the history lock, a common validated pending set, successful iterator acquisition for read equivalence, and matching non-gap observations on the same disk state. Hashes and the common writer are opaque. Coverage assumes stable raw database replies under the history lock, representable Go slices and the recorded byte order. Ordered history reads assume a stable locked view, page-aligned capacity, successful eligible acquisitions and matching non-gap observations. Header, root and frontier calculations are deterministic inputs. The data scan starts from an aligned saved index and uses symbolic digest and root comparisons. Native branch replacement assumes coherent checked headers, matched digest and frontier observations and the supplied snapshot answers."
     },
     {
       "id": "C42",
