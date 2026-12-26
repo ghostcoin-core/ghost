@@ -82,6 +82,7 @@ if [[ $suite == all || $suite == protocol || $suite == records ]]; then
   # Resolve the pinned test dependencies before the offline Go comparisons.
   (cd "$node" && go list -mod=readonly -deps -test ./core ./core/txpool >/dev/null)
   check_package commitbody
+  check_package receiptread
   echo "Checked cross-language records against $pin."
 fi
 
@@ -95,7 +96,7 @@ fi
 
 if [[ $suite == all || $suite == imports || $suite == archives ]]; then
   # Archive replay consumes the freshly checked receipt importer.
-  for pkg in receiptimport eracodec eraarchive sortedwitness; do
+  for pkg in receiptimport eracodec eraarchive sortedwitness historyrecords; do
     check_package "$pkg"
   done
   echo "Checked receipt import and historical archives against $pin."

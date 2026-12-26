@@ -71,7 +71,7 @@ func main() {
 	genesis["GenesisToBlock"].expect(3, `err = gaFlush(&g.Alloc, triedb.NewDatabase(db, nil), db)`)
 	genesis["CommitGenesis"].expect(0, `block := GenesisToBlock(g, db)`)
 
-	commit := read("core/ghostpriv/commit.go", "2765ca84f495fe5bfcc966f8521be4b9d896eed063f62bb38217eb7587f62947")
+	commit := read("core/ghostpriv/commit.go", "d6a45b6d4fa2ba4176662ea9104af08f0ba0e608eb45271d08d681a7021ea958")
 	reveal := read("core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
 	policy_reveal := read("core/ghostpriv/policy_reveal.go", "e7bc761bc3d3a621b56c4f30cacf008324e902e9027dbad98a686deb890ae1e3")
 	policy_action := read("core/ghostpriv/policy_action.go", "b9de05c1c581a762cf1b9b30740d3cbd635357b85b2816d8e0e3abc838cd934c")

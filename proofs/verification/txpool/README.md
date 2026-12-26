@@ -1,7 +1,7 @@
 # Transaction pool routing, capacity, marker guard, and proof admission
 
 This verification package checks the transaction pool admission boundaries
-against the pinned `ghost-node` commit (`68ae1d33`). It combines AST constant
+against the pinned `ghost-node` commit (`7f5f5ac2`). It combines AST constant
 and guard extraction, live Go test observations through a temporary overlay,
 and universally quantified Lean 4 proofs.
 

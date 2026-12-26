@@ -14,7 +14,7 @@ PINS = {
     "core/state/state_object.go": "14dced452c9bbcdea8172acba4381a33b72c2be219d431c7dac51fd2e2b266e5",
     "core/state/access_list.go": "0f3e4d9e22d14ab7478812d24725442647dfddfe3fe3e98964262838a9101de1",
     "core/state/transient_storage.go": "3fa64b96916ed5f14b57a157a9ee59f5a0feff59579bf01548769258096d53f9",
-    "core/ghostpriv/commit.go": "2765ca84f495fe5bfcc966f8521be4b9d896eed063f62bb38217eb7587f62947",
+    "core/ghostpriv/commit.go": "d6a45b6d4fa2ba4176662ea9104af08f0ba0e608eb45271d08d681a7021ea958",
     "core/ghostpriv/ghostpriv.go": "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf",
 }
 

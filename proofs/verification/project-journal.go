@@ -254,7 +254,7 @@ func projectJournal(dir string, r, t, a, m *ast.File, dest string) {
 	checkJournal(dir)
 	checkBlock(dir)
 	checkAuxiliary(dir, t, m)
-	c := read(dir, "core/ghostpriv/commit.go", "2765ca84f495fe5bfcc966f8521be4b9d896eed063f62bb38217eb7587f62947")
+	c := read(dir, "core/ghostpriv/commit.go", "d6a45b6d4fa2ba4176662ea9104af08f0ba0e608eb45271d08d681a7021ea958")
 	p := read(dir, "core/ghostpriv/ghostpriv.go", "db4ff21d2b747360f52b8b16f7b30394457f537cc4899a758000b74ffcdd07cf")
 	private := read(dir, "params/ghost/privaccounts.go", "cb2ebd85515b943d94d279374967e9681bd7201eb6fc810dc60e2bbf5132f9f7")
 	checkReceipt(dir, p)

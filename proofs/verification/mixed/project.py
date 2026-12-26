@@ -26,7 +26,7 @@ PINS = {
     "core/ghostpriv/bundle_block_test.go": "1aea2f98e0faca5d845d3ab9efaf8fa9efe949401c05158720f4c9284aec72e1",
     "core/ghostpriv/data_reveal_test.go": "be30abf8153c1480979a8018f918ee9bcfbd4c4ac7ddaf3308cf35f3afd0379f",
     "core/ghostpriv/policy_action_test.go": "2f484dfa252927943aa35830801369dcfd45b175354b054108adaac5b260d18f",
-    "core/ghostpriv/helpers_test.go": "d54d1113cf015fd5cf8cd31db8ecbf03d8aa29529ec696b6f7a24b037b8fbd61",
+    "core/ghostpriv/helpers_test.go": "7d07ed83f6d6836f07793b79b89d71deced8ba1fd6b267dd8e7cdddf038cd856",
 }
 
 
