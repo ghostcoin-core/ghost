@@ -430,7 +430,7 @@ func TestStorageProjection(t *testing.T) {
 	}
 	cache = append(cache, storageRetention(t, false, false, true))
 	out := fmt.Sprintf(`-- Generated from the compiled node by record_test.go.
-import Storage
+import BlockStorage
 
 namespace Ghost.Storage
 

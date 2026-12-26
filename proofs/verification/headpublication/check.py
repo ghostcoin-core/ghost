@@ -13,7 +13,7 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 DEPENDENCIES = {
     "publication": "PublicationTypes ReorgEvents PublicationLayout Publication",
-    "storage": "StorageTypes StorageLayout Batch Retention Storage Readback",
+    "storage": "StorageTypes StorageLayout Batch Retention BlockStorage Readback",
 }
 MODULES = (
     "HeadSpec HeadLayout HeadBytes HeadMarkers HeadPhysical HeadRead HeadSchedule HeadBridge "

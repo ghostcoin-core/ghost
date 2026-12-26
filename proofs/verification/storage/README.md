@@ -1,6 +1,6 @@
 # What survives a block write?
 
-[Storage](Storage.lean) proves the order of `BlockChain.writeBlockWithState`
+[Storage](BlockStorage.lean) proves the order of `BlockChain.writeBlockWithState`
 and the conditions for each returned result. Successful calls acknowledge
 an ordered prefix of the batch, state commit and archive flush. An error
 can occur after earlier work was acknowledged.
