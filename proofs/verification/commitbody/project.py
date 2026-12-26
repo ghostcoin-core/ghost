@@ -280,7 +280,7 @@ NODE_SOURCES = (
 SOURCE = "73a265ee766c0ebb8301e7aee08c6a44dad0efc01b2bcb91ad013a9e1d9a64c7"
 PINS = {
     "ExtractedGo.lean": "25afb47bcdff994024144e0146418ab62260d7049d33e6007f4756b4412c8960",
-    "NodeSyntax.json": "0229e7dcf70fe0154a9c74ca6df280f41bd884a1ce7c32fb629e9a4d98df4197",
+    "NodeSyntax.json": "0574fd4a6f7d17813097b59e76cf6ad39e2bcba4c083bac468fedbde80e53789",
     "ExtractedRust.lean": "a0775949ac1d07aa0aa887eaefb34fedaa295a2510f93d87f4701b5b6da4834d",
     "native.txt": "46962a35e50f2d05c8fb51bb5b96b34045e048b2525be3286dfbe883ff6b1949",
     "state.json": "4db729942818433d697a682e6265021ab6808d865d19ee608f94091b49529f93",
