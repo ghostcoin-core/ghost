@@ -122,9 +122,14 @@ def check(work):
         if module in MODULES:
             seen.update(names)
     require(seen == REQUIRED, f"Review settlement results {sorted(seen ^ REQUIRED)}")
+    # A subsequent package can reuse these exact sources and objects.
+    # Keep negative examples separate from modules such as Index and Order.
+    cases = [("RejectSettlement" + name, claim, reason) for name, claim, reason in FALSE]
+    require(not any((work / (name + ".lean")).exists() for name, _, _ in cases),
+            "Negative control would overwrite a checked module")
     bridge["reject_examples"](work,
         "import SettlementCapacity\nopen Ghost Ghost.BlockSettlement Ghost.BlockSettlement.Sample\n",
-        FALSE)
+        cases)
     print(f"Checked {len(seen)} settlement results across {len(modules)} modules and "
           f"rejected {len(FALSE)} false claims.")
 
