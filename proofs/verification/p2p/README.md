@@ -5,7 +5,7 @@ node's P2P transport (`p2p/qsconn`), peer discovery (`p2p/qsdisc`),
 peer-ban tracking (`eth/peerban.go`, `eth/handler.go`, `eth/handler_eth.go`,
 `eth/peerset.go`, `core/txpool/proofcheck.go`), and public RPC limits
 (`internal/ethapi/ghostlimit.go`, `internal/ethapi/api.go`, `eth/filters/`),
-pinned to `ghost-node` commit `1771252e8b530cbb9b5547d5ecdb3ed998767731`.
+pinned to `ghost-node` commit `334008eef1796b2f640af8f1bb9907d29a704251`.
 
 ## What the proofs cover
 
@@ -64,7 +64,7 @@ pinned to `ghost-node` commit `1771252e8b530cbb9b5547d5ecdb3ed998767731`.
 ## Reproduce
 
 With `lean` (4.24.0), `go`, and `python3` on `PATH` and a read-only checkout
-of `ghost-node` at commit `1771252e8b530cbb9b5547d5ecdb3ed998767731`:
+of `ghost-node` at commit `334008eef1796b2f640af8f1bb9907d29a704251`:
 
 ```sh
 WORK=$(mktemp -d)
