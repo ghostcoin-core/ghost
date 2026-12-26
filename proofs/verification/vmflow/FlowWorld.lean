@@ -90,6 +90,42 @@ theorem storeCost (c : Cell) (value : Nat) (available : Bool) :
     VMCalls.cleanReset,VMCalls.coldLoad]
   repeat' first | omega | dsimp only | split
 
+theorem addressMask (address high : Nat) (fits : address < 2^160) :
+    lowAddress (address+high*2^160) = address := by
+  simp [lowAddress,Nat.mod_eq_of_lt fits]
+
+theorem addressCosts (w : World) (address : Nat) :
+    addressPrice w address = (if address ∈ w.addresses then 100 else 2600) ∧
+    addressPrice (mark w address) address = 100 ∧
+    (∀ other, other ≠ address → addressPrice (mark w address) other = addressPrice w other) := by
+  refine ⟨rfl,by simp [addressPrice,mark,warmPrice],?_⟩
+  intro other different
+  simp [addressPrice,mark,different]
+
+theorem missingAccount (p : Program) (a : Nat) (noEntry : p.peers.lookup a = none)
+    (target : a ≠ p.context.address) (payer : a ≠ p.context.sender) :
+    queryValue p a .balance = 0 ∧ queryValue p a .size = 0 ∧ queryValue p a .hash = 0 ∧
+    (visible p a).code = [] := by
+  simp [queryValue,visible,lookupPeer,target,payer,noEntry,Peer.empty]
+
+theorem emptyCodeAccount (p : Program) (a : Nat)
+    (empty : (visible p a).label = p.context.emptyCode) (bytes : (visible p a).code = []) :
+    queryValue p a .size = 0 ∧
+    queryValue p a .hash = if (visible p a).nonce = 0 ∧ (visible p a).balance = 0
+      then 0 else p.context.emptyCode := by
+  simp [queryValue,bytes,empty,Peer.empty]
+
+theorem selfQuery (p : Program) :
+    queryValue p p.context.address .balance = sourceWord p 0 .selfBalance ∧
+    queryValue p p.context.address .size = p.code.length ∧
+    (visible p p.context.address).code = p.code := by
+  simp [queryValue,visible,sourceWord]
+
+theorem senderQuery (p : Program) (distinct : p.context.sender ≠ p.context.address) :
+    queryValue p p.context.sender .balance =
+      (lookupPeer p p.context.sender).balance-p.value := by
+  simp [queryValue,visible,distinct]
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.focusCons
@@ -100,3 +136,9 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.appendClean
 #print axioms Ghost.VMFlow.focused
 #print axioms Ghost.VMFlow.storeCost
+#print axioms Ghost.VMFlow.addressMask
+#print axioms Ghost.VMFlow.addressCosts
+#print axioms Ghost.VMFlow.missingAccount
+#print axioms Ghost.VMFlow.emptyCodeAccount
+#print axioms Ghost.VMFlow.selfQuery
+#print axioms Ghost.VMFlow.senderQuery

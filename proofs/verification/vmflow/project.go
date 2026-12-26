@@ -32,7 +32,12 @@ var contextHandlers = map[string]string{
 	"opGasLimit": "gasLimit", "opChainID": "chainID", "opSelfBalance": "selfBalance", "opBaseFee": "baseFee",
 }
 
+var accountHandlers = map[string]string{
+	"opBalance": "balance", "opExtCodeSize": "size", "opExtCodeHash": "hash",
+}
+
 var memHandlers = map[string]string{
+	"opExtCodeCopy":    "extCopy",
 	"opReturnDataCopy": "returnCopy",
 	"makeLog(0)":       "log0", "makeLog(1)": "log1", "makeLog(2)": "log2", "makeLog(3)": "log3", "makeLog(4)": "log4",
 	"opMload": "load", "opMstore": "store", "opMstore8": "store8", "opMcopy": "move",
@@ -145,6 +150,36 @@ func data() {
 		"returnvars.WarmStorageReadCostEIP2929,nil")
 }
 
+func accountReads() {
+	exact("opBalance", "slot:=scope.Stack.peek()address:=common.Address(slot.Bytes20())"+
+		"slot.Set(interpreter.evm.StateDB.GetBalance(address))returnnil,nil")
+	exact("opExtCodeSize", "slot:=scope.Stack.peek()slot.SetUint64(uint64(interpreter.evm.StateDB.GetCodeSize(slot.Bytes20())))returnnil,nil")
+	exact("opExtCodeHash", "slot:=scope.Stack.peek()address:=common.Address(slot.Bytes20())"+
+		"ifinterpreter.evm.StateDB.Empty(address){slot.Clear()}else{slot.SetBytes(interpreter.evm.StateDB.GetCodeHash(address).Bytes())}returnnil,nil")
+	exact("opExtCodeCopy", "var(stack=scope.Stacka=stack.pop()memOffset=stack.pop()codeOffset=stack.pop()length=stack.pop())"+
+		"uint64CodeOffset,overflow:=codeOffset.Uint64WithOverflow()ifoverflow{uint64CodeOffset=math.MaxUint64}"+
+		"addr:=common.Address(a.Bytes20())codeCopy:=getData(interpreter.evm.StateDB.GetCode(addr),uint64CodeOffset,length.Uint64())"+
+		"scope.Memory.Set(memOffset.Uint64(),length.Uint64(),codeCopy)returnnil,nil")
+	exact("gasEip2929AccountCheck", "addr:=common.Address(stack.peek().Bytes20())if!evm.StateDB.AddressInAccessList(addr){"+
+		"evm.StateDB.AddAddressToAccessList(addr)returnvars.ColdAccountAccessCostEIP2929-vars.WarmStorageReadCostEIP2929,nil}return0,nil")
+	exact("gasExtCodeCopyEIP2929", "gas,err:=gasExtCodeCopy(evm,contract,stack,mem,memorySize)iferr!=nil{return0,err}"+
+		"addr:=common.Address(stack.peek().Bytes20())if!evm.StateDB.AddressInAccessList(addr){evm.StateDB.AddAddressToAccessList(addr)"+
+		"varoverflowboolifgas,overflow=math.SafeAdd(gas,vars.ColdAccountAccessCostEIP2929-vars.WarmStorageReadCostEIP2929);overflow{"+
+		"return0,ErrGasUintOverflow}returngas,nil}returngas,nil")
+	exact("StateDB.GetBalance", "stateObject:=s.getStateObject(addr)ifstateObject!=nil{returnstateObject.Balance()}returncommon.U2560")
+	exact("StateDB.GetCodeSize", "stateObject:=s.getStateObject(addr)ifstateObject!=nil{returnstateObject.CodeSize()}return0")
+	exact("StateDB.GetCode", "stateObject:=s.getStateObject(addr)ifstateObject!=nil{returnstateObject.Code()}returnnil")
+	exact("StateDB.GetCodeHash", "stateObject:=s.getStateObject(addr)ifstateObject!=nil{returncommon.BytesToHash(stateObject.CodeHash())}returncommon.Hash{}")
+	exact("StateDB.Empty", "so:=s.getStateObject(addr)returnso==nil||so.empty()")
+	exact("StateDB.AddressInAccessList", "returns.accessList.ContainsAddress(addr)")
+	exact("StateDB.AddAddressToAccessList", "ifs.accessList.AddAddress(addr){s.journal.append(accessListAddAccountChange{&addr})}")
+	load("core/state/access_list.go")
+	load("core/state/state_object.go")
+	exact("accessList.ContainsAddress", "_,ok:=al.addresses[address]returnok")
+	exact("accessList.AddAddress", "if_,present:=al.addresses[address];present{returnfalse}al.addresses[address]=-1returntrue")
+	exact("stateObject.empty", "returns.data.Nonce==0&&s.data.Balance.IsZero()&&bytes.Equal(s.data.CodeHash,types.EmptyCodeHash.Bytes())")
+}
+
 func receiptsAndReturnData() {
 	exact("opReturnDataCopy", "var(memOffset=scope.Stack.pop()dataOffset=scope.Stack.pop()length=scope.Stack.pop())"+
 		"offset64,overflow:=dataOffset.Uint64WithOverflow()ifoverflow{returnnil,ErrReturnDataOutOfBounds}"+
@@ -240,6 +275,11 @@ func emitFlow() {
 			rows = append(rows, fmt.Sprintf(".plain %s %d", op, cost))
 			continue
 		}
+		if query, ok := accountHandlers[handler]; ok {
+			require(cost == amount("vars.WarmStorageReadCostEIP2929") && text(row["dynamicGas"]) == "gasEip2929AccountCheck" && row["memorySize"] == nil, "account price "+handler)
+			rows = append(rows, ".inspect ."+query)
+			continue
+		}
 		if kind, ok := memHandlers[handler]; ok {
 			rows = append(rows, ".sized ."+kind)
 			mem = append(mem, fmt.Sprintf("  | .%s => ⟨%d,%d,%s,%s⟩", kind, n, cost, shapes(text(row["memorySize"])), tariff(row["dynamicGas"])))
@@ -265,6 +305,7 @@ func emitFlow() {
 	output := "-- Generated from the active Ghost instruction table.\nimport FlowTypes\n\nnamespace Ghost.VMFlow\n\n" +
 		"def instructions : List Instruction := [\n" + strings.Join(lines, ",\n") + "\n]\n\n" +
 		"def decode (op : Nat) : Instruction := instructions[op]?.getD .outside\n\n" +
+		fmt.Sprintf("def warmPrice : Nat := %d\n\ndef coldPrice : Nat := %d\n\n", amount("vars.WarmStorageReadCostEIP2929"), amount("vars.ColdAccountAccessCostEIP2929")) +
 		"def memoryOp : Mem → VMMemory.Op\n" + strings.Join(mem, "\n") + "\n\nend Ghost.VMFlow\n"
 	require(os.WriteFile(filepath.Join(os.Args[2], "FlowTable.lean"), []byte(output), 0600) == nil, "flow table")
 }
@@ -276,6 +317,7 @@ func main() {
 	scalarHandlers()
 	environment()
 	data()
+	accountReads()
 	receiptsAndReturnData()
 	emitFlow()
 	receiptPath()

@@ -10,8 +10,8 @@ def instructions : List Instruction := [
   .plain .xor 3, .plain .not 3, .plain .byte 3, .plain .shl 3, .plain .shr 3, .plain (.scalar .sar) 3, .invalid, .invalid,
   .outside, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
   .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
-  .plain (.source .address) 2, .outside, .plain (.source .origin) 2, .plain (.source .caller) 2, .plain .callValue 2, .plain .inputWord 3, .plain .inputSize 2, .sized .dataCopy,
-  .plain .codeSize 2, .sized .codeCopy, .plain (.source .gasPrice) 2, .outside, .outside, .plain (.source .returnSize) 2, .sized .returnCopy, .outside,
+  .plain (.source .address) 2, .inspect .balance, .plain (.source .origin) 2, .plain (.source .caller) 2, .plain .callValue 2, .plain .inputWord 3, .plain .inputSize 2, .sized .dataCopy,
+  .plain .codeSize 2, .sized .codeCopy, .plain (.source .gasPrice) 2, .inspect .size, .sized .extCopy, .plain (.source .returnSize) 2, .sized .returnCopy, .inspect .hash,
   .plain (.source .blockHash) 20, .plain (.source .coinbase) 2, .plain (.source .timestamp) 2, .plain (.source .number) 2, .plain (.source .difficulty) 2, .plain (.source .gasLimit) 2, .plain (.source .chainID) 2, .plain (.source .selfBalance) 5,
   .plain (.source .baseFee) 2, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid, .invalid,
   .plain .stack 2, .sized .load, .sized .store, .sized .store8, .load, .store, .plain .jump 8, .plain .jumpi 10,
@@ -40,9 +40,14 @@ def instructions : List Instruction := [
 
 def decode (op : Nat) : Instruction := instructions[op]?.getD .outside
 
+def warmPrice : Nat := 100
+
+def coldPrice : Nat := 2600
+
 def memoryOp : Mem → VMMemory.Op
   | .dataCopy => ⟨55,3,.region 0 2,.perWord 2 3 false⟩
   | .codeCopy => ⟨57,3,.region 0 2,.perWord 2 3 false⟩
+  | .extCopy => ⟨60,100,.region 1 3,.perWord 3 3 true⟩
   | .returnCopy => ⟨62,3,.region 0 2,.perWord 2 3 false⟩
   | .load => ⟨81,3,.fixed 0 32,.plain⟩
   | .store => ⟨82,3,.fixed 0 32,.plain⟩

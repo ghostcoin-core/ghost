@@ -15,6 +15,7 @@ structure Observation where
   balances : List Nat
   storage : List Nat
   logs : List Log
+  addresses : List Bool
   deriving Repr, DecidableEq
 
 -- Isolate the return-copy operation when a nested call supplied bytes.
@@ -32,6 +33,13 @@ structure CopySample where
 def copyAgrees (t : CopySample) : Bool :=
   decide (copyReturn t.buf t.mem t.dst t.src t.count = t.after)
 
+structure FixturePeers where
+  prewarm : Bool := false
+  targetLabel : Nat := 0
+  peerLabel : Nat := 0
+  emptyLabel : Nat := 0
+  deriving Repr
+
 structure Trial where
   name : String
   code : List UInt8
@@ -42,21 +50,34 @@ structure Trial where
   intrinsic : Nat
   events : List Event
   observed : Observation
+  peers : Option FixturePeers
   deriving Repr
 
 def addressLabel (firstByte : Nat) := firstByte * 2^152
 
 def Trial.access (t : Trial) : List Intrinsic.Access :=
-  if t.warm = [] then [] else [⟨addressLabel 22,t.warm⟩]
+  let storage : List Intrinsic.Access := if t.warm = [] then [] else [⟨addressLabel 22,t.warm⟩]
+  if (t.peers.getD {}).prewarm then storage ++ [⟨0x1031,[]⟩] else storage
 
 def Trial.offer (t : Trial) : GasFees.Offer := ⟨t.intrinsic+t.gas,20,4,7,101⟩
+
+def Trial.accounts (t : Trial) : List (Nat × Peer) :=
+  match t.peers with
+  | none => []
+  | some f =>
+    [(addressLabel 21,{balance := 4000101 - GasFees.prepay t.offer, nonce := 1, label := f.emptyLabel}),
+     (addressLabel 22,{balance := 19, code := t.code, label := f.targetLabel}),
+     (addressLabel 23,{balance := 29, label := f.emptyLabel}),
+     (0x1031,{balance := 77, code := [0x60,0xab,0x00], label := f.peerLabel}),
+     (0x1032,{balance := 7, label := f.emptyLabel}),
+     (0x1034,{nonce := 1, label := f.emptyLabel})]
 
 def Trial.program (t : Trial) : Program :=
   let block : Context :=
     { coinbase := addressLabel 23, timestamp := 1797256830, number := 257,
       difficulty := 37, chainID := 6777972, history := (List.range 256).map (288-·),
-      transaction := 1, txIndex := 1, firstLog := 1, blockHash := 73 }
-  let frame := {code := t.code, data := t.input, initial := t.initial, context := block : Program}
+      transaction := 1, txIndex := 1, firstLog := 1, blockHash := 73, emptyCode := (t.peers.getD {}).emptyLabel }
+  let frame := {code := t.code, data := t.input, initial := t.initial, context := block, peers := t.accounts : Program}
   publicFrame frame t.offer (addressLabel 21) (addressLabel 22) 19 817000 t.access
 
 def summary (p : Program) (o : GasFees.Offer) (h : Halt) : Observation :=
@@ -65,8 +86,10 @@ def summary (p : Program) (o : GasFees.Offer) (h : Halt) : Observation :=
   let pool := GasFees.returnGas o u (GasFees.buy o 4000101 800000).pool
   let balances := [4000101 - GasFees.net o u - transfer p h, 19 + transfer p h,
     29 + GasFees.reward o u]
+  let visibleAddresses := if h.why.success then h.world.addresses else p.prepared
+  let warm := [0x1031,0x1032,0x1033,0x1034].map fun addr => decide (addr ∈ visibleAddresses)
   ⟨h.why,u.left,u.counter,recpt.output,recpt.status,recpt.gas,recpt.cumulative,
-    GasFees.remaining o u,pool,balances,(List.range 7).map (finalSlot p h),receiptLogs p h⟩
+    GasFees.remaining o u,pool,balances,(List.range 7).map (finalSlot p h),receiptLogs p h,warm⟩
 
 def Trial.accepts (t : Trial) : Bool :=
   let entry := accountEntry t.program t.access 62744 t.offer 4000101 800000

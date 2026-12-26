@@ -63,6 +63,9 @@ theorem writeLength {op : Mem} {data : List UInt8} {a : Args} (p : Program)
   | move =>
     have fit := ok (a 0) (a 2) (by simp [memoryOp,VMMemory.spans])
     exact (writeRegion fit (readIn data (low (a 1)) (low (a 2)))).1
+  | extCopy =>
+    have fit := ok (a 1) (a 3) (by simp [memoryOp,VMMemory.spans])
+    exact (writeRegion fit (externalBytes p a)).1
   | dataCopy =>
     have fit := ok (a 0) (a 2) (by simp [memoryOp,VMMemory.spans])
     exact (writeRegion fit (padded p.data (sourceOffset (a 1)) (low (a 2)))).1
@@ -79,16 +82,16 @@ theorem sliceResult {op : Mem} {data : List UInt8} {a : Args}
   obtain ⟨part,width⟩ := readRegion span
   exact ⟨part,(congrArg List.length part).trans width⟩
 
-theorem expansion {op : Mem} {s : Machine}
+theorem expansion {op : Mem} {s : Machine} {c : VMMemory.Context}
     (ready : VMMemory.Ready s.mem) (width : s.gas < VMMemory.modulus) (backing : s.bytes.length = s.mem.bytes)
-    (enter : (VMMemory.charge (memoryOp op) (VMMemory.back s.vm.stack) {} s.mem s.gas).status = .enter) :
+    (enter : (VMMemory.charge (memoryOp op) (VMMemory.back s.vm.stack) c s.mem s.gas).status = .enter) :
     let a := VMMemory.back s.vm.stack
-    let charge := VMMemory.charge (memoryOp op) a {} s.mem s.gas
+    let charge := VMMemory.charge (memoryOp op) a c s.mem s.gas
     let data := VMMemory.resizeData s.bytes charge.mem.bytes
     VMMemory.Ready charge.mem ∧ data.length = charge.mem.bytes ∧ Backed op a data ∧
-      charge.gas + VMMemory.surcharge (memoryOp op) a {} ≤ s.gas := by
+      charge.gas + VMMemory.surcharge (memoryOp op) a c ≤ s.gas := by
   let a := VMMemory.back s.vm.stack
-  let out := VMMemory.charge (memoryOp op) a {} s.mem s.gas
+  let out := VMMemory.charge (memoryOp op) a c s.mem s.gas
   let data := VMMemory.resizeData s.bytes out.mem.bytes
   have included := (dynamicCost op).1
   obtain ⟨valid,larger,_,cost⟩ := VMMemory.stepReady included ready width enter
@@ -237,12 +240,12 @@ theorem copySegments {mem buf out : List UInt8} {dst src count : Nat} (target : 
     simpa only [len,Nat.min_self,List.take_take] using regions
   contradiction
 
-theorem logCost {op : Mem} {n : Nat} (kind : op.topics = some n) (a : Args) (m : VMMemory.Memory) :
-    VMMemory.required (memoryOp op) a {} m =
+theorem logCost {op : Mem} {n : Nat} (kind : op.topics = some n) (a : Args) (c : VMMemory.Context) (m : VMMemory.Memory) :
+    VMMemory.required (memoryOp op) a c m =
       375 + 375*n + 8*a 1 + VMMemory.delta m (VMMemory.need a (.region 0 1)) := by
   have selected := (logRow kind).2.2.2.1
   rw [selected]
-  simp [VMMemory.required,VMMemory.surcharge,VMMemory.upfront,VMMemory.additional,
+  simp [VMMemory.required,VMMemory.surcharge,VMMemory.upfront,VMMemory.isCall,VMMemory.additional,
     VMMemory.logBase,VMMemory.logTopic,VMMemory.logData,Nat.mul_comm]
 
 theorem payloadExact {op : Mem} {n : Nat} {a : Args} {data : List UInt8}
@@ -255,6 +258,41 @@ theorem payloadExact {op : Mem} {n : Nat} {a : Args} {data : List UInt8}
   refine ⟨by simp [payloadAt],?_,segment,(congrArg List.length segment).trans width⟩
   intro i hit
   simp [payloadAt,hit]
+
+theorem codeSegments {p : Program} {a : Args} {data : List UInt8}
+    (ok : Backed .extCopy a data) :
+    let out := writeMem p .extCopy a data
+    let source := (visible p (lowAddress (a 0))).code
+    out.length = data.length ∧ out.take (a 1) = data.take (a 1) ∧
+    (out.drop (a 1)).take (a 3) = padded source (sourceOffset (a 2)) (a 3) ∧
+    out.drop (a 1+a 3) = data.drop (a 1+a 3) := by
+  have fit := ok (a 1) (a 3) (by simp [memoryOp,VMMemory.spans])
+  have exactSize : low (a 3) = a 3 := by
+    rcases VMCalls.lowRegion fit with z|⟨_,same,_⟩
+    · rw [z]; rfl
+    · exact same
+  have width : (externalBytes p a).length = a 3 := by
+    rw [externalBytes,(paddedSize _ _ _).1,exactSize]
+  have parts := writeRegion fit (externalBytes p a)
+  simp only [width,Nat.min_self] at parts
+  obtain ⟨size,pre,bytes,post⟩ := parts
+  rw [List.take_of_length_le (Nat.le_of_eq width)] at bytes
+  exact ⟨size,pre,bytes.trans (by rw [externalBytes,exactSize]),post⟩
+
+theorem codePadding (xs : List UInt8) (src count : Nat) (small : xs.length < 2^63)
+    (past : xs.length ≤ src) :
+    padded xs (sourceOffset src) count = List.replicate count 0 := by
+  have bound : xs.length ≤ sourceOffset src := by unfold sourceOffset; split <;> omega
+  simp [padded,List.drop_eq_nil_of_le bound]
+
+theorem copyPrice (s : Machine) :
+    let a := VMMemory.back s.vm.stack
+    VMMemory.required (memoryOp .extCopy) a (accessContext s) s.mem =
+      addressPrice s.world (owner s) + 3*VMMemory.words (a 3) +
+      VMMemory.delta s.mem (VMMemory.need a (.region 1 3)) := by
+  by_cases hit : owner s ∈ s.world.addresses <;>
+    simp [memoryOp,VMMemory.required,VMMemory.surcharge,VMMemory.upfront,VMMemory.isCall,VMMemory.additional,
+      VMMemory.coldCost,accessContext,addressPrice,hit,warmPrice,coldPrice,Nat.mul_comm] <;> omega
 
 end Ghost.VMFlow
 
@@ -284,3 +322,6 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.copySegments
 #print axioms Ghost.VMFlow.logCost
 #print axioms Ghost.VMFlow.payloadExact
+#print axioms Ghost.VMFlow.codeSegments
+#print axioms Ghost.VMFlow.codePadding
+#print axioms Ghost.VMFlow.copyPrice

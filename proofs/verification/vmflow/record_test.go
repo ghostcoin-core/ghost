@@ -19,10 +19,11 @@ import (
 )
 
 type flowProgram struct {
-	name              string
-	code              []byte
-	gas               uint64
-	data, slots, warm []byte
+	name               string
+	code               []byte
+	gas                uint64
+	data, slots, warm  []byte
+	accounts, warmPeer bool
 }
 
 // Stable synthetic header values let the production GetHashFn exercise
@@ -106,9 +107,9 @@ func flowPrograms() []flowProgram {
 	add("sentry", 2304, 0x5f, 0x5f, 0x55, 0)
 	add("unpaidLoad", 2101, 0x5f, 0x54, 0)
 	cases = append(cases,
-		flowProgram{"input", []byte{0x36, 0x5f, 0x35, 0x60, 5, 0x5f, 0x5f, 0x37, 0x60, 5, 0x5f, 0xf3}, 100, []byte{2, 0, 7}, nil, nil},
-		flowProgram{"prewarmed", []byte{0x60, 1, 0x54, 0x60, 1, 0x55, 0x60, 1, 0x54, 0}, 1000, nil, []byte{1}, []byte{1, 1}},
-		flowProgram{"restoreOriginal", []byte{0x5f, 0x60, 1, 0x55, 0x60, 9, 0x60, 1, 0x55, 0}, 30000, nil, []byte{1}, nil},
+		flowProgram{name: "input", code: []byte{0x36, 0x5f, 0x35, 0x60, 5, 0x5f, 0x5f, 0x37, 0x60, 5, 0x5f, 0xf3}, gas: 100, data: []byte{2, 0, 7}},
+		flowProgram{name: "prewarmed", code: []byte{0x60, 1, 0x54, 0x60, 1, 0x55, 0x60, 1, 0x54, 0}, gas: 1000, slots: []byte{1}, warm: []byte{1, 1}},
+		flowProgram{name: "restoreOriginal", code: []byte{0x5f, 0x60, 1, 0x55, 0x60, 9, 0x60, 1, 0x55, 0}, gas: 30000, slots: []byte{1}},
 	)
 	for _, x := range []struct {
 		name   string
@@ -118,14 +119,14 @@ func flowPrograms() []flowProgram {
 		{"failedJump", []byte{0x60, 42, 0x56}}, {"failedAfterClear", []byte{0x60, 42, 0x5f, 0x55}},
 	} {
 		code := append([]byte{0x5f, 0x60, 1, 0x55}, x.suffix...)
-		cases = append(cases, flowProgram{x.name, code, 12000, nil, []byte{1}, nil})
+		cases = append(cases, flowProgram{name: x.name, code: code, gas: 12000, slots: []byte{1}})
 	}
 	var many []byte
 	slots := []byte{1, 2, 3, 4, 5, 6}
 	for _, key := range slots {
 		many = append(many, 0x5f, 0x60, key, 0x55)
 	}
-	cases = append(cases, flowProgram{"cap", append(many, 0), 40000, nil, slots, nil})
+	cases = append(cases, flowProgram{name: "cap", code: append(many, 0), gas: 40000, slots: slots})
 
 	// LOG topics are popped after the memory offset and count. Exercise
 	// non-word-aligned slices, topic order and memory reuse after AddLog.
@@ -152,8 +153,36 @@ func flowPrograms() []flowProgram {
 	add("returnResize", 100, 0x60, 1, 0x5f, 0x60, 33, 0x3e, 0)
 	add("returnUnpaid", 16, 0x60, 1, 0x5f, 0x60, 33, 0x3e, 0)
 	add("returnCountWide", 100, 0x5f, 0x19, 0x5f, 0x5f, 0x3e, 0)
-	cases = append(cases, flowProgram{"returnRollback", []byte{0x5f, 0x60, 1, 0x55,
-		0x5f, 0x5f, 0xa0, 0x60, 1, 0x5f, 0x5f, 0x3e}, 12000, nil, []byte{1}, nil})
+	cases = append(cases, flowProgram{name: "returnRollback", code: []byte{0x5f, 0x60, 1, 0x55,
+		0x5f, 0x5f, 0xa0, 0x60, 1, 0x5f, 0x5f, 0x3e}, gas: 12000, slots: []byte{1}})
+
+	// Four adjacent synthetic addresses hold short code, balance only,
+	// no account and a nonzero nonce with empty code respectively.
+	read := func(name string, gas uint64, warm bool, code ...byte) {
+		cases = append(cases, flowProgram{name: name, code: code, gas: gas, accounts: true, warmPeer: warm})
+	}
+	read("externalReads", 3000, false, 0x61, 0x10, 0x31, 0x31, 0x61, 0x10, 0x31, 0x3b, 0x61, 0x10, 0x31, 0x3f, 0)
+	read("afterTransfer", 1000, false, 0x30, 0x31, 0x33, 0x31, 0x41, 0x31, 0x30, 0x3b, 0x30, 0x3f, 0)
+	read("addressAlias", 3000, false, 0x60, 1, 0x60, 160, 0x1b, 0x61, 0x10, 0x31, 0x01, 0x31, 0x61, 0x10, 0x31, 0x31, 0)
+	read("peerExact", 2603, false, 0x61, 0x10, 0x31, 0x31, 0)
+	read("peerShort", 2602, false, 0x61, 0x10, 0x31, 0x31, 0)
+	read("peerConstantShort", 102, false, 0x61, 0x10, 0x31, 0x31, 0)
+	read("peerPrepared", 103, true, 0x61, 0x10, 0x31, 0x3b, 0)
+	read("peerMissing", 3000, false, 0x61, 0x10, 0x33, 0x31, 0x61, 0x10, 0x33, 0x3b, 0x61, 0x10, 0x33, 0x3f, 0)
+	read("emptyCodes", 6000, false, 0x61, 0x10, 0x32, 0x3b, 0x61, 0x10, 0x32, 0x3f, 0x61, 0x10, 0x34, 0x3f, 0)
+	read("peerCopy", 3000, false, 0x60, 5, 0x60, 1, 0x60, 30, 0x61, 0x10, 0x31, 0x3c,
+		0x61, 0x10, 0x31, 0x31, 0x60, 5, 0x60, 30, 0xf3)
+	read("copyPrepared", 121, true, 0x60, 3, 0x5f, 0x5f, 0x61, 0x10, 0x31, 0x3c, 0x60, 3, 0x5f, 0xf3)
+	read("copyAfterRead", 2724, false, 0x61, 0x10, 0x31, 0x31, 0x60, 3, 0x5f, 0x5f,
+		0x61, 0x10, 0x31, 0x3c, 0x60, 3, 0x5f, 0xf3)
+	read("copyRollback", 3000, false, 0x60, 3, 0x5f, 0x5f, 0x61, 0x10, 0x31, 0x3c, 0x60, 3, 0x5f, 0xfd)
+	read("copyWideCodeOffset", 3000, false, 0x60, 99, 0x5f, 0x53, 0x60, 2, 0x5f, 0x19, 0x5f, 0x61, 0x10, 0x31, 0x3c, 0x60, 2, 0x5f, 0xf3)
+	read("copyEmptyCode", 3000, false, 0x60, 99, 0x5f, 0x53, 0x60, 1, 0x5f, 0x5f, 0x61, 0x10, 0x32, 0x3c, 0x60, 1, 0x5f, 0xf3)
+	read("copyZeroWidth", 3000, false, 0x5f, 0x5f, 0x5f, 0x19, 0x61, 0x10, 0x31, 0x3c, 0)
+	read("copyOverflow", 3000, false, 0x60, 1, 0x5f, 0x5f, 0x19, 0x61, 0x10, 0x31, 0x3c, 0)
+	read("copyColdShort", 2615, false, 0x60, 1, 0x5f, 0x5f, 0x61, 0x10, 0x31, 0x3c, 0)
+	read("peerRollback", 6000, false, 0x61, 0x10, 0x31, 0x31, 0x5f, 0x5f, 0xa0, 0x5f, 0x5f, 0xfd)
+	read("peerPreparedRollback", 5000, true, 0x61, 0x10, 0x32, 0x3b, 0x61, 0x10, 0x31, 0x31, 0xfe)
 	return cases
 }
 
@@ -245,7 +274,13 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	// transaction metadata to applyTransaction only. No signing or key use.
 	g := ghost.TestNetGenesis()
 	sender, target, miner := common.Address{0x15}, common.Address{0x16}, common.Address{0x17}
+	peer := common.Address{18: 0x10, 19: 0x31}
+	empty := common.Address{18: 0x10, 19: 0x32}
+	nonce := common.Address{18: 0x10, 19: 0x34}
 	var access types.AccessList
+	if p.warmPeer {
+		access = append(access, types.AccessTuple{Address: peer})
+	}
 	if len(p.warm) > 0 {
 		a := types.AccessTuple{Address: target}
 		for _, k := range p.warm {
@@ -281,6 +316,12 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	st.SetBalance(target, uint256.NewInt(19))
 	st.SetBalance(miner, uint256.NewInt(29))
 	st.SetCode(target, p.code)
+	if p.accounts {
+		st.SetBalance(peer, uint256.NewInt(77))
+		st.SetCode(peer, []byte{0x60, 0xab, 0x00})
+		st.SetBalance(empty, uint256.NewInt(7))
+		st.SetNonce(nonce, 1)
+	}
 	var initial []string
 	for _, k := range p.slots {
 		st.SetState(target, common.Hash{31: k}, common.Hash{31: 9})
@@ -291,6 +332,13 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 		t.Fatal(err)
 	}
 	st = open(root)
+	labels := "none"
+	if p.accounts {
+		// All identifiers are supplied directly by the ordinary state
+		// reader. No code identity is derived inside the Lean model.
+		labels = fmt.Sprintf("some ⟨%t,%s,%s,%s⟩", p.warmPeer, st.GetCodeHash(target).Big(),
+			st.GetCodeHash(peer).Big(), st.GetCodeHash(empty).Big())
+	}
 	// Start with a previous transaction's log and a nonzero global index.
 	old, next, block := common.Hash{31: 201}, common.Hash{31: 202}, common.Hash{31: 73}
 	if tx.Hash() == old || tx.Hash() == next {
@@ -338,6 +386,10 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	if probe.Index != uint(1+len(receipt.Logs)) {
 		t.Fatalf("unexpected next log index for %s", p.name)
 	}
+	var warm []string
+	for k := byte(0x31); k <= 0x34; k++ {
+		warm = append(warm, fmt.Sprint(st.AddressInAccessList(common.Address{18: 0x10, 19: k})))
+	}
 	after, err := st.Commit(header.Number.Uint64(), true)
 	if err != nil {
 		t.Fatal(err)
@@ -354,11 +406,11 @@ func flowRecord(t *testing.T, p flowProgram) (string, int) {
 	if err := read.Error(); err != nil {
 		t.Fatal(err)
 	}
-	result := fmt.Sprintf("⟨.%s,%d,%d,%s,%t,%d,%d,%d,%d,%s,%s,%s⟩", tr.why, tr.left, tr.counter,
+	result := fmt.Sprintf("⟨.%s,%d,%d,%s,%t,%d,%d,%d,%d,%s,%s,%s,%s⟩", tr.why, tr.left, tr.counter,
 		flowBytes(tr.out), receipt.Status == types.ReceiptStatusSuccessful, receipt.GasUsed,
-		receipt.CumulativeGasUsed, tr.rest, pool.Gas(), flowList(balances), flowList(slots), flowList(logs))
-	return fmt.Sprintf("  ⟨%q,%s,%s,%s,%s,%d,%d,\n    %s,\n    %s⟩", p.name, flowBytes(p.code),
-		flowBytes(p.data), flowList(initial), flowBytes(p.warm), p.gas, intrinsic, flowList(tr.events), result), len(tr.events)
+		receipt.CumulativeGasUsed, tr.rest, pool.Gas(), flowList(balances), flowList(slots), flowList(logs), flowList(warm))
+	return fmt.Sprintf("  ⟨%q,%s,%s,%s,%s,%d,%d,\n    %s,\n    %s,%s⟩", p.name, flowBytes(p.code),
+		flowBytes(p.data), flowList(initial), flowBytes(p.warm), p.gas, intrinsic, flowList(tr.events), result, labels), len(tr.events)
 }
 
 // These additional samples isolate return copying when a child supplied

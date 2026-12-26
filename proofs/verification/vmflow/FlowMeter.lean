@@ -8,7 +8,8 @@ open Ghost.VMMemory (back required useGas)
 -- instructions do not forward gas to a child in this profile.
 def tariff (p : Program) (s : Machine) : Instruction → Nat
   | .plain _ cost => cost
-  | .sized op => required (memoryOp op) (back s.vm.stack) {} s.mem
+  | .inspect _ => addressPrice s.world (owner s)
+  | .sized op => required (memoryOp op) (back s.vm.stack) (accessContext s) s.mem
   | .load => if back s.vm.stack 0 ∈ s.world.warm then VMCalls.warmRead else VMCalls.coldLoad
   | .store =>
     let key := back s.vm.stack 0
@@ -53,8 +54,8 @@ theorem paidStore (p : Program) (s : Machine) :
     · exact fun h => by contradiction
     next left used => exact paidAdvance p _ (payment used) _
 
-theorem noChild (op : Mem) (a : VMMemory.Args) (m : VMMemory.Memory) (gas : Nat) :
-    (VMMemory.success (memoryOp op) a {} m gas).child = 0 := by
+theorem noChild (op : Mem) (a : VMMemory.Args) (c : VMMemory.Context) (m : VMMemory.Memory) (gas : Nat) :
+    (VMMemory.success (memoryOp op) a c m gas).child = 0 := by
   cases op <;> rfl
 
 theorem paidMemory (ok : Valid p budget s) (op : Mem) :
@@ -64,7 +65,7 @@ theorem paidMemory (ok : Valid p budget s) (op : Mem) :
   · exact fun h => by contradiction
   · exact fun h => by contradiction
   next enter =>
-    have proof := VMMemory.correct (dynamicCost op).1 ok.aligned ok.gasBound.2 (back s.vm.stack) {}
+    have proof := VMMemory.correct (dynamicCost op).1 ok.aligned ok.gasBound.2 (back s.vm.stack) (accessContext s)
     have fee := VMMemory.debit (proof.funded.mp enter)
     simp only [noChild,Nat.add_zero,Nat.add_assoc] at fee
     rw [← proof.exact enter] at fee
@@ -81,6 +82,11 @@ theorem paidHandler (ok : Valid p budget s) (i : Instruction) :
   | stop => exact fun _ => rfl
   | store => exact paidStore p s
   | sized op => exact paidMemory ok op
+  | inspect q =>
+    simp only [execute,inspectAccount,tariff]
+    split
+    · exact fun h => by contradiction
+    next left used => exact paidAdvance p _ (payment used) _
   | plain op cost =>
     simp only [execute,ordinary,tariff]
     split

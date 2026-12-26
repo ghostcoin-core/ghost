@@ -108,6 +108,50 @@ def ordinary (p : Program) (s : Machine) (op : Flat) (fee : Nat) : Step :=
   | none => endFrame s .noGas
   | some left => advance p {s with gas := left, world := flatWorld s op} (flatWord p s left op)
 
+def lowAddress (word : Nat) := word % 2^160
+
+def owner (s : Machine) := lowAddress (back s.vm.stack 0)
+
+def lookupPeer (p : Program) (address : Nat) : Peer :=
+  (p.peers.lookup address).getD {label := p.context.emptyCode}
+
+-- The sender nonce and prepayment are already reflected in the supplied
+-- state. Apply the actual transfer before allowing any opcode to read it.
+def visible (p : Program) (address : Nat) : Peer :=
+  let prior := lookupPeer p address
+  if address = p.context.address then
+    {prior with balance := p.context.balance+p.value, code := p.code}
+  else if address = p.context.sender then
+    {prior with balance := prior.balance-p.value}
+  else prior
+
+def Peer.empty (peer : Peer) (emptyCode : Nat) : Bool :=
+  decide (peer.nonce = 0 ∧ peer.balance = 0 ∧ peer.label = emptyCode)
+
+def queryValue (p : Program) (address : Nat) (q : Query) : Nat :=
+  let peer := visible p address
+  match q with
+  | .balance => peer.balance
+  | .size => peer.code.length
+  | .hash => if peer.empty p.context.emptyCode then 0 else peer.label
+
+def addressPrice (w : World) (address : Nat) : Nat :=
+  if address ∈ w.addresses then warmPrice else coldPrice
+
+def mark (w : World) (address : Nat) : World :=
+  {w with addresses := address :: w.addresses}
+
+def inspectAccount (p : Program) (s : Machine) (q : Query) : Step :=
+  let address := owner s
+  match useGas s.gas (addressPrice s.world address) with
+  | none => endFrame s .noGas
+  | some gas =>
+    advance p {s with gas, world := mark s.world address} (queryValue p address q)
+
+-- The memory schedule consults this bit only on EXTCODECOPY.
+def accessContext (s : Machine) : VMMemory.Context :=
+  {warm := decide (owner s ∈ s.world.addresses)}
+
 def loadSlot (p : Program) (s : Machine) : Step :=
   let key := back s.vm.stack 0
   let cost := if key ∈ s.world.warm then VMCalls.warmRead else VMCalls.coldLoad
@@ -160,8 +204,16 @@ def emit (op : Mem) (a : VMMemory.Args) (data : List UInt8) (w : World) : World 
     | none => w.logs
     | some n => w.logs ++ [payloadAt n a data]}
 
+def afterMemory (op : Mem) (a : VMMemory.Args) (data : List UInt8) (w : World) : World :=
+  {emit op a data w with addresses :=
+    if op = .extCopy then lowAddress (a 0) :: w.addresses else w.addresses}
+
+def externalBytes (p : Program) (a : VMMemory.Args) :=
+  padded (visible p (lowAddress (a 0))).code (sourceOffset (a 2)) (low (a 3))
+
 def writeMem (p : Program) (op : Mem) (a : VMMemory.Args) (m : List UInt8) : List UInt8 :=
   match op with
+  | .extCopy => copyOut m (externalBytes p a) (low (a 1)) (low (a 3))
   | .returnCopy => (copyReturn [] m (a 0) (a 1) (a 2)).getD m
   | .store => copyOut m (encode 32 (a 1)) (low (a 0)) 32
   | .store8 => m.set (low (a 0)) (UInt8.ofNat (low (a 1)))
@@ -175,7 +227,7 @@ def terminal (op : Mem) : Bool := op = .ret || op = .revert
 
 def memory (p : Program) (s : Machine) (op : Mem) : Step :=
   let a := back s.vm.stack
-  let charged := VMMemory.charge (memoryOp op) a {} s.mem s.gas
+  let charged := VMMemory.charge (memoryOp op) a (accessContext s) s.mem s.gas
   match charged.status with
   | .outOfGas => endFrame s .noGas
   | .overflow => endFrame s .gasOverflow
@@ -188,10 +240,11 @@ def memory (p : Program) (s : Machine) (op : Mem) : Step :=
       endFrame ready .returnBounds
     else
       let result := if op = .load then VMStack.numeric (readIn bytes (low (a 0)) 32) else 0
-      advance p {ready with bytes := writeMem p op a bytes, world := emit op a bytes s.world} result
+      advance p {ready with bytes := writeMem p op a bytes, world := afterMemory op a bytes s.world} result
 
 def execute (p : Program) (s : Machine) : Instruction → Step
   | .plain op cost => ordinary p s op cost
+  | .inspect q => inspectAccount p s q
   | .load => loadSlot p s
   | .store => storeSlot p s
   | .sized op => memory p s op

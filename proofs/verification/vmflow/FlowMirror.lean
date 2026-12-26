@@ -17,6 +17,7 @@ structure Mirror (p : Program) (a : Nat) (base : Account) (w : World) (v : View)
   counter : v.refund = w.counter
   logs : v.logs p.context.transaction = logRefs p w.logs.length
   size : v.logSize = p.context.firstLog+w.logs.length
+  addresses : ∀ address, v.warm address = decide (address ∈ w.addresses)
 
 variable {p : Program} {a : Nat} {base : Account} {w : World} {r : Reference}
 
@@ -41,10 +42,10 @@ theorem mirrorStore (sync : Mirror p a base w (view r)) (key value : Nat) :
       funext k
       by_cases matchKey : k = key <;> simp [put,matchKey,same]
     simp only [copyRun,view,applyEdit,change,old,Option.getD_some,contract,same,↓reduceIte]
-    exact ⟨by simp [old,contract,storeView,eq],sync.warm,sync.transit,sync.counter,sync.logs,sync.size⟩
+    exact ⟨by simp [old,contract,storeView,eq],sync.warm,sync.transit,sync.counter,sync.logs,sync.size,sync.addresses⟩
   · simp only [copyRun,view,applyEdit,change,old,Option.getD_some,contract,if_neg same,
       accountEdit,Option.map_some,record,View.set]
-    exact ⟨by simp [put,contract,storeView],sync.warm,sync.transit,sync.counter,sync.logs,sync.size⟩
+    exact ⟨by simp [put,contract,storeView],sync.warm,sync.transit,sync.counter,sync.logs,sync.size,sync.addresses⟩
 
 theorem mirrorWarm (sync : Mirror p a base w (view r)) (key : Nat) :
     Mirror p a base (warm w key) (view (copyRun r (.edit (.slot a key)))) := by
@@ -52,14 +53,14 @@ theorem mirrorWarm (sync : Mirror p a base w (view r)) (key : Nat) :
   · have hit := of_decide_eq_true ((sync.warm key).symm.trans present)
     unfold view at present
     simp only [copyRun,view,applyEdit,change,present,↓reduceIte]
-    refine ⟨sync.storage,?_,sync.transit,sync.counter,sync.logs,sync.size⟩
+    refine ⟨sync.storage,?_,sync.transit,sync.counter,sync.logs,sync.size,sync.addresses⟩
     intro k
     change (view r).slots (a,k) = _
     rw [sync.warm]
     by_cases equal : k = key <;> simp [warm,equal,hit]
   · unfold view at present
     simp only [copyRun,view,applyEdit,change,if_neg present,record]
-    refine ⟨sync.storage,?_,sync.transit,sync.counter,sync.logs,sync.size⟩
+    refine ⟨sync.storage,?_,sync.transit,sync.counter,sync.logs,sync.size,sync.addresses⟩
     intro k
     change put (view r).slots (a,key) true (a,k) = _
     by_cases equal : k = key <;> simp [put,warm,equal,sync.warm]
@@ -77,14 +78,14 @@ theorem mirrorTransient (sync : Mirror p a base w (view r)) (key value : Nat) :
   · have unchanged := (sync.transit key).symm.trans same
     unfold view at same
     simp only [copyRun,view,applyEdit,change,same,↓reduceIte]
-    refine ⟨sync.storage,sync.warm,?_,sync.counter,sync.logs,sync.size⟩
+    refine ⟨sync.storage,sync.warm,?_,sync.counter,sync.logs,sync.size,sync.addresses⟩
     intro k
     change (view r).transient (a,k) = _
     rw [sync.transit,lookupNew]
     split <;> simp_all
   · unfold view at same
     simp only [copyRun,view,applyEdit,change,if_neg same,record]
-    refine ⟨sync.storage,sync.warm,?_,sync.counter,sync.logs,sync.size⟩
+    refine ⟨sync.storage,sync.warm,?_,sync.counter,sync.logs,sync.size,sync.addresses⟩
     intro k
     change put (view r).transient (a,key) value (a,k) = _
     simp [put,lookupNew,sync.transit]
@@ -120,19 +121,37 @@ theorem mirrorPrice (sync : Mirror p a base w (view r)) (width : w.counter < VMM
     · contradiction
     exact Option.some.inj updated
   rw [quoteOnly]
-  exact ⟨sync.storage,sync.warm,sync.transit,same,sync.logs,sync.size⟩
+  exact ⟨sync.storage,sync.warm,sync.transit,same,sync.logs,sync.size,sync.addresses⟩
 
 theorem mirrorLog (sync : Mirror p a base w (view r)) (payload : Payload) :
     Mirror p a base {w with logs := w.logs ++ [payload]}
       (view (copyRun r (.edit (.log p.context.transaction w.logs.length)))) := by
   simp only [copyRun,view,applyEdit,change,record]
-  refine ⟨sync.storage,sync.warm,sync.transit,sync.counter,?_,?_⟩
+  refine ⟨sync.storage,sync.warm,sync.transit,sync.counter,?_,?_,sync.addresses⟩
   · let tx := p.context.transaction
     change put (view r).logs tx ((view r).logs tx ++ [((view r).logSize,w.logs.length)]) tx =
       logRefs p (w.logs ++ [payload]).length
     simp [put,tx,sync.logs,sync.size,logRefs,List.range_succ]
   · change (view r).logSize+1 = p.context.firstLog+(w.logs ++ [payload]).length
     simp [sync.size,Nat.add_assoc]
+
+theorem mirrorAddress (sync : Mirror p a base w (view r)) (address : Nat) :
+    Mirror p a base (mark w address) (view (copyRun r (.edit (.address address)))) := by
+  by_cases present : (view r).warm address = true
+  · have hit := of_decide_eq_true ((sync.addresses address).symm.trans present)
+    unfold view at present
+    simp only [copyRun,view,applyEdit,change,present,↓reduceIte]
+    refine ⟨sync.storage,sync.warm,sync.transit,sync.counter,sync.logs,sync.size,?_⟩
+    intro k
+    change (view r).warm k = _
+    rw [sync.addresses]
+    by_cases equal : k = address <;> simp [mark,equal,hit]
+  · unfold view at present
+    simp only [copyRun,view,applyEdit,change,if_neg present,record]
+    refine ⟨sync.storage,sync.warm,sync.transit,sync.counter,sync.logs,sync.size,?_⟩
+    intro k
+    change put (view r).warm address true k = _
+    by_cases equal : k = address <;> simp [put,mark,equal,sync.addresses]
 
 end Ghost.VMFlow
 
@@ -144,3 +163,4 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.quoteOnly
 #print axioms Ghost.VMFlow.mirrorPrice
 #print axioms Ghost.VMFlow.mirrorLog
+#print axioms Ghost.VMFlow.mirrorAddress

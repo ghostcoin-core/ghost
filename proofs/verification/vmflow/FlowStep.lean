@@ -52,7 +52,7 @@ theorem memoryStep (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (g
     (op : Mem) (normal : terminal op = false → proceeds (row (opcode p s)).handler) :
     Proper p budget s (memory p s op) := by
   let a := VMMemory.back s.vm.stack
-  let out := VMMemory.charge (memoryOp op) a {} s.mem s.gas
+  let out := VMMemory.charge (memoryOp op) a (accessContext s) s.mem s.gas
   let bytes := VMMemory.resizeData s.bytes out.mem.bytes
   simp only [memory]
   split
@@ -60,7 +60,7 @@ theorem memoryStep (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (g
   · exact failed p budget s s.world (by simp)
   next enter =>
     obtain ⟨aligned,backing,fit,fee⟩ := expansion (op := op) ok.aligned ok.gasBound.2 ok.backing enter
-    have paid : out.gas + VMMemory.surcharge (memoryOp op) a {} ≤ s.gas := fee
+    have paid : out.gas + VMMemory.surcharge (memoryOp op) a (accessContext s) ≤ s.gas := fee
     have less : out.gas ≤ s.gas := by omega
     have counter := VMCalls.afterDebit ok.funded less
     split
@@ -70,7 +70,7 @@ theorem memoryStep (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (g
       · exact ⟨less,⟨by simp,by simp,by simp [Reason.success]⟩,by simp⟩
     next continuing =>
       have noReturn := Bool.eq_false_iff.mpr continuing
-      have positive := continuingCost noReturn a
+      have positive := continuingCost noReturn a (accessContext s)
       split
       · exact ⟨less,⟨by simp,by simp,by simp [Reason.success]⟩,by simp⟩
       · have frame : Admitted p budget s := ⟨ok,inside,gate,normal noReturn⟩
@@ -88,6 +88,9 @@ theorem enter (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (gate :
   | plain op cost =>
     obtain ⟨fee,flow,_⟩ := plainCost (index p s) kind
     exact flatStep ⟨ok,inside,gate,flow⟩ op fee
+  | inspect q =>
+    simp only [compliant,kind,decide_eq_true_eq] at link
+    exact inspectStep ⟨ok,inside,gate,by rw [link]; decide⟩ q
   | load =>
     simp only [compliant,kind,decide_eq_true_eq] at link
     exact loadStep ⟨ok,inside,gate,by rw [link]; decide⟩
