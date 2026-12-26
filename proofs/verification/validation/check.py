@@ -35,8 +35,8 @@ def main(work):
         seen.update(bridge["check_axioms"](result, name))
     require(seen == REQUIRED, f"Changed validation results {sorted(seen ^ REQUIRED)}")
     for name, claim in [
-        ("Loaded", "obtainTree (some 3) (.ok 4) = .ok 4"),
-        ("ReadError", "obtainTree none (.error 2) = .ok 0"),
+        ("Loaded", "(obtainTree (some 3) (.ok 4)).toOption = some 4"),
+        ("ReadError", "(obtainTree none (.error 2)).toOption = some 0"),
         ("Reload", "loads (some 1) (some 2) = 1"),
         ("Sidecar", "firstSidecar 0 [⟨2, false⟩, ⟨1, true⟩, ⟨1, true⟩] = some (.sidecar 2)"),
         ("Quotient", "blobCheck gasPerBlob ⟨false, false, (0,0), (0,0), none, none, "
