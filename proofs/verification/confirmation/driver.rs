@@ -681,7 +681,9 @@ fn recheck() {
     let logs = [effect(&input, 0, 0)];
     let header = header(receipts_root(&txs), receipts_root(&logs));
     let chain = sampled(&header, 5, &[40], None, network());
-    let entry = tracked(&input, 0, &chain).confirm(&chain, 5, &txs, &logs).unwrap();
+    // A changed decoder can refuse the initial inclusion. Record that error
+    // for each recheck so the comparison observes it without a panic.
+    let entry = tracked(&input, 0, &chain).confirm(&chain, 5, &txs, &logs);
     let mut other = network();
     other.params += 1;
     println!("def rechecks : List (List Nat) := [");
@@ -700,13 +702,16 @@ fn recheck() {
         let block = next.hash_at(5).map_or(0, |h| h[0]);
         let held = u8::from(next.header_at(5).is_some());
         let tip = next.tip_height();
-        let (err, depth, yes) = match (entry.depth_at(&next), entry.settled_at(&next)) {
-            (Ok(d), Ok(settled)) => (0, d, u8::from(settled)),
-            (Err(e), Err(s)) => {
-                assert_eq!(e, s);
-                (code(e), 0, 0)
-            }
-            _ => unreachable!(),
+        let (err, depth, yes) = match &entry {
+            Err(e) => (code(e.clone()), 0, 0),
+            Ok(entry) => match (entry.depth_at(&next), entry.settled_at(&next)) {
+                (Ok(d), Ok(settled)) => (0, d, u8::from(settled)),
+                (Err(e), Err(s)) => {
+                    assert_eq!(e, s);
+                    (code(e), 0, 0)
+                }
+                _ => unreachable!(),
+            },
         };
         println!("[{},{tip},{held},{block},{err},{depth},{yes}],", net.params);
     }

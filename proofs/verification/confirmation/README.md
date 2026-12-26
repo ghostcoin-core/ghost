@@ -48,15 +48,15 @@ complete ordered lists, before [display](../display/README.md) or
 [project.py](project.py) copies the two complete confirmation modules
 unchanged and extracts the header decoder, receipt reader, coin record
 parser, funding checks and header accessors. It pins those inputs and
-the shared branch definitions. It accepts two reviewed projections of
-the receipt decoder, before and after the streaming receipt change.
+the shared branch definitions. The receipt projection includes the current
+borrowed log parser and its conversion to a coin record.
 
 [driver.rs](driver.rs) constructs deterministic public fixtures. Lean
 compares the sampled and full-header results in each of 220 cases,
 nine rechecks of one inclusion, seven budget boundaries and seven positions in a
 4,096-item block. The large cases use adapters that reject a second
-read of any item. Seven changed copies must compile, run and disagree
-with the baseline. [check.py](check.py) also requires rejection of 20
+read of any item. Eight changed copies must compile, run and disagree
+with the baseline, including a version 2 log treated as a short reveal. [check.py](check.py) also requires rejection of 20
 false Lean statements.
 
 The proofs quantify over the Lean model. The source and compiled checks
