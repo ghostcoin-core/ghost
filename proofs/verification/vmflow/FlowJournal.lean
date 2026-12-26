@@ -57,7 +57,7 @@ theorem receiveMirror {sender : Nat} {payer : Account} {w : World} (different : 
   unfold view at funded old
   simp only [send,view,copyRun,save,applyEdit,change,accountEdit,funded,Option.map_some,record,
     Rollback.View.set,put,if_neg (Ne.symm different),old]
-  exact ⟨by simp [put,contract,received],sync.warm,sync.transit,sync.counter⟩
+  exact ⟨by simp [put,contract,received],sync.warm,sync.transit,sync.counter,sync.logs,sync.size⟩
 
 def frameWork (p : Program) (a sender : Nat) (base payer : Account) (gas fuel : Nat) (tr : Trace) :=
   Work.scope (!tr.halt.why.success)
@@ -74,6 +74,15 @@ structure Readback (p : Program) (a : Nat) (base : Account) (r : Reference)
     after.journal = r.current ∧ after.validRevisions = (project r).validRevisions
   success : tr.halt.why.success →
     Mirror p a (received base p.value) tr.halt.world after.journal.ledger.view
+  logs : after.journal.ledger.view.logs p.context.transaction = logRefs p (retained tr.halt).length
+  size : after.journal.ledger.view.logSize = p.context.firstLog+(retained tr.halt).length
+
+theorem readLogs {after : Database} (held : Readback p a base r tr after) :
+    (after.journal.ledger.view.logs p.context.transaction).map (resolve p tr.halt) =
+      (receiptLogs p tr.halt).map some ∧
+    after.journal.ledger.view.logSize = p.context.firstLog+(receiptLogs p tr.halt).length := by
+  rw [held.logs,held.size,(publishedPayloads p tr.halt).2]
+  exact ⟨resolveLogs _ _,rfl⟩
 
 theorem journalResult {gas sender : Nat} {payer : Account}
     (width : p.code.length+32 < 2^63) (profile : supported p) (small : gas < 2^63)
@@ -87,7 +96,7 @@ theorem journalResult {gas sender : Nat} {payer : Account}
   | false =>
     obtain ⟨after,ran,same,old,_⟩ := VMCalls.restoreParent r valid body
     refine ⟨after,by simp only [frameWork,success,Bool.not_false]; exact ran,
-      ⟨⟨contract p base (start p gas).world,?_,?_,?_⟩,?_,fun _ => ⟨same,old⟩,fun h => by simp [success] at h⟩⟩
+      ⟨⟨contract p base (start p gas).world,?_,?_,?_⟩,?_,fun _ => ⟨same,old⟩,(fun h => by simp [success] at h),?_,?_⟩⟩
     · rw [same]; exact sync.storage
     · simp [contract,transfer,success]
     · intro k
@@ -96,19 +105,27 @@ theorem journalResult {gas sender : Nat} {payer : Account}
     · rw [same]
       simp only [usage,success,Bool.false_eq_true,↓reduceIte]
       exact sync.counter
+    · rw [same,retained,if_neg (by simp [success])]
+      exact sync.logs
+    · rw [same,retained,if_neg (by simp [success])]
+      exact sync.size
   | true =>
     have before := receiveMirror different funded sync p.value
     have after := mirrorRun width ((supportExact p).mp profile) before (beginFrame p gas small) done success
     have finished := nestedScopes r valid (.scope false body)
     refine ⟨_,by simp only [frameWork,success,Bool.not_true]; exact finished.run,
       ⟨⟨contract p (received base p.value) tr.halt.world,after.storage,?_,?_⟩,?_,
-        fun h => by simp [success] at h,fun _ => after⟩⟩
+        fun h => by simp [success] at h,(fun _ => after),?_,?_⟩⟩
     · simp [contract,received,transfer,success]
     · intro k
       rw [finalSlot,if_pos success]
       rfl
     · simp only [usage,success,↓reduceIte]
       exact after.counter
+    · rw [retained,if_pos success]
+      exact after.logs
+    · rw [retained,if_pos success]
+      exact after.size
 
 -- Link the actual purchased gas, frame trace, per-opcode journal and
 -- receipt. The initial view models the post-purchase, post-nonce state.
@@ -188,7 +205,7 @@ theorem frameReadback {sender scheme fee balance pool before limit : Nat}
       obj.balance = (if tr.halt.why.success then sourceWord q 0 .selfBalance else base.balance) := by
   let q := publicFrame p o sender a base.balance limit access
   have startState : Mirror q a base {warm := prewarmed a access} (view r) :=
-    ⟨sync.storage,sync.warm,sync.transit,sync.counter⟩
+    ⟨sync.storage,sync.warm,sync.transit,sync.counter,sync.logs,sync.size⟩
   obtain ⟨_,_,_,tr,qs,after,done,_,applied,visible,_,account,_⟩ :=
     accountJournal (p := q) width profile room amount admission rfl ready block bounded
       valid different funded purchased space startState rfl
@@ -201,6 +218,7 @@ end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.mirrorRun
 #print axioms Ghost.VMFlow.receiveMirror
+#print axioms Ghost.VMFlow.readLogs
 #print axioms Ghost.VMFlow.journalResult
 #print axioms Ghost.VMFlow.accountJournal
 #print axioms Ghost.VMFlow.entryFields

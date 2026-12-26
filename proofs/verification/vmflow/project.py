@@ -15,6 +15,7 @@ gas = runpy.run_path(str(HERE.parent / "gasfees/project.py"))
 intrinsic = runpy.run_path(str(HERE.parent / "intrinsic/project.py"))
 PINS = {
     "core/vm/logger.go": "2329786af402f64373f841dbad0f927b195a9a9322c4e8ccd08b3c8551bd8e34",
+    "core/types/log.go": "66814e96d565f73b4dd5b59b13b3e73a38a7f944833f0d2ccbd2efcc2fcb4105",
     "core/types/receipt.go": "9d9c64c7ea7417038b92cffc98527780e0749a7000475730436f889e006ad0a8",
 }
 for package in (calls, gas, intrinsic):
@@ -80,6 +81,21 @@ def controls(node, work, tool):
         (rates, "GasExtStep     uint64 = 20", "GasExtStep     uint64 = 21", "window"),
     )
     guards = (
+        (vm, "in.returnData = nil", "in.returnData = input", "EVMInterpreter.Run"),
+        (op, "end.Add(&dataOffset, &length)", "end.Add(&dataOffset, &dataOffset)", "opReturnDataCopy"),
+        (op, "< end64", "<= end64", "opReturnDataCopy"),
+        (op, "interpreter.returnData[offset64:end64]", "interpreter.returnData[:end64]", "opReturnDataCopy"),
+        (op, "topics[i] = addr.Bytes32()", "topics[size-1-i] = addr.Bytes32()", "makeLog"),
+        (op, "mStart.Uint64()", "mSize.Uint64()", "makeLog"),
+        (op, "Address: scope.Contract.Address()", "Address: scope.Contract.Caller()", "makeLog"),
+        ("core/vm/memory.go", "copy(cpy, m.store[offset:offset+size])", "copy(cpy, m.store[:size])",
+         "Memory.GetCopy"),
+        (db, "log.Index = s.logSize", "log.Index = 0", "StateDB.AddLog"),
+        (db, "log.TxIndex = uint(s.txIndex)", "log.TxIndex = 0", "StateDB.AddLog"),
+        (db, "s.logSize++", "s.logSize--", "StateDB.AddLog"),
+        (db, "l.BlockHash = blockHash", "l.BlockHash = hash", "StateDB.GetLogs"),
+        (receipt, "statedb.GetLogs(tx.Hash(), blockNumber.Uint64(), blockHash)",
+         "statedb.GetLogs(tx.Hash(), 0, blockHash)", "applyTransaction"),
         (vm, "pc++", "pc--", "EVMInterpreter.Run"),
         (vm, "err == errStopToken", "err != errStopToken", "EVMInterpreter.Run"),
         (vm, "!contract.UseGas(dynamicCost)", "!contract.UseGas(cost)", "EVMInterpreter.Run"),
@@ -143,7 +159,7 @@ def controls(node, work, tool):
     for name, old, new, label in variants + guards:
         source = changed / name
         data = source.read_text()
-        start = data.index(f"func {label}(") if label.startswith(("op", "gasSLoad", "applyTransaction")) else 0
+        start = data.index(f"func {label}(") if label.startswith(("op", "makeLog", "gasSLoad", "applyTransaction")) else 0
         if old not in data[start:]:
             raise SystemExit(f"Missing control in {name}: {old}")
         source.write_text(data[:start] + data[start:].replace(old, new, 1))

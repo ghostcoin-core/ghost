@@ -33,6 +33,8 @@ var contextHandlers = map[string]string{
 }
 
 var memHandlers = map[string]string{
+	"opReturnDataCopy": "returnCopy",
+	"makeLog(0)":       "log0", "makeLog(1)": "log1", "makeLog(2)": "log2", "makeLog(3)": "log3", "makeLog(4)": "log4",
 	"opMload": "load", "opMstore": "store", "opMstore8": "store8", "opMcopy": "move",
 	"opCallDataCopy": "dataCopy", "opCodeCopy": "codeCopy", "opReturn": "ret", "opRevert": "revert",
 }
@@ -143,6 +145,25 @@ func data() {
 		"returnvars.WarmStorageReadCostEIP2929,nil")
 }
 
+func receiptsAndReturnData() {
+	exact("opReturnDataCopy", "var(memOffset=scope.Stack.pop()dataOffset=scope.Stack.pop()length=scope.Stack.pop())"+
+		"offset64,overflow:=dataOffset.Uint64WithOverflow()ifoverflow{returnnil,ErrReturnDataOutOfBounds}"+
+		"varend=dataOffsetend.Add(&dataOffset,&length)end64,overflow:=end.Uint64WithOverflow()"+
+		"ifoverflow||uint64(len(interpreter.returnData))<end64{returnnil,ErrReturnDataOutOfBounds}"+
+		"scope.Memory.Set(memOffset.Uint64(),length.Uint64(),interpreter.returnData[offset64:end64])returnnil,nil")
+	exact("makeLog", "returnfunc(pc*uint64,interpreter*EVMInterpreter,scope*ScopeContext)([]byte,error){"+
+		"ifinterpreter.readOnly{returnnil,ErrWriteProtection}topics:=make([]common.Hash,size)"+
+		"stack:=scope.StackmStart,mSize:=stack.pop(),stack.pop()fori:=0;i<size;i++{addr:=stack.pop()topics[i]=addr.Bytes32()}"+
+		"d:=scope.Memory.GetCopy(int64(mStart.Uint64()),int64(mSize.Uint64()))"+
+		"interpreter.evm.StateDB.AddLog(&types.Log{Address:scope.Contract.Address(),Topics:topics,Data:d,"+
+		"BlockNumber:interpreter.evm.Context.BlockNumber.Uint64()})returnnil,nil}")
+	exact("Memory.GetCopy", "ifsize==0{returnnil}iflen(m.store)>int(offset){cpy=make([]byte,size)copy(cpy,m.store[offset:offset+size])return}return")
+	exact("StateDB.AddLog", "s.journal.append(addLogChange{txhash:s.thash})log.TxHash=s.thashlog.TxIndex=uint(s.txIndex)"+
+		"log.Index=s.logSizes.logs[s.thash]=append(s.logs[s.thash],log)s.logSize++")
+	exact("StateDB.GetLogs", "logs:=s.logs[hash]for_,l:=rangelogs{l.BlockNumber=blockNumberl.BlockHash=blockHash}returnlogs")
+	body("StateDB.Finalise", "s.clearJournalAndRefund()")
+}
+
 func receiptPath() {
 	exact("StateDB.GetRefund", "returns.refund")
 	exact("StateDB.GetTransientState", "returns.transientStorage.Get(addr,key)")
@@ -183,6 +204,8 @@ func receiptPath() {
 		"*usedGas+=result.UsedGasreceipt:=&types.Receipt{Type:tx.Type(),PostState:root,CumulativeGasUsed:*usedGas}"+
 			"ifresult.Failed(){receipt.Status=types.ReceiptStatusFailed}else{receipt.Status=types.ReceiptStatusSuccessful}"+
 			"receipt.TxHash=tx.Hash()receipt.GasUsed=result.UsedGas")
+	body("applyTransaction", "receipt.Logs=statedb.GetLogs(tx.Hash(),blockNumber.Uint64(),blockHash)",
+		"receipt.TransactionIndex=uint(statedb.TxIndex())")
 	clear(functions)
 	clear(declarations)
 	load("core/types/receipt.go")
@@ -253,6 +276,7 @@ func main() {
 	scalarHandlers()
 	environment()
 	data()
+	receiptsAndReturnData()
 	emitFlow()
 	receiptPath()
 }

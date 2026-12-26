@@ -19,6 +19,10 @@ structure Context where
   chainID : Nat := 0
   baseFee : Nat := 0
   history : List Nat := []
+  transaction : Nat := 0
+  txIndex : Nat := 0
+  firstLog : Nat := 0
+  blockHash : Nat := 0
 
 inductive Scalar where
   | sdiv | smod | addmod | mulmod | signExtend | slt | sgt | sar
@@ -49,6 +53,7 @@ inductive Flat where
 
 inductive Mem where
   | load | store | store8 | move | dataCopy | codeCopy | ret | revert
+  | returnCopy | log0 | log1 | log2 | log3 | log4
   deriving DecidableEq, Repr
 
 inductive Instruction where
@@ -66,11 +71,29 @@ structure Focus where
   cell : VMCalls.Cell
   post : List Slot
 
+-- Payloads survive memory overwrites. Identifiers are opaque equality
+-- labels, including the current transaction and block hashes.
+structure Payload where
+  topics : List Nat
+  data : List UInt8
+  deriving DecidableEq, Repr
+
+structure Log where
+  address : Nat
+  payload : Payload
+  blockNumber : Nat
+  transaction : Nat
+  txIndex : Nat
+  blockHash : Nat
+  index : Nat
+  deriving DecidableEq, Repr
+
 structure World where
   slots : List Slot := []
   warm : List Nat := []
   transient : List (Nat × Nat) := []
   counter : Nat := 0
+  logs : List Payload := []
 
 structure Machine where
   vm : VMStack.State := {}
@@ -81,7 +104,7 @@ structure Machine where
 
 inductive Reason where
   | stop | returned | reverted
-  | underflow | overflow | invalid | badJump | noGas | gasOverflow
+  | underflow | overflow | invalid | badJump | noGas | gasOverflow | returnBounds
   -- Explicit exclusions from receipt semantics.
   | unsupported | counterGuard
   deriving DecidableEq, Repr

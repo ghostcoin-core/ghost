@@ -14,7 +14,23 @@ structure Observation where
   pool : Nat
   balances : List Nat
   storage : List Nat
+  logs : List Log
   deriving Repr, DecidableEq
+
+-- Isolate the return-copy operation when a nested call supplied bytes.
+-- The outer execution in these extra observations is outside Covered.
+structure CopySample where
+  reverted : Bool
+  buf : List UInt8
+  mem : List UInt8
+  dst : Nat
+  src : Nat
+  count : Nat
+  after : Option (List UInt8)
+  deriving Repr
+
+def copyAgrees (t : CopySample) : Bool :=
+  decide (copyReturn t.buf t.mem t.dst t.src t.count = t.after)
 
 structure Trial where
   name : String
@@ -38,7 +54,8 @@ def Trial.offer (t : Trial) : GasFees.Offer := ⟨t.intrinsic+t.gas,20,4,7,101�
 def Trial.program (t : Trial) : Program :=
   let block : Context :=
     { coinbase := addressLabel 23, timestamp := 1797256830, number := 257,
-      difficulty := 37, chainID := 6777972, history := (List.range 256).map (288-·) }
+      difficulty := 37, chainID := 6777972, history := (List.range 256).map (288-·),
+      transaction := 1, txIndex := 1, firstLog := 1, blockHash := 73 }
   let frame := {code := t.code, data := t.input, initial := t.initial, context := block : Program}
   publicFrame frame t.offer (addressLabel 21) (addressLabel 22) 19 817000 t.access
 
@@ -49,7 +66,7 @@ def summary (p : Program) (o : GasFees.Offer) (h : Halt) : Observation :=
   let balances := [4000101 - GasFees.net o u - transfer p h, 19 + transfer p h,
     29 + GasFees.reward o u]
   ⟨h.why,u.left,u.counter,recpt.output,recpt.status,recpt.gas,recpt.cumulative,
-    GasFees.remaining o u,pool,balances,(List.range 7).map (finalSlot p h)⟩
+    GasFees.remaining o u,pool,balances,(List.range 7).map (finalSlot p h),receiptLogs p h⟩
 
 def Trial.accepts (t : Trial) : Bool :=
   let entry := accountEntry t.program t.access 62744 t.offer 4000101 800000

@@ -60,7 +60,7 @@ theorem memoryStep (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (g
   · exact failed p budget s s.world (by simp)
   next enter =>
     obtain ⟨aligned,backing,fit,fee⟩ := expansion (op := op) ok.aligned ok.gasBound.2 ok.backing enter
-    have paid : out.gas + (memoryOp op).constant ≤ s.gas := fee
+    have paid : out.gas + VMMemory.surcharge (memoryOp op) a {} ≤ s.gas := fee
     have less : out.gas ≤ s.gas := by omega
     have counter := VMCalls.afterDebit ok.funded less
     split
@@ -70,11 +70,12 @@ theorem memoryStep (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (g
       · exact ⟨less,⟨by simp,by simp,by simp [Reason.success]⟩,by simp⟩
     next continuing =>
       have noReturn := Bool.eq_false_iff.mpr continuing
-      have positive := (dynamicCost op).2.2
-      rw [if_neg continuing] at positive
-      have frame : Admitted p budget s := ⟨ok,inside,gate,normal noReturn⟩
-      exact advanceWith frame _ rfl (show out.gas < s.gas by omega)
-        aligned ((writeLength p fit).trans backing) counter
+      have positive := continuingCost noReturn a
+      split
+      · exact ⟨less,⟨by simp,by simp,by simp [Reason.success]⟩,by simp⟩
+      · have frame : Admitted p budget s := ⟨ok,inside,gate,normal noReturn⟩
+        exact advanceWith frame _ rfl (show out.gas < s.gas by omega)
+          aligned ((writeLength p fit).trans backing) counter
 
 theorem enter (ok : Valid p budget s) (inside : s.vm.pc < p.code.length) (gate : admitted p s)
     (supportedOp : decode (opcode p s) ≠ .outside) :

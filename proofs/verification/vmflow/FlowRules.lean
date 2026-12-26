@@ -136,8 +136,33 @@ def storeSlot (p : Program) (s : Machine) : Step :=
 
 def sourceOffset (n : Nat) := if n < 2^64 then n else 2^64-1
 
+-- RETURNDATACOPY checks both 64-bit conversions before slicing the
+-- return buffer. Its destination was checked while charging for memory.
+def returnFits (length offset count : Nat) : Bool :=
+  let last := (offset + count) % modulus
+  decide (offset < 2^64 ∧ last < 2^64 ∧ last ≤ length)
+
+def copyReturn (buf mem : List UInt8) (dst src count : Nat) : Option (List UInt8) :=
+  if returnFits buf.length src count then
+    some (copyOut mem ((buf.drop src).take count) (low dst) (low count))
+  else none
+
+def Mem.topics : Mem → Option Nat
+  | .log0 => some 0 | .log1 => some 1 | .log2 => some 2
+  | .log3 => some 3 | .log4 => some 4
+  | _ => none
+
+def payloadAt (count : Nat) (a : VMMemory.Args) (data : List UInt8) : Payload :=
+  ⟨(List.range count).map (fun i => a (i+2)),readIn data (low (a 0)) (low (a 1))⟩
+
+def emit (op : Mem) (a : VMMemory.Args) (data : List UInt8) (w : World) : World :=
+  {w with logs := match op.topics with
+    | none => w.logs
+    | some n => w.logs ++ [payloadAt n a data]}
+
 def writeMem (p : Program) (op : Mem) (a : VMMemory.Args) (m : List UInt8) : List UInt8 :=
   match op with
+  | .returnCopy => (copyReturn [] m (a 0) (a 1) (a 2)).getD m
   | .store => copyOut m (encode 32 (a 1)) (low (a 0)) 32
   | .store8 => m.set (low (a 0)) (UInt8.ofNat (low (a 1)))
   | .move => copyOut m (readIn m (low (a 1)) (low (a 2))) (low (a 0)) (low (a 2))
@@ -159,9 +184,11 @@ def memory (p : Program) (s : Machine) (op : Mem) : Step :=
     let ready := {s with bytes, gas := charged.gas, mem := charged.mem}
     if terminal op then
       endFrame ready (if op = .ret then .returned else .reverted) (readIn bytes (low (a 0)) (low (a 1)))
+    else if op = .returnCopy ∧ ¬returnFits 0 (a 1) (a 2) then
+      endFrame ready .returnBounds
     else
       let result := if op = .load then VMStack.numeric (readIn bytes (low (a 0)) 32) else 0
-      advance p {ready with bytes := writeMem p op a bytes} result
+      advance p {ready with bytes := writeMem p op a bytes, world := emit op a bytes s.world} result
 
 def execute (p : Program) (s : Machine) : Instruction → Step
   | .plain op cost => ordinary p s op cost

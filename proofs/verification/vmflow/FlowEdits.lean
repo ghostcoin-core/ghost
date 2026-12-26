@@ -14,6 +14,11 @@ def edits (p : Program) (a : Nat) (s : Machine) : Instruction → Work
     let key := back s.vm.stack 0
     let cell := (focus p key s.world.slots).cell
     storeWork s.gas false cell (back s.vm.stack 1) s.world.counter a key (decide (key ∈ s.world.warm))
+  | .sized op =>
+    let out := VMMemory.charge (memoryOp op) (back s.vm.stack) {} s.mem s.gas
+    if out.status = .enter ∧ op.topics.isSome then
+      .edit (.log p.context.transaction s.world.logs.length)
+    else .skip
   | .plain .tstore fee =>
     if fee ≤ s.gas then .edit (.transient a (back s.vm.stack 0) (back s.vm.stack 1)) else .skip
   | _ => .skip
@@ -96,15 +101,27 @@ theorem mirrorWrite (sync : Mirror p a base s.world (view r)) (ok : Valid p budg
         exact mirrorStore (mirrorPrice (mirrorWarm sync key) width updated) key value
 
 theorem mirrorMemory (sync : Mirror p a base s.world (view r)) (op : Mem) :
-    Mirrored p a base r (memory p s op) := by
+    Mirrored p a base (copyRun r (edits p a s (.sized op))) (memory p s op) := by
   simp only [memory]
   split
   · exact fun h => by contradiction
   · exact fun h => by contradiction
-  · split
-    · exact fun _ => sync
-    · apply mirrorAdvance
-      exact sync
+  next enter =>
+    split
+    next term =>
+      have none : op.topics = .none := by cases op <;> simp [terminal,Mem.topics] at *
+      simp only [edits,none,Option.isSome_none,Bool.false_eq_true,and_false,↓reduceIte]
+      exact fun _ => sync
+    · split
+      · exact fun h => by contradiction
+      · apply mirrorAdvance
+        cases topic : op.topics with
+        | none =>
+          simp only [edits,topic,Option.isSome_none,Bool.false_eq_true,and_false,↓reduceIte,emit]
+          exact sync
+        | some n =>
+          simp only [edits,topic,Option.isSome_some,enter,and_self,↓reduceIte,emit]
+          exact mirrorLog sync _
 
 theorem mirrorHandler (sync : Mirror p a base s.world (view r)) (ok : Valid p budget s)
     (i : Instruction) :

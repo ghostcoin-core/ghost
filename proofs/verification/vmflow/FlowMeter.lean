@@ -70,7 +70,9 @@ theorem paidMemory (ok : Valid p budget s) (op : Mem) :
     rw [← proof.exact enter] at fee
     split
     · exact fun _ => fee
-    · exact paidAdvance p _ fee _
+    · split
+      · exact fun h => by contradiction
+      · exact paidAdvance p _ fee _
 
 theorem paidHandler (ok : Valid p budget s) (i : Instruction) :
     Debit s.gas (tariff p s i) (execute p s i) := by

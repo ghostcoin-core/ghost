@@ -52,7 +52,10 @@ def Backed (op : Mem) (a : Args) (data : List UInt8) :=
 theorem writeLength {op : Mem} {data : List UInt8} {a : Args} (p : Program)
     (ok : Backed op a data) : (writeMem p op a data).length = data.length := by
   cases op with
-  | load | ret | revert => rfl
+  | load | ret | revert | log0 | log1 | log2 | log3 | log4 => rfl
+  | returnCopy =>
+    simp only [writeMem,copyReturn]
+    split <;> simp [VMCalls.emptyOutput]
   | store =>
     have fit := ok (a 0) 32 (by simp [memoryOp,VMMemory.spans])
     exact (writeRegion fit (encode 32 (a 1))).1
@@ -83,7 +86,7 @@ theorem expansion {op : Mem} {s : Machine}
     let charge := VMMemory.charge (memoryOp op) a {} s.mem s.gas
     let data := VMMemory.resizeData s.bytes charge.mem.bytes
     VMMemory.Ready charge.mem ∧ data.length = charge.mem.bytes ∧ Backed op a data ∧
-      charge.gas + (memoryOp op).constant ≤ s.gas := by
+      charge.gas + VMMemory.surcharge (memoryOp op) a {} ≤ s.gas := by
   let a := VMMemory.back s.vm.stack
   let out := VMMemory.charge (memoryOp op) a {} s.mem s.gas
   let data := VMMemory.resizeData s.bytes out.mem.bytes
@@ -97,8 +100,7 @@ theorem expansion {op : Mem} {s : Machine}
     unfold Within
     rw [len]
     exact fit
-  · unfold VMMemory.surcharge at cost
-    omega
+  · omega
 
 -- The signed interpretation is in [-2^255, 2^255). SDIV truncates
 -- toward zero and wraps the exceptional minimum divided by -1. SMOD
@@ -197,6 +199,63 @@ theorem scalarWidth (op : Scalar) (x y : Nat) {z : Nat} (word : z < modulus) :
   | slt | sgt => rw [scalarWord]; unfold truth; split <;> decide
   | _ => exact BitVec.isLt _
 
+-- A successful memory callback bounds count, so once offset fits the
+-- 64-bit conversion, the Go end calculation cannot wrap a 256-bit word.
+theorem returnBounds {length count : Nat} (available : length < 2^64) (small : count < 2^64)
+    (src : Nat) : returnFits length src count ↔ src + count ≤ length := by
+  rw [returnFits,decide_eq_true_eq]
+  by_cases fits : src < 2^64
+  · have width : src+count < modulus := by unfold modulus; omega
+    rw [Nat.mod_eq_of_lt width]
+    omega
+  omega
+
+theorem emptyReturn {count : Nat} (small : count < 2^64) (src : Nat) :
+    returnFits 0 src count ↔ src = 0 ∧ count = 0 := by
+  rw [returnBounds (by decide) small]
+  omega
+
+theorem copyBounds {mem buf : List UInt8} {dst count : Nat} (target : Within mem dst count)
+    (available : buf.length < 2^64) (src : Nat) :
+    (copyReturn buf mem dst src count).isSome ↔ src+count ≤ buf.length := by
+  have small : count < 2^64 := by unfold Within at target; omega
+  simp [copyReturn,returnBounds available small]
+
+theorem copySegments {mem buf out : List UInt8} {dst src count : Nat} (target : Within mem dst count)
+    (available : buf.length < 2^64) (done : copyReturn buf mem dst src count = some out) :
+    out.length = mem.length ∧ out.take dst = mem.take dst ∧
+    (out.drop dst).take count = (buf.drop src).take count ∧
+    out.drop (dst+count) = mem.drop (dst+count) := by
+  have enough := (copyBounds target available src).mp (Option.isSome_of_eq_some done)
+  have len : ((buf.drop src).take count).length = count := by
+    rw [List.length_take,List.length_drop]
+    omega
+  unfold copyReturn at done
+  split at done
+  · obtain rfl := Option.some.inj done
+    have regions := writeRegion target ((buf.drop src).take count)
+    simpa only [len,Nat.min_self,List.take_take] using regions
+  contradiction
+
+theorem logCost {op : Mem} {n : Nat} (kind : op.topics = some n) (a : Args) (m : VMMemory.Memory) :
+    VMMemory.required (memoryOp op) a {} m =
+      375 + 375*n + 8*a 1 + VMMemory.delta m (VMMemory.need a (.region 0 1)) := by
+  have selected := (logRow kind).2.2.2.1
+  rw [selected]
+  simp [VMMemory.required,VMMemory.surcharge,VMMemory.upfront,VMMemory.additional,
+    VMMemory.logBase,VMMemory.logTopic,VMMemory.logData,Nat.mul_comm]
+
+theorem payloadExact {op : Mem} {n : Nat} {a : Args} {data : List UInt8}
+    (kind : op.topics = some n) (backed : Backed op a data) :
+    let out := payloadAt n a data
+    out.topics.length = n ∧ (∀ i, i < n → out.topics[i]? = some (a (i+2))) ∧
+    out.data = (data.drop (a 0)).take (a 1) ∧ out.data.length = a 1 := by
+  have span := backed (a 0) (a 1) (by rw [(logRow kind).2.2.2.1]; simp [VMMemory.spans])
+  obtain ⟨segment,width⟩ := readRegion span
+  refine ⟨by simp [payloadAt],?_,segment,(congrArg List.length segment).trans width⟩
+  intro i hit
+  simp [payloadAt,hit]
+
 end Ghost.VMFlow
 
 #print axioms Ghost.VMFlow.paddedSize
@@ -219,3 +278,9 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.signedShift
 #print axioms Ghost.VMFlow.wideShift
 #print axioms Ghost.VMFlow.scalarWidth
+#print axioms Ghost.VMFlow.returnBounds
+#print axioms Ghost.VMFlow.emptyReturn
+#print axioms Ghost.VMFlow.copyBounds
+#print axioms Ghost.VMFlow.copySegments
+#print axioms Ghost.VMFlow.logCost
+#print axioms Ghost.VMFlow.payloadExact

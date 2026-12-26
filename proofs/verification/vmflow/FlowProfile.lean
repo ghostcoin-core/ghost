@@ -24,9 +24,9 @@ def compliant (op : Nat) : Bool :=
       h = (if action = .ret then .halt else if action = .revert then .revert else .next))
 
 theorem inventory : instructions.length = 256 ∧
-    (instructions.filter (· == .outside)).length = 19 ∧
+    (instructions.filter (· == .outside)).length = 13 ∧
     (instructions.filter (· == .invalid)).length = 110 ∧
-    (instructions.filter fun op => op != .invalid && op != .outside).length = 127 := by decide +kernel
+    (instructions.filter fun op => op != .invalid && op != .outside).length = 133 := by decide +kernel
 
 theorem linked : (List.range 256).all compliant = true := by decide +kernel
 
@@ -45,7 +45,7 @@ theorem plainCost {n cost : Nat} {action : Flat} (valid : n < 256)
 theorem dynamicCost (op : Mem) :
     memoryOp op ∈ VMMemory.ops ∧
     VMMemory.findOp (memoryOp op).code = some (memoryOp op) ∧
-    (memoryOp op).constant = (if terminal op then 0 else 3) := by cases op <;> decide
+    (memoryOp op).constant = (if terminal op || op.topics.isSome then 0 else 3) := by cases op <;> decide +kernel
 
 theorem storageRows :
     decode 84 = .load ∧ decode 85 = .store ∧
@@ -125,7 +125,23 @@ theorem sourceRows (field : Source) : fixedRow field.code field.arity field.gas 
 -- Keep the unmodeled instructions explicit when the node table evolves.
 theorem excluded :
     (List.range 256).filter (fun op => decode op == .outside) =
-    [10,32,49,59,60,62,63,160,161,162,163,164,240,241,242,244,245,250,255] := by decide +kernel
+    [10,32,49,59,60,63,240,241,242,244,245,250,255] := by decide +kernel
+
+theorem continuingCost {op : Mem} (run : terminal op = false) (a : VMMemory.Args) :
+    0 < VMMemory.surcharge (memoryOp op) a {} := by
+  cases op <;> simp [terminal,VMMemory.surcharge,memoryOp,VMMemory.upfront,VMMemory.additional,
+    VMMemory.logBase] at run ⊢ <;> omega
+
+theorem logRow {op : Mem} {n : Nat} (logging : op.topics = some n) :
+    n ≤ 4 ∧ decode (160+n) = .sized op ∧ terminal op = false ∧
+      memoryOp op = ⟨160+n,0,.region 0 1,.events 1 n⟩ ∧
+      (row (160+n)).declared = ⟨2+n,0⟩ ∧
+      (row (160+n)).accesses = List.replicate (2+n) .pop := by
+  cases op <;> simp [Mem.topics] at logging <;> subst n <;> decide +kernel
+
+theorem copyRow :
+    decode 62 = .sized .returnCopy ∧ memoryOp .returnCopy = ⟨62,3,.region 0 2,.perWord 2 3 false⟩ ∧
+    (row 62).declared = ⟨3,0⟩ ∧ (row 62).accesses = [.pop,.pop,.pop] := by decide +kernel
 
 end Ghost.VMFlow
 
@@ -141,3 +157,6 @@ end Ghost.VMFlow
 #print axioms Ghost.VMFlow.scalarRows
 #print axioms Ghost.VMFlow.sourceRows
 #print axioms Ghost.VMFlow.excluded
+#print axioms Ghost.VMFlow.continuingCost
+#print axioms Ghost.VMFlow.logRow
+#print axioms Ghost.VMFlow.copyRow

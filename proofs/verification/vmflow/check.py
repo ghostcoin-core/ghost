@@ -40,7 +40,10 @@ REQUIRED = {"Ghost.VMFlow." + name for name in (
     "signedMod zeroDivisors signedLimit modularExact fullWidth comparisons signExtended fullSign "
     "signedShift wideShift scalarWidth popOne peekOne replaceArgs argument fixedStep readOperand "
     "scalarStep sourceStep requestedRange previousWindow previousIndex previousParent windowEdges "
-    "fillExact fillSize fillRead cachedExact cacheSeries entryFields frameReadback scalarObserved sourceObserved"
+    "fillExact fillSize fillRead cachedExact cacheSeries entryFields frameReadback scalarObserved sourceObserved "
+    "continuingCost logRow copyRow returnBounds emptyReturn copyBounds copySegments logCost payloadExact "
+    "logIndex publishedPayloads logDiscarded returnBoundsResult resolveLogs logBase emissionFee "
+    "logAdvance logMemory logPrice logStep logCharges receiptBudget mirrorLog readLogs logObserved copyObserved"
 ).split()}
 
 
@@ -115,6 +118,9 @@ def offer : Ghost.GasFees.Offer := ⟨1000,20,4,7,7⟩
 def outcome (why : Reason) : Halt := ⟨why,80,{counter:=300,slots:=[⟨1,⟨9,0⟩⟩]},[42]⟩
 def pricedFrame := publicFrame account offer 11 22 19 817000 []
 def history : Context := {number:=257, history:=[173,172,171]}
+def withEvent (why : Reason) : Halt :=
+  ⟨why,80,{logs:=[⟨[10,20],[12,13]⟩]},[]⟩
+def events (why : Reason) := receiptLogs {code:=[0], context:={firstLog:=3}} (withEvent why)
 def observedGas (why : Reason) := (receipt offer 17 (outcome why)).gas
 def shown (why : Reason) := receipt offer 17 (outcome why)
 def storage (why : Reason) := finalSlot account (outcome why) 1
@@ -189,6 +195,23 @@ def charged (code : List UInt8) (gas : Nat) :=
         "(series 257 [256,254,255] ⟨[],[173,172,171]⟩).1 = [173,172,171]",
         "charged [48,50,51,0] 10 = some 6",
         "charged [95,64,0] 100 = some 80",
+        "exitWhy [95,95,160,0] 378 = some .stop",
+        "exitWhy [95,95,160,0] 379 = some .noGas",
+        "charged [96,1,95,160,0] 500 = some 112",
+        "(events .reverted).length = 1",
+        "(events .returnBounds).length = 1",
+        "((events .stop).map Log.index) = [0]",
+        "((events .returned).map Log.payload) = [⟨[20,10],[12,13]⟩]",
+        "logGas (withEvent .stop).world.logs = 1125",
+        "observedGas .returnBounds = 920",
+        "returnFits 0 1 0 = true",
+        "returnFits 5 2 3 = false",
+        "returnFits 5 (2^64) 0 = true",
+        "returnFits 5 (2^64-1) 1 = true",
+        "copyReturn [9,8,7] [1,2,3,4] 1 1 2 = some [1,9,8,4]",
+        "copyReturn [9,8,7] [1,2,3,4] 1 2 2 = some [1,7,0,4]",
+        "exitWhy [95,95,95,62,0] 9 = some .returnBounds",
+        "exitWhy [96,1,95,96,33,62,0] 16 = some .returnBounds",
     )
     # Prove each negation in the kernel. Printing failed reductions of entire
     # VM traces uses much more memory than checking the negated statements.
