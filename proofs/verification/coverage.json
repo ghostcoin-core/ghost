@@ -1,5 +1,5 @@
 {
-  "node_commit": "ca68b76381e88251df230236e6e3b3668dd8df92",
+  "node_commit": "4558ccf7c548185e693f8f7c26a355ea5f5c5d51",
   "packages": [
     {
       "name": "(root)",
@@ -246,6 +246,12 @@
       "level": "L1",
       "ci_job": "import-verification",
       "summary": "Canonical history selection, revert and replay order, durable prefixes and interrupted reset"
+    },
+    {
+      "name": "historycallback",
+      "level": "L1",
+      "ci_job": "import-verification",
+      "summary": "Check the stored receipt decoder and ordered tree history under one body and receipt snapshot."
     },
     {
       "name": "historyframe",
@@ -2191,7 +2197,8 @@
         "datarecovery",
         "canonicaltrees",
         "historyrecords",
-        "datavisitor"
+        "datavisitor",
+        "historycallback"
       ],
       "theorems": [
         "Ghost.Lookup.orderedEq",
@@ -2295,9 +2302,19 @@
         "Ghost.DataVisitor.allParsed",
         "Ghost.DataVisitor.exactOpenings",
         "Ghost.DataVisitor.openingSource",
-        "Ghost.DataVisitor.onError"
+        "Ghost.DataVisitor.onError",
+        "Ghost.HistoryCallback.ordinaryBlooms",
+        "Ghost.HistoryCallback.retryOriginal",
+        "Ghost.HistoryCallback.exactFields",
+        "Ghost.HistoryCallback.eligible",
+        "Ghost.HistoryCallback.noGrowth",
+        "Ghost.HistoryCallback.skipBlooms",
+        "Ghost.HistoryCallback.sameCallback",
+        "Ghost.HistoryCallback.countFirst",
+        "Ghost.HistoryCallback.returnedCopies",
+        "Ghost.HistoryCallback.callbackDifferential"
       ],
-      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count. Ordered reads need a stable canonical view, successful iterator acquisition and matching observations on reads that stay on the ordered path. Ordered bucket reads assume a successful tag scan, stable requested leaves and equivalent point and iterator values. The anchor result concerns the logical leaf trace. The completion proof assumes the history lock, a common validated pending set, successful iterator acquisition for read equivalence, and matching non-gap observations on the same disk state. Hashes and the common writer are opaque. Coverage assumes stable raw database replies under the history lock, representable Go slices and the recorded byte order. Ordered history reads assume a stable locked view, page-aligned capacity, successful eligible acquisitions and matching non-gap observations. Header, root and frontier calculations are deterministic inputs. The data scan starts from an aligned saved index and uses symbolic digest and root comparisons. Native branch replacement assumes coherent checked headers, matched digest and frontier observations and the supplied snapshot answers. Root reuse assumes the coin root depends only on the coin frontier. History record sizing assumes stable inputs, representable lengths, successful fresh allocation, normal copy and growth semantics and the stated event classifications. The data visitor assumes independent note and marker decisions on a fixed network and key."
+      "assumptions": "Honest history availability (A9) and Ring-LWE ciphertext indistinguishability. Snapshot construction assumes a stable, valid history, trusted root and sibling observations, fixed field widths and successful allocations on a 64-bit host. Witness production assumes a duplicate-free walk over stable rows, exhaustive map traversal, matched hash and encoding operations and successful allocation. Coin recovery assumes the selected chain, header and receipt decoding, opening and root equality observations plus the stated path indices. Cache equivalence assumes exclusive writes, monotone initialization under shared reads, successful allocation and faithful vector and cell operations. The client request schedule assumes returning source calls and draws. Addresses are forwarded as observed. Neither server honesty nor query privacy follows from the fixed count. Ordered reads need a stable canonical view, successful iterator acquisition and matching observations on reads that stay on the ordered path. Ordered bucket reads assume a successful tag scan, stable requested leaves and equivalent point and iterator values. The anchor result concerns the logical leaf trace. The completion proof assumes the history lock, a common validated pending set, successful iterator acquisition for read equivalence, and matching non-gap observations on the same disk state. Hashes and the common writer are opaque. Coverage assumes stable raw database replies under the history lock, representable Go slices and the recorded byte order. Ordered history reads assume a stable locked view, page-aligned capacity, successful eligible acquisitions and matching non-gap observations. Header, root and frontier calculations are deterministic inputs. The data scan starts from an aligned saved index and uses symbolic digest and root comparisons. Native branch replacement assumes coherent checked headers, matched digest and frontier observations and the supplied snapshot answers. Root reuse assumes the coin root depends only on the coin frontier. History record sizing assumes stable inputs, representable lengths, successful fresh allocation, normal copy and growth semantics and the stated event classifications. The data visitor assumes independent note and marker decisions on a fixed network and key. Stored history uses a validated body, a stable byte snapshot, fresh allocations and common RLP framing."
     },
     {
       "id": "C42",

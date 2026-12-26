@@ -109,5 +109,10 @@ if [[ $suite == all || $suite == imports || $suite == archives ]]; then
   for pkg in receiptimport eracodec eraarchive sortedwitness historyrecords; do
     check_package "$pkg"
   done
+  # Execution and archives share the checked storage decoder in a full run.
+  if [[ $suite == archives ]]; then
+    check_package receiptfields
+  fi
+  check_package historycallback
   echo "Checked receipt import and historical archives against $pin."
 fi

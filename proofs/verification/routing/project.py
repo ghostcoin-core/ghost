@@ -11,7 +11,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 CHAIN = "core/blockchain.go"
 PINS = {
-    CHAIN: "4bc72e1ca822e66aaa32751521d91be3426e6808adc24c0d7f0b81e763e8ebd1",
+    CHAIN: "a99e28bd28875cb409aa82f10bf403275f99d29ef80cbeeafb655e10a1ec81be",
     "core/blockchain_insert.go": "3ec0c43b0655a8c90beb3f89184dcc40801dabf5f1461eec30aaf938c37c5681",
     "core/error.go": "f20849a3221516dd55237824c0ca3e072ff7f7af49e05d21a0464fedecebba70",
     "consensus/errors.go": "5ce4872a10c80442e2c8c56d51257cf609573f97d72186d36072ab46c1b9c42b",
@@ -20,7 +20,7 @@ PINS = {
     "core/headerchain.go": "51dc839b642f286e9f42617a8bea7f8cb326a475cf9248a12e0b0b716831c9d3",
     "core/state/snapshot/snapshot.go": "627509425f93c6b4519b8be09868d0f78752b57ffc6cec92c4d7e06f51f5699b",
     "core/types/block.go": "c0c0326354344fa22d6b691b1f29b4d8ca2513c48ddd51f896f57cdcdaa2189e",
-    "core/rawdb/accessors_chain.go": "28faf7c12e687ca73e1f9f4da9561fbfb4c53b0dd85a954420fb29021d7a7e01",
+    "core/rawdb/accessors_chain.go": "bb8ac0534f19fbb9c3d337e29966b8303afbefbcd48cada94c51f929f231b7c5",
 }
 
 

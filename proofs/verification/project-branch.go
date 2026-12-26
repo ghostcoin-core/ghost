@@ -91,7 +91,7 @@ func expressions(elig body) []string {
 
 func projectBranch(dir string, reveal, tree *ast.File, dest string) {
 	r := read(dir, "core/ghosttree/roots.go", "4f2d41d84c0d87d0fcde1e96cb1a194171df964d0a2fa8ab7fc330d4d74e16f5")
-	chain := read(dir, "core/blockchain.go", "4bc72e1ca822e66aaa32751521d91be3426e6808adc24c0d7f0b81e763e8ebd1")
+	chain := read(dir, "core/blockchain.go", "a99e28bd28875cb409aa82f10bf403275f99d29ef80cbeeafb655e10a1ec81be")
 	db := read(dir, "core/rawdb/accessors_ghosttree.go", "f9e2f9e1251564819fc74aec067e4918dd4c69588ca8b0489646ba7e7c8dd963")
 	schema := read(dir, "core/rawdb/schema.go", "a078919b75e8b0679e5b329650d2e9a9c4fdd3f137df204aba33053a8deca193")
 	expect(text(declaration(r, "indexKinds")), "[...]Kind{Coin, Data}")

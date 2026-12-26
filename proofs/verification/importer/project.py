@@ -8,7 +8,7 @@ import subprocess
 import sys
 
 HERE = Path(__file__).resolve().parent
-CHAIN = "4bc72e1ca822e66aaa32751521d91be3426e6808adc24c0d7f0b81e763e8ebd1"
+CHAIN = "a99e28bd28875cb409aa82f10bf403275f99d29ef80cbeeafb655e10a1ec81be"
 
 
 def project(node, work):
