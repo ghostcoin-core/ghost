@@ -108,6 +108,12 @@ PY
     cp "$emission"/{Recipe,Rewards,Bounds,Rounding,Monotone,Halving,Order,Supply,MachineReward}.olean "$supply/"
     python3 -B "$verify/check.py" "$supply"
 
+    # Relate the three stored counters to this same retained supply.
+    verify=proofs/verification/totalwords
+    python3 -B "$verify/project.py" "$node" "$work/totalwords"
+    cp "$supply"/*.olean "$work/totalwords/"
+    python3 -B "$verify/check.py" "$work/totalwords"
+
     # Reuse the checked ledger for account purchases, refunds and fee postings.
     verify=proofs/verification/gasfees
     python3 -B "$verify/project.py" "$node" "$work/gasfees"

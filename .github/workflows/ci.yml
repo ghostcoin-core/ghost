@@ -109,9 +109,13 @@ jobs:
           persist-credentials: false
       - run: scripts/ci-gate.sh shell-lint
 
-  # Run the kernel check independently of the general Rust test jobs.
+  # Both clean builds feed the same required rust-proofs aggregate.
   reveal-conservation:
-    name: reveal-conservation
+    name: reveal-conservation (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [evaluator, openings]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -140,10 +144,13 @@ jobs:
           tar --zstd --no-same-owner -xf "$LEAN_ARCHIVE"
           echo "$RUNNER_TEMP/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
       - name: Check the ordinary v2 evaluator and conservation theorems
+        if: matrix.suite == 'evaluator'
         run: scripts/check-reveal-conservation.sh
       - name: Check retained openings against the node and both proof libraries
+        if: matrix.suite == 'openings'
         run: scripts/check-spend-once.sh --openings
       - name: Check the Lean verification coverage matrix and hygiene
+        if: matrix.suite == 'evaluator'
         run: python3 -B proofs/verification/check-coverage.py
 
   # The required rust-proofs job checks the result of the entire matrix.
@@ -198,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [network, clients]
+        suite: [network, vm, clients]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -225,13 +232,16 @@ jobs:
           echo "$LEAN_SHA256  $LEAN_ARCHIVE" | sha256sum --check
           tar --zstd --no-same-owner -xf "$LEAN_ARCHIVE"
           echo "$RUNNER_TEMP/lean-4.24.0-linux/bin" >> "$GITHUB_PATH"
-      - if: matrix.suite == 'network'
+      - if: matrix.suite != 'clients'
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: 1.26.9
           cache-dependency-path: webapp/test/e2e/NODE_COMMIT
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - name: Fetch locked dependencies for the offline header extractors
+        if: matrix.suite == 'clients'
+        run: cargo fetch --locked --manifest-path client/Cargo.toml
       - name: Check the selected protocol or client proofs
         run: scripts/check-protocol.sh --${{ matrix.suite }}
 
