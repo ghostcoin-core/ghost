@@ -405,12 +405,14 @@ fn receipt_token<R: AsRef<[u8]>>(receipts: &[R]) -> Hash {
     root
 }
 
-fn check_block_receipts<R: AsRef<[u8]>>(receipts: &[R], root: &Hash) -> Result<CheckedBlock, ReceiptError> {
+fn checked_coin_records<R: AsRef<[u8]>>(
+    receipts: &[R],
+    root: &Hash,
+) -> Result<impl Iterator<Item = CoinRecord>, ReceiptError> {
     if receipt_token(receipts) != *root {
         return Err(ReceiptError::RootMismatch);
     }
-    let records = receipts.iter().map(|r| record(r.as_ref()[0], r.as_ref()[1])).collect();
-    Ok(CheckedBlock { records })
+    Ok(receipts.iter().map(|r| record(r.as_ref()[0], r.as_ref()[1])))
 }
 
 type Block = (Vec<u8>, Vec<Vec<u8>>);

@@ -99,7 +99,7 @@ def observe(work):
 
 CONTROLS = runpy.run_path(str(HERE / "controls.py"))
 CHANGES, RESIDUAL = CONTROLS["CHANGES"], CONTROLS["RESIDUAL"]
-SOURCE = "b5141ddb1ae46a8e4ef39ae2a97494f47a963217fcbe14af031a3c4b33e43e6a"
+SOURCE = "b32a04023aea37d9f43bfa4fb4f5bbec6d58c4ed7f0044da73bdcd18fcc7c7cb"
 PINS = {
     "ExtractedWire.lean": "d67a36bd87e2ce0c594f15dc3a375d22e394ffd954418235e9d65235ce4d5fd1",
     "ObservedWire0.lean": "27080e6a2a87d4b797d279688e86906bf85d7d70e2b30797e0724f5212bed48f",

@@ -10,10 +10,7 @@ ROOT = HERE.parents[2]
 CLIENT = ROOT / "client/src"
 BEST = "8494187281584038eaf379b362885e08aa76086b7d12566819223f9d2ce7d0b6"
 COMMON = "6a8881869c8d750f56ad500350bffcd1afa834991fd0da80346832d52d63262c"
-DECODERS = {
-    "2ea49755e68c3c374875cf798b591fc4c3bfb227b30071c60791308bd2b4418d",
-    "7f37378f1b5cea92a2477e3f4bf6308af1a385ed83485f21b20b771a6389ba15",
-}
+DECODER = "17b2c354ddc87d2d9d57d0d12ae3c30c502b4b8d6de368bfff5d5b23297b6e14"
 OBSERVED = "188ee49169ff7333c936b78afcd3a2c13486d00aca4873db99cbdf12064482ac"
 
 
@@ -129,7 +126,7 @@ def pinned():
     reader = decoder(client("receipts"))
     if common_digest(parts) != COMMON:
         raise SystemExit("Review the pinned confirmation modules and their selected Rust dependencies")
-    if digest(reader) not in DECODERS:
+    if digest(reader) != DECODER:
         raise SystemExit("Review the selected receipt reader and log decoder")
     if digest(shared()) != BEST:
         raise SystemExit("Review the best-branch proof used by the confirmation bridge")
@@ -167,6 +164,8 @@ def project(work):
         ("active", primary, "|| current.best_hash_at(height)", "|| false && current.best_hash_at(height)"),
         ("settle", primary, ">= SETTLE_DEPTH", "> SETTLE_DEPTH"),
         ("recipient", reveal, "|| recipient != bytes", "|| false && recipient != bytes"),
+        ("coin_log", "main.rs", "Self::Reveal(bytes, marker) => (bytes, marker, true)",
+         "Self::Reveal(bytes, marker) => (bytes, marker, false)"),
         ("purpose", reveal, "ADDRESS - 1], 1 | 2)", "ADDRESS - 1], 1 | 2 | 3)"),
     )
     for name, file, before, after in changes:

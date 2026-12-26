@@ -18,6 +18,7 @@ MODULES = (
 ).split()
 REQUIRED = {"Ghost.ReceiptRead." + name for name in (
     "advances allPreserved allTopics appendEvents batchIff blockIff coinIff commitRead commonHead "
+    "deferredBlock deferredFold deferredIff holdGate holdOrdered holdReceipt holdRecord "
     "cursorBound cut deterministic emissions emitExact emitsLength eventIndex failedNoRecords fieldLimit "
     "finish firstStop fullPayload gasBound gateIff headIff headNumbers headWidth lastCut lastFieldIff "
     "layoutIff lengths logIff logWidths malformedAfter noHiddenCalls oneIff policyRead prefixSize "

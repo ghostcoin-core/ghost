@@ -70,7 +70,12 @@ def direct(ast, name, amount, effect, snapshot=None):
 def routes(ast):
     width, reserve = wire(ast)
     coin = backstop(ast["checkRevealFields"], "Fee{}, RevealState, ", "ErrRevealBackstop")
-    policy = backstop(ast["CheckPolicyReveal"], "nil, Fee{}, ", "ErrPolicyRevealBackstop")
+    require(ast["CheckPolicyReveal"][2:] ==
+            ["return checkPolicyReveal(st, env, verifier, envelope, keepDecodedProof)"] and
+            ast["ApplyPolicyReveal"][2] ==
+            "r, fee, err := checkPolicyReveal(st, env, verifier, envelope, transferDecodedProof)",
+            "shared policy reveal checks")
+    policy = backstop(ast["checkPolicyReveal"], "nil, Fee{}, ", "ErrPolicyRevealBackstop")
     data = backstop(ast["checkDataReveal"], "nil, 0, Fee{}, ", "ErrDataRevealBackstop", True)
     incoming = direct(ast, "appendCommit", "c.Value", REVERT, 3)
     data_in = direct(ast, "ApplyDataCommit", "DataReserve", REVERT, 5)

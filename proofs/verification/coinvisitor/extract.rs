@@ -90,7 +90,7 @@ fn order(read: &Block) -> &'static str {
     let parts = &step.block.stmts;
     assert_eq!(
         *value(&parts[3]),
-        expr("check_block_receipts(receipts,root).map_err(bad)?")
+        expr("checked_coin_records(receipts,root).map_err(bad)?")
     );
     assert_eq!(
         *value(&parts[4]),
@@ -102,16 +102,16 @@ fn order(read: &Block) -> &'static str {
     assert_eq!(rows.body.stmts.len(), 1);
     assert_eq!(
         *value(&rows.body.stmts[0]),
-        expr("self.append(block,record,&note_key,markers)?")
+        expr("self.append(block,&record,&note_key,markers)?")
     );
     assert_eq!(
         *value(&parts[6]),
         expr("self.check_block(block,markers,roots.coin_marker_root)?")
     );
-    if *rows.expr == expr("checked.records()") {
+    if *rows.expr == expr("checked") {
         ""
     } else {
-        assert_eq!(*rows.expr, expr("checked.records().iter().rev()"));
+        assert_eq!(*rows.expr, expr("checked.collect::<Vec<_>>().into_iter().rev()"));
         ".reverse"
     }
 }

@@ -8,7 +8,7 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 PINS = {
-    "client/src/restore/coins.rs": "557d5ab2af66ce496784080a90bcca3243eed0b25cb8e21277b8de3ca66cc2c9",
+    "client/src/restore/coins.rs": "997fea45ab9bb7fb868ce3bf8a732960f78f129efef5625a00f9a123d86f84b2",
     "client/src/restore/history.rs": "ffb192de9a6061d5a219315f13a44066cce3d96a34c18617905609056ca67eb5",
     "client/src/restore/paths.rs": "0b4d56df8bae64a6101a985ca6c87d16cda2b9a79be4aaab362dcd926175cb62",
     "client/src/restore.rs": "e6665b97c3d48606b905a1b91a6632b1da6f4139c1c5ce54711b65b803c72a7f",

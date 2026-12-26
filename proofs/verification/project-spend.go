@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-const revision = "fc4f3ebeea6189febe76162ff64391ece3374fa8"
+const revision = "b238ae7fa20ea7b15912fabebacb2ef4c4e5a16a"
 
 // Pin the whole files too. In particular, a change outside the projected
 // statements, including a new success path, requires reviewing the model.
@@ -135,11 +135,12 @@ func onSuccess(check, apply body, refusal, height, appended, failure string) str
 
 func projectReveal(f *ast.File) (string, string) {
 	function(f, "ApplyReveal").exact(
-		"r, fee, err := CheckReveal(st, env, verifier, envelope)",
+		"r, fee, err := checkReveal(st, env, verifier, envelope, transferDecodedProof)",
 		"if err != nil { return err }",
 		"return applyCheckedReveal(st, env, r, fee)",
 	)
-	function(f, "CheckReveal").contains(
+	function(f, "CheckReveal").exact("return checkReveal(st, env, verifier, envelope, keepDecodedProof)")
+	function(f, "checkReveal").contains(
 		"r, fee, _, err := CheckRevealWithoutProof(st, env, envelope)",
 		"if err != nil { return nil, Fee{}, err }",
 		"return r, fee, nil",
@@ -156,6 +157,10 @@ func projectReveal(f *ast.File) (string, string) {
 		`return Fee{}, RevealState, fmt.Errorf("%w: %x", ErrRevealMarker, r.Marker)`, "height", "appended",
 		`return fail(fmt.Errorf("%w: %w", ErrRevealMarker, err))`)
 
+	function(f, "CheckDataReveal").exact(
+		"r, purpose, _, err := checkDataReveal(st, env, verifier, envelope, keepDecodedProof)",
+		"return r, purpose, err",
+	)
 	dataCheck := function(f, "checkDataReveal")
 	dataCheck.contains(
 		"r, err := DecodeDataReveal(envelope)",
@@ -169,7 +174,7 @@ func projectReveal(f *ast.File) (string, string) {
 		panic("review the two data purposes")
 	}
 	dataApply := function(f, "ApplyDataReveal")
-	dataApply.contains("r, purpose, fee, err := checkDataReveal(st, env, verifier, envelope)",
+	dataApply.contains("r, purpose, fee, err := checkDataReveal(st, env, verifier, envelope, transferDecodedProof)",
 		"if err != nil { return err }")
 	data := onSuccess(dataCheck, dataApply,
 		`return nil, 0, Fee{}, fmt.Errorf("%w: %x", ErrDataRevealMarker, r.Marker)`, "env.Header.Number.Uint64()", "ghosttree.NoGlobalPosition",
@@ -184,7 +189,7 @@ func main() {
 	dir := os.Args[2]
 	tree := read(dir, "core/ghosttree/tree.go", "378aa64a3844e5730b9a62ad2e16511d0e52baa16a98add1e23f2e2c4f4965ae")
 	markers := read(dir, "core/ghosttree/markerset.go", "7327603487eb91d73ba91b8a0ed6d7d48eb0f1bd2cbecfa6ef3586e49a440aec")
-	reveal := read(dir, "core/ghostpriv/reveal.go", "650c1e28bfab5bbc826cc8ccddb50ac16fde5669470f1935de00cd5fa7f62aa7")
+	reveal := read(dir, "core/ghostpriv/reveal.go", "737b7ad9d7050d0bfdb645d8c7396c31205bb69efa0813c855f1cc49e2aefc50")
 	accounts := read(dir, "params/ghost/treeaccounts.go", "69466b2b47372e3d985b611ef03939086f36959d596433ca2094650ea5451922")
 
 	if len(os.Args) == 8 {

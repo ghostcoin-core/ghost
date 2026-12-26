@@ -16,7 +16,7 @@ def h : InputBlock := ⟨⟨1,11⟩,200,1,[1],[],true,true,true,true⟩
 """
 
 CHANGES = (
-    ("Order", "for record in checked.records() {", "for record in checked.records().iter().rev() {",
+    ("Order", "for record in checked {", "for record in checked.collect::<Vec<_>>().into_iter().rev() {",
      "rs.map (lower o)", "rs.reverse.map (lower o)",
      "(transfer sample [c,r]).map Record.position = [2,3]"),
     ("Stride", "TREE_POSITIONS: u64 = 1 << 32", "TREE_POSITIONS: u64 = 1 << 31",

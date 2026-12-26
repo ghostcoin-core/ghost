@@ -10,9 +10,12 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "Schedule Reserve Window Fees Match Outcomes Scan Decision Packing Candidate Limits Observed Examples"
+    "Schedule ProofOwnership Reserve Window Fees Match Outcomes Scan Decision Packing Candidate Limits Observed Examples"
 ).split()
 REQUIRED = {"Ghost.Bundle." + name for name in (
+    "Ownership.ownershipSelection Ownership.callbackView Ownership.clearedOnTransfer "
+    "Ownership.earlierStorage Ownership.returnedProof Ownership.earlierStorageMany "
+    "Ownership.retainedAcrossCalls Ownership.verifierEquivalent Ownership.avoidedCopy "
     "refuseEarly failureRestores revertStructural revertSkipped revertShort acceptedState "
     "exactGas committedReceipt invalidRollback finalDecision noPayer insufficient retainedIff "
     "exactReference observedGas observedFees priceUp validQuote ceilingSafe burnCovers "
@@ -54,6 +57,18 @@ def main(work):
         "import Examples\nopen Ghost.Bundle\n"
         "example : reserve 32 ≤ blockLimit := by decide\n")
     bridge["must_reject"](bad, "Over.lean", "a 32nd body under the block limit")
+    bridge["reject_examples"](bad, "import ProofOwnership\nopen Ghost.Bundle.Ownership\n", (
+        ("ReturnAliased", "transfers .bundleCheck = true", "transferring a public bundle result"),
+        ("PolicyCheckMove", "transfers .policyCheck = true", "transferring a public policy result"),
+        ("PolicyProofCopy", "(node .policyApply (fun _ => some [1]) 0 1).next = 3",
+         "allocating a second policy proof in application"),
+        ("ReadAfterMove", "(node .coinApply (fun _ => some [1]) 0 1).owner = some 1",
+         "retaining the decoded proof after transfer"),
+        ("ExcessCapacity", "(node .bundleVerify (fun _ => some [1,2]) 0 1).capacity = 3",
+         "offering bytes beyond the input length"),
+        ("ReusedSlot", "later (fun _ => some [7]) 2 [(.dataApply, 0, some [8])] 1 = some [8]",
+         "overwriting an earlier callback argument"),
+    ))
     print(f"Checked {len(seen)} bundle results against the selected node.")
 
 

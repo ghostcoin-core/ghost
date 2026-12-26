@@ -186,7 +186,7 @@ func checkPublication(t, p, r *ast.File) {
 		"if st.GetNonce(ghost.PrivTotalsAccount) == 0 { st.SetNonce(ghost.PrivTotalsAccount, 1) }",
 		"st.SetState(ghost.PrivTotalsAccount, key, common.Hash(sum.Bytes32()))", "return nil")
 	function(r, "ApplyDataReveal")[:2].exact(
-		"r, purpose, fee, err := checkDataReveal(st, env, verifier, envelope)",
+		"r, purpose, fee, err := checkDataReveal(st, env, verifier, envelope, transferDecodedProof)",
 		"if err != nil { return err }")
 }
 

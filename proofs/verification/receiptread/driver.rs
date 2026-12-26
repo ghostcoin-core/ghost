@@ -72,7 +72,14 @@ fn block(raw: &[Vec<u8>], matched: bool) -> Result<CheckedBlock, ReceiptError> {
     WANTED.set(raw.to_vec());
     let out = check_block_receipts(&held, &[u8::from(matched); 32]);
     assert_eq!(ROOTS.get(), 1);
+    assert!(held.iter().all(|item| item.accessed.replace(false)));
+    ROOTS.set(0);
+    let deferred = checked_coin_records(&held, &[u8::from(matched); 32]).map(|rows| CheckedBlock {
+        records: rows.collect(),
+    });
+    assert_eq!(ROOTS.get(), 1);
     assert!(held.iter().all(|item| item.accessed.get()));
+    assert_eq!(out, deferred);
     out
 }
 
@@ -153,6 +160,7 @@ fn records(block: &CheckedBlock) -> String {
 }
 
 fn main() {
+    assert!(coin_record(&[], &[]).is_err());
     let input = fs::read_to_string("go.txt").unwrap();
     let mut out = String::new();
     let mut names = Vec::new();

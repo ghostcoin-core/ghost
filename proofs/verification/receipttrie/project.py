@@ -7,7 +7,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 CLIENT = HERE.parents[2] / "client/src/receipts.rs"
-PIN = "91c49c9facb1a751f2ab6dacaf9a3ce35d575265e8330fc17fcdbb70efb49a27"
+PIN = "d832eda3bebe507fcfbf3998e09f65627d05083d54e2f4e7fde0a7485ae41a86"
 DEFINITIONS = "9f43948c7ab41b0cecc6fd9f28928a13a7c5bd9a25226cda2ca7690a8074314f"
 OBSERVED = "70dd6d3e00bb1ffa8b066cd2b43461d78c2248e8f6b4d86fba87cf8688ea0c05"
 

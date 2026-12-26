@@ -165,6 +165,97 @@ theorem recordsAppend {a k left right xs ys}
     rw [List.cons_append,List.append_assoc]
     exact .cons h ih
 
+-- The payload denotes one slice into the retained receipt. The topic
+-- buffer is temporary. Decode needs only its already copied marker.
+structure Held where
+  layout : Layout
+  payload : Bytes
+  marker : Bytes
+
+def hold (k : Tags) (v : Visit) : Option Held :=
+  if paid v.success then
+    (selectLayout k v.log.topics v.log.data.length).map fun mode =>
+      ⟨mode, v.log.data, v.log.topics[markerSlot]?.getD []⟩
+  else none
+
+def Held.record (h : Held) : Record :=
+  decode h.layout [[],h.marker] h.payload
+
+theorem holdRecord (k : Tags) (v : Visit) :
+    (hold k v).map Held.record = coinVisit k v := by
+  unfold hold coinVisit coinRecord
+  split
+  · cases sel : selectLayout k v.log.topics v.log.data.length with
+    | none => rfl
+    | some mode => cases mode <;> rfl
+  · rfl
+
+def permitsHeld (k : Tags) (v : Visit) := (hold k v).isSome
+
+theorem holdGate (k : Tags) : permitsHeld k = permitsCoin k := by
+  funext v
+  simp only [permitsHeld,permitsCoin,← holdRecord,Option.isSome_map]
+
+def holdOne (a : Bytes) (k : Tags) (raw : Bytes) : Option (List Held) :=
+  let t := readReceipt a (permitsHeld k) raw
+  if t.stop = .done then some (t.calls.filterMap (hold k)) else none
+
+theorem holdReceipt (a k raw) :
+    (holdOne a k raw).map (List.map Held.record) = one a k raw := by
+  simp only [holdOne,holdGate,one]
+  split <;> simp [List.map_filterMap,holdRecord]
+
+def holdBatch (a : Bytes) (k : Tags) : List Bytes → Option (List Held)
+  | [] => some []
+  | raw :: rest => (holdOne a k raw).bind fun head => (holdBatch a k rest).map (head ++ ·)
+
+theorem holdOrdered (a k raws) :
+    (holdBatch a k raws).map (List.map Held.record) = batch a k raws := by
+  induction raws with
+  | nil => rfl
+  | cons raw rest ih =>
+    rw [holdBatch,batch,← holdReceipt,← ih]
+    cases holdOne a k raw <;> cases holdBatch a k rest <;> simp
+
+def holdBlock {α : Type} (borrow : α → Bytes) (root : List Bytes → Bytes) (expect : Bytes)
+    (a : Bytes) (k : Tags) (items : List α) :=
+  let held := items.map borrow
+  if rootAgrees (root held) expect then (holdBatch a k held).map heldOrder else none
+
+theorem deferredBlock {α} (borrow : α → Bytes) (root expect a k items) :
+    (holdBlock borrow root expect a k items).map (List.map Held.record) =
+      checkBlock borrow root expect a k items := by
+  unfold holdBlock checkBlock
+  dsimp only
+  split
+  · rw [Option.map_map]
+    exact holdOrdered ..
+  · rfl
+
+theorem deferredIff {α} {borrow : α → Bytes} {root expect a k items out} :
+    (∃ pending, holdBlock borrow root expect a k items = some pending ∧
+      pending.map Held.record = out) ↔
+    root (items.map borrow) = expect ∧ FromBlock a k (items.map borrow) out := by
+  rw [← blockIff,← deferredBlock,Option.map_eq_some_iff]
+
+-- No consumer runs on block rejection. On success the iterator can
+-- stop at the first append error, including when the state tracks a trace.
+theorem deferredFold {α σ ε : Type} (borrow : α → Bytes) (root expect a k items)
+    (step : σ → Record → Except ε σ) (initial : σ) :
+    (holdBlock borrow root expect a k items).map
+      (fun pending => pending.foldlM (fun s h => step s h.record) initial) =
+    (checkBlock borrow root expect a k items).map (fun rows => rows.foldlM step initial) := by
+  rw [← deferredBlock]
+  cases holdBlock borrow root expect a k items <;> simp [List.foldlM_map]
+
+#print axioms holdRecord
+#print axioms holdGate
+#print axioms holdReceipt
+#print axioms holdOrdered
+#print axioms deferredBlock
+#print axioms deferredIff
+#print axioms deferredFold
+
 #print axioms emissions
 #print axioms emitsLength
 #print axioms oneIff
