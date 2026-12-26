@@ -512,6 +512,12 @@
       "summary": "Block body, post-state, seven header fields and first rejection order in the selected validator"
     },
     {
+      "name": "vmcalls",
+      "level": "L1",
+      "ci_job": "protocol-verification",
+      "summary": "Nested VM call funding, frame restoration, storage charges and raw refund accounting"
+    },
+    {
       "name": "vmmemory",
       "level": "L1",
       "ci_job": "protocol-verification",
@@ -671,7 +677,8 @@
         "txpool",
         "clientcrypto",
         "security",
-        "processor"
+        "processor",
+        "vmcalls"
       ],
       "theorems": [
         "Ghost.Opening.fromDeposit",
@@ -684,9 +691,13 @@
         "Ghost.ClientCrypto.accountAddress_rescue_unified",
         "Ghost.Security.Branch.r4_registered_account_auth",
         "Ghost.Security.Branch.r4_slh_rescue_auth",
-        "Ghost.Processor.dispatchExact"
+        "Ghost.Processor.dispatchExact",
+        "Ghost.VMCalls.nestedGas",
+        "Ghost.VMCalls.nestedScopes",
+        "Ghost.VMCalls.failedSettlement",
+        "Ghost.VMCalls.settledRefund"
       ],
-      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness."
+      "assumptions": "ML-DSA-44 and SLH-DSA signature unforgeability (mldsaEuf, slhdsaEuf) and Go/Rust compiler correctness. Ordinary calls supply host effects. The raw storage bound needs initially clean slots and transaction gas below 2^63."
     },
     {
       "id": "tx-0x53",
@@ -1596,7 +1607,8 @@
         "recoveryroundtrip",
         "funding",
         "vmstack",
-        "vmmemory"
+        "vmmemory",
+        "vmcalls"
       ],
       "theorems": [
         "Ghost.Supply.completeSupply",
@@ -1674,9 +1686,11 @@
         "Ghost.VMMemory.telescopes",
         "Ghost.VMMemory.instruction",
         "Ghost.VMMemory.exactBudget",
-        "Ghost.VMMemory.oneShort"
+        "Ghost.VMMemory.oneShort",
+        "Ghost.VMCalls.settleStores",
+        "Ghost.VMCalls.compiledCall"
       ],
-      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion."
+      "assumptions": "EVM interpreter correctness and quantum-safe signature verification (A12). Handler outcomes, gas inputs and compiled receipt and state roots are observations. The gas trace assumes matching limits and account gas returns no larger than each reservation. The fee model takes VM call effects and remaining gas as inputs. Intrinsic totals use the active profile, decoded lengths and authorization result. Exact gas arithmetic requires the stated size bounds. Receipt reconstruction uses matched block bodies, consistent reads and supplied sender and contract derivation. Account histories assume well-formed caches, faithful state reads and the supplied execution outcomes. Storage finalization assumes a consistent initial cache, observed slot operations, fixed-width words and successful backend updates. Copying assumes exhaustive map iteration, fresh allocations and distinct address keys in ordinary histories. The combined history assumes one surviving existing owner with a dirty entry at each intermediate root, with other owners unchanged. Payment setup assumes the account and wire verification results, canonical frame sizes and completed file operations. The stack proof covers the Ghost opcode table on a 64-bit host with stable code, correct analysis caching and no stack-changing tracer. Memory size and gas assume admitted operands, the recorded warm or cold state, correct host answers and available allocation. Paying the entry cost does not establish completion. Nested calls here exclude native targets and precompiles. The raw refund is checked before the transaction cap."
     },
     {
       "id": "C31",
