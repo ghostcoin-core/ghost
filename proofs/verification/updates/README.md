@@ -1,7 +1,28 @@
-# Numbered node update policy
+# Source verification and future numbered releases
 
-This check covers the proposed numbered installer for Linux and macOS.
-It does not enroll an authority, authorize a release or change a node.
+## Source-only distribution
+
+[SourceRecord.lean](SourceRecord.lean) models the build comparison in the
+pinned node's source guide. The inputs are authenticated statements for
+the chosen repository, workflow, main branch and full revision. A complete
+record contains the source archive and four named binary digests. At least
+one push record must match the archive. All matching records must agree on
+each complete subject, including other platforms and extra metadata.
+Repeated identical records give the same result.
+The target comparison then admits only the recorded digest for the chosen
+OS and architecture.
+
+The extractor runs the pinned guide's two jq filters on synthetic data and
+checks twenty-two record selections, four platform matches and four malformed
+lists. The model assumes correct signature verification, event labels,
+parsing and hashes. It cannot prove the identity of an independent operator,
+the provenance of an initially chosen commit, the integrity of the build
+host or the correctness of the resulting executable.
+
+## Deferred installer policy
+
+The remaining checks cover the proposed numbered installer for Linux and macOS.
+These checks cannot enroll an authority, authorize a release or change a node.
 The selected node source still has an unconfigured approval pair. Its
 existing deployed versions may use different update policies.
 
@@ -198,9 +219,9 @@ Windows checks run separate builds and compare actual binaries. Their
 build scripts and filename helper are pinned here. The model does not
 establish their reproducibility.
 
-## What still requires trust
+## What the installer still requires
 
-The model starts after parsing and assumes a trusted initial checker
+The installer model starts after parsing and assumes a trusted initial checker
 and local pin, correct signature and archive checks, correct time at
 verification, local file integrity, serialized final checks, and atomic
 durable replacement of each record in the stated order. It models a

@@ -62,7 +62,7 @@ need_tool() {
   fi
 }
 
-for tool in lean python3 git go cargo node tar awk cmp; do
+for tool in lean python3 git go cargo node jq tar awk cmp; do
   need_tool "$tool"
 done
 

@@ -1,4 +1,4 @@
-"""Exercise the selected installer checks with temporary records only."""
+"""Exercise the selected source and installer checks with temporary records only."""
 
 from hashlib import sha256
 from itertools import product
@@ -16,6 +16,7 @@ PUBLISHERS = {
     ".github/workflows/deploy-webapp.yml": "2f4397aa27916c61fa073e31f2f08a2401babaeb9042d5b4d0f2e2df9b9177e6",
 }
 PINS = {
+    "docs/source.md": "8da8a7ae92eafab5d2f47d79c4c84d15dd94372d088f282caed3615ac377cbf4",
     ".github/workflows/publish.yml": "82066790b05a384b2e365286378d4222de6297e4c8b933ecb87def9068a1b747",
     "install/publish-checked.sh": "b2b87a71b7f2087a05c34f26742220d40c4bbbc89ca5d2600fcdba6d4b653e9e",
     "install/publish_test.go": "41077a1c3af97a83add07404bc0d5535dd298364dceff7682418e271759d4587",
@@ -159,6 +160,84 @@ def schedule_decisions(source, work):
     print(f"Recorded {len(rows) - 3} schedule and handoff decisions.")
 
 
+def source_decisions(node, work):
+    """Run the pinned guide's jq selection on synthetic verification output."""
+    guide = (node / "docs/source.md").read_text()
+    select = guide.split("jq -e --arg digest \"$digest\" '\n")[1].split("' verified.json > hashes.json")[0]
+    names = ("geth-darwin-amd64", "geth-darwin-arm64", "geth-linux-amd64",
+             "geth-linux-arm64", "ghost-node.tar")
+
+    def subjects(values):
+        entries = [{"name": name, "digest": {"sha256": f"{value:064x}"}}
+                   for name, value in zip(names, values[:5])]
+        if values[5]:
+            entries[0]["extra"] = values[5]
+        return entries
+
+    def table(values):
+        return "⟨" + ",".join(map(str, values)) + "⟩"
+
+    def statement(push, entries):
+        event = "push" if push else "pull_request"
+        build = {"internalParameters": {"github": {"event_name": event}}}
+        return {"verificationResult": {"statement": {
+            "subject": entries, "predicate": {"buildDefinition": build}}}}
+
+    original = (11, 12, 13, 14, 15, 0)
+    a = (True, original)
+    pr = (False, original)
+    older = (True, (11, 12, 13, 14, 16, 0))
+    cases = [[], [a], [pr], [older], [a, a], [pr, a], [a, older], [older, pr, a]]
+    for index in range(4):
+        alternative = list(original)
+        alternative[index] += 30
+        cases.extend(([a, (True, alternative)], [(True, alternative), a], [(True, alternative)]))
+    annotated = (True, (11, 12, 13, 14, 15, 1))
+    cases.extend(([a, annotated], [annotated, annotated]))
+    rows = ["import SourceRecord", "open Ghost.Updates", ""]
+    for i, case in enumerate(cases):
+        offered = []
+        typed = []
+        for j, (push, values) in enumerate(case):
+            entries = subjects(values)
+            if (i + j) % 2:
+                entries.reverse()
+            offered.append(statement(push, entries))
+            typed.append(f"({str(push).lower()}, {table(values)})")
+        result = subprocess.run(["jq", "-e", "--arg", "digest", f"{15:064x}", select],
+                                input=json.dumps(offered), text=True, capture_output=True)
+        if result.returncode == 0:
+            accepted = json.loads(result.stdout)
+            values = [int(e["digest"]["sha256"], 16) for e in accepted]
+            values.append(accepted[0].get("extra", 0))
+            if len(accepted) != len(names) or accepted != subjects(values):
+                raise SystemExit("Unexpected subject selection")
+            answer = "some " + table(values)
+        elif result.returncode == 5 and "missing or conflicting record" in result.stderr:
+            answer = "none"
+        else:
+            raise SystemExit(f"Unexpected jq result in source observation {i}")
+        rows.append(f"example : selectSource 15 [{', '.join(typed)}] = {answer} := by decide")
+
+    valid = subjects(original)
+    malformed = [valid[:-1], valid + [valid[0]], [valid[1]] + valid[1:],
+                 [dict(valid[0], digest={"sha256": "g" * 64})] + valid[1:]]
+    for items in malformed:
+        result = subprocess.run(["jq", "-e", "--arg", "digest", f"{15:064x}", select],
+                                input=json.dumps([statement(True, items)]), text=True, capture_output=True)
+        if result.returncode != 5 or "missing or conflicting record" not in result.stderr:
+            raise SystemExit("Expected refusal of a malformed subject list")
+    target_filter = guide.split("expected=$(jq -er --arg name ")[1].split("'")[1]
+    for name, platform in zip(names, ("darwinAMD", "darwinARM", "linuxAMD", "linuxARM")):
+        digest = subprocess.check_output(
+            ["jq", "-er", "--arg", "name", name, target_filter],
+            input=json.dumps(valid), text=True).strip()
+        rows.append(f"example : matchesBuild 15 [(true,{table(original)})] .{platform} "
+                    f"{int(digest, 16)} = true := by decide")
+    (work / "SourceExamples.lean").write_text("\n".join(rows) + "\n")
+    print(f"Recorded {len(cases)} source decisions, four targets and rejected {len(malformed)} malformed records.")
+
+
 def rebuild_decisions(node, work):
     """Compare the pinned CI block with Lean on named digest files."""
     selector = ["bash", str(node / "build/release-go.sh")]
@@ -219,6 +298,7 @@ def project(node, work):
         if sha256((node / name).read_bytes()).hexdigest() != digest:
             raise SystemExit(f"Review the updated installer mapping for {name}")
     work.mkdir()
+    source_decisions(node, work)
     rebuild_decisions(node, work)
     source = (node / "install/install.sh").read_text()
     if (node / "install/review-policy.sh").read_text().splitlines().count("review_app=offline") != 1:

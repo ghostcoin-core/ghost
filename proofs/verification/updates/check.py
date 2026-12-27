@@ -1,4 +1,4 @@
-"""Kernel checks for numbered release."""
+"""Kernel checks for source and numbered releases."""
 
 from pathlib import Path
 import runpy
@@ -10,9 +10,10 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid Independent Inventory Choice Rebuild Site RecordRows UpdateCases "
+    "SourceRecord Installer ReleaseTrust SavedFloor UpdateLog Hybrid Independent Inventory Choice Rebuild Site RecordRows UpdateCases "
 ).split()
 REQUIRED = {"Ghost.Updates." + name for name in (
+    "eligibleRecord oneRecordIff selectedRecord receiptConflict checkedBuild sameTarget "
     "floorMirror floorSigned conditions noDowngrade automatic sameAuthority sameApproval legacy "
     "newerMirror staleCheck decoded fixedMetadata both numbered fresh unconfigured expired notYet "
     "authorized boundPair localAuthority sameBytes notOlderApproval unchanged through afterSave "
@@ -139,6 +140,19 @@ def main(work):
             + "{firstRead with " + change + "} [firstRead] = some programs := by decide\n"
         )
         bridge["must_reject"](bad, path, why)
+    run([*bridge["LEAN"], "SourceExamples.lean"], work, LEAN_PATH=str(work))
+    source = "import SourceRecord\nopen Ghost.Updates\ndef h : SourceHashes := ⟨11,12,13,14,15,0⟩\n"
+    bridge["reject_examples"](bad, source, (
+        ("UntrustedEvent", "matchesBuild 15 [(false,h)] .linuxARM 14", "a non-push source event"),
+        ("MissingRecord", "matchesBuild 15 [] .linuxARM 14", "an absent source record"),
+        ("OtherArchive", "matchesBuild 16 [(true,h)] .linuxARM 14", "a different source archive"),
+        ("OtherTarget", "matchesBuild 15 [(true,h)] .linuxARM 13", "another target's executable"),
+        ("OtherRebuild", "matchesBuild 15 [(true,h)] .linuxARM 9", "a mismatched local build"),
+        ("Conflict", "matchesBuild 15 [(true,h),(true,{h with darwinAMD := 10})] .linuxARM 14",
+         "a conflict on another platform"),
+        ("ExtraMetadata", "matchesBuild 15 [(true,h),(true,{h with metadata := 1})] .linuxARM 14",
+         "conflicting subject metadata with identical digests"),
+    ))
     run([*bridge["LEAN"], "ChoiceRows.lean"], work, LEAN_PATH=str(work))
     publication = (HERE / "InventoryCases.lean").read_text()
     (work / "InventoryCases.lean").write_text(publication)

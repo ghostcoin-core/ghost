@@ -641,7 +641,7 @@
       "name": "updates",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Operator choice, numbered release continuity, offline approval and interrupted install safety"
+      "summary": "Source record selection, operator choice, numbered release continuity, offline approval and interrupted install safety"
     },
     {
       "name": "validation",
@@ -3125,13 +3125,17 @@
         "updates"
       ],
       "theorems": [
+        "Ghost.Updates.selectedRecord",
+        "Ghost.Updates.receiptConflict",
+        "Ghost.Updates.checkedBuild",
+        "Ghost.Updates.sameTarget",
         "Ghost.Updates.authorizedRotation",
         "Ghost.Updates.boundOfflinePublication",
         "Ghost.Updates.withoutConsent",
         "Ghost.Updates.onlyRequested",
         "Ghost.Updates.noUpdaterEnrollment"
       ],
-      "assumptions": "Trusted prior enrollment, correct signature and bundle checks, accurate event labels and a service manager that respects the selected schedule. One maintainer may operate all three keys. Reproducibility and physical custody still require verification (A8)."
+      "assumptions": "Independently confirmed revision, authenticated verification output, accurate event labels, correct parsing and hash comparisons. Reproducibility and independent control need external evidence. Future installers require prior enrollment, signature checks, physical custody and a service manager respecting the schedule. One maintainer may operate all three keys (A8)."
     },
     {
       "id": "C47",
