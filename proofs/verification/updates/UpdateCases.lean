@@ -23,11 +23,11 @@ def first : Release := ⟨7,100,1,2,1,1⟩
 def second : Release := ⟨8,200,1,3,2,2⟩
 
 /-- Public labels. This table describes positive authentication
-    decisions for two installers with distinct online signers. -/
+    decisions for two installers with distinct release signers. -/
 def fixture : Evidence where
   parse := fun b => if b = 1 then some first else if b = 2 then some second else none
   offline := fun k script => k == 1 && (script == 1 || script == 2)
-  online := fun k script => k == script + 1
+  releaseSigned := fun k script => k == script + 1
   archive := fun k asset => k == asset + 1
   pinnedAsset := fun script asset => script == asset
   digest := id
@@ -56,7 +56,7 @@ theorem atExpiry :
 
 theorem needsBoth :
     authentic {fixture with offline := fun _ _ => false} (some 1) 100 first = false ∧
-    authentic {fixture with online := fun _ _ => false} (some 1) 100 first = false := by decide
+    authentic {fixture with releaseSigned := fun _ _ => false} (some 1) 100 first = false := by decide
 
 theorem legacyBlocked :
     ready fixture (some 1) 200 (state 5 0) true first true = false ∧

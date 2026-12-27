@@ -1,5 +1,6 @@
 import Independent
-import Inventory
+import Choice
+import UpdateCases
 import Site
 open Ghost.Updates
 
@@ -14,3 +15,16 @@ def versions : List VersionRow := [⟨9,21,false⟩,ours,⟨15,23,true⟩]
 
 example : recordedPublication files = true := by decide
 example : beforePublishing 17 24 versions 3 4 5 [3,6] = true := by decide
+
+def candidateRef : ReleaseRef := ⟨7,41,53,64⟩
+def staged : List VersionRow := [⟨16,6,false⟩,⟨17,7,true⟩]
+def verifiedPair : Approvals := ⟨fixture.offline,fixture.offline⟩
+def publishSample (ctx : ReleaseRef) (keys : Approvals) (rows : List VersionRow) :=
+  offlinePublication fixture keys (some 1) 200 2 17 rows candidateRef (some (ctx,1)) first
+
+example : publishSample candidateRef verifiedPair staged = true := by decide
+example : requests false [(.publication,old),(.timer,old),(.manual,finishRetry)] =
+    [finishRetry] := by decide
+example : requests true [(.oldUpdater,old),(.timer,finishRetry)] = [finishRetry] := by decide
+example : log fixture (state 7 7) (requests false [(.manual,finishRetry)]) =
+    [finishRetry] := by decide

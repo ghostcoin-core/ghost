@@ -93,7 +93,8 @@ fee ceiling and change holder to the retained opening. It also checks
 the scope of the three-word browser save check.
 
 The [node update proof](updates/README.md) covers authority continuity,
-release approval and interrupted installs under the numbered policy.
+offline release approval, operator choice and interrupted installs under
+the numbered policy.
 
 The [registered payment proof](registry/README.md) links each binding
 transaction to its own public root entry and to the registered key at

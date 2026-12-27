@@ -25,7 +25,7 @@ variable {e : Evidence} {keys : Approvals} {s : State} {xs : List Decision}
 theorem exactBootstrap (ok : bootstrap e keys pin now version hash p = some file) :
     p.installer = file ∧ p.build = version ∧ e.digest file = hash ∧
     pin = some p.root ∧ keys.classical p.root file = true ∧
-    keys.hashBased p.root file = true ∧ e.online p.signer file = true ∧
+    keys.hashBased p.root file = true ∧ e.releaseSigned p.signer file = true ∧
     p.issued ≤ now ∧ now < p.issued + 2592000 := by
   unfold bootstrap at ok
   split at ok
@@ -41,13 +41,13 @@ theorem exactBootstrap (ok : bootstrap e keys pin now version hash p = some file
 /-- Across arbitrary denials, retries and partial activations, every
     actual launch still has both offline approvals under the original
     pair. Neither approval for other bytes nor changing the advertised
-    online signer can replace one of them. -/
+    release signer can replace one of them. -/
 theorem enrolledTrace {r : Record} (initial : s.approval = some r)
     (run : a ∈ log (hybrid e keys) s xs) :
     a.program.root = r.root ∧ minimum s ≤ a.program.build ∧
     keys.classical r.root a.program.installer = true ∧
     keys.hashBased r.root a.program.installer = true ∧
-    e.online a.program.signer a.program.installer = true ∧
+    e.releaseSigned a.program.signer a.program.installer = true ∧
     e.pinnedAsset a.program.installer a.program.asset = true ∧
     e.archive a.program.signer a.program.asset = true := by
   obtain ⟨root,floor,_⟩ := anchored initial run
@@ -62,7 +62,7 @@ theorem enrolledTrace {r : Record} (initial : s.approval = some r)
 /-- If one offline authority withholds approval for every still-current
     installer using a retired signer, no continuation can run that signer,
     even if the last authorized update stopped before launch. The classical
-    predicate and all online decisions may accept arbitrary input. -/
+    predicate and all release signature decisions may accept arbitrary input. -/
 theorem withdrawnAfterSave (ok : eligible (hybrid e keys) s a = true)
     (saved : a.cut ≠ .before) (old : Nat)
     (retired : ∀ q : Release, e.parse q.installer = some q → q.root = a.program.root →
