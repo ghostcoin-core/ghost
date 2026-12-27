@@ -8,10 +8,14 @@ const page = read("../index.html");
 test("the guide explains independent authentication before any local check", () => {
   const intro = page.slice(0, page.indexOf("<code>"));
   for (const text of [
-    "Public test network", "Test coins have no value", "may reset", "independently approved release",
+    "Public test network", "Test coins have no value", "may reset", "Version 0.2.0 lacks the required approvals",
+    "One maintainer can control all three offline keys", "You choose which version to run",
+    "updates are manual by default", "Pause the old schedule",
     "trusted copy", "update-root.pub", "SHA-256", "independent channel",
     "install.sh.sig", "install.sh.root.sig", "fresh private folder",
   ]) assert.ok(intro.includes(text), text);
+  assert.match(page, /the release signature and both offline approvals/);
+  assert.doesNotMatch(page, /online signature|independently approved release/i);
   assert.match(page, /If any check fails, stop/);
   assert.match(page, /Windows installation is unavailable/);
   assert.match(page, /start mining/);

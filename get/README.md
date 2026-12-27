@@ -17,6 +17,12 @@ and both offline approvals over the same saved installer. Stop on failure.
 Only use the exact local output from a successful check. An attestation
 for the guide does not authorize the installer. Windows remains unavailable.
 
+One maintainer can authorize a release using three separate offline keys.
+The signatures alone do not prove that different people reviewed the code.
+Compare independent builds and choose which release to run. The new
+installer defaults to manual updates. Pause any old daily schedule before
+migration and follow the verified release guide.
+
 ## Verify the guide
 
 Use an independently reviewed, protected source revision. Run these
@@ -52,7 +58,7 @@ project. Never refresh the trusted copy from an unattended clone.
 
 The [publisher](scripts/redeploy.sh) expects the latest version to
 match the reviewed `guide-version`. Updating that file is a separate
-review decision. It verifies the release's online signature on the
+review decision. It verifies the release signature on the saved
 installer and checks the exact embedded version, then discards the code.
 Optional Windows assets cannot enable an installer. A bad signature
 stops the build. The site uses only an explicit list of assets identical

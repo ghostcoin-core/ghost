@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#FFFFFF">
     <meta name="color-scheme" content="light">
     <title>Run a Ghost node</title>
-    <meta name="description" content="How to verify a Ghost node installer using independent release approvals.">
+    <meta name="description" content="How to verify a Ghost node installer and choose when to upgrade.">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/style.css">
   </head>
@@ -41,8 +41,9 @@
       <p class="notice" id="test-network" role="note"><strong>Public test network.</strong> Test coins have no value. The network may reset.</p>
       <section class="primary" aria-labelledby="availability">
         <h2 id="availability">First installation</h2>
-        <p>Wait for an independently approved release. Version 0.2.0 lacks that approval. The old one-line commands have been retired.</p>
-        <p>If you already run a node, keep your keys and data. This page cannot upgrade your installation.</p>
+        <p>Wait for a release with all three signatures. Version 0.2.0 lacks the required approvals. The old one-line commands have been retired.</p>
+        <p>One maintainer can control all three offline keys. You choose which version to run. Review the source and compare independently rebuilt files before installing.</p>
+        <p>With the new installer, updates are manual by default. Existing nodes may still update daily. Pause the old schedule before migrating. Keep your keys and data. This page cannot upgrade your installation.</p>
       </section>
 
       <section class="verify" aria-labelledby="check">
@@ -53,7 +54,7 @@
           <li><strong>Verify the saved file.</strong> Set <strong>BUILD</strong> and <strong>SHA256</strong> to the values you authenticated separately. Compare this command with your trusted copy of the <a href="https://github.com/ghostcoin-core/ghost-node/blob/main/docs/emergency-release.md">release guide</a>.</li>
         </ol>
         <code>./ghost-verify --verified-installer update-root.pub "$BUILD" "$SHA256" install.sh &gt; checked.sh</code>
-        <p>The checker verifies the online signature and both offline approvals. If any check fails, stop. Only a successful check produces the verified installer in <strong>checked.sh</strong>. Follow the trusted guide for installation and migration.</p>
+        <p>The checker verifies the release signature and both offline approvals. If any check fails, stop. Only a successful check produces the verified installer in <strong>checked.sh</strong>. Follow the trusted guide for installation and migration.</p>
       </section>
 
       <p class="source">Windows installation is unavailable. Installation can start mining. Never enter a recovery phrase or private key on an installer page.</p>
