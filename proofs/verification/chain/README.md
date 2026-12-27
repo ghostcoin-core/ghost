@@ -45,10 +45,24 @@ retaining the crossing and sufficient depth preserves the selection.
 Every tip of greatest work must agree. A tie with one unconfirmed tip
 cannot produce a selection.
 
+[LaunchSteps.lean](LaunchSteps.lean) checks two details of the node's
+selection. The median is known after eleven timestamps. It reaches a
+threshold exactly when at least six of the latest eleven timestamps reach
+it, including equal timestamps. The single pass over cumulative work
+retains exactly the greatest-work branches in input order. Reordering
+the tips or adding a branch with strictly less work cannot change the
+selected block or resolve a disagreement. Confirmation counts reported
+from the first tied tip can differ.
+
 [LaunchSupply.lean](LaunchSupply.lean) connects this rule to the node's
 historical Bitcoin fixture. The Go projection calculates the eleven-header
 medians separately, compares the complete reference block, commits it to an
-empty database and reads the state back. Lean checks the selected height,
+empty database and reads the state back. Lean recomputes the median
+conditions for all twenty prefixes. For each of the ten known medians it
+checks the second before, at and after the crossing with ten to twenty
+headers available. The node and the model agree on 30 successful selections
+across four distinct heights and 300 refusals. This historical fixture
+has one branch. For the published example Lean checks the selected height,
 hash, median, timestamp, confirmation depth, zero allocation and scheduled
 issuance under the same retained-branch assumptions as above. The current
 source has no scheduled launch. Changing that time requires a fresh review.

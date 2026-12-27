@@ -17,7 +17,7 @@ POSTINGS = (
 ).split()
 MODULES = (
     "Combined Ordinary Slots Charges Moves Blocks SupplyEquation RetainedRows GenesisSupply "
-    "LaunchRule LaunchSupply NodeRows Examples"
+    "LaunchRule LaunchSteps LaunchSupply NodeRows Examples"
 ).split()
 REQUIRED = {"Ghost.Supply." + name for name in (
     "heightBound creditOnce noOverflow completeSupply policyCharge publicCharge fundReserve "
@@ -30,7 +30,9 @@ REQUIRED = {"Ghost.Supply." + name for name in (
     "scanSound scanComplete firstConfirmed confirmedSelected shallowStable cannotSkip "
     "leaderExactly heaviestAgree tieRefused genesisClock launchProfile launchEmpty "
     "launchNoAllocation launchIssuance launchAccountBound launchExample launchNotEarly "
-    "unscheduled launchRequiresEvidence historicalAgreement"
+    "unscheduled launchRequiresEvidence historicalAgreement sampleMedians sampleBoundaries "
+    "medianKnown thresholdRank medianThreshold medianMatchesExactly leaderExists addLeader "
+    "continueLeaders scanLeaders anchorCriterion sameLeaders tipOrder lowerWorkIgnored"
 ).split()}
 
 
@@ -76,6 +78,16 @@ def main(work):
          "five confirmations"),
         ("NoParent", "(selectAnchor Observed.sampleTime (sampleHeaders.drop 4)).isSome",
          "selection without the previous median"),
+        ("ShortMedian", "medianMatches (List.replicate 10 8) (some 8) = true",
+         "a median with ten timestamps"),
+        ("FiveHigh", "medianMatches (List.replicate 5 9 ++ List.replicate 6 8) (some 9) = true",
+         "a threshold reached by only five of eleven timestamps"),
+        ("DropTie", "(([⟨3, sampleHeaders⟩, ⟨3, sampleHeaders.dropLast⟩] : List BitcoinTip)"
+         ".foldl addTip []).length = 1", "dropping a greatest-work tie"),
+        ("WrongTip", "(([⟨3, []⟩, ⟨1, sampleHeaders⟩] : List BitcoinTip)"
+         ".foldl addTip []).map BitcoinTip.work = [1]", "choosing the last, lower-work branch"),
+        ("ShortPrefix", "(16, 971723) ∈ acceptedPrefixes 1792159653",
+         "accepting the first historical crossing a block too early"),
         ("Premature", "(launchSelection Observed.frozenTime Observed.sampleTimestamp true "
          "[⟨1, sampleHeaders⟩]).isSome", "activation with an unset time"),
         ("Disagreement", "(chooseAnchor Observed.sampleTime "

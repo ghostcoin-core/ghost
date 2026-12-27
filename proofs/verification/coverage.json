@@ -95,7 +95,7 @@
       "name": "chain",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Retained supply, the empty test and historical launch profiles, first confirmed Bitcoin crossing and agreement across greatest-work tips"
+      "summary": "Retained supply, empty launch profiles, eleven-header median, first confirmed crossing and agreement across greatest-work branches"
     },
     {
       "name": "circuits",
@@ -3094,8 +3094,14 @@
       "theorems": [
         "Ghost.Supply.testGenesisEmpty",
         "Ghost.Supply.onlyScheduledSupply",
+        "Ghost.Supply.medianThreshold",
+        "Ghost.Supply.scanLeaders",
         "Ghost.Supply.firstConfirmed",
         "Ghost.Supply.shallowStable",
+        "Ghost.Supply.tipOrder",
+        "Ghost.Supply.lowerWorkIgnored",
+        "Ghost.Supply.sampleMedians",
+        "Ghost.Supply.sampleBoundaries",
         "Ghost.Supply.heaviestAgree",
         "Ghost.Supply.tieRefused",
         "Ghost.Supply.genesisClock",
@@ -3103,7 +3109,7 @@
         "Ghost.Supply.unscheduled",
         "Ghost.Supply.launchRequiresEvidence"
       ],
-      "assumptions": "The selection model takes validated Bitcoin branches, medians and cumulative work as inputs. The historical sample checks the node against reference bytes. Authenticity of the actual best chain, public notice, source freeze, operator independence and a fair start remain outside the model (A4, A8)."
+      "assumptions": "The selection model assumes validated Bitcoin branches and correct work. Historical timestamps, selection outcomes and example bytes are checked against the pinned node. Authenticity of the actual best chain, public notice, source freeze, operator independence and a fair start remain outside the model (A4, A8)."
     },
     {
       "id": "C45",

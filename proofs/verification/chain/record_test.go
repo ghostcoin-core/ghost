@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -206,12 +207,14 @@ func recordLaunch(t *testing.T, output *strings.Builder) {
 	fmt.Fprintf(output, "def sampleGenesis : Nat := %s\n", h.Hex())
 	// Independently calculate the input windows from the serialized headers.
 	fmt.Fprintln(output, "def sampleBranch : List (Nat × Nat × Nat) := [")
+	var medians []uint32
 	for i := 10; i < 20; i++ {
 		var times [11]uint32
 		for j := range times {
 			times[j] = binary.LittleEndian.Uint32(raw[(i-j)*80+68:])
 		}
 		slices.Sort(times[:])
+		medians = append(medians, times[5])
 		first := sha256.Sum256(raw[i*80 : (i+1)*80])
 		id := sha256.Sum256(first[:])
 		slices.Reverse(id[:])
@@ -221,4 +224,48 @@ func recordLaunch(t *testing.T, output *strings.Builder) {
 		fmt.Fprintf(output, "  (%d, %d, 0x%x)", 971712+i, times[5], id)
 	}
 	fmt.Fprintln(output, "]")
+	recordCrossings(t, output, raw, medians)
+}
+
+// Compare every available confirmation depth at the second before,
+// at, and just after each observed median. The output records every
+// successful (prefix length, selected height) pair. All other prefixes
+// must give one of the three selection refusals on this linear history.
+func recordCrossings(t *testing.T, output *strings.Builder, raw []byte, medians []uint32) {
+	t.Helper()
+	var times []string
+	for i := 0; i < len(raw); i += 80 {
+		times = append(times, fmt.Sprint(binary.LittleEndian.Uint32(raw[i+68:])))
+	}
+	fmt.Fprintf(output, "\ndef sampleTimes : List Nat := [%s]\n", strings.Join(times, ", "))
+	fmt.Fprintln(output, "def sampleCrossings : List (Nat × List (Nat × Nat)) := [")
+	var rows []string
+	for _, median := range medians {
+		for delta := -1; delta <= 1; delta++ {
+			when := uint64(int64(median) + int64(delta))
+			var accepted []string
+			for size := 10; size <= 20; size++ {
+				got, err := ghostgenesis.Derive(when, raw[:size*80])
+				if err != nil {
+					if !errors.Is(err, ghostgenesis.ErrNotReached) &&
+						!errors.Is(err, ghostgenesis.ErrStartsLate) &&
+						!errors.Is(err, ghostgenesis.ErrTooFewConfirmations) {
+						t.Fatalf("time %d, prefix %d: %v", when, size, err)
+					}
+					continue
+				}
+				i := got.BitcoinHeight - 971712
+				if i < 11 || i >= size || got.Confirmations != size-i || got.MedianTime != medians[i-10] {
+					t.Fatalf("inconsistent height, depth or median at time %d, prefix %d", when, size)
+				}
+				first := sha256.Sum256(raw[i*80 : (i+1)*80])
+				if got.BitcoinHash != sha256.Sum256(first[:]) || got.Genesis.Timestamp != uint64(got.MedianTime)+6000 {
+					t.Fatalf("wrong historical anchor or timestamp at time %d, prefix %d", when, size)
+				}
+				accepted = append(accepted, fmt.Sprintf("(%d, %d)", size, got.BitcoinHeight))
+			}
+			rows = append(rows, fmt.Sprintf("  (%d, [%s])", when, strings.Join(accepted, ", ")))
+		}
+	}
+	fmt.Fprintln(output, strings.Join(rows, ",\n")+"]")
 }

@@ -1,4 +1,4 @@
-import LaunchRule
+import LaunchSteps
 import GenesisSupply
 
 namespace Ghost.Supply
@@ -41,6 +41,37 @@ def sampleHeaders : List Anchor :=
 
 def sampleBlock : Anchor :=
   ⟨Observed.sampleSelection.1, Observed.sampleSelection.2.1, Observed.sampleSelection.2.2⟩
+
+-- The node traverses parent links backwards. Check the full historical
+-- prefix at each height, including all ten unknown initial medians.
+def sampleWindows : List (List Nat × Option Nat) :=
+  let windows := (List.range 20).map fun i => (Observed.sampleTimes.take (i+1)).reverse
+  windows.zip (List.replicate 10 none ++ sampleHeaders.map (some ∘ Anchor.median))
+
+theorem sampleMedians :
+    Observed.sampleTimes.length = 20 ∧ sampleHeaders.length = 10 ∧
+    sampleWindows.length = 20 ∧
+    ∀ row ∈ sampleWindows, parentMedian row.1 = row.2 := by
+  have checked : sampleWindows.all (fun row => medianMatches row.1 row.2) = true := by decide
+  exact ⟨by decide, by decide, by decide, fun row mem =>
+    (medianMatchesExactly _ _).mp (List.all_eq_true.mp checked row mem)⟩
+
+-- Ten through twenty raw headers contain zero through ten known
+-- medians. Keep the successful prefix lengths and heights per time.
+def acceptedPrefixes (time : Nat) : List (Nat × Nat) :=
+  (List.range 11).filterMap fun n =>
+    (selectAnchor time (sampleHeaders.take n)).map fun b => (n + 10, b.height)
+
+def boundaryTimes : List Nat :=
+  sampleHeaders.flatMap fun b => [b.median - 1, b.median, b.median + 1]
+
+theorem sampleBoundaries :
+    boundaryTimes.length = 30 ∧ boundaryTimes.Nodup ∧
+    boundaryTimes.map (fun t => (t, acceptedPrefixes t)) = Observed.sampleCrossings ∧
+    (Observed.sampleCrossings.flatMap Prod.snd).length = 30 ∧
+    ((Observed.sampleCrossings.flatMap Prod.snd).map Prod.snd).eraseDups =
+      [971723, 971724, 971725, 971726] := by
+  decide
 
 -- Compare the actual command's selection with the independent projection
 -- of all known eleven-header windows, including the first and last.
@@ -93,6 +124,8 @@ end Ghost.Supply
 #print axioms Ghost.Supply.launchNoAllocation
 #print axioms Ghost.Supply.launchIssuance
 #print axioms Ghost.Supply.launchAccountBound
+#print axioms Ghost.Supply.sampleMedians
+#print axioms Ghost.Supply.sampleBoundaries
 #print axioms Ghost.Supply.launchExample
 #print axioms Ghost.Supply.launchNotEarly
 #print axioms Ghost.Supply.unscheduled
