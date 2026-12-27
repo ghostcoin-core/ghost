@@ -31,7 +31,7 @@ def build(node, work):
         shutil.copyfile(source, dest)
         sources.append(dest)
     tool = work / "project"
-    subprocess.run(["go", "build", "-p=1", "-mod=readonly", "-o", tool, *sources],
+    subprocess.run(["go", "build", "-p=3", "-mod=readonly", "-o", tool, *sources],
                    cwd=node, check=True)
     return tool
 
@@ -61,7 +61,7 @@ def observe(node, work):
     rows = work / "RevisionObserved.lean"
     old = work / "StatefulObserved.lean"
     result = subprocess.run([
-        "go", "test", "-p=1", "-mod=readonly", "-count=1", "-overlay", overlay,
+        "go", "test", "-p=3", "-mod=readonly", "-count=1", "-overlay", overlay,
         "-v", "-run", "^TestRevisionProjection$", "./core",
     ], cwd=node, env={**os.environ, "GHOST_VM_STATEFUL": str(old), "GHOST_VM_REVISIONS": str(rows)},
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)
