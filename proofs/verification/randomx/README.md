@@ -1,7 +1,7 @@
 # RandomX epoch schedule, cache lifecycle, and header validation
 
 This package verifies the consensus control logic around Ghost's RandomX
-proof-of-work engine in `ghost-node` (pinned at commit `451ddde5`). It links
+proof-of-work engine in `ghost-node` (pinned at commit `dc2cfacc`). It links
 extracted Go AST constants and live `go test` observations directly to Lean 4
 theorems covering the key-block schedule, bounded cache residency, and header
 seal validation.
@@ -89,7 +89,7 @@ seal validation.
 ## Reproduction
 
 With Lean 4.24.0, Go, Python 3, and a read-only checkout of `ghost-node` at
-commit `451ddde56d441fd93cac40a3430fd52408873229`:
+commit `dc2cfacc53401f07553bb38f4bd6d4c7b8a056c5`:
 
 ```sh
 work=$(mktemp -d)
