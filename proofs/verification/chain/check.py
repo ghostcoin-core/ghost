@@ -16,7 +16,8 @@ POSTINGS = (
     "Money Receipt Postings Settled Solvent Reconcile Books"
 ).split()
 MODULES = (
-    "Combined Ordinary Slots Charges Moves Blocks SupplyEquation RetainedRows GenesisSupply NodeRows Examples"
+    "Combined Ordinary Slots Charges Moves Blocks SupplyEquation RetainedRows GenesisSupply "
+    "LaunchRule LaunchSteps LaunchSupply NodeRows Examples"
 ).split()
 REQUIRED = {"Ghost.Supply." + name for name in (
     "heightBound creditOnce noOverflow completeSupply policyCharge publicCharge fundReserve "
@@ -26,6 +27,13 @@ REQUIRED = {"Ghost.Supply." + name for name in (
     "ordinaryBatch newSlot distributed fromSlot retainedEquation sameHeight sameLoss noExcess "
     "oneBalance noDoubleCount testProfile noInitialAccount noInitialStock testGenesisEmpty "
     "onlyScheduledSupply accountBoundFromGenesis replacementFromGenesis firstBlockFromGenesis "
+    "scanSound scanComplete firstConfirmed confirmedSelected shallowStable cannotSkip "
+    "leaderExactly heaviestAgree tieRefused genesisClock launchProfile launchEmpty "
+    "launchNoAllocation launchIssuance launchAccountBound launchExample launchNotEarly "
+    "unscheduled launchRequiresEvidence historicalAgreement sampleMedians sampleBoundaries "
+    "medianKnown thresholdRank medianThreshold medianMatchesExactly leaderExists addLeader "
+    "continueLeaders scanLeaders anchorCriterion sameLeaders tipOrder lowerWorkIgnored "
+    "publicFirst knownAnchorRefused lateReleaseRefused sameStart"
 ).split()}
 
 
@@ -63,7 +71,36 @@ def main(work):
         (bad / f"{name}.lean").write_text(
             f"import GenesisSupply\nopen Ghost.Supply\nexample : {claim} := by decide\n")
         bridge["must_reject"](bad, f"{name}.lean", claim)
-    print(f"Checked {len(seen)} supply results against the selected node.")
+    bridge["reject_examples"](bad, "import LaunchSupply\nopen Ghost.Supply\n", [
+        ("LaunchGrant", "launchBalances 0 > 0", "a launch grant"),
+        ("LaunchPrivate", "Observed.launchTotals.1 > 0", "a funded private pool at launch"),
+        ("WrongAnchor", "sampleBlock.height = 971727", "a later Bitcoin block"),
+        ("FiveBlocks", "(selectAnchor Observed.sampleTime sampleHeaders.dropLast).isSome",
+         "five confirmations"),
+        ("NoParent", "(selectAnchor Observed.sampleTime (sampleHeaders.drop 4)).isSome",
+         "selection without the previous median"),
+        ("ShortMedian", "medianMatches (List.replicate 10 8) (some 8) = true",
+         "a median with ten timestamps"),
+        ("FiveHigh", "medianMatches (List.replicate 5 9 ++ List.replicate 6 8) (some 9) = true",
+         "a threshold reached by only five of eleven timestamps"),
+        ("DropTie", "(([⟨3, sampleHeaders⟩, ⟨3, sampleHeaders.dropLast⟩] : List BitcoinTip)"
+         ".foldl addTip []).length = 1", "dropping a greatest-work tie"),
+        ("WrongTip", "(([⟨3, []⟩, ⟨1, sampleHeaders⟩] : List BitcoinTip)"
+         ".foldl addTip []).map BitcoinTip.work = [1]", "choosing the last, lower-work branch"),
+        ("ShortPrefix", "(16, 971723) ∈ acceptedPrefixes 1792159653",
+         "accepting the first historical crossing a block too early"),
+        ("KnownBlock", "(publicLaunch 1 1 Observed.sampleTime Observed.sampleTimestamp false "
+         "[⟨1, sampleHeaders⟩]).isSome", "a block known before the public release"),
+        ("LateSource", "(publicLaunch Observed.sampleTime 1 Observed.sampleTime "
+         "Observed.sampleTimestamp true [⟨1, sampleHeaders⟩]).isSome", "source first published at cutoff"),
+        ("LateAnnouncement", "(publicLaunch 1 (Observed.sampleTime+1) Observed.sampleTime "
+         "Observed.sampleTimestamp true [⟨1, sampleHeaders⟩]).isSome", "a late announcement"),
+        ("Premature", "(launchSelection Observed.frozenTime Observed.sampleTimestamp true "
+         "[⟨1, sampleHeaders⟩]).isSome", "activation with an unset time"),
+        ("Disagreement", "(chooseAnchor Observed.sampleTime "
+         "[⟨1, sampleHeaders⟩, ⟨1, sampleHeaders.dropLast⟩]).isSome", "a disputed tie"),
+    ])
+    print(f"Checked {len(seen)} supply and launch results against the selected node.")
 
 
 if __name__ == "__main__":

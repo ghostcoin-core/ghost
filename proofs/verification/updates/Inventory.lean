@@ -106,23 +106,17 @@ structure VersionRow where
   draft : Bool
   deriving DecidableEq
 
-def beforePublishing (id code : Nat) (rows : List VersionRow)
-    (publisher builder initiator : Nat) (reviews : List Nat) : Bool :=
+def draftAllowed (id code : Nat) (rows : List VersionRow) : Bool :=
   decide (0 < id ∧ 0 < code ∧ rows.filter (fun r => r.id == id) = [⟨id,code,true⟩]) &&
-  (rows.filter (fun r => r.id != id)).all (fun r => decide (r.code < code)) &&
-  reviews.any (fun a => decide (a ≠ publisher ∧ a ≠ builder ∧ a ≠ initiator))
+  (rows.filter (fun r => r.id != id)).all (fun r => decide (r.code < code))
 
-/-- The sole exception to the version floor is this exact unpublished
-    draft. The rule covers other drafts, including on a later page.
-    Reviewers here are the accounts with approved release decisions. -/
-theorem onlyCurrentDraft {id code p b i : Nat} {rows : List VersionRow} {approvals : List Nat}
-    (ok : beforePublishing id code rows p b i approvals = true) :
-    (∃ a ∈ approvals, a ≠ p ∧ a ≠ b ∧ a ≠ i) ∧
+/-- Only the selected unpublished draft can be at or above this version.
+    The same version test applies to every publication mode. -/
+theorem onlyMatchingDraft {id code : Nat} {rows : List VersionRow}
+    (ok : draftAllowed id code rows = true) :
     ∀ r ∈ rows, code ≤ r.code ↔ r = ⟨id,code,true⟩ := by
-  simp only [beforePublishing, Bool.and_eq_true, decide_eq_true_eq,
-    List.all_eq_true, List.any_eq_true] at ok
-  obtain ⟨⟨⟨_,_,own⟩,prior⟩,approved⟩ := ok
-  refine ⟨approved, ?_⟩
+  simp only [draftAllowed, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at ok
+  obtain ⟨⟨_,_,own⟩,prior⟩ := ok
   intro r mem
   constructor
   · intro higher
@@ -136,8 +130,23 @@ theorem onlyCurrentDraft {id code p b i : Nat} {rows : List VersionRow} {approva
     rw [known]
     exact Nat.le_refl _
 
+/-- Optional team policy. This additional rule applies only when the
+    publisher is configured to require a separate account review. -/
+def beforePublishing (id code : Nat) (rows : List VersionRow)
+    (publisher builder initiator : Nat) (reviews : List Nat) : Bool :=
+  draftAllowed id code rows &&
+  reviews.any (fun a => decide (a ≠ publisher ∧ a ≠ builder ∧ a ≠ initiator))
+
+theorem onlyCurrentDraft {id code p b i : Nat} {rows : List VersionRow} {approvals : List Nat}
+    (ok : beforePublishing id code rows p b i approvals = true) :
+    (∃ a ∈ approvals, a ≠ p ∧ a ≠ b ∧ a ≠ i) ∧
+    ∀ r ∈ rows, code ≤ r.code ↔ r = ⟨id,code,true⟩ := by
+  simp only [beforePublishing, Bool.and_eq_true, List.any_eq_true, decide_eq_true_eq] at ok
+  exact ⟨ok.2, onlyMatchingDraft ok.1⟩
+
 end Ghost.Updates
 
 #print axioms Ghost.Updates.publishedInventory
 #print axioms Ghost.Updates.publishedByName
+#print axioms Ghost.Updates.onlyMatchingDraft
 #print axioms Ghost.Updates.onlyCurrentDraft

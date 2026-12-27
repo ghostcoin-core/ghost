@@ -1139,8 +1139,7 @@ Each has a default that this document already applies.
    Scheme IDs `0x0003` and `0x0004` are settled by the front desk
    (2026-10-25, section 5.1).
 7. **Sunset notice period.** How long before `ML_RESCUE_HEIGHT` must the
-   upgrade that sets it be published? Default: stated by that upgrade, and at
-   least the upgrade notice of the outline. The outline states its notice for
-   the launch (announced at least 30 days ahead, the final software frozen and
-   published at least two weeks ahead); until it states a separate notice for
-   upgrades, the sunset takes that one as its floor.
+   upgrade that sets it be published? Keep the existing sunset floor.
+   Announce at least 30 days ahead and freeze and publish the software at
+   least two weeks ahead. A longer upgrade notice still applies. The
+   founder-led initial launch does not shorten account migration time.

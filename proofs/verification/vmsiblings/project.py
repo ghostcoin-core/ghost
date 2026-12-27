@@ -32,7 +32,7 @@ def build(node, work):
         shutil.copyfile(source, dest)
         sources.append(dest)
     tool = work / "project"
-    subprocess.run(["go", "build", "-p=1", "-mod=readonly", "-o", tool, *sources],
+    subprocess.run(["go", "build", "-p=3", "-mod=readonly", "-o", tool, *sources],
                    cwd=node, check=True)
     return tool
 
@@ -76,7 +76,7 @@ def observe(node, work):
     overlay.write_text(json.dumps({"Replace": {str(p): str(s) for p, s in files.items()}}))
     rows = work / "SiblingObserved.lean"
     result = subprocess.run([
-        "go", "test", "-p=1", "-mod=readonly", "-count=1", "-overlay", overlay,
+        "go", "test", "-p=3", "-mod=readonly", "-count=1", "-overlay", overlay,
         "-v", "-run", "^TestSiblingProjection$", "./core",
     ], cwd=node, env={**os.environ, "GHOST_VM_SIBLINGS": str(rows)},
         text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, check=False)

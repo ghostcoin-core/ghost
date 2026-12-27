@@ -28,6 +28,11 @@ and the checks below on the same archived node. It changes no chain rules.
   rising prices use up part or all of the tip. A quote can come only from
   the current window or its immediate predecessor. Those two lookups
   reach back at most seven parents, independent of chain age.
+* For a valid quote, multiplying the paid amount by ten and dividing by
+  eleven with integer rounding down recovers the exact base part. The
+  larger of that value and gas times the including base fee recovers the
+  burn. This proves the arithmetic used by the Guard supply test. The
+  test still relies on the node's decoded envelopes and receipt fields.
 * The scan keeps successful effects in order. It ignores tentative writes
   and charges on state failures. A structural failure, no payer, a short
   burn or a gas refusal leaves the local candidate unchanged. An accepted

@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "core/genesis.go": "87a684b8d960c35284d720921e3148b04b24a00d06f50b6a413736bee9f3b82f",
+    "core/genesis.go": "0c502f838f230ad41342b229900c87c019ef401c20dbb6c7f8cb5375dbad8d60",
     "core/ghosttree/tree.go": "378aa64a3844e5730b9a62ad2e16511d0e52baa16a98add1e23f2e2c4f4965ae",
     "core/ghosttree/lookupdigest.go": "0a8102abb94dfcb5ff998f809f87487141e9fe57022290f05395bcad4a2d99c6",
     "core/ghosttree/indexedset_paths_test.go": "b2107e57c92cd4b069ee0f85ba6ef03085b2ed6aec3bfb6a32c22a89927ff0c6",

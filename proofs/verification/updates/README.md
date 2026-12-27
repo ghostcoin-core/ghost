@@ -1,7 +1,28 @@
-# Numbered node update policy
+# Source verification and future numbered releases
 
-This check covers the proposed numbered installer for Linux and macOS.
-It does not enroll an authority, authorize a release or change a node.
+## Source-only distribution
+
+[SourceRecord.lean](SourceRecord.lean) models the build comparison in the
+pinned node's source guide. The inputs are authenticated statements for
+the chosen repository, workflow, main branch and full revision. A complete
+record contains the source archive and four named binary digests. At least
+one push record must match the archive. All matching records must agree on
+each complete subject, including other platforms and extra metadata.
+Repeated identical records give the same result.
+The target comparison then admits only the recorded digest for the chosen
+OS and architecture.
+
+The extractor runs the pinned guide's two jq filters on synthetic data and
+checks twenty-two record selections, four platform matches and four malformed
+lists. The model assumes correct signature verification, event labels,
+parsing and hashes. It cannot prove the identity of an independent operator,
+the provenance of an initially chosen commit, the integrity of the build
+host or the correctness of the resulting executable.
+
+## Deferred installer policy
+
+The remaining checks cover the proposed numbered installer for Linux and macOS.
+These checks cannot enroll an authority, authorize a release or change a node.
 The selected node source still has an unconfigured approval pair. Its
 existing deployed versions may use different update policies.
 
@@ -14,13 +35,27 @@ the same approval record, including the installer digest. A machine with
 only a legacy build number needs a strictly newer release for migration.
 Automatic checks cannot enroll a missing authority.
 
+[Choice.lean](Choice.lean) checks the operator's choice between changes
+to the schedule. A daily schedule requires an exact opt-in without a
+veto. A manual node presented only with release listings, timer events
+and legacy calls keeps its records and runs no update. Every activation
+requires a manual request or an enabled timer. Both use the already
+enrolled authority. A first installation is a separate action.
+
+The model assumes the service manager respects that choice and that the
+caller reports the actual event. It cannot tell who ran an executable.
+The projection executes the installer's flag and legacy handoff branches
+in isolation and compares 49 flag pairs and two handoff decisions with
+Lean. Service creation, removal, login behavior and manual migration are
+tested separately.
+
 [ReleaseTrust.lean](ReleaseTrust.lean) checks a model of the two approval
 decisions. Both refer to the same installer and to distinct keys. The
 offline authority must be pinned. All metadata must match the
 deterministic parse of the installer for the selected platform. The
 release must be within the 30-day window at the check. The first second is included and the expiry
 second is excluded. An activation also requires the running body to
-match, the approved installer to pin the archive and the online signer
+match, the approved installer to pin the archive and the release signer
 to authenticate it. A former signer is excluded when every installer
 approved for it is below the recorded floor or out of time. Simply
 publishing a new signer does not revoke every old approval.
@@ -99,7 +134,7 @@ a different rebuild and a stale version.
 
 The [comparison](UpdateCases.lean) checks 240 shell decisions covering
 six combinations of mirror, receipt and running version. Each exercises
-manual and automatic mode, two authority labels, two sets of installer
+install and updater mode, two authority labels, two sets of installer
 bytes and five build numbers. These shell checks use well-formed
 records and synthetic labels. They isolate the local version and
 identity rules. A separate example proves that a still-authenticated
@@ -115,8 +150,13 @@ and a different expected version or digest.
 [Inventory](Inventory.lean) models the pre-publication version check and
 the final receipt. Only one matching unpublished draft is exempt from
 the comparison with every previously numbered version. Other drafts
-stay in the comparison. At least one approving account must differ from
-the publisher and from both recorded build actors.
+stay in the comparison. The selected offline policy checks a signed
+association between the installer, version, revision, run and artifact.
+[The offline result](Choice.lean) requires that association, the pinned
+release signature, both approval signatures and a current issue time.
+One maintainer may control all three keys. The separate team rule checks
+for an approving account distinct from the publisher and both recorded
+build actors only when team review is selected.
 
 The expected and observed file rows are in canonical name order. The
 signed subjects may arrive in any order. The checker compares their
@@ -129,13 +169,16 @@ length and ID in both observations.
 The [examples](InventoryCases.lean) exercise a reordered statement and
 an older draft. The checker rejects missing or repeated subjects, an
 ambiguous filename, altered digests and lengths, swapped uploads,
-unrelated decisions and changed version history. The projection also
-runs the pinned node's publication script with temporary files and a
-local stand-in for the hosting service, including all 28 filenames.
+unrelated decisions and changed version history. The 28-file inventory
+test runs the publisher in team mode against a simulated hosting service.
+The disconnected release test separately exercises the offline bundle and
+publication check before a draft exists. Neither test demonstrates an
+end-to-end production publication.
 
 This assumes complete API responses, correct parsing, fixed release
-identity, matching uploaded content, a verified provider statement
-and trustworthy local inputs. The model uses canonical version codes.
+identity, matching uploaded content, verified bundle context, a verified
+provider statement and trustworthy local inputs. The model uses
+canonical version codes.
 The pre-publication read and publication are separate operations. A
 failed receipt after publication can report a discrepancy but cannot
 undo the publication. Distinct account identifiers alone do not
@@ -176,9 +219,9 @@ Windows checks run separate builds and compare actual binaries. Their
 build scripts and filename helper are pinned here. The model does not
 establish their reproducibility.
 
-## What still requires trust
+## What the installer still requires
 
-The model starts after parsing and assumes a trusted initial checker
+The installer model starts after parsing and assumes a trusted initial checker
 and local pin, correct signature and archive checks, correct time at
 verification, local file integrity, serialized final checks, and atomic
 durable replacement of each record in the stated order. It models a
@@ -187,4 +230,4 @@ system execution. The extracted checks and Go tests are finite tests.
 The proof does not translate the complete shell program, verify key
 custody, certify a particular signing decision, prove freshness of the
 latest release, or protect a machine running a legacy updater. Only
-numbered releases with an independent authority are in scope.
+numbered releases with a separately pinned approval pair are in scope.

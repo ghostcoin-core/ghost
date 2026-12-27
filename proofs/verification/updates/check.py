@@ -1,4 +1,4 @@
-"""Kernel checks for numbered release."""
+"""Kernel checks for source and numbered releases."""
 
 from pathlib import Path
 import runpy
@@ -10,9 +10,10 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "Installer ReleaseTrust SavedFloor UpdateLog Hybrid Independent Inventory Rebuild Site RecordRows UpdateCases "
+    "SourceRecord Installer ReleaseTrust SavedFloor UpdateLog Hybrid Independent Inventory Choice Rebuild Site RecordRows UpdateCases "
 ).split()
 REQUIRED = {"Ghost.Updates." + name for name in (
+    "eligibleRecord oneRecordIff selectedRecord receiptConflict checkedBuild sameTarget "
     "floorMirror floorSigned conditions noDowngrade automatic sameAuthority sameApproval legacy "
     "newerMirror staleCheck decoded fixedMetadata both numbered fresh unconfigured expired notYet "
     "authorized boundPair localAuthority sameBytes notOlderApproval unchanged through afterSave "
@@ -21,7 +22,8 @@ REQUIRED = {"Ghost.Updates." + name for name in (
     "newReceipt highMirror lateReader interruptedExample rotate atExpiry needsBoth legacyBlocked "
     "heldThroughHandoff acrossRefreshes "
     "versionOrder singleChallenge independentRebuild publishedInventory publishedByName onlyCurrentDraft "
-    "completeBuilds rebuiltPublication "
+    "completeBuilds rebuiltPublication onlyMatchingDraft boundOfflinePublication "
+    "explicitChoice onlyRequested manualStaysPut withoutConsent noUpdaterEnrollment "
     "exactBootstrap enrolledTrace withdrawnAfterSave "
     "advanceDespiteLoss signedContents olderBelow authorizedRotation cannotRelabel "
 ).split()}
@@ -46,7 +48,7 @@ def main(work):
     bridge["reject_examples"](bad, "import UpdateCases\nopen Ghost.Updates\n", (
         ("NoPin", "authentic fixture none 200 first = true", "an unconfigured authority"),
         ("Unsigned", "authentic {fixture with offline := fun _ _ => false} (some 1) 200 first = true",
-         "a single online signature"),
+         "a release signature without offline approvals"),
         ("Rewind", "admits (state 5 7) 5 true ⟨6,1,1⟩ = true", "lowering the floor after interruption"),
         ("Substitute", "admits (state 7 7) 7 true ⟨7,1,2⟩ = true",
          "a different installer at the same build"),
@@ -138,10 +140,38 @@ def main(work):
             + "{firstRead with " + change + "} [firstRead] = some programs := by decide\n"
         )
         bridge["must_reject"](bad, path, why)
+    run([*bridge["LEAN"], "SourceExamples.lean"], work, LEAN_PATH=str(work))
+    source = "import SourceRecord\nopen Ghost.Updates\ndef h : SourceHashes := ⟨11,12,13,14,15,0⟩\n"
+    bridge["reject_examples"](bad, source, (
+        ("UntrustedEvent", "matchesBuild 15 [(false,h)] .linuxARM 14", "a non-push source event"),
+        ("MissingRecord", "matchesBuild 15 [] .linuxARM 14", "an absent source record"),
+        ("OtherArchive", "matchesBuild 16 [(true,h)] .linuxARM 14", "a different source archive"),
+        ("OtherTarget", "matchesBuild 15 [(true,h)] .linuxARM 13", "another target's executable"),
+        ("OtherRebuild", "matchesBuild 15 [(true,h)] .linuxARM 9", "a mismatched local build"),
+        ("Conflict", "matchesBuild 15 [(true,h),(true,{h with darwinAMD := 10})] .linuxARM 14",
+         "a conflict on another platform"),
+        ("ExtraMetadata", "matchesBuild 15 [(true,h),(true,{h with metadata := 1})] .linuxARM 14",
+         "conflicting subject metadata with identical digests"),
+    ))
+    run([*bridge["LEAN"], "ChoiceRows.lean"], work, LEAN_PATH=str(work))
     publication = (HERE / "InventoryCases.lean").read_text()
     (work / "InventoryCases.lean").write_text(publication)
     run([*bridge["LEAN"], "InventoryCases.lean"], work, LEAN_PATH=str(work))
     for name, term, why in (
+        ("NoOptIn", 'optIn "" ""', "a default daily schedule"),
+        ("Veto", 'optIn "1" "1"', "a daily schedule despite an explicit veto"),
+        ("ManualTimer", "!(requests false [(.timer,finishRetry)]).isEmpty",
+         "a timer on a manual installation"),
+        ("OldUpdater", "!(requests true [(.oldUpdater,finishRetry)]).isEmpty",
+         "an old updater on an opted-in installation"),
+        ("NoBinding", "offlinePublication fixture verifiedPair (some 1) 200 2 17 staged candidateRef none first",
+         "an unbound installer"),
+        ("OfflineRoot", "publishSample candidateRef {verifiedPair with hashBased := fun _ _ => false} staged",
+         "an offline release missing one of its approvals"),
+        ("OtherDraft", "publishSample candidateRef verifiedPair (⟨18,7,true⟩ :: staged)",
+         "an offline release with another draft at the same version"),
+        *((f"Binding{field}", f"publishSample {{candidateRef with {field} := 42}} verifiedPair staged",
+           f"a different {field} in the signed context") for field in ("version", "revision", "run", "artifact")),
         ("MovedAsset", "recordedPublication {files with live := [(installer,15),(approval,13)]}",
          "two uploads exchanging identities"),
         ("SameID", "recordedPublication {files with draft := [(installer,13),(approval,13)], live := [(installer,13),(approval,13)]}",

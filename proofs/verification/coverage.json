@@ -1,5 +1,5 @@
 {
-  "node_commit": "8bb5c9264632e5207af9c805504a4cfaca308ee7",
+  "node_commit": "adb0edc82cdfa41ba33f8d05622a6d237e314ca8",
   "packages": [
     {
       "name": "(root)",
@@ -95,7 +95,7 @@
       "name": "chain",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Retained supply including the empty public test genesis, private pool, escrow, retired fees and issuance"
+      "summary": "Retained supply, empty launch profiles, eleven-header median, first confirmed crossing and agreement across greatest-work branches"
     },
     {
       "name": "circuits",
@@ -371,7 +371,7 @@
       "name": "miner",
       "level": "L1",
       "ci_job": "protocol-verification",
-      "summary": "Miner candidate rollback and import parity, frozen-policy coinbase exclusion, snap-sync pivot validation, and release checkpoint guards"
+      "summary": "Mining peer and sync holds, candidate rollback and import parity, frozen-policy coinbase exclusion, snap-sync pivot validation, and release checkpoint guards"
     },
     {
       "name": "mixed",
@@ -641,7 +641,7 @@
       "name": "updates",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Numbered node update authority continuity, hybrid offline approval, and interrupted install safety"
+      "summary": "Source record selection, operator choice, numbered release continuity, offline approval and interrupted install safety"
     },
     {
       "name": "validation",
@@ -1552,9 +1552,13 @@
       ],
       "theorems": [
         "Ghost.Supply.testGenesisEmpty",
-        "Ghost.Supply.onlyScheduledSupply"
+        "Ghost.Supply.onlyScheduledSupply",
+        "Ghost.Supply.launchEmpty",
+        "Ghost.Supply.launchNoAllocation",
+        "Ghost.Supply.launchIssuance",
+        "Ghost.Supply.launchAccountBound"
       ],
-      "assumptions": "Lean covers the empty public test genesis and retained supply model only. A future launch allocation, start time, external block reference and operator behavior remain outside this result."
+      "assumptions": "The source model and historical launch projection have zero initial balances and scheduled issuance on retained branches. The actual launch, honest mining and participation remain operational assumptions (A4, A8). Recheck the final source and genesis."
     },
     {
       "id": "C10",
@@ -3089,9 +3093,27 @@
       ],
       "theorems": [
         "Ghost.Supply.testGenesisEmpty",
-        "Ghost.Supply.onlyScheduledSupply"
+        "Ghost.Supply.onlyScheduledSupply",
+        "Ghost.Supply.medianThreshold",
+        "Ghost.Supply.scanLeaders",
+        "Ghost.Supply.firstConfirmed",
+        "Ghost.Supply.shallowStable",
+        "Ghost.Supply.tipOrder",
+        "Ghost.Supply.lowerWorkIgnored",
+        "Ghost.Supply.sampleMedians",
+        "Ghost.Supply.sampleBoundaries",
+        "Ghost.Supply.heaviestAgree",
+        "Ghost.Supply.tieRefused",
+        "Ghost.Supply.genesisClock",
+        "Ghost.Supply.launchExample",
+        "Ghost.Supply.unscheduled",
+        "Ghost.Supply.publicFirst",
+        "Ghost.Supply.knownAnchorRefused",
+        "Ghost.Supply.lateReleaseRefused",
+        "Ghost.Supply.sameStart",
+        "Ghost.Supply.launchRequiresEvidence"
       ],
-      "assumptions": "Lean covers the empty public test genesis and retained supply model only. A future launch allocation, start time, external block reference and operator behavior remain outside this result."
+      "assumptions": "The selection model assumes validated Bitcoin branches and correct work. Historical timestamps, selection outcomes and example bytes are checked against the pinned node. Authenticity of the actual best chain, public notice, source freeze, operator independence and a fair start remain outside the model (A4, A8)."
     },
     {
       "id": "C45",
@@ -3107,15 +3129,23 @@
     },
     {
       "id": "C46",
-      "summary": "Signed, rebuildable releases with independent authority; maintainers cannot alter chain rules",
+      "summary": "Signed, rebuildable releases leave node operators in control of the consensus rules they run",
       "level": "L1",
       "packages": [
         "updates"
       ],
       "theorems": [
-        "Ghost.Updates.authorizedRotation"
+        "Ghost.Updates.selectedRecord",
+        "Ghost.Updates.receiptConflict",
+        "Ghost.Updates.checkedBuild",
+        "Ghost.Updates.sameTarget",
+        "Ghost.Updates.authorizedRotation",
+        "Ghost.Updates.boundOfflinePublication",
+        "Ghost.Updates.withoutConsent",
+        "Ghost.Updates.onlyRequested",
+        "Ghost.Updates.noUpdaterEnrollment"
       ],
-      "assumptions": "Independent offline key custody and reproducible build verification (A8)."
+      "assumptions": "Independently confirmed revision, authenticated verification output, accurate event labels, correct parsing and hash comparisons. Reproducibility and independent control need external evidence. Future installers require prior enrollment, signature checks, physical custody and a service manager respecting the schedule. One maintainer may operate all three keys (A8)."
     },
     {
       "id": "C47",

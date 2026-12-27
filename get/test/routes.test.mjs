@@ -127,7 +127,7 @@ test("/win and /cmd refuse installation whatever the user agent", () => {
 
 test("without the Windows scripts in the release, /win serves the stub as plain text", () => {
   assertScript(serve(shOnly.out, "/win", AGENTS.powershell), WIN_STUB);
-  assert.match(serve(shOnly.out, "/", AGENTS.chrome).body, /independently approved release/);
+  assert.match(serve(shOnly.out, "/", AGENTS.chrome).body, /Version 0\.2\.0 lacks the required approvals/);
 });
 
 test("the page is served with a strict Content-Security-Policy: the page's own plus frame-ancestors 'none'", () => {

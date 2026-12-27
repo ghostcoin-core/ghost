@@ -19,7 +19,8 @@ REQUIRED = {"Ghost.Bundle." + name for name in (
     "refuseEarly failureRestores revertStructural revertSkipped revertShort acceptedState "
     "exactGas committedReceipt invalidRollback finalDecision noPayer insufficient retainedIff "
     "exactReference observedGas observedFees priceUp validQuote ceilingSafe burnCovers "
-    "nominalCovered coverIff exactSplit uncut absorbed distinctSizes wireFitsInt "
+    "nominalCovered coverIff exactSplit uncut absorbed recoverBase recoverBurn receiptPayment "
+    "distinctSizes wireFitsInt "
     "distinctLimits offsetInside disjointBodies counterWidth firstCost enoughForOnlyOne "
     "nonEmptyCount noSecondGroup retainedValueBound exactMatch singleChoice noLongWalk "
     "matchedSplit fromWindows countBodies allSkipped aggregate sumWithinBounds "
@@ -57,6 +58,11 @@ def main(work):
         "import Examples\nopen Ghost.Bundle\n"
         "example : reserve 32 ≤ blockLimit := by decide\n")
     bridge["must_reject"](bad, "Over.lean", "a 32nd body under the block limit")
+    bridge["reject_examples"](bad, "import Fees\nopen Ghost.Bundle\n", (
+        ("DropTipRounding", "10 * (1 + nominal 1) / 11 = 0", "losing a rounded base unit"),
+        ("DropWindow", "receiptBurn 11 1 8 = 8", "burning less than the quoted base"),
+        ("IgnoreCover", "receiptBurn 11 1 11 = 10", "ignoring the increased base fee"),
+    ))
     bridge["reject_examples"](bad, "import ProofOwnership\nopen Ghost.Bundle.Ownership\n", (
         ("ReturnAliased", "transfers .bundleCheck = true", "transferring a public bundle result"),
         ("PolicyCheckMove", "transfers .policyCheck = true", "transferring a public policy result"),

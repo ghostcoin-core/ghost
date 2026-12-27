@@ -6,7 +6,7 @@ namespace Ghost.Security.Pins
 def hashRsSha256 : String := "54f60c45a3afb8b2ff672b5933c4225afebcf75eccd33aaac06f14f45c61975a"
 
 /-- Exact SHA-256 digest of `docs/threat-model.md`. -/
-def threatModelSha256 : String := "8d17deda8100c1420f9106f47711e440dff3e8a066d44ce73aea19b1f867b526"
+def threatModelSha256 : String := "2466f68310024c0d62efd6a6342fbb7e871042a934f277986bb87bb685b75f71"
 
 /-- Exact SHA-256 digest of `docs/scale/bundle-security.md`. -/
 def bundleSecuritySha256 : String := "8a7f8db45dc51858322d20cee859a3d776bdb20863e8154dbb040e339e775732"
@@ -15,7 +15,7 @@ def bundleSecuritySha256 : String := "8a7f8db45dc51858322d20cee859a3d776bdb20863
 def proofStatementsSha256 : String := "29c6fbdaf719e38427eeda7026c885b4f4c7b3be6d20b05dc5b26237d5e9d188"
 
 /-- Exact SHA-256 digest of `docs/spec/09-quantum-safe-accounts.md`. -/
-def quantumAccountsSha256 : String := "e23dbc7010091c3c712b6db104f32326ca79377614a70c7757fe576fc36a3c22"
+def quantumAccountsSha256 : String := "2e2cbd5fe5d36b296f2c5bff02b80c40fba32611db500becb6d339c7fb074c44"
 
 /-- Exact SHA-256 digest of `docs/spec/10-private-reveal-policies.md`. -/
 def revealPoliciesSha256 : String := "88efbf55df52b7552895df78343eb41227126d79d5913f0be5fac055990040a3"

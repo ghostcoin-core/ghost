@@ -112,12 +112,25 @@ fi
 if [[ $suite == all || $suite == protocol || $suite == records ]]; then
   # Resolve the pinned test dependencies before the offline Go comparisons.
   (cd "$node" && go list -mod=readonly -deps -test ./core ./core/txpool >/dev/null)
-  check_package commitbody
-  check_package receiptread
-  # Standalone record checks need the same fresh recovery objects as a full run.
   if [[ $suite == records ]]; then
-    check_client revealencoding
-    check_client datarecovery
+    # The standalone job has a cold Go cache. Build the two independent
+    # sets of prerequisites in their own package directories. Reap both
+    # workers even on failure, before the temporary tree is removed.
+    (check_package commitbody; check_client headerparse) &
+    body_pid=$!
+    (check_package receiptread; check_client revealencoding; check_client datarecovery) &
+    receipt_pid=$!
+    failed=0
+    wait "$body_pid" || failed=1
+    wait "$receipt_pid" || failed=1
+    if (( failed )); then
+      echo "Record prerequisites failed." >&2
+      exit 1
+    fi
+  else
+    # The full replay already built the native recovery and parser objects.
+    check_package commitbody
+    check_package receiptread
   fi
   check_client datavisitor
   check_client dataadmission
@@ -143,7 +156,7 @@ fi
 case $suite in
   all|protocol) check_client admissionfees ;;
   coins) check_client headerparse; check_client admissionfees coin ;;
-  records) check_client headerparse; check_client admissionfees data ;;
+  records) check_client admissionfees data ;;
 esac
 
 if [[ $suite == all || $suite == imports || $suite == execution ]]; then

@@ -10,9 +10,11 @@ bridge = runpy.run_path(str(HERE.parent / "check-openings.py"))
 require = bridge["require"]
 run = bridge["run"]
 MODULES = (
-    "MinerLayout MinerRows CandidateParity PivotBoundary Checkpoints MinerCases "
+    "MinerLayout MinerRows MiningHolds CandidateParity PivotBoundary Checkpoints MinerCases "
 ).split()
 REQUIRED = {"Ghost.Miner." + name for name in (
+    "mainnetOfferIff mainnetNoPeer mainnetInitialSync mainnetMissingStatus "
+    "mainnetReady publicMiningAgreement isolatedMiningUnaffected observedMiningAgreement "
     "refinesSelf layoutCandidateGuards failedCandidateRestoresAll gasOverflowRestoresAll "
     "gasConservationStep gasConservationMiner minerCountStep minerCountInvariants "
     "indicesSequentialStep indicesSequentialMiner cumulativeGasStep cumulativeGasMiner "
@@ -53,8 +55,23 @@ def main(work):
     for obj in work.glob("*.olean"):
         shutil.copyfile(obj, bad / obj.name)
 
-    preamble = "import MinerCases\nopen Ghost.Miner\n"
+    preamble = "import MinerCases\nimport MiningHolds\nopen Ghost.Miner\n"
     negatives = [
+        (
+            "NoLaunchPeer.lean",
+            "example : mayOffer 6777973 (some 0) (some false) = true := by decide\n",
+            "handing out new work without a compatible mainnet peer",
+        ),
+        (
+            "LostSyncStatus.lean",
+            "example : mayOffer 6777973 (some 3) none = true := by decide\n",
+            "handing out new mainnet work with no sync status",
+        ),
+        (
+            "SyncStillPending.lean",
+            "example : mayOffer 6777973 (some 1) (some true) = true := by decide\n",
+            "handing out new mainnet work while a peer is ahead during snap sync",
+        ),
         (
             "GasLeak.lean",
             "example : (minerStep sampleExec (initEnv sampleInitState 30000000) (.failDirty 999 123)).gasPool = 123 := by decide\n",

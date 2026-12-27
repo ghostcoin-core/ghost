@@ -14,8 +14,10 @@ The scope and design decisions are in
 
 ## Status
 
-The repository currently holds the outline and the ground rules for
-contributing. Code follows in the order set out in the outline.
+Ghost distributes its node as source. [Verify a revision and build the
+node](https://github.com/ghostcoin-core/ghost-node/blob/main/docs/source.md).
+Official installers are deferred. The default network is for testing.
+Mainnet has no launch date.
 
 The first product is the web app in [webapp/](webapp/README.md): Vanish,
 Summon and Claim with the save check, on top of the client library, with a

@@ -230,7 +230,7 @@ high, not low:
 
 (The wait in the table is for the first block, in the idealised model of
 section 5. "Hashes per second" is an assumption about the launch network, not a
-measurement. Replace it with the real figure from the lined-up miners before the
+measurement. Replace it with the real figure from available mining hardware before the
 freeze; the rule above gives `D_START`.)
 
 **Cumulative work.** The work of a block is its difficulty `D`. The total
@@ -671,8 +671,8 @@ is lower than cumulative issuance.
 ### 8.1 What the claim is
 
 The outline says the first block embeds the hash of a recent Bitcoin block. The
-base client plan asks for this to be a fixed procedure, so that two independent
-operators, with the frozen software and public Bitcoin data, derive
+base client plan asks for this to be a fixed procedure, so that anyone
+with the frozen software and public Bitcoin data can derive
 byte-identical genesis blocks, and no announcement decides which chain is real.
 
 The claim it supports is worded exactly:
@@ -687,11 +687,29 @@ hash. Embedding a hash of an unpredictable block shows that the chain was not
 started before that block existed, because nobody could have included its hash
 earlier.
 
+The founder releases the frozen source and announces the start rule
+together. There is no required number of waiting days. Use the later of
+the public announcement and availability of the full source, signed build
+record, checksums, mining instructions and peer addresses. This time must
+precede `T_L`. Record the validated Bitcoin tip at publication and
+check that the crossing was still unknown. A wall clock alone cannot
+establish this. Anyone can repeat the checks later. No outside sign-off
+is required. If publication is late, the crossing is already known or the
+clean build differs from the signed record, stop and publish a fresh
+candidate with a future cutoff.
+
+Anyone can derive block zero from the same public inputs. Publish
+the matching genesis bytes and header records before starting reward
+mining. Block one is the first rewarded block. No founder key, repository
+name or publication service enters the consensus rule. Preserve original
+provenance when moving source to another repository. A new build record
+does not replace an older publisher's identity.
+
 ### 8.2 Constants in the frozen software
 
 | Name | Value |
 |---|---|
-| `T_L` | The launch time, Unix seconds, announced at least 30 days ahead and fixed in the frozen release at least two weeks ahead |
+| `T_L` | The Bitcoin median-time cutoff, in Unix seconds, fixed in the publicly announced source before the cutoff and before B is known |
 | `CONFIRMATIONS` | 6 |
 | `GENESIS_OFFSET` | 6,000 seconds |
 | Bitcoin mainnet checkpoint height | 971712 |
@@ -755,7 +773,7 @@ canonical genesis.
   operators derived genesis and before others did is outside the model. It has
   not happened in normal Bitcoin operation for over a decade, to our knowledge.
   If it is observed before Ghost's first block, Ghost is not launched on that
-  genesis and the project announces a new `T_L` with the usual 30 days' notice.
+  genesis and the project publishes a new candidate under the same public release order.
   After the first block exists, nothing changes.
 - **Early starters.** The genesis is computable as soon as `B` is found. Anyone
   who mines on it before `B` has 6 confirmations can do so, at their own risk: if
@@ -813,6 +831,11 @@ python3 scripts/derive_genesis.py -tl "$T_L" -headers "$work/headers.bin" > "$wo
 cmp "$work/node" "$work/reference"
 cat "$work/reference"
 ```
+
+For launch, additionally run `ghost-genesis launch -headers "$work/headers.bin"`
+inside the same session after the cutoff. It uses the compiled time and must
+agree with the comparison above. The separate `derive` command accepts a
+time for reproducing examples. It cannot schedule the node.
 
 Compare all six lines including the Bitcoin block and height, confirmation
 count, median time past, genesis hash and complete block bytes. The genesis

@@ -18,7 +18,7 @@ structure Release where
 structure Evidence where
   parse : Nat → Option Release
   offline : Nat → Nat → Bool
-  online : Nat → Nat → Bool
+  releaseSigned : Nat → Nat → Bool
   archive : Nat → Nat → Bool
   pinnedAsset : Nat → Nat → Bool
   digest : Nat → Nat
@@ -33,7 +33,7 @@ def authentic (e : Evidence) (pin : Option Nat) (now : Nat) (p : Release) : Bool
   decide (p.root ≠ p.signer) &&
   decide (0 < p.build ∧ p.build < 10^9 ∧ 0 < p.issued ∧ p.issued < 10^10) &&
   decide (p.issued ≤ now ∧ now < p.issued + lifetime) &&
-  e.offline p.root p.installer && e.online p.signer p.installer
+  e.offline p.root p.installer && e.releaseSigned p.signer p.installer
 
 /-- A numbered activation must pass the final check while serialized.
     The receipt uses the full installer, not just its inner program. -/
@@ -58,7 +58,7 @@ theorem fixedMetadata {q : Release} {key whenChecked}
 
 theorem both (h : authentic e pin now p = true) :
     pin = some p.root ∧ p.root ≠ p.signer ∧ e.offline p.root p.installer = true ∧
-    e.online p.signer p.installer = true := by
+    e.releaseSigned p.signer p.installer = true := by
   simp only [authentic,Bool.and_eq_true,decide_eq_true_eq] at h
   exact ⟨h.1.1.1.1.1.2,h.1.1.1.1.2,h.1.2,h.2⟩
 
@@ -94,7 +94,7 @@ theorem authorized (h : ready e pin now s auto p body = true) :
   simpa only [ready,Bool.and_eq_true,and_assoc] using h
 
 theorem boundPair (h : ready e pin now s auto p body = true) :
-    e.offline p.root p.installer = true ∧ e.online p.signer p.installer = true ∧
+    e.offline p.root p.installer = true ∧ e.releaseSigned p.signer p.installer = true ∧
     e.archive p.signer p.asset = true ∧ e.pinnedAsset p.installer p.asset = true := by
   have ok := authorized h
   have sig := (both ok.1).2.2

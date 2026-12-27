@@ -5,13 +5,29 @@ import { test } from "node:test";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const page = read("../index.html");
 
+test("source comes first and no old installer is linked", () => {
+  const primary = page.slice(0, page.indexOf('<section class="verify"'));
+  assert.match(primary, /Official installers are deferred/);
+  assert.match(primary, /Mainnet has no launch date/);
+  assert.match(primary, /Check the full commit through an independent channel/);
+  assert.match(primary, /signed source record/);
+  assert.match(primary, /separate operator’s build/);
+  assert.match(primary, /ghost-node\/blob\/main\/docs\/source\.md/);
+  assert.doesNotMatch(primary, /install\.sh|<code>/);
+  assert.doesNotMatch(page, /ghost-node\/releases/);
+});
+
 test("the guide explains independent authentication before any local check", () => {
   const intro = page.slice(0, page.indexOf("<code>"));
   for (const text of [
-    "Public test network", "Test coins have no value", "may reset", "independently approved release",
+    "Public test network", "Test coins have no value", "may reset", "Version 0.2.0 lacks the required approvals",
+    "One maintainer can control all three offline keys", "You choose which version to run",
+    "updates are manual by default", "Pause the old schedule",
     "trusted copy", "update-root.pub", "SHA-256", "independent channel",
     "install.sh.sig", "install.sh.root.sig", "fresh private folder",
   ]) assert.ok(intro.includes(text), text);
+  assert.match(page, /the release signature and both offline approvals/);
+  assert.doesNotMatch(page, /online signature|independently approved release/i);
   assert.match(page, /If any check fails, stop/);
   assert.match(page, /Windows installation is unavailable/);
   assert.match(page, /start mining/);
@@ -28,7 +44,7 @@ test("the guide has no executable content, input fields or external subresources
   assert.deepEqual(links, [
     "/favicon.svg", "/style.css",
     "https://github.com/ghostcoin-core/ghost-node/blob/main/docs/emergency-release.md",
-    "https://github.com/ghostcoin-core/ghost-node/releases",
+    "https://github.com/ghostcoin-core/ghost-node/blob/main/docs/source.md",
   ]);
   assert.doesNotMatch(read("../style.css"), /@import|https?:|data:/i);
 });

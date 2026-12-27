@@ -78,6 +78,31 @@ theorem absorbed {u gas beta : Nat} (high : price u ≤ beta)
   unfold charge basePart at *
   omega
 
+/-- Recover the base part from a paid reveal amount, without knowing the
+    quote window or using the node's calculation of the tip. -/
+theorem recoverBase (b : Nat) : 10 * (b + nominal b) / 11 = b := by
+  have := nominalExact b
+  omega
+
+/-- The independent tally used in the Guard supply test. A valid quote
+    determines the same burn even if the including block raised its price. -/
+def receiptBurn (paid gas beta : Nat) : Nat :=
+  max (gas * beta) (10 * paid / 11)
+
+theorem recoverBurn (u gas beta : Nat) :
+    receiptBurn (charge u gas) gas beta = burn u gas beta := by
+  unfold receiptBurn charge
+  rw [recoverBase]
+  unfold basePart burn
+  rcases Nat.le_total beta (price u) with lo | hi
+  · rw [Nat.max_eq_right lo, Nat.max_eq_right (Nat.mul_le_mul_left gas lo)]
+  · rw [Nat.max_eq_left hi, Nat.max_eq_left (Nat.mul_le_mul_left gas hi)]
+
+theorem receiptPayment {u gas beta : Nat} (ok : covered u gas beta) :
+    receiptBurn (charge u gas) gas beta + tip u gas beta = charge u gas := by
+  rw [recoverBurn]
+  exact (exactSplit ok).1
+
 end Ghost.Bundle
 
 #print axioms Ghost.Bundle.priceUp
@@ -89,3 +114,7 @@ end Ghost.Bundle
 #print axioms Ghost.Bundle.exactSplit
 #print axioms Ghost.Bundle.uncut
 #print axioms Ghost.Bundle.absorbed
+
+#print axioms Ghost.Bundle.recoverBase
+#print axioms Ghost.Bundle.recoverBurn
+#print axioms Ghost.Bundle.receiptPayment

@@ -19,7 +19,7 @@ PINS = {
         ),
     ),
     "docs/threat-model.md": (
-        "8d17deda8100c1420f9106f47711e440dff3e8a066d44ce73aea19b1f867b526",
+        "2466f68310024c0d62efd6a6342fbb7e871042a934f277986bb87bb685b75f71",
         ("total_in - total_out", "ML-DSA-44", "SLH-DSA", "A12"),
     ),
     "docs/scale/bundle-security.md": (
@@ -40,7 +40,7 @@ PINS = {
         ),
     ),
     "docs/spec/09-quantum-safe-accounts.md": (
-        "e23dbc7010091c3c712b6db104f32326ca79377614a70c7757fe576fc36a3c22",
+        "2e2cbd5fe5d36b296f2c5bff02b80c40fba32611db500becb6d339c7fb074c44",
         ("ghost/tx/v1", "0x0001", "0x0002", "0x0003", "0x0004", "SHAKE256"),
     ),
     "docs/spec/10-private-reveal-policies.md": (

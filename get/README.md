@@ -6,7 +6,14 @@ buttons, forms or wallet access. Browsers see the guide. Requests to the
 old command endpoints receive plain-text refusals that cannot install
 anything. The site never serves code from a signed node release.
 
-## First installation
+## Build from source
+
+[Verify the node source and compare builds](https://github.com/ghostcoin-core/ghost-node/blob/main/docs/source.md).
+Installation from source does not use this site, a release signing key
+or an auto-update service. Official installers are deferred. Mainnet has
+no launch date.
+
+## Future installers
 
 Version 0.2.0 lacks the separate approvals. Wait for a co-signed release.
 See the [node release guide](https://github.com/ghostcoin-core/ghost-node/blob/main/docs/emergency-release.md).
@@ -16,6 +23,12 @@ Use a fresh private directory. The checker verifies the release signature
 and both offline approvals over the same saved installer. Stop on failure.
 Only use the exact local output from a successful check. An attestation
 for the guide does not authorize the installer. Windows remains unavailable.
+
+One maintainer can authorize a release using three separate offline keys.
+The signatures alone do not prove that different people reviewed the code.
+Compare independent builds and choose which release to run. The new
+installer defaults to manual updates. Pause any old daily schedule before
+migration and follow the verified release guide.
 
 ## Verify the guide
 
@@ -52,7 +65,7 @@ project. Never refresh the trusted copy from an unattended clone.
 
 The [publisher](scripts/redeploy.sh) expects the latest version to
 match the reviewed `guide-version`. Updating that file is a separate
-review decision. It verifies the release's online signature on the
+review decision. It verifies the release signature on the saved
 installer and checks the exact embedded version, then discards the code.
 Optional Windows assets cannot enable an installer. A bad signature
 stops the build. The site uses only an explicit list of assets identical
