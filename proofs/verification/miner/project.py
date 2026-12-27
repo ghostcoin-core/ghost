@@ -9,7 +9,12 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 PINS = {
-    "miner/worker.go": "b0fe10fb0ebd6f16e6eec4691884dc6e385b0e5582ca54dd729568a949bac8be",
+    "miner/miner.go": "5ccad75bc07ea5e92083d7203e2027bb942823a5e29a32582c3be46047d92e6f",
+    "miner/peergate_test.go": "801c4295f923170e3d19bb9c0cee81d0af346e637796ad1032dd9e9e3b266be1",
+    "params/ghost/internalnet.go": "dd60ebf403086820fbe6f6fd5cb9c76841882a27916151033af0de83b6fa732f",
+    "params/ghost/testnet.go": "dac348cfb964872a8dc7d06ecb41575e46bfb86016e404db931f4d3214e16ef8",
+    "params/ghost/mainnet.go": "3d149386571515b7ac115be33a2b5092a76dd7658d1a7c62c7c056655eaa4e33",
+    "miner/worker.go": "10117d739991ed184f4973829d9291852174bac3141944cd9de7171fc0e3b589",
     "miner/account_helper_test.go": "8f740faa840748728d21b3888b2ec4fdcd4b93b49d133db7a28c81e85fe32b08",
     "core/block_validator.go": "02a79fff9ba16fbc953495095c4b4c251aa250f9b27fd5a3961023f57c823c9f",
     "core/blockchain.go": "a99e28bd28875cb409aa82f10bf403275f99d29ef80cbeeafb655e10a1ec81be",
@@ -22,12 +27,13 @@ PINS = {
     "eth/downloader/downloader.go": "2a6ea62b665232c709d22f590debe34df9c4968ae6b56bab0a2d23ca0043d9fa",
     "eth/downloader/seal_check_test.go": "0ed1e7636b5ad77593ad214650476c2da305111c5d37500052d1c22965d0e13b",
     "eth/handler.go": "d5cff2e5f49f75bc5997dee6d12ebe03763250cdee9ca3979ec8b686b33e90e7",
-    "eth/backend.go": "e09f2a4f77190f6ee4b480bd910f92cab2b220d2c831fd0c2eb92528d1084be8",
+    "eth/backend.go": "49ed8a5c5786597dbe353ae17fc03012a7258fe46d914205042342461638b4c7",
     "eth/sync.go": "0f91778dad5dc3da9c878af284a31e3e7e50d22c753119384d47cc1c53e4ac17",
     "params/vars/network_params.go": "18db5d6883853f17527b569f7da35109a756d327bb3d7d084cbe62ded6a408a3",
 }
 TESTS = (
     "MinerVerificationRows",
+    "MainNetMiningStatus",
     "FrozenPolicyCoinbaseInvalid",
     "CheckpointSettingsOutsideRelease",
     "SnapSyncChecksEverySeal",
@@ -73,7 +79,7 @@ def project(node, work):
         if result.stdout.count(f"--- PASS: Test{name} (") != 1:
             raise SystemExit(f"Expected exactly one pass for Test{name}")
     if rows.read_bytes() != (HERE / rows.name).read_bytes():
-        raise SystemExit("Miner rollback, parity or policy-coinbase observations changed")
+        raise SystemExit("Miner rollback, parity, policy-coinbase or status observations changed")
 
 
 if __name__ == "__main__":

@@ -1,9 +1,9 @@
 # Miner Candidate Parity, Snap-Sync Pivot Boundary and Checkpoints
 
-This verification package proves safety properties across three linked
-consensus boundaries in the node: block candidate assembly versus block
-import, the snap-sync pivot boundary into full block validation, and
-release-build versus configured checkpoint enforcement.
+This package checks the local decision to offer mining work, parity
+between candidate assembly and block import, the transition from snap
+sync into full block validation, and checkpoint enforcement in release
+and development builds.
 
 ## What the Lean 4 proofs establish
 
@@ -70,13 +70,19 @@ release-build versus configured checkpoint enforcement.
     snap sync, and holds propagated blocks below the checkpoint height
     (`configuredCheckpointEnforcedEndToEnd`,
     `snapCheckpointAcceptsIffExact`, `requiredBlockConflictRefused`).
-- [MinerCases](MinerCases.lean) checks every observed row exported from
-  the live node in [MinerRows](MinerRows.lean) and instantiates concrete
-  decidable witnesses linked to the universal theorems.
+- [MiningHolds](MiningHolds.lean) checks the local worker's decision.
+  For any reported peer count, the mainnet model allows new work only
+  when the count is positive and the sync check reports no pending hold.
+  Missing status keeps the worker waiting. The public networks agree when
+  both callbacks are installed. Internal and developer mining stay available.
+  The kernel checks 48 rows from the compiled worker, including missing
+  callbacks, no peers, one peer and three peers.
+- [MinerCases](MinerCases.lean) checks the rollback, import and coinbase
+  rows from [MinerRows](MinerRows.lean) against the model.
 
 ## Connection to the node implementation
 
-[The projection script](project.py) verifies SHA-256 digests for all 16
+[The projection script](project.py) verifies SHA-256 digests for all 21
 inspected Go source and test files at the pinned node commit, runs
 [the AST extractor](project.go) to regenerate
 [MinerLayout](MinerLayout.lean) and compare it byte-for-byte, and runs a
@@ -91,14 +97,16 @@ overflow, and bad-proof bundle after `SubGas`), real miner-versus-import
 parity across seven candidate scenarios (including valid ML-DSA-44
 transfers, valid reveals and valid bundles), and real `ValidateState`
 frozen-policy coinbase rejection for both pre-existing and same-block
-policies. The same run executes the node's own
+policies. The overlay also reads the separate peer and sync decisions and
+the combined hold from the worker. The same run executes
+`TestMainNetMiningStatus`,
 `TestFrozenPolicyCoinbaseInvalid`, `TestCheckpointSettingsOutsideRelease`
 and `TestSnapSyncChecksEverySeal`.
 
 [The kernel checker](check.py) compiles every Lean module with
 `-DwarningAsError=true`, checks that every declared theorem is present and
 depends only on Lean's standard axioms (`propext`, `Classical.choice`,
-`Quot.sound`), and verifies that the kernel rejects 14 deliberately false
+`Quot.sound`), and verifies that the kernel rejects 17 deliberately false
 negative controls.
 
 ## Reproduce the checks
@@ -115,6 +123,11 @@ rm -rf "$work"
 
 ## Scope and assumptions
 
+- The mining decision concerns new work at the sampled worker checks. The
+  peer count and sync status can change between reads. The model assumes
+  accurate callbacks. It cannot establish connectivity, independent control
+  of peers, eventual progress, or withdrawal of previously issued jobs.
+  The choice of when to offer work has no effect on block validity.
 - The Lean theorems reason over mathematical models of the Go execution,
   downloader and checkpoint logic rather than a verified Go compiler.
 - [project.go](project.go) acts as a structural AST change detector for

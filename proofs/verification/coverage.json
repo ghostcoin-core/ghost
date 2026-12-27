@@ -1,5 +1,5 @@
 {
-  "node_commit": "dc2cfacc53401f07553bb38f4bd6d4c7b8a056c5",
+  "node_commit": "ff3f7ec9f985194848c07844f5b92983c4e6ab9f",
   "packages": [
     {
       "name": "(root)",
@@ -371,7 +371,7 @@
       "name": "miner",
       "level": "L1",
       "ci_job": "protocol-verification",
-      "summary": "Miner candidate rollback and import parity, frozen-policy coinbase exclusion, snap-sync pivot validation, and release checkpoint guards"
+      "summary": "Mining peer and sync holds, candidate rollback and import parity, frozen-policy coinbase exclusion, snap-sync pivot validation, and release checkpoint guards"
     },
     {
       "name": "mixed",

@@ -9,11 +9,11 @@ check in one command with `scripts/verify-release.sh`.
 
 | Metric | Value |
 | --- | --- |
-| Pinned node commit | `dc2cfacc53401f07553bb38f4bd6d4c7b8a056c5` |
+| Pinned node commit | `ff3f7ec9f985194848c07844f5b92983c4e6ab9f` |
 | Lean verification packages | 121 |
-| Lean source files | 1490 |
-| Lean lines | 180861 |
-| Checked theorems and lemmas | 10638 |
+| Lean source files | 1491 |
+| Lean lines | 180992 |
+| Checked theorems and lemmas | 10646 |
 | Forbidden constructs (`sorry`, `admit`, custom `axiom`, `native_decide`) | 0 |
 | Threat-model claims with Lean proofs (`L1`–`L4`) | 38 / 48 |
 | Chain entry points and precompiles with Lean proofs (`L1`–`L4`) | 15 / 15 |
@@ -94,7 +94,7 @@ check in one command with `scripts/verify-release.sh`.
 | [`lookup`](../proofs/verification/lookup/README.md) | `L1` | `reveal-conservation` | 9 | 828 | 52 | Authenticated lookup index completeness, ordering, and bounded witness cost |
 | [`markersearch`](../proofs/verification/markersearch/README.md) | `L1` | `import-verification` | 12 | 1229 | 57 | Check committed marker search reuse, slot selection and cumulative reads across history batches. |
 | [`meter`](../proofs/verification/meter/README.md) | `L1` | `escrow-ledger` | 11 | 1361 | 53 | Instruction-level gas metering proving Guard release and cancel fit the 250,000 action allowance |
-| [`miner`](../proofs/verification/miner/README.md) | `L1` | `protocol-verification` | 6 | 1862 | 63 | Miner candidate rollback and import parity, frozen-policy coinbase exclusion, snap-sync pivot validation, and release checkpoint guards |
+| [`miner`](../proofs/verification/miner/README.md) | `L1` | `protocol-verification` | 7 | 1993 | 71 | Mining peer and sync holds, candidate rollback and import parity, frozen-policy coinbase exclusion, snap-sync pivot validation, and release checkpoint guards |
 | [`mixed`](../proofs/verification/mixed/README.md) | `L1` | `escrow-ledger` | 8 | 600 | 48 | Shared single-use coin/data markers and action nonces across mixed ordinary, bundle, and policy histories |
 | [`p2p`](../proofs/verification/p2p/README.md) | `L1` | `protocol-verification` | 7 | 3365 | 131 | Hybrid ML-KEM-768 + X25519 handshake state machine, discovery amplification/table caps, peer ban LRU/subnet tracker, and public RPC limits |
 | [`pagecommit`](../proofs/verification/pagecommit/README.md) | `L1` | `protocol-verification` | 9 | 853 | 50 | Relate ordered prefix reads, pending slots and root publication on page completion. |

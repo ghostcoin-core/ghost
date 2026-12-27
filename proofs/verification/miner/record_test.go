@@ -1,6 +1,6 @@
 // Compiled only in a test overlay of the selected node.
 // Exercises real miner candidate rollback, miner-vs-import parity, and
-// beneficiary frozen-policy coinbase exclusion, exporting Lean rows.
+// beneficiary frozen-policy coinbase exclusion. Also sample the worker holds.
 package miner
 
 import (
@@ -26,7 +26,9 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/event"
 	"github.com/ethereum/go-ethereum/params/ghost"
+	"github.com/ethereum/go-ethereum/params/types/ctypes"
 	"github.com/ethereum/go-ethereum/params/types/genesisT"
+	"github.com/ethereum/go-ethereum/params/types/goethereum"
 	"github.com/ethereum/go-ethereum/params/vars"
 	"github.com/ethereum/go-ethereum/trie"
 	"github.com/holiman/uint256"
@@ -112,6 +114,37 @@ func makeMinerBundle(t *testing.T, chainID uint64, genesisHash, coinRoot common.
 		t.Fatal(err)
 	}
 	return btx
+}
+
+// Capture the actual worker checks for each combination of missing and
+// reported status. No worker is started and no block is produced.
+func observedMiningHolds() string {
+	var rows []string
+	for _, cfg := range []ctypes.ChainConfigurator{
+		ghost.MainNetConfig(), ghost.TestNetGenesis().Config,
+		ghost.InternalNetGenesis().Config,
+		&goethereum.ChainConfig{ChainID: new(big.Int).SetUint64(ghost.DeveloperChainID)},
+	} {
+		for _, peers := range []int{-1, 0, 1, 3} {
+			for _, sync := range []int{-1, 0, 1} {
+				w := &worker{chainConfig: cfg}
+				count, pending := "none", "none"
+				if peers >= 0 {
+					w.setPeerCount(func() int { return peers })
+					count = fmt.Sprintf("some %d", peers)
+				}
+				if sync >= 0 {
+					w.setSyncPending(func() bool { return sync == 1 })
+					pending = fmt.Sprintf("some %t", sync == 1)
+				}
+				rows = append(rows, fmt.Sprintf("  (%d, %s, %s, %t, %t, %t)",
+					cfg.GetChainID().Uint64(), count, pending,
+					w.waitingForPeers(), w.waitingForSync(), w.heldBack()))
+			}
+		}
+	}
+	return "def observedMiningHolds : List (Nat × Option Nat × Option Bool × Bool × Bool × Bool) := [\n" +
+		strings.Join(rows, ",\n") + "\n]\n\n"
 }
 
 func TestMinerVerificationRows(t *testing.T) {
@@ -478,7 +511,7 @@ func TestMinerVerificationRows(t *testing.T) {
 		"def observedRollbacks : List RollbackRow := [\n" + strings.Join(rollbackRows, ",\n") + "\n]\n\n" +
 		"def observedParity : List ParityRow := [\n" + strings.Join(parityRows, ",\n") + "\n]\n\n" +
 		"def observedPolicyCoinbase : List PolicyCoinbaseRow := [\n" + strings.Join(policyRows, ",\n") + "\n]\n\n" +
-		"end Ghost.Miner\n"
+		observedMiningHolds() + "end Ghost.Miner\n"
 
 	if err := os.WriteFile(os.Getenv("GHOST_MINER_RECORD"), []byte(out), 0600); err != nil {
 		t.Fatal(err)
