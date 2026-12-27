@@ -16,7 +16,7 @@ PUBLISHERS = {
     ".github/workflows/deploy-webapp.yml": "2f4397aa27916c61fa073e31f2f08a2401babaeb9042d5b4d0f2e2df9b9177e6",
 }
 PINS = {
-    "docs/source.md": "8da8a7ae92eafab5d2f47d79c4c84d15dd94372d088f282caed3615ac377cbf4",
+    "docs/source.md": "1c04a5a8c98489fadde6fe24330a307b02e6c971a9149a9ea38a088567983b89",
     ".github/workflows/publish.yml": "82066790b05a384b2e365286378d4222de6297e4c8b933ecb87def9068a1b747",
     "install/publish-checked.sh": "b2b87a71b7f2087a05c34f26742220d40c4bbbc89ca5d2600fcdba6d4b653e9e",
     "install/publish_test.go": "41077a1c3af97a83add07404bc0d5535dd298364dceff7682418e271759d4587",

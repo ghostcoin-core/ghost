@@ -67,6 +67,13 @@ hash, median, timestamp, confirmation depth, zero allocation and scheduled
 issuance under the same retained-branch assumptions as above. The current
 source has no scheduled launch. Changing that time requires a fresh review.
 
+The public launch model checks that both the frozen source and announcement
+precede the cutoff while the anchor is still unknown. Its successful path
+preserves the same selection for every participant. The Go projection pins
+the command to the node's cutoff and header reader. Actual publication
+times and whether the block was known are external observations. They do
+not change block validity.
+
 The checks assume validated Bitcoin headers, correct chain work, a faithful
 projection and state semantics. They do not establish the real best chain,
 operator independence, public notice, participation or a future launch.

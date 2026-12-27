@@ -107,6 +107,47 @@ theorem launchRequiresEvidence {time now : Nat} {release : Bool}
   · next ready => exact ⟨Nat.pos_of_ne_zero ready.1, ready.2.1, ready.2.2, heaviestAgree ok⟩
   · contradiction
 
+-- Release evidence is an operator check, separate from chain validity.
+-- Source availability includes its signed record and build instructions.
+def publicLaunch (source announcement cutoff now : Nat) (anchorUnknown : Bool)
+    (tips : List BitcoinTip) : Option Anchor :=
+  if source > 0 ∧ announcement > 0 ∧ max source announcement < cutoff ∧
+      anchorUnknown = true then launchSelection cutoff now true tips else none
+
+theorem publicFirst {source announcement cutoff now : Nat} {unknown : Bool}
+    {tips : List BitcoinTip} {b : Anchor}
+    (ok : publicLaunch source announcement cutoff now unknown tips = some b) :
+    0 < source ∧ 0 < announcement ∧ source < cutoff ∧ announcement < cutoff ∧
+    cutoff ≤ now ∧ unknown = true ∧ leaders tips ≠ [] ∧
+    ∀ t ∈ leaders tips, selectAnchor cutoff t.branch = some b := by
+  unfold publicLaunch at ok
+  split at ok
+  · next ready =>
+    obtain ⟨_, reached, _, existsTip, same⟩ := launchRequiresEvidence ok
+    exact ⟨ready.1, ready.2.1, by omega, by omega, reached, ready.2.2.2, existsTip, same⟩
+  · contradiction
+
+theorem knownAnchorRefused (source announcement cutoff now : Nat) (tips : List BitcoinTip) :
+    publicLaunch source announcement cutoff now false tips = none := by
+  simp [publicLaunch]
+
+theorem lateReleaseRefused {source announcement cutoff : Nat} (now : Nat)
+    (unknown : Bool) (tips : List BitcoinTip)
+    (late : cutoff ≤ source ∨ cutoff ≤ announcement) :
+    publicLaunch source announcement cutoff now unknown tips = none := by
+  have limit : ¬max source announcement < cutoff := by omega
+  simp [publicLaunch, limit]
+
+-- Meeting the publication conditions preserves the node's selection,
+-- including any refusal, with no fixed number of days or founder input.
+theorem sameStart {source announcement cutoff : Nat} (now : Nat)
+    (tips : List BitcoinTip) (published : 0 < source) (noticed : 0 < announcement)
+    (before : source < cutoff) (announced : announcement < cutoff) :
+    publicLaunch source announcement cutoff now true tips =
+      launchSelection cutoff now true tips := by
+  have ready : max source announcement < cutoff := by omega
+  simp [publicLaunch, published, noticed, ready]
+
 -- A concrete successful comparison and the exact five-confirmation
 -- refusal on an equally weighted competing tip. The time is historical.
 theorem historicalAgreement :
@@ -131,3 +172,7 @@ end Ghost.Supply
 #print axioms Ghost.Supply.unscheduled
 #print axioms Ghost.Supply.launchRequiresEvidence
 #print axioms Ghost.Supply.historicalAgreement
+#print axioms Ghost.Supply.publicFirst
+#print axioms Ghost.Supply.knownAnchorRefused
+#print axioms Ghost.Supply.lateReleaseRefused
+#print axioms Ghost.Supply.sameStart

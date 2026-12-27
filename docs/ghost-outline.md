@@ -197,15 +197,15 @@ The same lifecycle with a data commitment, using the same commitment format, tre
 - Swaps with Bitcoin.
 
 ## Launch
-- **Source-only launch (2026-12-27).** Publish the node source, reproducible build instructions and signed source record. Operators build and choose their own revision. Keep independent mirrors, rebuilds, genesis comparisons and the same advance notice. Official installers and downloadable apps are deferred.
-- Code, mining software and launch date are published in advance, with a sensible starting difficulty.
+- **Source-only launch (2026-12-27).** Publish the node source, reproducible build instructions and signed source record. Operators build and choose their own revision. Anyone can mirror the source or repeat the checks later. No outside approval is required. Official installers and downloadable apps are deferred.
+- The founder announces the frozen source, mining instructions, build record, peers and start rule together. Check the initial difficulty against measured mining capacity.
 - **No public test network period.** The main network is where the public finds bugs, and it is labelled experimental at launch. Internal test networks are used during development only.
 - **Mining software:** publish solo mining instructions with the verified source. Defer the one-command installer with other binary distribution.
 - **Solo mining** works before launch day. Ghost builds no mining pool; anyone may run their own (founder decision, 2026-10-17).
 - There is no premine, no treasury and no founder allocation.
-- The founder mines alongside everyone else, with real miners lined up before launch day.
-- **Proof of no early mining:** the first block embeds the hash of a recent Bitcoin block.
-- **Notice:** the launch date is announced at least 30 days ahead, and the final software is frozen and published at least two weeks ahead.
+- The founder and anyone else can join on the same terms. Block zero pays nothing. Mining rewards begin at block one.
+- Block zero embeds a recent Bitcoin hash. It could not have been built before that Bitcoin block was known.
+- **Public release order.** Publish before the cutoff and before the Bitcoin anchor is known. There is no fixed waiting period. Stop if the release is late, if a clean build differs from the signed record, or if the node and reference program disagree on genesis. See [spec 06](spec/06-consensus-and-emission.md#81-what-the-claim-is).
 - **Miner safety:** verify the chosen source revision independently and compare rebuilds before running. Any future official installer or app must pass the separate binary release and signature checks.
 
 ## Maintenance

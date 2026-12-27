@@ -1,5 +1,5 @@
 {
-  "node_commit": "ff3f7ec9f985194848c07844f5b92983c4e6ab9f",
+  "node_commit": "b9bf1dfa8e26261cc3433a24e0c18f7cf721c86e",
   "packages": [
     {
       "name": "(root)",
@@ -3107,6 +3107,10 @@
         "Ghost.Supply.genesisClock",
         "Ghost.Supply.launchExample",
         "Ghost.Supply.unscheduled",
+        "Ghost.Supply.publicFirst",
+        "Ghost.Supply.knownAnchorRefused",
+        "Ghost.Supply.lateReleaseRefused",
+        "Ghost.Supply.sameStart",
         "Ghost.Supply.launchRequiresEvidence"
       ],
       "assumptions": "The selection model assumes validated Bitcoin branches and correct work. Historical timestamps, selection outcomes and example bytes are checked against the pinned node. Authenticity of the actual best chain, public notice, source freeze, operator independence and a fair start remain outside the model (A4, A8)."
