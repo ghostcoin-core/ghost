@@ -1,5 +1,5 @@
 {
-  "node_commit": "313565d06397b3fbf80f0f4929e0e98137357092",
+  "node_commit": "451ddde56d441fd93cac40a3430fd52408873229",
   "packages": [
     {
       "name": "(root)",
@@ -95,7 +95,7 @@
       "name": "chain",
       "level": "L1",
       "ci_job": "escrow-ledger",
-      "summary": "Retained supply including the empty public test genesis, private pool, escrow, retired fees and issuance"
+      "summary": "Retained supply, the empty test and historical launch profiles, first confirmed Bitcoin crossing and agreement across greatest-work tips"
     },
     {
       "name": "circuits",
@@ -1552,9 +1552,13 @@
       ],
       "theorems": [
         "Ghost.Supply.testGenesisEmpty",
-        "Ghost.Supply.onlyScheduledSupply"
+        "Ghost.Supply.onlyScheduledSupply",
+        "Ghost.Supply.launchEmpty",
+        "Ghost.Supply.launchNoAllocation",
+        "Ghost.Supply.launchIssuance",
+        "Ghost.Supply.launchAccountBound"
       ],
-      "assumptions": "Lean covers the empty public test genesis and retained supply model only. A future launch allocation, start time, external block reference and operator behavior remain outside this result."
+      "assumptions": "The source model and historical launch projection have zero initial balances and scheduled issuance on retained branches. The actual launch, honest mining and participation remain operational assumptions (A4, A8). Recheck the final source and genesis."
     },
     {
       "id": "C10",
@@ -3089,9 +3093,17 @@
       ],
       "theorems": [
         "Ghost.Supply.testGenesisEmpty",
-        "Ghost.Supply.onlyScheduledSupply"
+        "Ghost.Supply.onlyScheduledSupply",
+        "Ghost.Supply.firstConfirmed",
+        "Ghost.Supply.shallowStable",
+        "Ghost.Supply.heaviestAgree",
+        "Ghost.Supply.tieRefused",
+        "Ghost.Supply.genesisClock",
+        "Ghost.Supply.launchExample",
+        "Ghost.Supply.unscheduled",
+        "Ghost.Supply.launchRequiresEvidence"
       ],
-      "assumptions": "Lean covers the empty public test genesis and retained supply model only. A future launch allocation, start time, external block reference and operator behavior remain outside this result."
+      "assumptions": "The selection model takes validated Bitcoin branches, medians and cumulative work as inputs. The historical sample checks the node against reference bytes. Authenticity of the actual best chain, public notice, source freeze, operator independence and a fair start remain outside the model (A4, A8)."
     },
     {
       "id": "C45",

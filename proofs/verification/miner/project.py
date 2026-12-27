@@ -22,7 +22,7 @@ PINS = {
     "eth/downloader/downloader.go": "2a6ea62b665232c709d22f590debe34df9c4968ae6b56bab0a2d23ca0043d9fa",
     "eth/downloader/seal_check_test.go": "0ed1e7636b5ad77593ad214650476c2da305111c5d37500052d1c22965d0e13b",
     "eth/handler.go": "d5cff2e5f49f75bc5997dee6d12ebe03763250cdee9ca3979ec8b686b33e90e7",
-    "eth/backend.go": "716b4f66c5451112c2bbbc66457f4b4278bd8ddfe1289c18833d7729e82a17fa",
+    "eth/backend.go": "e09f2a4f77190f6ee4b480bd910f92cab2b220d2c831fd0c2eb92528d1084be8",
     "eth/sync.go": "0f91778dad5dc3da9c878af284a31e3e7e50d22c753119384d47cc1c53e4ac17",
     "params/vars/network_params.go": "18db5d6883853f17527b569f7da35109a756d327bb3d7d084cbe62ded6a408a3",
 }

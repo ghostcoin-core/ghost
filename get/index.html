@@ -8,7 +8,7 @@
     <meta name="theme-color" content="#FFFFFF">
     <meta name="color-scheme" content="light">
     <title>Run a Ghost node</title>
-    <meta name="description" content="How to verify a Ghost node installer and choose when to upgrade.">
+    <meta name="description" content="Verify the Ghost node source, build it yourself and choose when to upgrade.">
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/style.css">
   </head>
@@ -37,20 +37,23 @@
         <rect x="104" y="104" width="20" height="20" rx="2" fill="#FFFFFF"/><rect x="106" y="106" width="16" height="16" fill="none" stroke="#0E0D1A" stroke-width="4"/>
       </svg>
       <h1>Run a Ghost node</h1>
-      <p class="lede">Check the installer before it can make changes to your computer.</p>
+      <p class="lede">Build from source and choose which version to run.</p>
       <p class="notice" id="test-network" role="note"><strong>Public test network.</strong> Test coins have no value. The network may reset.</p>
       <section class="primary" aria-labelledby="availability">
-        <h2 id="availability">First installation</h2>
-        <p>Wait for a release with all three signatures. Version 0.2.0 lacks the required approvals. The old one-line commands have been retired.</p>
-        <p>One maintainer can control all three offline keys. You choose which version to run. Review the source and compare independently rebuilt files before installing.</p>
-        <p>With the new installer, updates are manual by default. Existing nodes may still update daily. Pause the old schedule before migrating. Keep your keys and data. This page cannot upgrade your installation.</p>
+        <h2 id="availability">Get the source</h2>
+        <p>Ghost is distributed as source. Official installers are deferred. Mainnet has no launch date.</p>
+        <p><a href="https://github.com/ghostcoin-core/ghost-node/blob/main/docs/source.md">Verify and build a node on Linux or macOS</a>. Check the full commit through an independent channel. Review the code, check the signed source record and compare your build with a separate operator’s build.</p>
+        <p>You choose which version to run. Stop if any result differs. Never enter a recovery phrase or private key here.</p>
+        <p>Existing nodes may still update daily. Pause the old schedule before migrating. Keep your keys and data. This page cannot upgrade your installation.</p>
       </section>
 
       <section class="verify" aria-labelledby="check">
-        <h2 id="check">How to check a future release on macOS or Linux</h2>
+        <h2 id="check">Future installers</h2>
+        <p>Version 0.2.0 lacks the required approvals. Do not use it. The old one-line commands have been retired.</p>
+        <p>A future installer requires all three signatures. One maintainer can control all three offline keys. In the new installer, updates are manual by default.</p>
         <ol>
           <li><strong>Establish trust first.</strong> Get a trusted copy of <strong>ghost-verify</strong>, the public key pair in <strong>update-root.pub</strong>, the build number and the installer’s SHA-256 through an independent channel. Stop if this site or the download account is your only source.</li>
-          <li><strong>Save the files together.</strong> In a fresh private folder, place the checker and public keys alongside <strong>install.sh</strong>, <strong>install.sh.sig</strong> and <strong>install.sh.root.sig</strong> from the same <a href="https://github.com/ghostcoin-core/ghost-node/releases">node release</a>. Leave the installer unopened.</li>
+          <li><strong>Save the files together.</strong> In a fresh private folder, place the checker and public keys alongside <strong>install.sh</strong>, <strong>install.sh.sig</strong> and <strong>install.sh.root.sig</strong> from the same approved node release. Leave the installer unopened.</li>
           <li><strong>Verify the saved file.</strong> Set <strong>BUILD</strong> and <strong>SHA256</strong> to the values you authenticated separately. Compare this command with your trusted copy of the <a href="https://github.com/ghostcoin-core/ghost-node/blob/main/docs/emergency-release.md">release guide</a>.</li>
         </ol>
         <code>./ghost-verify --verified-installer update-root.pub "$BUILD" "$SHA256" install.sh &gt; checked.sh</code>

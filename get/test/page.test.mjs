@@ -5,6 +5,18 @@ import { test } from "node:test";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const page = read("../index.html");
 
+test("source comes first and no old installer is linked", () => {
+  const primary = page.slice(0, page.indexOf('<section class="verify"'));
+  assert.match(primary, /Official installers are deferred/);
+  assert.match(primary, /Mainnet has no launch date/);
+  assert.match(primary, /Check the full commit through an independent channel/);
+  assert.match(primary, /signed source record/);
+  assert.match(primary, /separate operator’s build/);
+  assert.match(primary, /ghost-node\/blob\/main\/docs\/source\.md/);
+  assert.doesNotMatch(primary, /install\.sh|<code>/);
+  assert.doesNotMatch(page, /ghost-node\/releases/);
+});
+
 test("the guide explains independent authentication before any local check", () => {
   const intro = page.slice(0, page.indexOf("<code>"));
   for (const text of [
@@ -32,7 +44,7 @@ test("the guide has no executable content, input fields or external subresources
   assert.deepEqual(links, [
     "/favicon.svg", "/style.css",
     "https://github.com/ghostcoin-core/ghost-node/blob/main/docs/emergency-release.md",
-    "https://github.com/ghostcoin-core/ghost-node/releases",
+    "https://github.com/ghostcoin-core/ghost-node/blob/main/docs/source.md",
   ]);
   assert.doesNotMatch(read("../style.css"), /@import|https?:|data:/i);
 });

@@ -197,15 +197,16 @@ The same lifecycle with a data commitment, using the same commitment format, tre
 - Swaps with Bitcoin.
 
 ## Launch
+- **Source-only launch (2026-12-27).** Publish the node source, reproducible build instructions and signed source record. Operators build and choose their own revision. Keep independent mirrors, rebuilds, genesis comparisons and the same advance notice. Official installers and downloadable apps are deferred.
 - Code, mining software and launch date are published in advance, with a sensible starting difficulty.
 - **No public test network period.** The main network is where the public finds bugs, and it is labelled experimental at launch. Internal test networks are used during development only.
-- **Mining software for non-technical people:** one copy-and-paste command gets a basic computer mining in about a minute.
+- **Mining software:** publish solo mining instructions with the verified source. Defer the one-command installer with other binary distribution.
 - **Solo mining** works before launch day. Ghost builds no mining pool; anyone may run their own (founder decision, 2026-10-17).
 - There is no premine, no treasury and no founder allocation.
 - The founder mines alongside everyone else, with real miners lined up before launch day.
 - **Proof of no early mining:** the first block embeds the hash of a recent Bitcoin block.
 - **Notice:** the launch date is announced at least 30 days ahead, and the final software is frozen and published at least two weeks ahead.
-- **Miner safety:** the one-command installer verifies a signature on what it downloads, and a normal downloadable app exists as an alternative.
+- **Miner safety:** verify the chosen source revision independently and compare rebuilds before running. Any future official installer or app must pass the separate binary release and signature checks.
 
 ## Maintenance
 - The founder is the first maintainer. The repository sits under a neutral project name, and maintainers are added as contributors earn it.

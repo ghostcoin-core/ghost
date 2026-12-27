@@ -6,7 +6,14 @@ buttons, forms or wallet access. Browsers see the guide. Requests to the
 old command endpoints receive plain-text refusals that cannot install
 anything. The site never serves code from a signed node release.
 
-## First installation
+## Build from source
+
+[Verify the node source and compare builds](https://github.com/ghostcoin-core/ghost-node/blob/main/docs/source.md).
+Installation from source does not use this site, a release signing key
+or an auto-update service. Official installers are deferred. Mainnet has
+no launch date.
+
+## Future installers
 
 Version 0.2.0 lacks the separate approvals. Wait for a co-signed release.
 See the [node release guide](https://github.com/ghostcoin-core/ghost-node/blob/main/docs/emergency-release.md).

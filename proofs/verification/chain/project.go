@@ -64,12 +64,32 @@ func (b body) expect(index int, expected string) {
 }
 func main() {
 	network := read("params/ghost/testnet.go", "dac348cfb964872a8dc7d06ecb41575e46bfb86016e404db931f4d3214e16ef8")
-	genesis := read("core/genesis.go", "87a684b8d960c35284d720921e3148b04b24a00d06f50b6a413736bee9f3b82f")
+	genesis := read("core/genesis.go", "0c502f838f230ad41342b229900c87c019ef401c20dbb6c7f8cb5375dbad8d60")
 	network["TestNetGenesis"].expect(0, `return &genesisT.Genesis{Config: profileChainConfig(TestNetChainID), Timestamp: TestNetTimestamp, ExtraData: []byte(TestNetExtraData), GasLimit: InternalNetGasLimit, Difficulty: big.NewInt(TestNetStartDifficulty), BaseFee: big.NewInt(vars.InitialBaseFee), Alloc: genesisT.GenesisAlloc{}}`)
 	network["TestNetParams"].expect(0, `launch := ghostrules.Launch30s()`)
 	genesis["GenesisToBlock"].expect(1, `root, err := gaHash(&g.Alloc, g.IsVerkle())`)
 	genesis["GenesisToBlock"].expect(3, `err = gaFlush(&g.Alloc, triedb.NewDatabase(db, nil), db)`)
 	genesis["CommitGenesis"].expect(0, `block := GenesisToBlock(g, db)`)
+
+	// Review the whole paths as well as the individual projected expressions.
+	profile := read("params/ghost/mainnet.go", "3d149386571515b7ac115be33a2b5092a76dd7658d1a7c62c7c056655eaa4e33")
+	profile["MainNetLaunchTime"].expect(0, "0")
+	chain := read("internal/ghostgenesis/chain.go", "afa40927ee48a2478c53c43354db55b4e69e106ff4536d640ca5408b30ea42a4")
+	chain["mainnetCheckpointHeight"].expect(0, "971712")
+	read("internal/ghostgenesis/bitcoin.go", "2cb712aa04917acb55218db96f02d2c45d39f3bf458f1c19143d2e74427b62b6")
+	rule := read("internal/ghostgenesis/rule.go", "fd4ce314ed191cbe0b91d2b7cdd6aac507db00e2fef89629dd5c68e878e0d436")
+	rule["MedianTimeBlocks"].expect(0, "11")
+	rule["Confirmations"].expect(0, "6")
+	rule["GenesisOffset"].expect(0, "6000")
+	rule["selectBlock"].expect(2, `sel, err := selectOn(best[0], tl)`)
+	launch := read("internal/ghostgenesis/genesis.go", "133fb52e44b3686e870bbeca3d5b46cf02b6709ece2e01d69d70c030075a50a2")
+	launch["genesisTime"].expect(0, `return uint64(medianTime) + GenesisOffset`)
+	launch["genesisOf"].expect(2, `anchor := Display(bitcoinHash)`)
+	launch["genesisOf"].expect(3, `return &genesisT.Genesis{Config: ghost.MainNetConfig(), Timestamp: genesisTime(medianTime), ExtraData: anchor[:], GasLimit: GenesisGasLimit, Difficulty: new(big.Int).Set(p.StartDifficulty), BaseFee: big.NewInt(vars.InitialBaseFee), Alloc: genesisT.GenesisAlloc{}}, nil`)
+	start := read("eth/ethconfig/mainnet.go", "5b64dac4cf2db93f509979c58cc2500ca9164d98a5dfbfa5b7d3148f824d8c21")
+	start["SelectMainNet"].expect(1, `return c.selectMainNet(path, ghost.MainNetLaunchTime, time.Now().Unix())`)
+	start["selectMainNet"].expect(0, `if launch == 0 { return errMainNetUnscheduled }`)
+	read("eth/ethconfig/config.go", "3e538d369ac6f3c22952d03fee5c06e40ce9f8e6ab783fe831165de737bfa239")
 
 	commit := read("core/ghostpriv/commit.go", "d6a45b6d4fa2ba4176662ea9104af08f0ba0e608eb45271d08d681a7021ea958")
 	reveal := read("core/ghostpriv/reveal.go", "737b7ad9d7050d0bfdb645d8c7396c31205bb69efa0813c855f1cc49e2aefc50")

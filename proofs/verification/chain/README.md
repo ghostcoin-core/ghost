@@ -36,6 +36,28 @@ This assumes the Go projection, database semantics, and the match between
 retained postings and execution. It says nothing about who runs the
 network or the genesis of a future launch.
 
+## Launch candidate
+
+[LaunchRule.lean](LaunchRule.lean) models the earliest crossing on a
+branch ordered from oldest to newest. It requires a known previous
+median and five successors. It proves that changing successors while
+retaining the crossing and sufficient depth preserves the selection.
+Every tip of greatest work must agree. A tie with one unconfirmed tip
+cannot produce a selection.
+
+[LaunchSupply.lean](LaunchSupply.lean) connects this rule to the node's
+historical Bitcoin fixture. The Go projection calculates the eleven-header
+medians separately, compares the complete reference block, commits it to an
+empty database and reads the state back. Lean checks the selected height,
+hash, median, timestamp, confirmation depth, zero allocation and scheduled
+issuance under the same retained-branch assumptions as above. The current
+source has no scheduled launch. Changing that time requires a fresh review.
+
+The checks assume validated Bitcoin headers, correct chain work, a faithful
+projection and state semantics. They do not establish the real best chain,
+operator independence, public notice, participation or a future launch.
+The deployment claims remain outside the formal coverage count.
+
 ## Scope
 
 * The account list has no repeats and covers the balances being counted,
