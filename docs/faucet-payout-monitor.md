@@ -6,7 +6,10 @@ address. It verifies a successful receipt for a new transfer from the
 configured faucet account to that address. A missing HTTP response or
 upstream error can follow submission, so the check still looks for a
 receipt. If interrupted, it resumes receipt checks from the saved
-attempt without submitting a second payout that day.
+attempt without submitting a second payout that day. When the faucet returns
+a transaction hash, the receipt must match it, including after a restart.
+Without that hash, the result records a new payment to the test address
+without claiming the HTTP request was acknowledged.
 
 The payout request allows 195 seconds for receipt latency. The check then
 allows up to 45 seconds to look for a matching receipt in the first 64

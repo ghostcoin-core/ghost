@@ -6,6 +6,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -102,17 +103,44 @@ def transaction_hash(reply):
     return None
 
 
-def record_attempt(path, attempt):
-    # The state directory and intent must survive a termination after submission.
-    with path.open("x") as stream:
-        json.dump(attempt, stream)
-        stream.flush()
-        os.fsync(stream.fileno())
-    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(directory)
-    finally:
-        os.close(directory)
+def replace_state(path, contents):
+    # Replace complete files under a separate lock so interruption cannot leave
+    # an unreadable daily log or partially recorded submission.
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            if path.exists():
+                os.fchmod(stream.fileno(), path.stat().st_mode & 0o777)
+            stream.write(contents)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temporary, path)
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def daily_records(path):
+    if not path.exists():
+        return []
+    valid = []
+    incomplete = []
+    for line in path.read_text().splitlines():
+        try:
+            json.loads(line)
+            valid.append(line + "\n")
+        except ValueError:
+            incomplete.append(line + "\n")
+    if incomplete:
+        archive = path.with_suffix(".incomplete")
+        old = archive.read_text() if archive.exists() else ""
+        replace_state(archive, old + "".join(incomplete))
+        replace_state(path, "".join(valid))
+    return valid
 
 
 def find_receipt(read_rpc, attempt, expected_hash):
@@ -170,6 +198,7 @@ def check_attempt(cfg, attempt_path, public_ip):
             attempt = json.loads(attempt_path.read_text())
         except ValueError:
             return reply, "attempt_record_unreadable", None, resumed
+        reply = Reply(**attempt.get("reply", {}))
         if attempt["sender"] != sender or attempt["recipient"] != address:
             return reply, "attempt_configuration_changed", None, resumed
     else:
@@ -181,15 +210,26 @@ def check_attempt(cfg, attempt_path, public_ip):
         faucet_url = cfg["faucet"].rstrip("/") + "/"
         faucet_host = urlsplit(faucet_url).hostname
         faucet_ip = rpc_ip if faucet_host == rpc_host else public_ip(faucet_host)
-        record_attempt(attempt_path, attempt)
+        replace_state(attempt_path, json.dumps(attempt))
         reply = request(faucet_url, faucet_ip, {"address": address}, PAYOUT_TIMEOUT)
-        if reply.error == "no_public_dns_answer" or (reply.status == 0 and reply.curl_exit in (5, 6, 7)):
-            return reply, "request_unavailable", None, resumed
-        if reply.curl_exit == 0 and 400 <= reply.status < 500 and reply.status != 408:
-            return reply, "http_rejected", None, resumed
+        submitted_hash = transaction_hash(reply)
+        attempt["reply"] = {
+            "status": reply.status, "curl_exit": reply.curl_exit,
+            "timing": reply.timing, "error": reply.error,
+        }
+        attempt["transaction_hash"] = submitted_hash
+        replace_state(attempt_path, json.dumps(attempt))
+    if reply.error == "no_public_dns_answer" or (reply.status == 0 and reply.curl_exit in (5, 6, 7)):
+        return reply, "request_unavailable", None, resumed
+    if reply.curl_exit == 0 and 400 <= reply.status < 500 and reply.status != 408:
+        return reply, "http_rejected", None, resumed
 
-    tx_hash = find_receipt(read_rpc, attempt, transaction_hash(reply))
-    return reply, "paid" if tx_hash else "unconfirmed", tx_hash, resumed
+    expected_hash = attempt.get("transaction_hash")
+    tx_hash = find_receipt(read_rpc, attempt, expected_hash)
+    outcome = "unconfirmed"
+    if tx_hash:
+        outcome = "paid" if expected_hash else "paid_without_request_hash"
+    return reply, outcome, tx_hash, resumed
 
 
 def faucet_paid_check(cfg, state_dir, public_ip):
@@ -199,10 +239,11 @@ def faucet_paid_check(cfg, state_dir, public_ip):
         return
     day = now.date().isoformat()
     folder = Path(state_dir)
-    with (folder / "faucet-daily.jsonl").open("a+") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        stream.seek(0)
-        if any(json.loads(line)["day"] == day for line in stream if line.strip()):
+    path = folder / "faucet-daily.jsonl"
+    with (folder / "faucet-daily.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        records = daily_records(path)
+        if any(json.loads(line)["day"] == day for line in records):
             return
         reply, outcome, tx_hash, resumed = check_attempt(
             cfg, folder / f"faucet-attempt-{day}.json", public_ip,
@@ -210,7 +251,7 @@ def faucet_paid_check(cfg, state_dir, public_ip):
         row = {
             "day": day,
             "t": int(time.time()),
-            "ok": outcome == "paid",
+            "ok": tx_hash is not None,
             "status": reply.status,
             "answer": json.dumps({"transactionHash": tx_hash}) if tx_hash else "",
             "outcome": outcome,
@@ -219,6 +260,5 @@ def faucet_paid_check(cfg, state_dir, public_ip):
             "request_error": reply.error,
             "resumed": resumed,
         }
-        stream.write(json.dumps(row) + "\n")
-        stream.flush()
-        os.fsync(stream.fileno())
+        records.append(json.dumps(row) + "\n")
+        replace_state(path, "".join(records))

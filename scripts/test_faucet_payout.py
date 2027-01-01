@@ -61,6 +61,7 @@ class PayoutCheckTest(unittest.TestCase):
         row = self.run_check()
         self.assertTrue(row["ok"])
         self.assertEqual(row["status"], 0)
+        self.assertEqual(row["outcome"], "paid_without_request_hash")
         self.assertEqual(row["curl_exit"], 28)
         self.assertEqual(row["timing"], {"total_s": 195.0})
         self.assertEqual(json.loads(row["answer"]), {"transactionHash": TX_HASH})
@@ -112,6 +113,32 @@ class PayoutCheckTest(unittest.TestCase):
         self.assertTrue(row["ok"])
         self.assertTrue(row["resumed"])
         self.request.assert_called_once()
+
+    def test_interrupted_observation_keeps_the_reported_hash(self):
+        different = "0x" + "a" * 64
+        self.request.return_value = payout.Reply(
+            status=200, body=json.dumps({"transactionHash": different}), curl_exit=0,
+        )
+        with patch.object(payout, "find_receipt", side_effect=InterruptedError):
+            with self.assertRaises(InterruptedError):
+                self.run_check()
+        row = self.run_check()
+        self.assertFalse(row["ok"])
+        self.assertTrue(row["resumed"])
+        self.assertEqual(row["status"], 200)
+        self.request.assert_called_once()
+
+    def test_incomplete_legacy_log_record_is_preserved_separately(self):
+        path = self.folder / "faucet-daily.jsonl"
+        earlier = '{"day":"2000-01-01","ok":true,"t":0}'
+        fragment = '{"day":'
+        path.write_text(earlier + "\n" + fragment)
+        self.request.return_value = payout.Reply(curl_exit=28)
+        payout.faucet_paid_check(self.config, self.folder, lambda _: "192.0.2.1")
+        old, new = path.read_text().splitlines()
+        self.assertEqual(old, earlier)
+        self.assertTrue(json.loads(new)["ok"])
+        self.assertEqual(path.with_suffix(".incomplete").read_text(), fragment + "\n")
 
     def test_http_rejection_does_not_look_like_payment(self):
         self.request.return_value = payout.Reply(status=429, curl_exit=0)
