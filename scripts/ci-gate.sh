@@ -49,6 +49,7 @@ step_required_files() {
   need_tool python3 required-files
   python3 -B tests/genesis/test_derive_genesis.py -v || status=1
   python3 -B scripts/run_spec_checks.py || status=1
+  python3 -B -m unittest discover -s scripts -p test_faucet_payout.py || status=1
   python3 -B scripts/consensus_check.py || status=1
   return "$status"
 }
