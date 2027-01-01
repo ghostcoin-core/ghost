@@ -8,8 +8,13 @@ from unittest.mock import patch
 import faucet_payout as payout
 
 
+SENDER = "0x" + "2" * 40
+RECIPIENT = "0x" + "1" * 40
+TX_HASH = "0x" + "f" * 64
+BLOCK_HASH = "0x" + "e" * 64
 CONFIG = {
-    "faucet_test_address": "0x" + "1" * 40,
+    "faucet_test_address": RECIPIENT,
+    "faucet_sender_address": SENDER,
     "faucet_daily_hour": 0,
     "faucet": "https://faucet.example.com/test-faucet",
     "rpc_endpoints": ["https://rpc.example.com"],
@@ -18,82 +23,110 @@ CONFIG = {
 
 
 class PayoutCheckTest(unittest.TestCase):
-    def run_check(self, reply, balances):
-        with tempfile.TemporaryDirectory() as folder:
-            with (
-                patch.object(payout, "request", return_value=reply) as request,
-                patch.object(payout, "balance", side_effect=balances) as balance,
-                patch.object(payout.time, "monotonic", side_effect=range(0, 120, 3)),
-                patch.object(payout.time, "sleep"),
-            ):
-                payout.faucet_paid_check(CONFIG, folder, lambda _: "192.0.2.1")
-                # A later invocation on the same day must never send a duplicate.
-                payout.faucet_paid_check(CONFIG, folder, lambda _: "192.0.2.1")
-            path = Path(folder) / "faucet-daily.jsonl"
-            return json.loads(path.read_text()), request, balance
+    def setUp(self):
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.folder = Path(folder)
+        self.config = CONFIG
+        self.rpc = self.enterContext(patch.object(payout, "rpc"))
+        self.request = self.enterContext(patch.object(payout, "request"))
+        self.enterContext(patch.object(payout.time, "sleep"))
+        self.enterContext(patch.object(payout.time, "monotonic", side_effect=range(0, 900)))
+        self.rpc.side_effect = self.rpc_result
 
-    def test_timeout_still_checks_balance_and_records_payment(self):
-        reply = payout.Reply(curl_exit=28, timing={"total_s": 195.0})
-        row, request, balance = self.run_check(
-            reply, [0, None, 0, payout.PAYOUT_WEI],
-        )
+    def rpc_result(self, url, ip, method, params, timeout, origin):
+        if method == "eth_blockNumber":
+            return "0x100"
+        if method == "eth_getTransactionCount":
+            self.assertEqual(params, [SENDER, "pending"])
+            return "0x6"
+        if method == "eth_getBlockByNumber" and params == ["0x101", True]:
+            return {"hash": BLOCK_HASH, "transactions": [self.transfer]}
+        if method == "eth_getTransactionReceipt" and params == [TX_HASH]:
+            return {"status": "0x1", "blockHash": BLOCK_HASH}
+        return None
+
+    @property
+    def transfer(self):
+        return {
+            "hash": TX_HASH, "from": SENDER, "to": RECIPIENT,
+            "value": hex(payout.PAYOUT_WEI), "nonce": "0x6",
+        }
+
+    def run_check(self):
+        payout.faucet_paid_check(self.config, self.folder, lambda _: "192.0.2.1")
+        return json.loads((self.folder / "faucet-daily.jsonl").read_text())
+
+    def test_timeout_still_checks_receipt_and_records_payment(self):
+        self.request.return_value = payout.Reply(curl_exit=28, timing={"total_s": 195.0})
+        row = self.run_check()
         self.assertTrue(row["ok"])
         self.assertEqual(row["status"], 0)
         self.assertEqual(row["curl_exit"], 28)
         self.assertEqual(row["timing"], {"total_s": 195.0})
-        self.assertEqual(row["balance_after_wei"], payout.PAYOUT_WEI)
-        self.assertEqual(request.call_count, 1)
-        self.assertEqual(request.call_args.args[3], payout.PAYOUT_TIMEOUT)
-        self.assertEqual(balance.call_count, 4)
+        self.assertEqual(json.loads(row["answer"]), {"transactionHash": TX_HASH})
+        self.assertEqual(row, self.run_check())
+        self.request.assert_called_once()
+        self.assertEqual(self.request.call_args.args[3], payout.PAYOUT_TIMEOUT)
 
-    def test_lost_http_body_still_checks_balance(self):
-        row, request, _ = self.run_check(
-            payout.Reply(status=200, curl_exit=18), [15, 15 + payout.PAYOUT_WEI],
-        )
-        self.assertTrue(row["ok"])
-        self.assertEqual(row["curl_exit"], 18)
-        request.assert_called_once()
+    def test_lost_http_body_still_checks_receipt(self):
+        self.request.return_value = payout.Reply(status=200, curl_exit=18)
+        self.assertTrue(self.run_check()["ok"])
 
-    def test_gateway_timeout_can_follow_submission(self):
-        row, request, _ = self.run_check(
-            payout.Reply(status=504, curl_exit=0), [15, 15 + payout.PAYOUT_WEI],
-        )
-        self.assertTrue(row["ok"])
-        request.assert_called_once()
+    def test_gateway_timeout_still_checks_receipt(self):
+        self.request.return_value = payout.Reply(status=504, curl_exit=0)
+        self.assertTrue(self.run_check()["ok"])
 
-    def test_unconfirmed_payout_is_never_retried(self):
-        row, request, balance = self.run_check(
-            payout.Reply(curl_exit=28), [0] + [1] * 14,
-        )
+    def test_earlier_pending_payment_cannot_confirm_new_payment(self):
+        with patch.object(type(self), "transfer", {**self.transfer, "nonce": "0x5"}):
+            self.request.return_value = payout.Reply(curl_exit=28)
+            row = self.run_check()
         self.assertFalse(row["ok"])
         self.assertEqual(row["outcome"], "unconfirmed")
-        self.assertEqual(row["balance_after_wei"], 1)
-        self.assertGreater(balance.call_count, 1)
-        request.assert_called_once()
+        self.request.assert_called_once()
 
-    def test_successful_reply_still_requires_balance_increase(self):
-        tx_hash = "0x" + "f" * 64
-        row, _, _ = self.run_check(
-            payout.Reply(status=200, body=json.dumps({"transactionHash": tx_hash}), curl_exit=0),
-            [payout.PAYOUT_WEI, 2 * payout.PAYOUT_WEI],
+    def test_unrelated_sender_cannot_confirm_payment(self):
+        with patch.object(type(self), "transfer", {**self.transfer, "from": "0x" + "3" * 40}):
+            self.request.return_value = payout.Reply(curl_exit=28)
+            self.assertFalse(self.run_check()["ok"])
+
+    def test_connection_failure_cannot_confirm_payment(self):
+        self.request.return_value = payout.Reply(curl_exit=7)
+        row = self.run_check()
+        self.assertFalse(row["ok"])
+        self.assertEqual(row["outcome"], "request_unavailable")
+        self.assertEqual(self.rpc.call_count, 2)
+
+    def test_reported_transaction_must_match_receipt(self):
+        different = "0x" + "a" * 64
+        self.request.return_value = payout.Reply(
+            status=200, body=json.dumps({"transactionHash": different}), curl_exit=0,
         )
+        self.assertFalse(self.run_check()["ok"])
+
+    def test_interrupted_submission_is_observed_without_a_second_post(self):
+        self.request.side_effect = InterruptedError
+        with self.assertRaises(InterruptedError):
+            self.run_check()
+        self.assertEqual(len(list(self.folder.glob("faucet-attempt-*.json"))), 1)
+        row = self.run_check()
         self.assertTrue(row["ok"])
-        self.assertEqual(json.loads(row["answer"]), {"transactionHash": tx_hash})
+        self.assertTrue(row["resumed"])
+        self.request.assert_called_once()
 
     def test_http_rejection_does_not_look_like_payment(self):
-        row, request, balance = self.run_check(
-            payout.Reply(status=429, curl_exit=0), [0],
-        )
+        self.request.return_value = payout.Reply(status=429, curl_exit=0)
+        row = self.run_check()
         self.assertFalse(row["ok"])
         self.assertEqual(row["outcome"], "http_rejected")
-        request.assert_called_once()
-        balance.assert_called_once()
+        self.assertEqual(self.rpc.call_count, 2)
 
     def test_baseline_unavailable_does_not_request_payment(self):
-        row, request, _ = self.run_check(payout.Reply(), [None])
+        self.rpc.side_effect = None
+        self.rpc.return_value = None
+        row = self.run_check()
         self.assertFalse(row["ok"])
         self.assertEqual(row["outcome"], "baseline_unavailable")
-        request.assert_not_called()
+        self.request.assert_not_called()
 
 
 class CurlMetadataTest(unittest.TestCase):
